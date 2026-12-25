@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Capability\Services;
 
 use Baka\Contracts\AppInterface;
+use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Collection;
 use Kanvas\NervousSystem\Capability\Models\Tool;
 
@@ -44,6 +45,7 @@ class ToolGrantResolver
 
     public function __construct(
         private readonly AppInterface $app,
+        private readonly CompanyInterface $company,
         ?ConnectorReadinessService $readiness = null,
     ) {
         $this->readiness = $readiness ?? new ConnectorReadinessService();
@@ -166,6 +168,7 @@ class ToolGrantResolver
         return Tool::query()
             ->active()
             ->fromAppOrGlobal($this->app)
+            ->availableToCompany($this->company->getId())
             ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])
             ->get();
     }

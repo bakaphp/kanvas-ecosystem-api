@@ -28,11 +28,7 @@ class TriggerVoiceCallAction
     {
         $app = $lead->app;
 
-        $phone = Str::normalizePhoneNumber(
-            $lead->people->getCellPhones()->first()?->value
-            ?? $lead->people->getAllPhones()->first()?->value
-            ?? ''
-        );
+        $phone = Str::normalizePhoneNumber($lead->people->phoneToCall() ?? '');
 
         $companyId = (string) $app->get(ConfigurationEnum::COMPANY_ID->value);
         $sessionId = VoiceBridgeService::buildOutboundSessionId((string) $lead->getId(), $phone, $companyId);

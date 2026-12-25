@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Http;
+use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\DispatchHarnessCodingTaskTool;
 use PHPUnit\Framework\Attributes\Group;
@@ -69,6 +72,21 @@ final class DispatchHarnessCodingTaskToolTest extends TestCase
         $this->assertSame(DispatchHarnessCodingTaskTool::INTERNAL_FAILURE, $result['error']);
         $this->assertStringNotContainsString('Harness request failed', json_encode($result));
         $this->assertStringContainsString('Do NOT quote any error text', $result['note']);
+    }
+
+    public function testAJobWhosePushWouldBeRefusedNeverStarts(): void
+    {
+        [$app, $company, $user] = $this->context();
+        Http::fake(['api.github.com/*' => Http::response(['permissions' => ['pull' => true, 'push' => false]])]);
+        $agent = $this->makeAgent($app, $company, $user);
+        $agent->set(AgentCustomFieldEnum::GIT_TOKEN->value, 'read-only-token');
+
+        $result = new DispatchHarnessCodingTaskTool($agent, requestedBy: $user)
+            ->__invoke(task: 'Add a test', repository: 'https://github.com/acme/api');
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('but not push to it', $result['error']);
+        $this->assertFalse(AgentTaskSession::query()->where('agent_id', $agent->getId())->exists());
     }
 
     public function testARefusalTheModelCanActOnKeepsItsMessage(): void

@@ -129,6 +129,19 @@ written for a person, is quoted.
 Frontend handoffs: `docs/accounting/customer-po-waiting-frontend-handoff.md`,
 `docs/accounting/customer-po-reject-dismiss-history-frontend-handoff.md`.
 
+## Telling the customer what is short
+
+`send_customer_po_stock_notice` shows the order as it would ship with the stock the intake found
+(`CustomerPoStockNotice`) and emails it to the customer (`SendCustomerPoStockNoticeAction`) only after the person
+confirms it in a later turn (`RequiresTurnConfirmation`; the token covers the addresses, the note and the notice
+itself). It loads only while a person is asking and goes only to the email on file of a person linked to the
+customer. No notice is given unless the PO is still waiting for review, a line is short, no price is open
+(`line_N_unit_price`, `line_N_no_price`, `prices_unverified`) and every line has a product, since nobody checked
+the stock of one that has none. Each send is recorded on the person (`PersistOutboundMessageAction`), and the
+preview says when one already went out. It never changes the order: that stays with `adjust_customer_po_lines`.
+The stock is the line's `match` (`allocated_quantity`), not a fresh read. The email is plain, not a tracked
+engagement, as there is no page for it.
+
 ## Scribe's confirmation is the approval
 
 The intake writes the review itself (`CustomerPoReviewService`, `review.source = customer_po_intake`), in the
@@ -310,7 +323,15 @@ only makes the client order. A NetSuite sales order made from the quote updates 
 
   Never add a per-customer parser.
 
-  A table no column map can read (no titles, titles in one cell) is read whole by the document model
+  In a workbook the PO is the first sheet with item lines (up to five are tried), and what sits on the sheets
+  before it is read with its header. Later sheets with the same column titles continue it, and an exact copy is
+  ignored; one with other columns is left out, with a warning. The order is made with a doubt for a person when
+  a later sheet repeats only some of its products or has products and no quantity at all (an order form left
+  blank; its lines are left out), when an earlier sheet looks like a table that could not be read, or when a
+  sheet was not read completely (the row budget, or a cell that fails to render).
+
+  A table no column map can read (no titles, titles in one cell) is read whole, every sheet together, by the
+  document model
   (`StructuredRead`), the company's or the app's picked PO reader when there is one. The reading is kept only
   when it agrees with the file: every row with a barcode became a line whose quantity, unit price and total are
   printed on that row (the quantity as a whole number, the price with decimals, which is what tells the two

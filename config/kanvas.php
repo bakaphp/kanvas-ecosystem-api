@@ -44,6 +44,7 @@ return [
     'ipinfo' => [
         'token' => env('IPINFO_API_KEY'),
     ],
+    'trusted_proxy_hops' => env('TRUSTED_PROXY_HOPS', 0),
     'ratelimit' => [
         'enabled' => env('API_RATE_LIMIT_ENABLED', true),
         'max_attempts' => env('API_RATE_LIMIT_MAX_ATTEMPTS', 250),

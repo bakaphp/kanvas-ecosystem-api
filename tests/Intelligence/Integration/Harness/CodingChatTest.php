@@ -45,6 +45,7 @@ use Kanvas\Intelligence\Agents\Actions\Chat\RunCodingChatAction;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
+use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AskRepositoryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AssignNervousSystemPlanTool;
@@ -1554,6 +1555,26 @@ class CodingChatTest extends TestCase
         $this->assertStringContainsString('NOT assigned', (string) ($refused['error'] ?? ''));
         $this->assertStringContainsString((string) $reader->name, (string) $refused['error']);
         $this->assertArrayNotHasKey('error', $assign(task_id: $task->getId(), agent_id: $reader->getId()));
+    }
+
+    /** An Engineer works in its own checkout on its own machine, so it does not need the factory's. */
+    public function testATaskThatDeclaresARepoIsAssignedToAnEngineerInACompanyWithAFactory(): void
+    {
+        Queue::fake();
+        $this->factoryAgent(defaultRepo: 'SecondLook-app');
+        $task = $this->kanvasWorkerTask("Repo: mctekk/agent-sandbox\n\nUpdate the machine name.");
+        $engineer = $this->kanvasAgent();
+        $engineer->type->update(['handler' => SelfHostedProgrammingAgent::class]);
+        $assign = new AssignNervousSystemTaskTool()->withContext(
+            app(Apps::class),
+            $this->user()->getCurrentCompany(),
+            $this->user(),
+        );
+
+        $assigned = $assign(task_id: $task->getId(), agent_id: $engineer->getId());
+
+        $this->assertArrayNotHasKey('error', $assigned, (string) json_encode($assigned));
+        $this->assertSame($engineer->getId(), (int) $task->refresh()->agent_id);
     }
 
     /**

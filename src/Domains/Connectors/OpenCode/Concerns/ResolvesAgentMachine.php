@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineScopeEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
@@ -39,6 +40,8 @@ trait ResolvesAgentMachine
             ->fromCompany($company)
             ->notDeleted()
             ->where('is_active', 1)
+            // Someone's own computer is only used when an agent is pinned to it.
+            ->where('scope', MachineScopeEnum::COMPANY->value)
             ->first();
 
         return $machine;

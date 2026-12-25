@@ -13,6 +13,7 @@ use InvalidArgumentException;
 use Kanvas\ActionEngine\Engagements\Traits\GeneratesChecklistEngagementUrls;
 use Kanvas\ActionEngine\Tasks\Repositories\TaskEngagementItemRepository;
 use Kanvas\Companies\Enums\ConfigurationEnum as EnumsConfigurationEnum;
+use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -147,6 +148,7 @@ class CreateContentSessionAction
                 'allow_call_appointments' => $lead->company->get(EnumsConfigurationEnum::ALLOW_CALL_APPOINTMENTS->value) ?? true,
                 'work_hours' => $lead->company->get('work_hours'),
                 'working_holiday_days' => $lead->company->get('working_holiday_days'),
+                'closed_dates' => new BusinessHours($lead->company)->closedDatesFrom(Carbon::now()),
                 'notes_channel_slug' => $lead->notes?->slug,
                 'active_channel' => $activeChannel,
             ],
@@ -265,6 +267,8 @@ class CreateContentSessionAction
             'completion_status' => $additionalContext['completion_status']['intent_completion_status'] ?? $leadIntent['intent_completion_status'] ?? null,
             'holiday_status' => $companyIsHoliday['is_holiday'] ?? null,
             'work_hours_status' => $companyWorkHours['status'] ?? null,
+            'company_closed_today' => $companyWorkHours['closed_today'] ?? false,
+            'company_closed_reason' => $companyWorkHours['closed_reason'] ?? null,
             'next_open_iso' => $companyWorkHours['next_open_iso'] ?? null,
             'next_open_human' => $companyWorkHours['next_open_human'] ?? null,
             'salesperson_title' => $lead->owner?->firstname . ' ' . $lead->owner?->lastname,

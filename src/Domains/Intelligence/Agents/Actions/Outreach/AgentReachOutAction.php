@@ -58,8 +58,8 @@ class AgentReachOutAction
 
     /**
      * The one way to say an agent reached out: `agent-reached-out` on the lead, for what an outside
-     * system needs to hear (a CRM timing the dealer's answer, SalesAssist's legacy channels), each a
-     * rule its integration declares. The reach-out names no vendor. A result that reached nobody is
+     * system needs to hear (SalesAssist's legacy channels), each a rule its integration declares. A CRM
+     * timing the dealer's answer listens to `lead-first-answered` instead. The reach-out names no vendor. A result that reached nobody is
      * not announced.
      *
      * @param array<string, mixed> $result what this action returned
@@ -82,22 +82,6 @@ class AgentReachOutAction
                 'message_ids_scheduled' => array_map('intval', $result['message_ids_scheduled'] ?? []),
             ]
         );
-    }
-
-    /**
-     * The agent an `agent-reached-out` rule is running for, so what it writes in an outside system
-     * carries the name the company gave that agent. Null when the agent is gone since: a rule
-     * still has its work to do without the name.
-     *
-     * @param array<string, mixed> $params what the rule received from announceReachOut
-     */
-    public static function agentWhoReachedOut(Lead $lead, array $params): ?Agent
-    {
-        $agentId = (int) ($params['agent_id'] ?? 0);
-
-        return $agentId > 0
-            ? Agent::query()->whereKey($agentId)->fromApp($lead->app)->notDeleted()->first()
-            : null;
     }
 
     /**

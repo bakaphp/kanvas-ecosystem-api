@@ -34,7 +34,7 @@ final class LeadRefToolLeadsAttemptsTest extends TestCase
     public function testAnAdfAttemptGivesItsParsedForm(): void
     {
         $lead = $this->createLead();
-        $this->keepAdf($lead, ['raw' => self::XML, 'parsed' => ['comments' => 'Is it still available?']]);
+        $this->keepOriginal($lead, ['raw' => self::XML, 'parsed' => ['comments' => 'Is it still available?']]);
 
         $attempts = $this->refOf($lead)['leads_attempts'];
 
@@ -47,16 +47,31 @@ final class LeadRefToolLeadsAttemptsTest extends TestCase
     public function testAnAdfAttemptGivesTheXmlWhenNothingWasParsed(): void
     {
         $lead = $this->createLead();
-        $this->keepAdf($lead, ['raw' => self::XML, 'parsed' => []]);
+        $this->keepOriginal($lead, ['raw' => self::XML, 'parsed' => []]);
 
         $this->assertSame(self::XML, $this->refOf($lead)['leads_attempts'][0]['request']);
+    }
+
+    public function testAJsonAttemptGivesWhatTheProviderSent(): void
+    {
+        $lead = $this->createLead();
+        $this->keepOriginal(
+            $lead,
+            ['raw' => ['comments' => 'Is it still available?'], 'parsed' => null],
+            LeadAttemptFormatEnum::JSON
+        );
+
+        $attempt = $this->refOf($lead)['leads_attempts'][0];
+
+        $this->assertSame('json', $attempt['format']);
+        $this->assertSame(['comments' => 'Is it still available?'], $attempt['request']);
     }
 
     public function testEveryAttemptIsListedOldestFirstWithoutTheReceiverKey(): void
     {
         $lead = $this->createLead();
         $this->keepReceiverAttempt($lead);
-        $this->keepAdf($lead, ['raw' => self::XML, 'parsed' => null]);
+        $this->keepOriginal($lead, ['raw' => self::XML, 'parsed' => null]);
 
         $attempts = $this->refOf($lead)['leads_attempts'];
 
@@ -86,14 +101,17 @@ final class LeadRefToolLeadsAttemptsTest extends TestCase
     /**
      * @param array<string, mixed> $request
      */
-    private function keepAdf(Lead $lead, array $request): void
-    {
+    private function keepOriginal(
+        Lead $lead,
+        array $request,
+        LeadAttemptFormatEnum $format = LeadAttemptFormatEnum::ADF
+    ): void {
         LeadAttempt::create([
             'companies_id' => $lead->companies_id,
             'apps_id' => $lead->apps_id,
             'leads_id' => $lead->getId(),
             'source' => 'vinsolution',
-            'format' => LeadAttemptFormatEnum::ADF,
+            'format' => $format,
             'processed' => 1,
             'request' => $request,
             'header' => [],

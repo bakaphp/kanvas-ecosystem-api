@@ -16,7 +16,6 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
-use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Transports\HttpHarnessTransport;
@@ -160,7 +159,7 @@ class HarnessFactory
             );
         }
 
-        if ($machine !== null && $machine->networkMode() === MachineNetworkModeEnum::SSH_EXEC) {
+        if ($machine !== null && ! $machine->networkMode()->isDirectlyRoutable()) {
             if ($session->container_name === null || $session->container_name === '') {
                 throw new ValidationException(
                     'Session ' . $session->uuid . ' runs over ssh but has no container to exec into.'

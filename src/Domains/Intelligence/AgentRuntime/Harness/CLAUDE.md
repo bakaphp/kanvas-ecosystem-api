@@ -65,6 +65,70 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   but never the plan's status, and `saveQuietly()` fires no events — hence the explicit
   `broadcastChange()` in `FinalizeHarnessSessionAction`, without which the board shows a done task under
   an active plan.
+- **A blocked task leaves its plan open too.** When every step left on an open plan is blocked,
+  `ReportStuckPlanJob` wakes the agent that asked for the work a minute later, if it is still stuck. A plan
+  its worker blocks itself is not reported twice.
+- **The runtime refuses a joined shell line whole**, and says only "Permission denied: shell". So `agent.md`
+  lists the commands the session may run (`ShellRules`), and the harness takes a refused line apart: the tick's
+  `refusedCommands` are what was not allowed, `runnableCommands` what was refused only for sharing the line. An
+  empty run with any of the second kind is retried once, told which.
+- **An Engineer tries a `Repo:` task before calling it blocked** (`CodingTaskAttempt`). A block with no
+  coding job, and no refused dispatch (`coding.job.refused`), since the task was handed over is refused by
+  `update_nervous_system_task_status`, and `RunTaskWorkerJob` asks the worker once more. Setting the task
+  back to pending asks for a new attempt.
+- **A job started from a plan belongs to one of its tasks** (`DelegationOrigin::forTask()`). An agent handed a
+  whole plan is woken on the plan, whose session names no task; a job with no parent task ends without telling
+  anyone. The plan's only open task is taken, and with several `for_task` says which.
+- **A run waiting on a person is chased, never left forever** (`ChaseWaitingRunAction`). Waiting ticks
+  do not count toward the time limit and keep the heartbeat fresh, so before this an unanswered question
+  held the run with no end. On first sight of an ask (`AbsorbHarnessTickAction`, once per ask id) the
+  plan's agent is woken (`WakeAgentForPlanJob::REASON_RUN_WAITING`, no continuation decision, a
+  `NO_UPDATE` reply is not posted) and the ask is also posted in the plan's origin conversation. Then,
+  in the company's **open** minutes (`BusinessHours`; no schedule = every minute; one gap between polls
+  counts for 10 min at most): a reminder at `coding_question_remind_minutes` (15), the plan owner, or
+  the company's Admin/Owner users when the owner is the asker or an agent login, at
+  `coding_question_escalate_minutes` (60), and at `coding_question_stop_minutes` (240) the work is
+  pushed as WIP to the job's branch (no pull request; through the push-approval policy when there is
+  one), the run ends FAILED (task blocked) and the result says what it was waiting on. A failed or
+  cancelled run is otherwise never pushed, so without that push a later `continue` would start from
+  the base branch. Chats and attended jobs are skipped: the person is in the conversation. State lives
+  in the session's `waiting_chase` custom field and is cleared when the run leaves the waiting state.
+- **A permission reaches a person last, and all at once.** `PermissionRisk` reads the command: removing, installing,
+  the network, another container or writing outside the job's folder is a person's, asked at once, and
+  `answer_self_hosted_coding_permission` refuses it without a person's word. Anything else wakes the plan's agent
+  first and is asked only if still open a poll later. Whatever waits together is one message; the in-app chat gets
+  Allow once / Allow for this job / Deny buttons (an `actions` block, added to the transcript and broadcast only,
+  never to a channel row or a connector). Each button names its permission ids, and an id no longer open is refused
+  with the ones that are, so a yes never covers a request the person did not see.
+- **A plan run agrees the change before any code** (`plan_only` on `dispatch_self_hosted_coding_task`,
+  `AgentTaskSession::isPlanOnly()`, read off the plan's input so a retry stays a plan run). Its
+  `opencode.json` denies `edit` and allows only reading shell commands (`SessionConfigBuilder::PLAN_BASH_RULES`:
+  no php/npm/composer, no `git *`, since any of them can write), it never expects changes, skips the
+  handoff and the diff check, and is never pushed. It ends as `CodingOutcomeEnum::PLANNED`: the run's
+  last reply is the plan, kept as the task's `worker_summary`, the task WAITING, the plan
+  `awaiting_approval`, and the plan posted where the work was asked. A person approves it on the board or
+  through the Engineer's `approve_coding_plan` (by the plan run's job id, the id the Engineer holds; the plan record's own id is another number it never sees; built only with a person at the keyboard, who is recorded as the approver); the
+  `REASON_APPROVED` wake for a coding plan (`[NS:coding_plan_approved]`, no continuation decision) has the
+  Engineer dispatch with `approved_plan_of`, and `ApprovedCodingPlan` refuses a build whose plan record
+  carries no approval, writes the plan into the brief and closes the planning task. Company setting
+  `coding_plan_first`: `auto` (default), `always` (a build without an approved plan is refused), `never`.
+- **A repository's recipe is `.kanvas-setup/`, never `.kanvas/`** (`CodingRecipe`). `.kanvas/` is Kanvas's
+  scratch in every checkout, hidden from git and stripped from every diff, so nothing there could be committed.
+  `set_up_coding_repository` dispatches a setup job (plan input `setup`, `AgentTaskSession::isSetup()`) whose
+  brief has the agent get the project running under the compose project `kanvas-agent-<agent>-<repo>` with no
+  fixed host ports, run one suite green, and commit `setup.sh`, `test.sh`, `NOTES.md`, `allow.txt` as its
+  change. The recipe is read from the MIRROR's base branch at provisioning, never from the checkout, so a job's
+  own edits never change its allow-list: the list changes only through a merged pull request. **The
+  allow-list is a guardrail for an honest agent, not a sandbox**: `test.sh`, `setup.sh` and allowed
+  interpreters (php, node, npm) run code the job itself wrote. The boundary is the machine and the
+  agent's git token. A setup job,
+  or any job on a repository whose base branch has `.kanvas-setup/setup.sh`, gets `'*' => 'ask'` (an unlisted
+  command becomes a permission request, answered or chased through P1), `CodingRecipe::SETUP_BASH_RULES` and
+  the recipe's `allow.txt` lines, with `CodingRecipe::NEVER_ALLOW` (sudo, ssh/scp, curl/wget, git push,
+  docker run, --privileged, rm -rf /) appended last, and allow lines matching it dropped when read. A plan run
+  ignores all of it. The agent document tells a job on such a repository to run `setup.sh` first and
+  `test.sh` before finishing; the handoff carries `tests` and the result shows "🧪 Tests passed" or
+  "❌ Tests failing" (P3).
 - **Limits: the poller owns them, nothing else may.** Time is counted in *active* poll ticks (parked on
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there
@@ -300,6 +364,7 @@ Things that bite:
   default checkout it is, else the first (`factoryAgentFor()`). And a task that declares a `Repo:` cannot
   be assigned to an agent that would work it in Kanvas, task or plan
   (`CodingChatSettingEnum::repositoryRefusal()`): the refusal names the factory agents to give it to.
+  A coding agent (Engineer, pi.dev programmer) is not refused: it works in its own checkouts.
 - **A task in progress or waiting always has an agent.** `UpdateTaskStatusAction` gives it the acting
   agent (`worker:`), else the plan's agent, and refuses the move with neither: a task nobody holds is
   reached by no wake, answer or nudge. The heartbeat counts one that slipped through as stuck, never as
@@ -608,6 +673,8 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `coding_max_session_cost_usd` | no | Per session ceiling; default $10. `0` = uncapped. |
 | `coding_max_session_minutes` | no | Active minutes before the poller interrupts the run; default 180 (3h). Company wins over app. Ticks spent waiting on a human answer/permission don't count. |
 | `coding_fallback_model` | no | The model the one retry of an empty run uses. Unset = the same model. Same provider either way. Company wins over app. |
+| `coding_plan_first` | no | `auto` (default: the Engineer plans first unless the task is trivial or the person said just do it), `always` (a build without an approved plan is refused), `never`. Company wins over app. |
+| `coding_question_remind_minutes` / `_escalate_minutes` / `_stop_minutes` | no | Open business minutes before an unanswered question or permission is reminded (15), escalated (60) and the run is pushed as WIP and stopped (240). Company wins over app. |
 | `opencode_static_endpoint` / `_password` | no | Attach mode only. Leave unset for the real path, or provisioning attaches instead of launching. |
 
 **Agent-level** (custom fields, `AgentCustomFieldEnum`):
@@ -620,6 +687,7 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `CODING_PROVIDER_ID` | no | The agent's own provider (e.g. a frontend agent on OpenRouter). **All-or-nothing**: once set, the app's base URL, npm and env var are ignored and the agent must carry its own key — the app's key is never sent to another provider. Resolved in `CodingModelResolver` only. |
 | `CODING_PROVIDER_BASE_URL` / `_NPM` / `_ENV_VAR` | with `CODING_PROVIDER_ID` | The agent's transport. Base URL is required on the compatible npm (the default). Changing the env var rebuilds the container. |
 | `CODING_PROVIDER_API_KEY` / `CODING_PROVIDER_KEY_NAME` | no | Agent's own key instead of the app's. Rotating it changes `kanvas.keyfp` and forces a container rebuild. Required with `CODING_PROVIDER_ID`. |
+| Repository secret files | no | Not a custom field: `agent_coding_repository_secrets` (agent + canonical `owner/name`, `files` encrypted with the app key). Set only by an admin, `kanvas:coding:repo-secrets --agent= --repo= --file=.env --from=<local file>` (`--list` shows paths, never values); no agent tool writes them. The provisioner writes each file `chmod 600` into every checkout of that repository and adds it to `.git/info/exclude`; `SessionSecretRedactor` masks their values (8+ characters) in everything a run posts (`PostsSessionActivity`, the result announcement, the stored handoff). Test credentials only, never production. |
 | `CODING_ALLOWED_REPOS` | no | Settings (base branch, rules, protected paths), **not** a gate — the token is the gate. |
 | `CODING_ALLOW_TRUNK_PUSH` | no | Off by default. The only way a push reaches main/master/develop/... |
 | `CODING_GIT_AUTHOR_NAME` / `_EMAIL` | no | Commit author + committer; default `{agent name} <agent@kanvas.dev>`. Set when a deploy platform (Vercel) blocks commits from an email no team member owns: any email via the admin command `kanvas:coding:git-identity`, or the agent's `set_coding_commit_identity` tool, which can only pick the requesting human (`requestingHuman()`, never the agent's own user) or reset — it deliberately takes no email input. The host's `git config` is never consulted — the push passes `-c user.*` on every commit. |

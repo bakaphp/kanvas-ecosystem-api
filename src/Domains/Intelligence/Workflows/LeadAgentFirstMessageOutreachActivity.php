@@ -19,6 +19,7 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VoiceBridge\Enums\ConfigurationEnum as VoiceBridgeConfigurationEnum;
 use Kanvas\Connectors\VoiceBridge\Jobs\LeadVoiceFollowUpJob;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
+use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Exceptions\LeadMissingContactException;
@@ -330,7 +331,10 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
 
                                 //only do the external activity once for the first message
                                 if ($shouldSendFirstMessageNow && $stopTheClockIteration === 0 && $stopTheClock) {
-                                    $outBoundPhoneCallActivity = $this->leadExternalActivityDateIn($lead, $createMessage);
+                                    $outBoundPhoneCallActivity = $this->leadExternalActivityDateIn(
+                                        $lead,
+                                        FirstAnswer::fromParams($params)->answeredBy($lead)
+                                    );
                                     $stopTheClockIteration++;
                                 }
                             } catch (LeadMissingContactException $e) {
@@ -422,29 +426,19 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
             return false;
         }
 
-        try {
-            $isWithinWorkingHours = $lead->company->isWithinWorkingHours(now());
-        } catch (InvalidArgumentException $e) {
-            $isWithinWorkingHours = false;
+        if (! $lead->isAiSupport()) {
+            return true;
         }
 
-        if (! $isWithinWorkingHours) {
-            return true;
-        } elseif ($lead->isAiSupport()) {
+        if (new LeadConfigurationService()->holdsSupportModeAfterHours($lead)) {
             return false;
-        } else {
+        }
+
+        try {
+            return ! $lead->company->isWithinWorkingHours(now());
+        } catch (InvalidArgumentException) {
             return true;
         }
-        // $company = $lead->company;
-
-        // // If company does NOT enforce the rule "send only during off-hours",
-        // // we can always send.
-        // if (! $company->get(EnumsConfigurationEnum::FIRST_MESSAGE_ONLY_DURING_OFF_BUSINESS_HOURS->value, false)) {
-        //     return true;
-        // }
-
-        // // Rule *is enabled*: allow only outside business hours.
-        // return ! $company->isWithinWorkingHours(now());
     }
 
     private function getLeadCreatedAt(Lead $lead): ?string
@@ -465,12 +459,12 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
      *  @todo this is not the right place to do this but for now its ok
      * we need to make sure we have the phone call activity
      */
-    private function leadExternalActivityDateIn(Lead $lead, Message $message): mixed
+    private function leadExternalActivityDateIn(Lead $lead, string $answeredBy): mixed
     {
         $outBoundPhoneCallActivity = null;
         if ($lead->get('downloaded_from_eleads')) {
-            $outBoundPhoneCallActivity = new AddOutBoundPhoneCallActivityToLeadAction($lead, $message)
-            ->execute('Sally Takes Over', 'Sally stops the clock');
+            $outBoundPhoneCallActivity = new AddOutBoundPhoneCallActivityToLeadAction($lead)
+                ->execute($answeredBy . ' Takes Over', $answeredBy . ' stops the clock');
         } elseif ($lead->get('downloaded_from_vin_solution')) {
             // To do VinSolution Push Note to Lead
         }

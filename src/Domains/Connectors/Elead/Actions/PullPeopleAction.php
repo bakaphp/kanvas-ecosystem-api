@@ -86,6 +86,8 @@ class PullPeopleAction
                     $customFields[CustomFieldEnum::PERSON_ID->value] = $personId;
                 }
 
+                // An opt-out is null, not 0, when the CRM flags nothing: a 0 would reopen an address the
+                // customer stopped here.
                 $people = new SyncPeopleByThirdPartyCustomFieldAction(
                     DataTransferObjectPeople::from([
                         'app' => $this->app,
@@ -101,7 +103,7 @@ class PullPeopleAction
                                     'value' => $email['address'],
                                     'contacts_types_id' => ContactTypeEnum::EMAIL->value,
                                     'weight' => 0,
-                                    'is_opt_out' => (int) ($email['doNotEmail'] ?? 0),
+                                    'is_opt_out' => (int) ($email['doNotEmail'] ?? 0) ?: null,
                                 ],
                                 $customer['emails'] ?? []
                             ),
@@ -114,7 +116,7 @@ class PullPeopleAction
                                     'weight' => isset($phone['phoneType']) && ((int)$phone['phoneType'] === 1 || strtolower($phone['phoneType']) === 'cellular')
                                         ? 100
                                         : 0,
-                                    'is_opt_out' => (int) ($phone['doNotText'] ?? 0),
+                                    'is_opt_out' => (int) ($phone['doNotText'] ?? 0) ?: null,
                                 ],
                                 $customer['phones'] ?? []
                             )

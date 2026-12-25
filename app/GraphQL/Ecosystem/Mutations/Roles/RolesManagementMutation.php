@@ -155,7 +155,17 @@ class RolesManagementMutation
         } else {
             $user = UsersRepository::getUserOfCompanyById($company, $userId);
         }
-        Bouncer::allow($user)->to(Str::simpleSlug($request['permission']));
+        $permission = Str::simpleSlug($request['permission']);
+        RoleChangeGuard::assertCanGrantPermission(
+            $auth,
+            $user,
+            $permission,
+            $app
+        );
+        Bouncer::scope()->onceTo(RolesEnums::getScope($app), function () use ($user, $permission): void {
+            Bouncer::allow($user)->to($permission);
+            Bouncer::refreshFor($user);
+        });
 
         return true;
     }
@@ -176,7 +186,13 @@ class RolesManagementMutation
             $user = UsersRepository::getUserOfCompanyById($company, $userId);
         }
 
-        Bouncer::disallow($user)->to($request['permission']);
+        RoleChangeGuard::assertCanRemovePermission($auth, $user, $app);
+        // givePermissionToUser() stores the slug; one granted elsewhere keeps its own name.
+        $permissions = array_unique([$request['permission'], Str::simpleSlug($request['permission'])]);
+        Bouncer::scope()->onceTo(RolesEnums::getScope($app), function () use ($user, $permissions): void {
+            Bouncer::disallow($user)->to($permissions);
+            Bouncer::refreshFor($user);
+        });
 
         return true;
     }
@@ -196,6 +212,10 @@ class RolesManagementMutation
             throw new ValidationException('You are not allowed to create system roles');
         }
 
+        $template = ! empty($input['template_id'])
+            ? RolesRepository::getByIdFromCompany((int) $input['template_id'], app: app(Apps::class))
+            : null;
+
         $role = new CreateRoleAction(
             $input['name'],
             $input['title'] ?? null
@@ -203,12 +223,12 @@ class RolesManagementMutation
 
         $role = $role->execute(auth()->user()->getCurrentCompany());
         $permissions = $input['permissions'];
-        (new BulkAllowRoleToPermissionAction(
+        new BulkAllowRoleToPermissionAction(
             app(Apps::class),
             $role,
             $permissions,
-            key_exists('template_id', $input) ? SilberRole::find($input['template_id']) : null
-        ))->execute();
+            $template
+        )->execute();
 
         return KanvasRole::find($role->id);
     }
@@ -273,7 +293,7 @@ class RolesManagementMutation
             throw new AuthorizationException('You are not allowed to perform this action');
         }
 
-        $role = KanvasRole::findOrFail($request['id']);
+        $role = RolesRepository::getByIdFromCompany((int) $request['id'], app: app(Apps::class));
 
         if (RolesEnums::isEnumValue($role->name)) {
             throw new AuthorizationException('You are not allowed to delete system roles');

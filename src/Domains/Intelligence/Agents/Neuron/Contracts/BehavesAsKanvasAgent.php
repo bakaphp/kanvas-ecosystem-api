@@ -42,13 +42,16 @@ interface BehavesAsKanvasAgent extends AgentInterface, ProvidesToolDependencies,
     public function setInboundMessageId(?int $messageId, array $burstMessageIds = []): void;
 
     /** Flag the current turn's user message private (persisted is_public=0) so the UI hides it. */
-    public function setTurnId(?string $turnId): void;
+    public function setTurnId(?string $turnId, ?string $said = null): void;
 
     public function currentTurnId(): ?string;
 
     public function setPrivateUserTurn(bool $private): void;
 
     public function setUnattendedTurn(bool $unattended): void;
+
+    /** The message was written outside Kanvas, so the turn carries nobody's admin rights. */
+    public function setOutsideContentTurn(bool $outsideContent): void;
 
     public function setConversationHuman(?Users $user): void;
 

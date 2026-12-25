@@ -33,12 +33,20 @@ class SalesAssistReachOutDeliveryPolicyTest extends TestCase
             'closed Christmas' => ['2026-12-25 17:00:00', true, false],
             'full on while open' => ['2026-10-02 16:00:00', false, false],
             'full on after hours' => ['2026-10-02 23:00:00', false, false],
+            'night staff, after closing' => ['2026-10-02 23:00:00', true, true, true],
+            'night staff, nonworking Sunday' => ['2026-10-04 16:00:00', true, true, true],
+            'night staff, while open' => ['2026-10-02 16:00:00', true, true, true],
+            'night staff, full on after hours' => ['2026-10-02 23:00:00', false, false, true],
         ];
     }
 
     #[DataProvider('deliveryTimes')]
-    public function testSalesAssistSupportDelayOnlyAppliesDuringWorkHours(string $utc, bool $support, bool $deferred): void
-    {
+    public function testSalesAssistSupportDelayOnlyAppliesDuringWorkHours(
+        string $utc,
+        bool $support,
+        bool $deferred,
+        bool $holdsAfterHours = false
+    ): void {
         Carbon::setTestNow(Carbon::parse($utc, 'UTC'));
         $company = Mockery::mock(Companies::class)->makePartial();
         $company->timezone = 'America/New_York';
@@ -47,6 +55,8 @@ class SalesAssistReachOutDeliveryPolicyTest extends TestCase
         ]);
         $company->shouldReceive('get')->with('working_days')->andReturn(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']);
         $company->shouldReceive('get')->with('working_holiday_days')->andReturn([]);
+        $company->shouldReceive('get')->with('special_days')->andReturn([]);
+        $company->shouldReceive('get')->with('support_mode_hold_after_hours', false)->andReturn($holdsAfterHours);
         $lead = Mockery::mock(Lead::class)->makePartial();
         $lead->setRelation('company', $company);
         $lead->shouldReceive('isAiSupport')->once()->andReturn($support);

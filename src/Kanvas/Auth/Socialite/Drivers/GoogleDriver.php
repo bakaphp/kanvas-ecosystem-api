@@ -36,6 +36,11 @@ class GoogleDriver implements DriverInterface
         if (! $payload) {
             throw new AuthenticationException('Invalid token for google login user');
         }
+
+        if (! filter_var($payload['email_verified'] ?? true, FILTER_VALIDATE_BOOL)) {
+            throw new AuthenticationException('Google did not share a verified email for this account');
+        }
+
         $this->client->setAccessToken(
             $token
         );

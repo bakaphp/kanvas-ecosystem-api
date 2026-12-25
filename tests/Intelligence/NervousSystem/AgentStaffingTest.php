@@ -157,7 +157,7 @@ class AgentStaffingTest extends TestCase
      */
     private function resolve(string $names, string $framework): array
     {
-        return new ToolGrantResolver(app(Apps::class))->resolve($names, $framework);
+        return new ToolGrantResolver(app(Apps::class), auth()->user()->getCurrentCompany())->resolve($names, $framework);
     }
 
     /**

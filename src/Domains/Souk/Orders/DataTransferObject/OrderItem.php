@@ -10,7 +10,9 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Inventory\Channels\Models\Channels;
+use Kanvas\Inventory\Enums\AppEnums;
 use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Inventory\Variants\Services\VariantPriceService;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Enums\ConfigurationEnum;
@@ -98,14 +100,25 @@ class OrderItem extends Data
             $warehouse = $region->warehouses()->firstOrFail();
         }
 
+        $channelId = $request['channel_id'] ?? $request['attributes']['channel_id'] ?? null;
+        if ($channelId !== null) {
+            $channel = $allowCrossCompanyVariants || $app->get(ConfigurationEnum::B2B_GLOBAL_COMPANY->value)
+                        ? Channels::getById($channelId, $app)
+                        : Channels::getByIdFromCompanyApp($channelId, $company, $app);
+            $channelId = $channel->getId();
+        }
+
         // Price resolution with multiple fallback strategies
         if (isset($request['price'])) {
             $price = (float) $request['price'];
         } else {
-            $price = 0.0;
+            $cartPrices = new VariantPriceService($app, $company);
+            $price = $channelId !== null || $app->get(AppEnums::CAN_USE_COMMERCE_DISCOUNT_PRICE->getValue())
+                ? $cartPrices->getPrice($variant, $channelId)
+                : 0.0;
 
             // Strategy 1: Try provider's channel if using provider's warehouse
-            if ($allowCrossCompanyVariants && $warehouse->companies_id !== $company->getId()) {
+            if ($price == 0.0 && $allowCrossCompanyVariants && $warehouse->companies_id !== $company->getId()) {
                 $warehouseCompany = $variant->product->company;
                 $channel = Channels::getDefault($warehouseCompany, $app);
                 if ($channel) {
@@ -130,14 +143,11 @@ class OrderItem extends Data
                     $price = (float) $variantWarehouse->price;
                 }
             }
-        }
 
-        $channelId = $request['channel_id'] ?? $request['attributes']['channel_id'] ?? null;
-        if ($channelId !== null) {
-            $channel = $allowCrossCompanyVariants || $app->get(ConfigurationEnum::B2B_GLOBAL_COMPANY->value)
-                        ? Channels::getById($channelId, $app)
-                        : Channels::getByIdFromCompanyApp($channelId, $company, $app);
-            $channelId = $channel->getId();
+            // Strategy 4: What the cart charges, so a price kept in another warehouse is not sold at zero
+            if ($price == 0.0) {
+                $price = $cartPrices->getPrice($variant, $channelId);
+            }
         }
 
         return new self(

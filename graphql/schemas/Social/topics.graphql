@@ -39,10 +39,11 @@ extend type Query {
         @paginate(
             model: "Kanvas\\Social\\Topics\\Models\\Topic"
             defaultCount: 25
+            scopes: ["fromApp"]
         )
 }
 
-extend type Mutation {
+extend type Mutation @guard {
     createTopic(input: TopicInput!): Topic
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Topics\\TopicsManagementMutation@create"

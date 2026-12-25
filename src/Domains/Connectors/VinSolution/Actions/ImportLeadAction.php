@@ -33,15 +33,16 @@ class ImportLeadAction
     /**
      * @param array $row a list row: `leadId`, `leadType`, `createdUtc`
      * @param bool $startConversation new internet leads get a channel and the AI's first message
+     * @param bool $markDownloaded every new lead is marked as downloaded from VinSolutions
      */
-    public function execute(array $row, bool $startConversation): ImportOutcomeEnum
+    public function execute(array $row, bool $startConversation, bool $markDownloaded = false): ImportOutcomeEnum
     {
         $vinLeadId = (int) ($row['leadId'] ?? 0);
         $leadType = (string) ($row['leadType'] ?? '');
 
         return Cache::lock("vinsolution_lead_sync:{$this->company->getId()}:{$vinLeadId}", 10)->block(
             10,
-            function () use ($vinLeadId, $leadType, $row, $startConversation): ImportOutcomeEnum {
+            function () use ($vinLeadId, $leadType, $row, $startConversation, $markDownloaded): ImportOutcomeEnum {
                 $existing = Lead::getByCustomFieldTransactionSafe(
                     CustomFieldEnum::LEADS->value,
                     $vinLeadId,
@@ -60,9 +61,14 @@ class ImportLeadAction
                 }
 
                 $lead = Lead::getById((int) $result[0]['id'], $this->app);
+                $vinSolutionDateIn = (string) ($row['createdUtc'] ?? '');
+
+                if ($existing === null && $markDownloaded) {
+                    $this->markDownloaded($lead, $vinSolutionDateIn);
+                }
 
                 if ($existing === null && $startConversation && strtolower($leadType) === 'internet') {
-                    $this->startConversation($lead, (string) ($row['createdUtc'] ?? ''));
+                    $this->startConversation($lead, $vinSolutionDateIn);
                 }
 
                 new ApplyLeadClosingStatusAction($lead)->execute();
@@ -80,6 +86,12 @@ class ImportLeadAction
         );
     }
 
+    private function markDownloaded(Lead $lead, string $vinSolutionDateIn): void
+    {
+        $lead->set('downloaded_from_vin_solution', true);
+        $lead->set('vin_solution_date_in', $vinSolutionDateIn);
+    }
+
     /**
      * With the company's `ai` on, the pull already started it on a fresh lead and set the channel.
      */
@@ -89,8 +101,9 @@ class ImportLeadAction
             return;
         }
 
-        $lead->set('downloaded_from_vin_solution', true);
-        $lead->set('vin_solution_date_in', $vinSolutionDateIn);
+        if (! $lead->get('downloaded_from_vin_solution')) {
+            $this->markDownloaded($lead, $vinSolutionDateIn);
+        }
 
         $hasEmail = $lead->people?->getEmails()->count() > 0;
         $hasCellPhone = $lead->people?->getCellPhones()->count() > 0;

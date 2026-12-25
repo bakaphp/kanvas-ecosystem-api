@@ -36,14 +36,22 @@ class LeadRotationManagementMutation
             'hits' => key_exists('hits', array: $request['input']) ? $request['input']['hits'] : 0,
             'agents' => key_exists('agents', $request['input']) ? $request['input']['agents'] : [],
         ]);
-        $leadRotation = LeadRotationModel::getById($request['id'], app(Apps::class));
+        $leadRotation = LeadRotationModel::getByIdFromCompanyApp(
+            $request['id'],
+            auth()->user()->getCurrentCompany(),
+            app(Apps::class)
+        );
 
         return (new UpdateLeadRotationAction($leadRotation, $dto))->execute();
     }
 
     public function delete(mixed $root, array $request): bool
     {
-        $leadRotation = LeadRotationModel::getById($request['id'], app(Apps::class));
+        $leadRotation = LeadRotationModel::getByIdFromCompanyApp(
+            $request['id'],
+            auth()->user()->getCurrentCompany(),
+            app(Apps::class)
+        );
 
         return $leadRotation->delete();
     }

@@ -176,7 +176,9 @@ user turn on every entry point (userChat, channel responders, mentions); a retry
 A write the person must approve uses `RequiresTurnConfirmation` (needs `confirmingUserId()`): the first call
 returns a preview plus a one-use token from `ToolConfirmationTokens` (cache, 10 min, bound to thread, user,
 tool and exact arguments, plus the preview's turn id); the call that carries the token only executes on a
-LATER turn. Same turn, other thread/user/arguments, expired, reused or no turn context all refuse. Reference:
+LATER turn. Same turn, other thread/user/arguments, expired, reused or no turn context all refuse. The person's
+message of that turn rides along (`personSaid()`, empty on a turn nobody typed) and `ConfirmationReplyEnum` reads
+it: a no cancels the request, anything that is not a clear yes leaves it waiting. Reference:
 `Connectors/Movipass/Neuron/Tools/ProviderAdmin/`.
 
 ## History: `resources()` is the only seam

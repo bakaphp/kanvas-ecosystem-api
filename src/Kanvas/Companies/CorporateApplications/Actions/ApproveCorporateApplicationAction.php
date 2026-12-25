@@ -77,13 +77,14 @@ class ApproveCorporateApplicationAction
         Field::INVITE_HASH->writeTo($this->application, $invite->invite_hash);
         $this->stampReview($this->application, CorporateApplicationStatusEnum::APPROVED, $this->reviewedBy);
 
-        $this->sendWelcomeEmail($company, $invite);
+        $notified = $this->sendWelcomeEmail($company, $invite);
 
         return [
             'application' => $this->application->getId(),
             'status' => CorporateApplicationStatusEnum::APPROVED->value,
             'company_id' => $company->getId(),
             'invite_hash' => $invite->invite_hash,
+            'applicant_notified' => $notified,
         ];
     }
 
@@ -174,11 +175,11 @@ class ApproveCorporateApplicationAction
         return Field::readApplication($this->application, $key);
     }
 
-    private function sendWelcomeEmail(Companies $company, UsersInvite $invite): void
+    private function sendWelcomeEmail(Companies $company, UsersInvite $invite): bool
     {
         $inviteBaseUrl = rtrim((string) Setting::INVITE_LINK_BASE->readFrom($this->app, ''), '/');
 
-        $this->sendApplicationEmail(
+        return $this->sendApplicationEmail(
             $this->app,
             Email::WELCOME,
             [

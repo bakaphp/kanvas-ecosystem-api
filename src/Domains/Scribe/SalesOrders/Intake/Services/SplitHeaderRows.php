@@ -57,6 +57,73 @@ class SplitHeaderRows
     }
 
     /**
+     * A cover sheet is a grid too, but its values each follow a label. An item table has a number or a code under
+     * a row of titles, two numbers side by side, or two rows that start with an item and hold a number.
+     *
+     * @param list<list<string|null>> $rows
+     */
+    public function holdsItemTable(array $rows): bool
+    {
+        $titled = false;
+        $itemRows = 0;
+
+        foreach ($rows as $row) {
+            if ($titled && $this->filledIn($row) >= 2 && $this->hasItemValue($row)) {
+                return true;
+            }
+
+            $itemRows += $this->startsWithAnItem($row) ? 1 : 0;
+
+            if ($itemRows === 2 || $this->hasNumbersSideBySide($row)) {
+                return true;
+            }
+
+            $titled = $titled
+                || ($this->filledIn($row) >= self::MIN_LABELS_IN_HEADER_ROW && $this->numbersIn($row) === 0);
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string|null> $row
+     */
+    private function startsWithAnItem(array $row): bool
+    {
+        $cells = $this->filledCells($row);
+        $first = array_shift($cells) ?? '';
+
+        return ($this->isNumber($first) || $this->isCodeShaped($first)) && $this->numbersIn($cells) > 0;
+    }
+
+    /**
+     * @param list<string|null> $row
+     */
+    private function hasNumbersSideBySide(array $row): bool
+    {
+        $cells = $this->filledCells($row);
+
+        return array_any(
+            $cells,
+            fn (string $cell, int $index): bool => $this->isNumber($cell) && $this->isNumber($cells[$index + 1] ?? '')
+        );
+    }
+
+    /**
+     * @param list<string|null> $row
+     */
+    private function hasItemValue(array $row): bool
+    {
+        return array_any($row, function ($cell): bool {
+            $cell = Str::lowerTrim((string) $cell);
+
+            return $this->isNumber($cell)
+                || ($this->isCodeShaped($cell) && ! str_contains($cell, '@'))
+                || in_array($cell, self::NO_VALUE_MARKERS, true);
+        });
+    }
+
+    /**
      * @param list<list<string|null>> $rows
      */
     private function startsTheTable(array $rows, int $index): bool
@@ -170,7 +237,19 @@ class SplitHeaderRows
      */
     private function filledIn(array $row): int
     {
-        return count(array_filter($row, fn ($cell): bool => trim((string) $cell) !== ''));
+        return count($this->filledCells($row));
+    }
+
+    /**
+     * @param list<string|null> $row
+     * @return list<string>
+     */
+    private function filledCells(array $row): array
+    {
+        return array_values(array_filter(
+            array_map(static fn ($cell): string => trim((string) $cell), $row),
+            static fn (string $cell): bool => $cell !== ''
+        ));
     }
 
     /**

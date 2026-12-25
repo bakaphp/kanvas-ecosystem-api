@@ -78,6 +78,67 @@ class HarnessEventTranslatorTest extends TestCase
         );
     }
 
+    public function testAPermissionOrAQuestionAsksForAttentionAndIsNeverShown(): void
+    {
+        $translator = new HarnessEventTranslator('ses_1');
+
+        foreach (['permission.asked', 'form.created'] as $type) {
+            $activities = $translator->feed($this->line($type));
+
+            $this->assertCount(1, $activities);
+            $this->assertSame(HarnessActivity::ATTENTION, $activities[0]->kind);
+        }
+    }
+
+    /**
+     * The shape opencode 2.2.5 sent for a question, captured live: the session id sits under `form`,
+     * and a filter on `data.sessionID` alone dropped every question as another session's.
+     */
+    public function testAQuestionNamesItsSessionInsideTheForm(): void
+    {
+        $event = 'data: ' . json_encode([
+            'id' => 'evt_1',
+            'type' => 'form.created',
+            'location' => ['directory' => '/srv/kanvas/agents/1/worktrees/x'],
+            'data' => ['form' => ['id' => 'frm_1', 'sessionID' => 'ses_1', 'title' => 'Questions']],
+        ]) . "\n\n";
+
+        $this->assertSame(HarnessActivity::ATTENTION, new HarnessEventTranslator('ses_1')->feed($event)[0]->kind);
+        $this->assertSame([], new HarnessEventTranslator('ses_other')->feed($event));
+    }
+
+    public function testAFailedOrInterruptedTurnEndsTheStreamToo(): void
+    {
+        $translator = new HarnessEventTranslator('ses_1');
+
+        foreach (['session.execution.failed', 'session.execution.interrupted'] as $type) {
+            $this->assertSame(HarnessActivity::DONE, $translator->feed($this->line($type))[0]->kind);
+        }
+    }
+
+    /**
+     * Pushed batches arrive in separate requests: the tool named in one must still be named in the next.
+     */
+    public function testToolNamesCarryOverToTheNextBatch(): void
+    {
+        $first = new HarnessEventTranslator('ses_1');
+        $first->feed($this->line('session.tool.input.started', ['id' => 'call_1', 'name' => 'bash']));
+
+        $next = new HarnessEventTranslator('ses_1', $first->toolNames());
+        $called = $this->line('session.tool.called', ['id' => 'call_1', 'input' => ['command' => 'npm test']]);
+        $activities = $next->feed($called);
+
+        $this->assertSame('bash npm test', $activities[0]->text);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function line(string $type, array $data = []): string
+    {
+        return 'data: ' . json_encode(['type' => $type, 'data' => ['sessionID' => 'ses_1', ...$data]]) . "\n\n";
+    }
+
     private function stream(): string
     {
         return (string) file_get_contents(__DIR__ . '/fixtures/opencode-2.1.4/event-stream.txt');

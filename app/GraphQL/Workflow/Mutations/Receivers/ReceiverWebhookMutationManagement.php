@@ -16,6 +16,7 @@ use Kanvas\Workflow\Jobs\ProcessWebhookJob;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Kanvas\Workflow\Models\WorkflowAction;
+use Kanvas\Workflow\Support\ReceiverSharedSecret;
 use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class ReceiverWebhookMutationManagement
@@ -55,6 +56,7 @@ class ReceiverWebhookMutationManagement
         $receiver = ReceiverWebhook::getByIdFromCompanyApp((int) $request['id'], $company, $app);
 
         $action = $this->webhookAction((int) ($input['action_id'] ?? $receiver->action_id));
+        $configuration = $input['configuration'] ?? $receiver->configuration;
 
         return new UpdateReceiverWebhookAction(
             $receiver,
@@ -65,7 +67,9 @@ class ReceiverWebhookMutationManagement
                 action: $action,
                 name: $input['name'] ?? $receiver->name,
                 description: $input['description'] ?? $receiver->description,
-                configuration: $input['configuration'] ?? $receiver->configuration,
+                configuration: $action->getId() === (int) $receiver->action_id
+                    ? ReceiverSharedSecret::keep($configuration, $action, $receiver->configuration)
+                    : ReceiverSharedSecret::addTo($configuration, $action),
                 is_active: $input['is_active'] ?? $receiver->is_active,
                 run_async: $input['run_async'] ?? $receiver->run_async,
             ),

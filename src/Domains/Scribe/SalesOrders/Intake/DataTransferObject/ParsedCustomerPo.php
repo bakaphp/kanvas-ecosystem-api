@@ -115,6 +115,14 @@ final readonly class ParsedCustomerPo
     }
 
     /**
+     * @param list<string> $warnings
+     */
+    public function withWarnings(array $warnings): self
+    {
+        return new self(...[...get_object_vars($this), 'warnings' => [...$this->warnings, ...$warnings]]);
+    }
+
+    /**
      * @return list<ParsedCustomerPoLine>
      */
     public function readableLines(): array

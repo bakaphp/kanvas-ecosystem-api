@@ -103,7 +103,7 @@ class CreateAgentRunPlanAction
             new PlanData(
                 app: $this->agent->app,
                 company: $this->agent->company,
-                title: $this->titlePrefix . Str::limit($brief, 80),
+                title: $this->titlePrefix . Str::limit($brief, 80, preserveWords: true),
                 planType: $this->planType,
                 agent: $this->agent,
                 // Without this `AnnouncesPlanOutcome` has no agent to speak as and silently skips the
@@ -119,7 +119,7 @@ class CreateAgentRunPlanAction
             tasks: [
                 new TaskData(
                     plan: null,
-                    title: Str::limit($brief, 120),
+                    title: Str::limit($brief, 120, preserveWords: true),
                     description: $brief,
                     status: TaskStatusEnum::IN_PROGRESS,
                 ),

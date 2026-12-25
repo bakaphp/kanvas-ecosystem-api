@@ -56,7 +56,7 @@ final class WarmRepositoryMirrorJob implements ShouldQueue
             return;
         }
 
-        $root = CodingWorkspaceService::rootFor($app);
+        $root = CodingWorkspaceService::rootFor($machine);
         $mirror = EnsureRepositoryMirrorAction::pathFor($root, (int) $this->agent->companies_id, $repository->slug);
 
         try {

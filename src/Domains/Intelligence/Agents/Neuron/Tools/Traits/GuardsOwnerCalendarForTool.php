@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Traits;
 use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Event\Events\Enums\ConfigurationEnum;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Events\Repositories\EventScheduleRepository;
@@ -36,6 +37,14 @@ trait GuardsOwnerCalendarForTool
         callable $write,
         ?int $excludeEventId = null,
     ): array {
+        if (new BusinessHours($lead->company)->isClosedDate($start)) {
+            return $this->withOutcome(ToolOutcomeEnum::INVALID_ARGS, [
+                'status' => 'error',
+                'message' => 'The company is closed all day on that date. Nothing was booked. '
+                    . 'Call get_user_availability and offer the prospect a slot on another day.',
+            ]);
+        }
+
         try {
             return Cache::lock('event-owner-calendar:' . $owner->getId(), 30)->block(
                 10,

@@ -54,7 +54,7 @@ class UsersListsManagement
     public function addToList(mixed $rootValue, array $req): bool
     {
         $userList = UserListRepository::getById((int)$req['users_lists_id'], auth()->user());
-        $message = Message::getById((int)$req['messages_id']);
+        $message = Message::getVisibleById((int) $req['messages_id'], auth()->user(), app(Apps::class));
         $userList->items()->attach($message);
 
         return true;
@@ -87,17 +87,19 @@ class UsersListsManagement
     public function removeEntityFromList(mixed $rootValue, array $req): bool
     {
         $userList = UserListRepository::getById((int)$req['entity']['users_lists_id'], auth()->user());
-        $entity = $this->getEntity($req['entity']['entity_type'], (int)$req['entity']['entity_id']);
 
-        $userList->entities()->where('entity_id', $entity->id)->delete();
+        $userList->entities()->where('entity_id', (int) $req['entity']['entity_id'])->delete();
 
         return true;
     }
 
     private function getEntity(string $entityType, int $entityId): Model
     {
+        $app = app(Apps::class);
         $entityClass = SystemModules::getSystemModuleNameSpaceBySlug($entityType);
 
-        return $entityClass::getById($entityId);
+        return $entityClass === Message::class
+            ? Message::getVisibleById($entityId, auth()->user(), $app)
+            : $entityClass::getById($entityId, $app);
     }
 }

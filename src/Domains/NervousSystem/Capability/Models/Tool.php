@@ -39,6 +39,7 @@ use Override;
  * @property int|null $tool_category_id
  * @property string|null $handler
  * @property int|null $integrations_id
+ * @property int|null $agents_id
  * @property array|null $input_schema
  * @property array|null $output_schema
  * @property array|null $requires_permission
@@ -148,6 +149,31 @@ class Tool extends BaseModel
     public function agent(): BelongsTo
     {
         return $this->belongsTo(Agent::class, 'agents_id');
+    }
+
+    /**
+     * The row is shared by the app, but a sub-agent runs as the company that owns it, so only an agent
+     * of that company may call it.
+     */
+    public function isAvailableTo(Agent $agent): bool
+    {
+        return $this->agents_id === null
+            || ($this->agent !== null && (int) $this->agent->companies_id === (int) $agent->companies_id);
+    }
+
+    /**
+     * The query form of isAvailableTo(), for listing and looking tools up before any agent holds them.
+     */
+    public function scopeAvailableToCompany(Builder $query, int $companyId): Builder
+    {
+        return $query->where(
+            fn (Builder $available) => $available
+                ->whereNull('agents_id')
+                ->orWhereHas(
+                    'agent',
+                    fn (Builder $agent) => $agent->where('companies_id', $companyId)
+                )
+        );
     }
 
     public function scopeInCategory(Builder $query, mixed $category): Builder

@@ -40,7 +40,7 @@ class PeopleMessageMutation
             $people,
             $input,
             $user,
-            LeadsRepository::getPeopleActiveLead($people)
+            LeadsRepository::getPeopleNewestOpenLead($people)
         );
     }
 

@@ -25,8 +25,9 @@ class CloneAgentForCompanyAction
 
     public function execute(): Agent
     {
+        // A sub-agent belongs to the source's company, so the copy does not take it along.
         /** @var array<int, Tool> $tools */
-        $tools = $this->source->selectedTools()->get()->all();
+        $tools = $this->source->selectedTools()->whereNull('agents_id')->get()->all();
 
         $data = new AgentData(
             app: $this->app,
@@ -49,6 +50,13 @@ class CloneAgentForCompanyAction
             isSubAgent: (bool) $this->source->is_sub_agent,
         );
 
-        return new CreateAgentAction($data)->execute();
+        $clone = new CreateAgentAction($data)->execute();
+
+        // Created without tools it gets its type's; a source that only had sub-agents never held those.
+        if ($tools === [] && $this->source->selectedTools()->exists()) {
+            $clone->selectedTools()->sync([]);
+        }
+
+        return $clone;
     }
 }

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Actions\Communication;
 
+use Illuminate\Support\Collection;
 use Kanvas\Guild\Customers\DataTransferObject\ConsentOutcome;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ConsentMatchEnum;
 use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
@@ -85,13 +87,7 @@ final class ProcessInboundConsentAction
     private function applySignal(ConsentSignalEnum $signal, ConsentMatchEnum $match): ConsentOutcome
     {
         return match ($signal) {
-            ConsentSignalEnum::STOP => new ApplyDoNotContactAction(
-                people: $this->people,
-                sourceChannel: $this->sourceChannel,
-                lead: $this->lead,
-                reason: ConsentKeywordService::extractReason($this->body),
-                match: $match,
-            )->execute(),
+            ConsentSignalEnum::STOP => $this->optOut($match),
             // "YES" is a re-subscribe keyword only for someone who is actually opted out. For everyone
             // else it is the commonest affirmative reply there is — "yes, book me in" — and treating
             // it as a consent event silences the agent on the most engaged message a prospect sends.
@@ -108,9 +104,51 @@ final class ProcessInboundConsentAction
         };
     }
 
+    /**
+     * Only the address the request came from, unless the message asks for no contact at all. When it is
+     * not one of their contacts (a vendor id instead of a number) there is nothing to narrow it to, so
+     * the whole person is silenced: a stop request is never dropped.
+     */
+    private function optOut(ConsentMatchEnum $match): ConsentOutcome
+    {
+        $contacts = $this->sourceContacts();
+        $reason = ConsentKeywordService::extractReason($this->body);
+
+        if ($contacts->isEmpty() || ConsentKeywordService::asksForWholePerson($reason)) {
+            return new ApplyDoNotContactAction(
+                people: $this->people,
+                sourceChannel: $this->sourceChannel,
+                lead: $this->lead,
+                reason: $reason,
+                match: $match,
+            )->execute();
+        }
+
+        return new OptOutContactAction(
+            people: $this->people,
+            contacts: $contacts,
+            sourceChannel: $this->sourceChannel,
+            lead: $this->lead,
+            reason: $reason,
+            match: $match,
+        )->execute();
+    }
+
+    /**
+     * @return Collection<int, Contact>
+     */
+    private function sourceContacts(): Collection
+    {
+        return $this->people->contactsMatching(
+            (string) $this->contactValue,
+            Contact::typesForChannel($this->sourceChannel)
+        );
+    }
+
     private function isOptedOut(): bool
     {
-        return (bool) $this->people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value);
+        return (bool) $this->people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value)
+            || $this->sourceContacts()->contains(fn (Contact $contact): bool => $contact->isOptedOut());
     }
 
     /**

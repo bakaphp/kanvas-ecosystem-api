@@ -8,6 +8,7 @@ use Baka\Contracts\CompanyInterface;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
+use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadType;
@@ -110,6 +111,15 @@ class LeadConfigurationService
             $typeConfig[$this->getFollowUpActiveDefaultKey($lead)]
                 ?? $lead->company->get($this->getFollowUpModeKey($lead)),
         ];
+    }
+
+    /**
+     * A company staffed at night keeps the support-mode wait outside its work hours, for the first
+     * message and for replies alike. One place reads the switch so the two cannot disagree.
+     */
+    public function holdsSupportModeAfterHours(Lead $lead): bool
+    {
+        return $lead->company->getBool(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value);
     }
 
     public function getFirstMessageDefaultKey(Lead $lead): string

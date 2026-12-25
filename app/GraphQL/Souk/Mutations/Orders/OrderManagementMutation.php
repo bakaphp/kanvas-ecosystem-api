@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Orders;
 
+use App\GraphQL\Souk\Concerns\PricesLineItems;
 use Baka\Support\IPInfo;
 use Illuminate\Auth\Access\AuthorizationException;
 use Kanvas\Apps\Models\Apps;
@@ -34,6 +35,8 @@ use Throwable;
 
 class OrderManagementMutation
 {
+    use PricesLineItems;
+
     public function create(mixed $root, array $request): array
     {
         $user = auth()->user();
@@ -166,7 +169,7 @@ class OrderManagementMutation
             throw new ValidationException('User is not authorized to update this order');
         }
 
-        $order = Order::getById($orderId, $app);
+        $order = Order::getReadableById($orderId, $user, $app);
 
         if ($order->isFulfilled() && ! $app->get('ALLOW_USERS_UPDATE_ORDERS') && ! $user->isAdmin()) {
             throw new ValidationException('Order is already fulfilled');
@@ -178,6 +181,10 @@ class OrderManagementMutation
             $existingMetadata = is_array($order->metadata) ? $order->metadata : [];
             $orderData['metadata'] = $existingMetadata;
             $orderData['metadata']['new_data'] = $newMetadata;
+        }
+
+        if (isset($orderData['items'])) {
+            $orderData['items'] = $this->withAllowedPrices($orderData['items'], $user, $order);
         }
 
         $updateOrder = new UpdateOrderAction(
@@ -291,10 +298,7 @@ class OrderManagementMutation
             throw new ValidationException('User is not authorized to delete this order');
         }
 
-        $order = Order::where([
-            'apps_id' => $app->getId(),
-            'id' => $orderId,
-        ])->first();
+        $order = Order::getReadableById($orderId, $user, $app);
 
         if ($order->fulfillment_status === 'fulfilled') {
             throw new ValidationException('Order is already fulfilled');

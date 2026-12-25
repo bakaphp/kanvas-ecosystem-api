@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\Auth;
 
+use App\GraphQL\Concerns\RunsOncePerRequest;
 use Baka\Support\IPInfo;
 use Baka\Validations\PasswordValidation;
 use GraphQL\Type\Definition\ResolveInfo;
+use Illuminate\Database\Eloquent\ModelNotFoundException as EloquentModelNotFoundException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
@@ -26,6 +28,7 @@ use Kanvas\Auth\Traits\TokenTrait;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Enums\AppSettingsEnums;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Users\Actions\SwitchCompanyBranchAction;
@@ -33,11 +36,15 @@ use Kanvas\Users\Enums\UserConfigEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
+use Throwable;
 
 class AuthManagementMutation
 {
     use TokenTrait;
     use AuthTrait;
+    use RunsOncePerRequest;
+
+    private const int RESET_EMAILS_PER_HOUR = 5;
 
     public function loginMutation(
         mixed $rootValue,
@@ -45,6 +52,8 @@ class AuthManagementMutation
         ?GraphQLContext $context = null,
         ?ResolveInfo $resolveInfo = null
     ): array {
+        $this->assertFirstCallInRequest('login');
+
         $app = app(Apps::class);
         $email = $request['data']['email'];
         $password = $request['data']['password'];
@@ -122,6 +131,8 @@ class AuthManagementMutation
         ?GraphQLContext $context = null,
         ?ResolveInfo $resolveInfo = null
     ): array {
+        $this->assertFirstCallInRequest('register');
+
         $app = app(Apps::class);
 
         $this->enforceRegistrationRateLimit($app);
@@ -196,6 +207,8 @@ class AuthManagementMutation
      */
     public function socialLogin(mixed $root, array $req): array
     {
+        $this->assertFirstCallInRequest('socialLogin');
+
         $data = $req['data'];
         $token = $data['token'];
         $provider = $data['provider'];
@@ -218,23 +231,31 @@ class AuthManagementMutation
         ?GraphQLContext $context = null,
         ?ResolveInfo $resolveInfo = null
     ): bool {
+        $this->assertFirstCallInRequest('forgotPassword');
+
         $user = new ForgotPasswordService();
         $app = app(Apps::class);
         $companyBranch = AuthenticationService::getAppDefaultAssignCompanyBranch($app) ?? app(CompaniesBranches::class);
 
-        $registeredUser = $user->forgot($request['data']['email']);
-        $tokenResponse = $registeredUser->createToken(AppEnums::DEFAULT_APP_JWT_TOKEN_NAME->getValue())->toArray();
-        $request = request();
+        if (! $this->mayEmailReset($app, $request['data']['email'])) {
+            return true;
+        }
 
-        $registeredUser->fireWorkflow(
-            WorkflowEnum::REQUEST_FORGOT_PASSWORD->value,
-            true,
-            [
-                'app' => $app,
-                'profile' => $user,
-                'company' => $companyBranch?->company,
-            ]
-        );
+        try {
+            $user->forgot($request['data']['email'])->fireWorkflow(
+                WorkflowEnum::REQUEST_FORGOT_PASSWORD->value,
+                true,
+                [
+                    'app' => $app,
+                    'profile' => $user,
+                    'company' => $companyBranch?->company,
+                ]
+            );
+        } catch (EloquentModelNotFoundException | ModelNotFoundException) {
+            // Same answer as a known email, so the form doesn't say who has an account.
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         return true;
     }
@@ -248,6 +269,8 @@ class AuthManagementMutation
         ?GraphQLContext $context = null,
         ?ResolveInfo $resolveInfo = null
     ): bool {
+        $this->assertFirstCallInRequest('resetPassword');
+
         $user = new ForgotPasswordService();
 
         $user->reset($request['data']['new_password'], $request['data']['hash_key']);
@@ -278,6 +301,19 @@ class AuthManagementMutation
         RateLimiter::hit($rateLimitKey, $decaySeconds);
 
         return new EmailVerification($app)->send($user);
+    }
+
+    /**
+     * False once an address had its reset emails for the hour, known or not.
+     */
+    protected function mayEmailReset(Apps $app, string $email): bool
+    {
+        return RateLimiter::attempt(
+            'password_reset_email:' . $app->getId() . ':' . sha1(strtolower(trim($email))),
+            self::RESET_EMAILS_PER_HOUR,
+            static fn (): bool => true,
+            3600
+        );
     }
 
     protected function enforceRegistrationRateLimit(Apps $app): void

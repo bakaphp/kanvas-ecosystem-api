@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Ecosystem\Mutations\Companies;
 
 use App\GraphQL\Concerns\SyncsEntityRelatedInput;
+use App\GraphQL\Ecosystem\Concerns\ProtectsSettings;
 use Exception;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\Auth;
@@ -33,6 +34,7 @@ use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 class CompanyManagementMutation
 {
     use HasMutationUploadFiles;
+    use ProtectsSettings;
     use SyncsEntityRelatedInput;
 
     /**
@@ -85,6 +87,10 @@ class CompanyManagementMutation
         $company = Companies::getById((int) $request['id']);
 
         $company->hasCompanyPermission(auth()->user(), $app);
+
+        if (! empty($request['input']['custom_fields'])) {
+            $this->assertMayChangeSettings($company);
+        }
 
         if (auth()->user()->isAdmin() && key_exists('users_id', $request['input'])) {
             $user = Users::getById($request['input']['users_id']);
@@ -164,7 +170,16 @@ class CompanyManagementMutation
             throw new AuthorizationException('Only admin can delete companies, please contact your admin');
         }
 
-        DeleteCompanyJob::dispatch((int) $request['id'], Auth::user(), app(Apps::class));
+        $user = Auth::user();
+        $app = app(Apps::class);
+        $company = Companies::getById($request['id']);
+        CompaniesRepository::hasAccessToThisApp($company, $app);
+
+        if (! $company->isOwner($user)) {
+            CompaniesRepository::userMemberOfCompany($company, $user);
+        }
+
+        DeleteCompanyJob::dispatch($company->getId(), $user, $app);
 
         return true;
     }

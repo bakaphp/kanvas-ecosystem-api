@@ -32,7 +32,7 @@ class VinSolutionHandler extends BaseIntegration
         return [
             ...$this->salesAssistPullRules(),
             new DefaultRule(
-                trigger: WorkflowEnum::AGENT_REACHED_OUT,
+                trigger: WorkflowEnum::LEAD_FIRST_ANSWERED,
                 model: Lead::class,
                 activity: StopResponseClockActivity::class,
                 name: 'VinSolution stop the response clock',

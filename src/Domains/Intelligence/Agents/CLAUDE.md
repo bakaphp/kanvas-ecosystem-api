@@ -231,6 +231,10 @@ from widest to narrowest:
 - **Every caller that wakes an agent with nobody reading passes `unattended: true`**: scheduled
   wakes, `runAgentWake()`, `RunTaskWorkerJob` and `AgentReceiverJob`. A worker runs as the plan's
   owner and a receiver as whoever set it up; both are real people who are not there.
+- **`outsideContent: true`** says the message itself was written outside Kanvas (a webhook payload):
+  `AgentReceiverJob` passes it. `requestingHuman()` is then null and every tool that checks an admin
+  refuses, because the turn's `user` is whoever set the receiver up, not whoever wrote the text. The
+  agent still reads, answers and uses its ordinary tools. It is a Neuron handler setting.
 - **Only Company Brain reads the unattended mark today.** It loads approve, hire and grant only when
   `personAtKeyboard()` is not null, and filters them out of the finished list so a registry grant
   cannot bring them back. The PM keeps acting on its own wakes as before.
@@ -940,6 +944,17 @@ Every handoff that notifies someone, the first and each resend, also leaves a pr
 the lead, tagged `handoff`: the type, who was notified and the `conversation_summary`. It is the only
 record of the recipients, since the owner can change right after. Private is what keeps it in Kanvas:
 every CRM note push skips a message that is not public. A call that notifies nobody leaves no note.
+
+`list_handoffs` reads those rows for internal agents ("any handoffs today?"): one line per lead, a resend
+marked `is_repeat`. No ledger event is written for a handoff, so `read_my_ledger` cannot answer that.
+
+### First messages that never went out
+
+`UnsentFirstMessageService` is the one place that says why a lead got no first message (saved outcome, else the
+workflow run, else what blocks it now); the report command and `list_leads_without_first_message` both read it.
+A send by hand (`kanvas:intelligence:send-first-message`, `send_first_message`) goes through
+`SendFirstMessageAction`, never `AgentReachOutAction` directly: the action does not know a salesperson already
+wrote, and it refuses a lead whose worker died `in_progress` for good. Support mode does not hold a manual send.
 
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 

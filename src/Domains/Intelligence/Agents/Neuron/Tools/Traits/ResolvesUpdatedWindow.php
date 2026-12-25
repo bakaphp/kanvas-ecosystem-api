@@ -20,11 +20,12 @@ trait ResolvesUpdatedWindow
 
     /**
      * `to` is exclusive, so a caller can use `>= from` and `< to` without worrying about whether the
-     * column carries sub-second precision.
+     * column carries sub-second precision. `$field` prefixes the caller's own property names in an
+     * error ("updated" → updated_since), so the model is told about a parameter it really has.
      *
      * @return array{from: ?Carbon, to: ?Carbon, timezone: string, label: ?string, error: ?string}
      */
-    protected function resolveUpdatedWindow(?string $since, ?string $until = null): array
+    protected function resolveUpdatedWindow(?string $since, ?string $until = null, string $field = 'updated'): array
     {
         $timezone = $this->companyTimezone();
         $since = strtolower(trim((string) $since));
@@ -49,7 +50,7 @@ trait ResolvesUpdatedWindow
                 $from = $this->parseDay($since, $timezone);
 
                 if ($from === null) {
-                    return [...$empty, 'error' => $this->dateError('updated_since', $since)];
+                    return [...$empty, 'error' => $this->dateError($field . '_since', $since)];
                 }
             }
         }
@@ -58,14 +59,14 @@ trait ResolvesUpdatedWindow
             $day = $this->parseDay($until, $timezone);
 
             if ($day === null) {
-                return [...$empty, 'error' => $this->dateError('updated_until', $until)];
+                return [...$empty, 'error' => $this->dateError($field . '_until', $until)];
             }
 
             $to = $day->copy()->addDay();
         }
 
         if ($from !== null && $to !== null && $from >= $to) {
-            return [...$empty, 'error' => 'updated_since is after updated_until — nothing could match.'];
+            return [...$empty, 'error' => "{$field}_since is after {$field}_until — nothing could match."];
         }
 
         return [

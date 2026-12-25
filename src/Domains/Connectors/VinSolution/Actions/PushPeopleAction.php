@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Actions;
 
 use GuzzleHttp\Exception\ClientException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
@@ -18,6 +19,7 @@ use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
 use Kanvas\Guild\Customers\Models\Address as PeopleAddress;
 use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ConsentGuard;
 
 class PushPeopleAction
 {
@@ -69,12 +71,6 @@ class PushPeopleAction
             $contactPhone = $this->preparePhones($this->people, ! $exist);
             $contactAddress = $this->prepareAddresses($this->people);
 
-            // Determine opt-out preferences
-            $hasEmailOptOut = $this->people->getEmails()->contains(fn ($email) => $email->is_opt_out === 1);
-            $hasPhoneOptOut = $this->people->getPhones()
-                ->merge($this->people->getCellPhones())
-                ->contains(fn ($phone) => $phone->is_opt_out === 1);
-
             if (! $exist) {
                 // Create new contact
                 $contact = [
@@ -85,8 +81,7 @@ class PushPeopleAction
                         'Emails' => $contactEmail,
                         'Phones' => $contactPhone,
                         'Addresses' => $contactAddress,
-                        'DoNotEmail' => $hasEmailOptOut,
-                        'DoNotCall' => $hasPhoneOptOut,
+                        ...$this->customerWideOptOuts($this->people),
                     ],
                     'LeadInformation' => [
                         'CurrentSalesRepUserId' => $this->vinCredential->user->id ?? 0,
@@ -109,16 +104,13 @@ class PushPeopleAction
                     $contact->id
                 );
 
-                // Update again if contact information is empty
-                if (empty($contact->information)) {
+                // A create does not take text opt-outs, so those need an update too.
+                if (empty($contact->information) || $this->phonesOptedOut($this->people)->isNotEmpty()) {
                     $contact = $this->updateContact(
                         $contactEmail,
                         $contactPhone,
                         $contactAddress,
-                        (int) $this->people->get($contactId),
-                        $this->people,
-                        $hasEmailOptOut,
-                        $hasPhoneOptOut
+                        $this->people
                     );
                 }
             } else {
@@ -127,10 +119,7 @@ class PushPeopleAction
                     $contactEmail,
                     $contactPhone,
                     $contactAddress,
-                    (int) $this->people->get($contactId),
-                    $this->people,
-                    $hasEmailOptOut,
-                    $hasPhoneOptOut
+                    $this->people
                 );
             }
 
@@ -319,16 +308,54 @@ class PushPeopleAction
     }
 
     /**
+     * A stopped number is a text opt-out on that number. The customer-wide flags are only ever set here,
+     * never cleared: the dealer may be the one who set them.
+     */
+    protected function applyOptOuts(Contact $contact, People $people): void
+    {
+        $this->phonesOptedOut($people)
+            ->each(fn (CustomerContact $phone) => $contact->optOutOfTexts((string) $phone->value));
+
+        $contact->information = [
+            ...$contact->information,
+            ...array_filter($this->customerWideOptOuts($people)),
+        ];
+    }
+
+    /**
+     * VinSolutions keeps these for the whole customer and a pull closes every address under them, so one
+     * stopped address is not enough to set either.
+     *
+     * @return array{DoNotCall: bool, DoNotEmail: bool}
+     */
+    private function customerWideOptOuts(People $people): array
+    {
+        $doNotContact = ConsentGuard::isDoNotContact($people);
+        $emails = $people->getEmails();
+
+        return [
+            'DoNotCall' => $doNotContact,
+            'DoNotEmail' => $doNotContact
+                || ($emails->isNotEmpty() && $emails->every(fn (CustomerContact $email): bool => $email->isOptedOut())),
+        ];
+    }
+
+    /**
+     * @return Collection<int, CustomerContact>
+     */
+    private function phonesOptedOut(People $people): Collection
+    {
+        return $people->getAllPhones()->filter(fn (CustomerContact $phone): bool => $phone->isOptedOut());
+    }
+
+    /**
      * Update Contact.
      */
     protected function updateContact(
         array $emails,
         array $phone,
         array $address,
-        int $contactId,
-        People $people,
-        bool $hasEmailOptOut = false,
-        bool $hasPhoneOptOut = false
+        People $people
     ): Contact {
         $vinContactService = new ContactService(
             $this->vinCredential,
@@ -341,9 +368,7 @@ class PushPeopleAction
         $contact->emails = $emails;
         $contact->phones = $phone;
 
-        // Set opt-out preferences from people contacts
-        $contact->information['DoNotEmail'] = $hasEmailOptOut;
-        $contact->information['DoNotCall'] = $hasPhoneOptOut;
+        $this->applyOptOuts($contact, $people);
 
         if (! empty($address)) {
             $contact->addresses = $this->alignAddressIds($address, $contact->addresses);

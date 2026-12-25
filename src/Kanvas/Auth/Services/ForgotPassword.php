@@ -6,6 +6,7 @@ namespace Kanvas\Auth\Services;
 
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Auth\Support\PasswordResetToken;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\ModelNotFoundException as ExceptionsModelNotFoundException;
@@ -61,7 +62,7 @@ class ForgotPassword
             throw new ExceptionsModelNotFoundException('No user found with the given email.');
         }
 
-        $recoverUser->generateForgotHash($this->app);
+        $resetToken = $recoverUser->generateForgotHash($this->app);
 
         try {
             $resetPasswordTitle = $this->app->get((string) AppSettingsEnums::RESET_PASSWORD_EMAIL_SUBJECT->getValue()) ?? $this->app->name . ' - Reset your password';
@@ -71,6 +72,7 @@ class ForgotPassword
                 [
                     'subject' => $resetPasswordTitle,
                     'app' => $this->app,
+                    'reset_token' => $resetToken,
                 ]
             ));
         } catch (ModelNotFoundException $e) {
@@ -84,21 +86,23 @@ class ForgotPassword
      */
     public function reset(string $newPassword, string $hashKey): bool
     {
-        try {
-            // Tokens consumed before we started nulling them were left as '',
-            // so without this an empty hash_key matches every one of those users.
-            $recoverUser = UsersAssociatedApps::fromApp($this->app)
+        $recoverUser = PasswordResetToken::isExpired($hashKey)
+            ? null
+            : UsersAssociatedApps::fromApp($this->app)
                 ->notDeleted()
-                ->whereNotNull('user_activation_forgot')
-                ->where('user_activation_forgot', '!=', '')
                 ->where([
                     'companies_id' => AppEnums::GLOBAL_COMPANY_ID->getValue(),
-                    'user_activation_forgot' => $hashKey,
-                ])->firstOrFail();
-        } catch (ModelNotFoundException $e) {
+                    'user_activation_forgot' => PasswordResetToken::hash($hashKey),
+                ])->first();
+
+        if ($recoverUser === null) {
             throw new ExceptionsModelNotFoundException('Password reset link has expired, request a new link.');
         }
 
-        return $recoverUser->user()->firstOrFail()->resetPassword($newPassword, $this->app);
+        $user = $recoverUser->user()->firstOrFail();
+        $user->resetPassword($newPassword, $this->app);
+        AuthenticationService::logoutFromAllDevices($user, $this->app);
+
+        return true;
     }
 }

@@ -240,6 +240,13 @@ class Task extends BaseModel
             ->contains(fn (self $earlier): bool => $earlier->runsInFactory());
     }
 
+    /** Not started, and an earlier step has to finish first. Factory work waits on every one of them. */
+    public function isHeldByEarlierSteps(): bool
+    {
+        return $this->status === TaskStatusEnum::PENDING->value
+            && ($this->runsInFactory() ? $this->waitsOnEarlierTasks() : $this->waitsOnEarlierFactoryWork());
+    }
+
     /** Its agent works it on a factory machine, not in Kanvas. */
     public function runsInFactory(): bool
     {

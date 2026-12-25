@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Orders;
 
+use App\GraphQL\Souk\Concerns\PricesLineItems;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Exceptions\ValidationException;
@@ -16,6 +17,8 @@ use Kanvas\Souk\Orders\Models\Order;
 
 class DraftOrderManagementMutation
 {
+    use PricesLineItems;
+
     public function create(mixed $root, array $request): Order
     {
         $user = auth()->user();
@@ -37,6 +40,8 @@ class DraftOrderManagementMutation
              'companies_id' => $branch->company->getId(),
          ])
          ->log('User attempted to create order from draft');
+
+        $request['input']['items'] = $this->withAllowedPrices($request['input']['items'], $user);
 
         $draftOrder = DraftOrder::from(
             $app,
@@ -61,7 +66,7 @@ class DraftOrderManagementMutation
         $user = auth()->user();
         $app = app(Apps::class);
 
-        $order = Order::getById($request['order_id'], $app);
+        $order = Order::getReadableById((int) $request['order_id'], $user, $app);
 
         if ($order->status !== OrderStatusEnum::DRAFT->value) {
             throw new ValidationException('Only draft orders can have their status updated through this mutation');

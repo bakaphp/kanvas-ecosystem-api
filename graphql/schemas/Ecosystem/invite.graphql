@@ -1,6 +1,10 @@
 type Invite {
     id: ID!
-    invite_hash: String!
+    invite_hash: String
+        @deprecated(reason: "Always null: it only travels in the invite email")
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Queries\\Users\\UserInviteQuery@withheldHash"
+        )
     users_id: Int!
     branch: CompanyBranch! @belongsTo
     role_id: Int!
@@ -12,7 +16,11 @@ type Invite {
 
 type AdminInvite {
     id: ID!
-    invite_hash: String!
+    invite_hash: String
+        @deprecated(reason: "Always null: it only travels in the invite email")
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Queries\\Users\\UserInviteQuery@withheldHash"
+        )
     users_id: Int!
     email: String!
     firstname: String
@@ -126,7 +134,7 @@ extend type Query @guard {
     ): [Invite!]!
         @paginate(
             model: "Kanvas\\Users\\Models\\UsersInvite"
-            scopes: ["fromCompany", "fromApp"]
+            scopes: ["fromCompany", "fromApp", "readableByCurrentUser"]
         )
     adminInvites(
         where: _
@@ -148,8 +156,7 @@ extend type Query @guard {
             )
     ): [AdminInvite!]!
         @paginate(
-            model: "Kanvas\\Users\\Models\\AdminInvite"
-            scopes: ["fromApp", "notDeleted"]
+            builder: "App\\GraphQL\\Ecosystem\\Queries\\Users\\AdminInvitesBuilder@getAll"
         )
 }
 

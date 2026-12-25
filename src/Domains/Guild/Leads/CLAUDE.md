@@ -123,10 +123,11 @@ short.io account made a link, so one made on the app's fallback domain stays on 
 after the company connects its own.
 
 `get_lead_ref` returns the payloads a lead arrived with (its `leads_attempt` rows, any format) as
-`leads_attempts`, oldest first: `source`, `format`, `created_at` and `request`. An attempt in ADF format
-gives the provider's parsed JSON, or the XML when nothing was parsed; any other gives its request as
-stored, without the receiver's `public_key`. The key is left out for a lead without attempts. They go to
-the agent unfiltered and uncapped.
+`leads_attempts`, oldest first: `source`, `format`, `created_at` and `request`. An attempt with a
+`format` (`adf`, or `json` for a provider that sends no XML) gives the provider's parsed JSON, or the XML
+or JSON it sent when nothing was parsed; any other gives its request as stored, without the receiver's
+`public_key`. The key is left out for a lead without attempts. They go to the agent unfiltered and
+uncapped. `Lead::originalAdf()`, which the lead intent agent reads, returns the `adf` one only.
 
 A lead's owner can carry their own booking page: the `calendar` custom field on the user (a user's custom
 fields are `user_config` rows). `LeadLinkService::ownerCalendarLink()` returns it as
@@ -143,6 +144,19 @@ purpose; keep the names the same in both.
 When `guild_lead_timeline_events_enabled` is on for the company, `LeadObserver` writes a `lead-event` message (`lead.opened` / `lead.closed` / `lead.reopened`) through [`WriteLeadEventMessageAction`](Actions/Timeline/WriteLeadEventMessageAction.php). The message carries only the event name and a link to the lead (`addEntity($lead)`): never title, status or role, the app reads those from the lead when it draws the event.
 
 It is filed on the buyer's and every co-buyer's `people-channel-{id}` with `PeopleChannelService::placeOnPersonChannel` (raw attach). A co-buyer added later gets the lead's existing events from `LeadParticipantObserver::created`, not from `AddLeadParticipantAction`: the CRM pulls add co-buyers with `Lead::addCoBuyerParticipant()`, which never runs that action. Do not use `attachMessageToPeopleChannel` or `Channel::addMessage` for it: the first links the message to the person (the lead link would become ambiguous), the second moves `last_message_id` and broadcasts. The verb is in `NOT_CONVERSATION_VERBS` / `INTERNAL_VERBS`, so events stay out of the lead summary and the agent history. Slugs are `lead-event-{id}-opened` and `lead-event-{id}-closed-{ts}` / `-reopened-{ts}`, which is what makes `kanvas-guild:backfill-lead-timeline` idempotent.
+
+## First answer
+
+`guild_first_answer` on the lead holds the first message we sent the customer, from the AI or a person:
+`at`, `message_id`, `agent_id` or `user_id`. `RecordFirstAnswerAction` (Communication) writes it when a
+provider accepts the message, so a scheduled one counts when it goes out. Campaigns, the acknowledgement
+of a stop and refused sends never count, nor do leads created before `RecordFirstAnswerAction::LEADS_SINCE`.
+
+`markFirstAnswered()` returns true only the first time, and `lead-first-answered` fires then with
+`message_id`, `agent_id` and `user_id`; read them back with `FirstAnswer::fromParams()`. A CRM that times
+the dealer declares a rule on it in its integration (eLead's and VinSolutions' `StopResponseClockActivity`).
+Telling the managers the AI answered is an app default rule (`NotifyManagersOfFirstAnswerActivity`), on for
+a company with `ai_stop_the_clock_notifications_enabled`.
 
 ## Contacted is two fields
 

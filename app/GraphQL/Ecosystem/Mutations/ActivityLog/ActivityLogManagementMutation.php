@@ -7,6 +7,7 @@ namespace App\GraphQL\Ecosystem\Mutations\ActivityLog;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\SystemModules\Models\SystemModules;
+use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Spatie\Activitylog\Models\Activity;
 
 class ActivityLogManagementMutation
@@ -14,13 +15,12 @@ class ActivityLogManagementMutation
     public function createActivityLog(mixed $root, array $req): Activity
     {
         $user = auth()->user();
-        $company = $user->getCurrentCompany();
         $app = app(Apps::class);
 
         $systemModules = SystemModules::getByUuid($req['input']['system_module_uuid'], $app);
         $module = $systemModules->model_name;
 
-        $entity = $module::getById($req['input']['entity_id'], $app);
+        $entity = SystemModulesRepository::getEntityById($systemModules, (int) $req['input']['entity_id'], $user);
         $logName = $req['input']['log_name'] ?? 'default';
 
         // Get the previous activity with the same log_name for this entity

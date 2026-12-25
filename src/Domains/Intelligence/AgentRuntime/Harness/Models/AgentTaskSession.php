@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Models;
 
+use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Builder;
@@ -75,6 +76,11 @@ use Override;
 class AgentTaskSession extends BaseModel
 {
     use UuidTrait;
+    /** The plan-input key marking a plan run (`DispatchHarnessTaskAction`). */
+    public const string PLAN_ONLY = 'plan_only';
+
+    /** The plan-input key marking a repository setup job (`set_up_coding_repository`). */
+    public const string SETUP = 'setup';
 
     /** The line a factory task run ends its final reply with; without it a stopped turn is not a finish. */
     public const string RUN_FINISHED_MARKER = 'TASK COMPLETE';
@@ -194,6 +200,21 @@ class AgentTaskSession extends BaseModel
         return self::query()->where('id', $id)->fromApp($app)->first();
     }
 
+    /**
+     * The latest session whose job opened that pull request: a continuation reuses the branch and the
+     * pull request, so the newest one holds the work a reviewer is looking at.
+     */
+    public static function forPullRequest(string $url, Apps $app, CompanyInterface $company): ?self
+    {
+        /** @var self|null */
+        return self::query()
+            ->where('pull_request_url', $url)
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->latest('id')
+            ->first();
+    }
+
     public static function liveChatFor(Agent $agent, Session $chat): ?self
     {
         /** @var self|null */
@@ -226,7 +247,55 @@ class AgentTaskSession extends BaseModel
      */
     public function expectsChanges(): bool
     {
-        return (bool) ($this->expects_changes ?? true);
+        return ! $this->isPlanOnly() && (bool) ($this->expects_changes ?? true);
+    }
+
+    /**
+     * Where the job runs, for an agent to repeat to a person instead of guessing.
+     *
+     * @return array{machine_id: int, machine: string, connected_through_kanvas_agent: bool, folder: string|null}|null
+     */
+    public function runsOn(): ?array
+    {
+        $machine = $this->machine;
+
+        return $machine === null ? null : [
+            'machine_id' => $machine->getId(),
+            'machine' => $machine->name,
+            'connected_through_kanvas_agent' => $machine->isRunner(),
+            'folder' => $this->workspace_path,
+        ];
+    }
+
+    /**
+     * The handoff the run wrote at its end (`CodingPolicy::HANDOFF_REQUEST`), or null when it wrote none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function handoffData(): ?array
+    {
+        $decoded = json_decode((string) $this->handoff, true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
+     * A plan run reads the repository and answers with a plan for a person to approve; it never edits.
+     * Read off the plan's input, which a retry reuses, so the retry is a plan run too.
+     */
+    public function isPlanOnly(): bool
+    {
+        return self::isPlanRun($this->plan);
+    }
+
+    public static function isPlanRun(?Plan $plan): bool
+    {
+        return (bool) (((array) ($plan?->input ?? []))[self::PLAN_ONLY] ?? false);
+    }
+
+    public function isSetup(): bool
+    {
+        return (bool) (((array) ($this->plan?->input ?? []))[self::SETUP] ?? false);
     }
 
     public function harnessName(): HarnessEnum

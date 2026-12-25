@@ -12,7 +12,8 @@ class UserReactionRepository
 {
     public static function getUserReactionGroupBy(?string $entityNamespace = null, ?string $entityId = null): Collection
     {
-        $builder = UserReactionModel::join('reactions', 'users_reactions.reactions_id', '=', 'reactions.id')
+        $builder = UserReactionModel::fromApp()
+                            ->join('reactions', 'users_reactions.reactions_id', '=', 'reactions.id')
                             ->when($entityNamespace, function ($query, $entityNamespace) use ($entityId) {
                                 return $query->where('entity_namespace', $entityNamespace)->where('entity_id', $entityId);
                             })

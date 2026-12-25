@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Kanvas\AccessControlList\Traits\HasPermissions;
 use Kanvas\ActionEngine\Engagements\Models\Engagement;
@@ -38,6 +39,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Inventory\Categories\Traits\HasCategoriesTrait;
+use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
@@ -48,9 +50,9 @@ use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
 use Kanvas\Social\Models\BaseModel;
 use Kanvas\Social\Tags\Traits\HasTagsTrait;
-use Kanvas\Social\Topics\Models\Topic;
 use Kanvas\Users\Models\UserFullTableName;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Repositories\UsersRepository;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Nevadskiy\Tree\AsTree;
 use Override;
@@ -148,12 +150,6 @@ class Message extends BaseModel
     protected $cascadeDeletes = ['comments'];
 
     public const DELETED_AT = 'is_deleted';
-
-    public function topics(): BelongsToMany
-    {
-        return $this->belongsToMany(Topic::class, 'entity_topics', 'messages_id', 'entity_id')
-                ->where('entity_namespace', self::class);
-    }
 
     /**
      * The channel the message was written on first, then the ones it was copied to (a lead's
@@ -560,7 +556,8 @@ class Message extends BaseModel
     #[Override]
     public function shouldBeSearchable(): bool
     {
-        if ($this->isDeleted() || ! $this->isPublic()) {
+        // No foreign key on apps_id: a message can outlive its app, and a re-index asks every one of them.
+        if ($this->app === null || $this->isDeleted() || ! $this->isPublic()) {
             return false;
         }
 
@@ -577,7 +574,7 @@ class Message extends BaseModel
      */
     public function isIndexedMessageType(): bool
     {
-        $filterByMessageType = $this->app->get('index_message_by_type');
+        $filterByMessageType = $this->app?->get('index_message_by_type');
 
         return (bool) $filterByMessageType && $this->messageType?->verb === $filterByMessageType;
     }
@@ -661,6 +658,45 @@ class Message extends BaseModel
             : $query->whereRaw('1 = 0');
     }
 
+    /**
+     * What this user may open by id: public messages of the app, their own, their company's, and the
+     * ones on a channel they are a member of.
+     */
+    public function scopeVisibleTo(Builder $query, Users $user, Apps $app): Builder
+    {
+        return $query
+            ->fromApp($app)
+            ->when(
+                ! $user->isAppOwner(),
+                fn (Builder $query) => $query->where(
+                    fn (Builder $query) => $query
+                        ->where($this->qualifyColumn('is_public'), 1)
+                        ->orWhere($this->qualifyColumn('users_id'), $user->getId())
+                        ->orWhere($this->qualifyColumn('companies_id'), $user->currentCompanyId())
+                        ->orWhereHas(
+                            'channels',
+                            fn (Builder $channel) => $channel->whereIn(
+                                'channels.id',
+                                fn (QueryBuilder $members) => $members
+                                    ->select('channel_id')
+                                    ->from('channel_users')
+                                    ->where('users_id', $user->getId())
+                            )
+                        )
+                )
+            );
+    }
+
+    public static function getVisibleById(int $id, Users $user, Apps $app): self
+    {
+        $message = self::query()
+            ->visibleTo($user, $app)
+            ->notDeleted()
+            ->find($id);
+
+        return $message ?? throw new ModelNotFoundException('Message not found');
+    }
+
     public function setLock(): void
     {
         $this->is_locked = 1;
@@ -698,6 +734,21 @@ class Message extends BaseModel
     public function isBroadcastable(): bool
     {
         return $this->isPublic() && ! $this->isLocked();
+    }
+
+    /**
+     * For a message that joined its channels while it could not be shown (held, deleted) and now can.
+     */
+    public function announceOnChannels(): void
+    {
+        if (! $this->isBroadcastable()) {
+            return;
+        }
+
+        /** @var Channel $channel */
+        foreach ($this->channels as $channel) {
+            ChannelMessageCreatedEvent::dispatch($channel, $this);
+        }
     }
 
     public function getUniqueId(): string
@@ -1060,5 +1111,15 @@ class Message extends BaseModel
         }
 
         return $searchQuery;
+    }
+
+    /**
+     * Admin is a role in the whole app, so an admin manages the messages of the companies they belong to.
+     */
+    protected function isManagedBy(UserInterface $user): bool
+    {
+        return $user instanceof Users
+            && $user->isAdmin()
+            && UsersRepository::worksInCompany($user, $this->app, $this->company);
     }
 }

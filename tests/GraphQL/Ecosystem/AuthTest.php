@@ -272,8 +272,6 @@ class AuthTest extends TestCase
         $userData = Users::getByEmail($emailData->getEmail());
         $app = app(Apps::class);
 
-        $authentically = $userData->getAppProfile($app);
-
         $response = $this->graphQL( /** @lang GraphQL */
             '
             mutation resetPassword($data: ResetPasswordInput!) {
@@ -283,12 +281,20 @@ class AuthTest extends TestCase
                 'data' => [
                     'new_password' => '11223344',
                     'verify_password' => '11223344',
-                    'hash_key' => $authentically->user_activation_forgot,
+                    'hash_key' => $userData->generateForgotHash($app),
                 ],
             ]
         )
         ->assertSuccessful()
-        ->assertSee('resetPassword');
+        ->assertJsonPath('data.resetPassword', true);
+    }
+
+    public function testForgotPasswordAnswersTheSameForAnUnknownEmail(): void
+    {
+        $this->graphQL(
+            'mutation ($data: ForgotPasswordInput!) { forgotPassword(data: $data) }',
+            ['data' => ['email' => 'nobody-' . uniqid() . '@kanvas.dev']]
+        )->assertGraphQLErrorFree()->assertJsonPath('data.forgotPassword', true);
     }
 
     /**

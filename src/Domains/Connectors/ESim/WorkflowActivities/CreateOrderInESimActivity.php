@@ -13,6 +13,7 @@ use Kanvas\Connectors\ESim\Enums\ConfigurationEnum;
 use Kanvas\Connectors\ESim\Enums\CustomFieldEnum;
 use Kanvas\Connectors\ESim\Enums\ProviderEnum;
 use Kanvas\Connectors\ESim\Services\OrderService;
+use Kanvas\Connectors\ESim\Support\OrderFailure;
 use Kanvas\Connectors\ESimGo\Services\ESimService;
 use Kanvas\Connectors\Stripe\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Connectors\Stripe\Services\StripeCustomerService;
@@ -152,23 +153,19 @@ class CreateOrderInESimActivity extends KanvasActivity
                                 $createOrder = new OrderService($order, $variant);
                                 $response = $createOrder->createOrder();
                             }
-                        } catch (ValidationException $e) {
-                            // Expected provider/business failure (no stock, bad CMLink response, parent order
-                            // missing): flag it on the activity, don't flood Sentry.
-                            $responses[] = [
-                                'status' => 'error',
-                                'message' => 'Error creating order in eSim',
-                                'response' => $e->getMessage(),
-                            ];
-
-                            continue;
                         } catch (Throwable $e) {
-                            report($e);
-                            $responses[] = [
-                                'status' => 'error',
-                                'message' => 'Error creating order in eSim',
-                                'response' => $e->getMessage(),
-                            ];
+                            // A ValidationException is an expected provider/business failure (no stock, bad CMLink
+                            // response, parent order missing): flag it on the activity, don't flood Sentry.
+                            if (! $e instanceof ValidationException) {
+                                report($e);
+                            }
+
+                            $responses[] = OrderFailure::describe(
+                                $e,
+                                $provider->value,
+                                $variant,
+                                $i + 1
+                            );
 
                             continue;
                         }
@@ -348,23 +345,23 @@ class CreateOrderInESimActivity extends KanvasActivity
                     }
 
                     $order->updateOrFail();
-                }
 
-                try {
-                    if ($app->get('esim-send-email') || (isset($params['send_email']) && $params['send_email'] === true) || $metaDataSendEmail) {
-                        $orderNotification = new NewOrderNotification($order, [
-                            'app' => $order->app,
-                            'company' => $order->company,
-                            'isRefuelOrder' => $isRefuelOrder ?? false,
-                            'subject' => $language === 'en' ? 'Your eSIM from ' . ucfirst($order->app->name) . ' is ready for use' : 'Tu eSIM de ' . ucfirst($order->app->name) . ' está lista para usar',
-                        ]);
-                        $orderNotification->channels = ['mail'];
-                        $order->user->notify($orderNotification);
+                    try {
+                        if ($app->get('esim-send-email') || (isset($params['send_email']) && $params['send_email'] === true) || $metaDataSendEmail) {
+                            $orderNotification = new NewOrderNotification($order, [
+                                'app' => $order->app,
+                                'company' => $order->company,
+                                'isRefuelOrder' => $isRefuelOrder ?? false,
+                                'subject' => $language === 'en' ? 'Your eSIM from ' . ucfirst($order->app->name) . ' is ready for use' : 'Tu eSIM de ' . ucfirst($order->app->name) . ' está lista para usar',
+                            ]);
+                            $orderNotification->channels = ['mail'];
+                            $order->user->notify($orderNotification);
+                        }
+
+                        $order->user->set('coupon-sl5', 1); // Set a flag for sl5 coupon usage
+                    } catch (ModelNotFoundException | ExceptionsModelNotFoundException $e) {
+                        // Handle notification failure
                     }
-
-                    $order->user->set('coupon-sl5', 1); // Set a flag for sl5 coupon usage
-                } catch (ModelNotFoundException | ExceptionsModelNotFoundException $e) {
-                    // Handle notification failure
                 }
 
                 foreach ($responses as $response) {
@@ -489,8 +486,11 @@ class CreateOrderInESimActivity extends KanvasActivity
         );
     }
 
-    protected function findVariantByClosestChannelPrice(int $targetAmountInCents, int $productId, Order $order): ?Variants
-    {
+    protected function findVariantByClosestChannelPrice(
+        int $targetAmountInCents,
+        int $productId,
+        Order $order
+    ): ?Variants {
         try {
             // Get the default channel for the order's company and app
             $defaultChannel = Channels::getDefault($order->company, $order->app);
