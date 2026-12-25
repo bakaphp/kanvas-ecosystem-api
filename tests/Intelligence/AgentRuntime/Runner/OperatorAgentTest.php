@@ -57,6 +57,17 @@ class OperatorAgentTest extends TestCase
         }
     }
 
+    public function testBothCanCloseTheTasksTheyAreGiven(): void
+    {
+        foreach ([new OperatorAgent(), new SelfHostedProgrammingAgent()] as $handler) {
+            $names = $this->toolNames($handler);
+
+            $this->assertContains('get_nervous_system_task', $names);
+            $this->assertContains('update_nervous_system_task_status', $names);
+            $this->assertSame($names, array_values(array_unique($names)));
+        }
+    }
+
     public function testBothPromptsCarryTheComputersSection(): void
     {
         [, , $user] = $this->context();

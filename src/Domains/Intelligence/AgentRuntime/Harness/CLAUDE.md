@@ -78,7 +78,9 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   back to pending asks for a new attempt.
 - **A job started from a plan belongs to one of its tasks** (`DelegationOrigin::forTask()`). An agent handed a
   whole plan is woken on the plan, whose session names no task; a job with no parent task ends without telling
-  anyone. The plan's only open task is taken, and with several `for_task` says which.
+  anyone. The plan's only open task is taken, and with several `for_task` says which. When the job ends the
+  Engineer is woken to close that task itself (`SystemUserAgent::taskTools()`), and closing it is what wakes
+  the agent that asked.
 - **A run waiting on a person is chased, never left forever** (`ChaseWaitingRunAction`). Waiting ticks
   do not count toward the time limit and keep the heartbeat fresh, so before this an unanswered question
   held the run with no end. On first sight of an ask (`AbsorbHarnessTickAction`, once per ask id) the

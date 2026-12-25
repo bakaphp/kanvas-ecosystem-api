@@ -73,6 +73,7 @@ class OperatorAgent extends SystemUserAgent
         return $this->mergeRegisteredTools(
             [
                 ...$this->identityTools(),
+                ...$this->taskTools($agent),
                 ...$this->computerTools($agent),
             ],
             $agent,

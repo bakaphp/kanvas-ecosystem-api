@@ -277,6 +277,7 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
         $tools = $this->mergeRegisteredTools(
             [
                 ...$this->identityTools(),
+                ...$this->taskTools($agent),
                 new DispatchHarnessCodingTaskTool($agent, $this->session, $this->user),
                 new SetUpHarnessCodingRepositoryTool($agent, $this->session, $this->user),
                 new CheckHarnessCodingJobTool($agent),

@@ -6,7 +6,10 @@ namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\DispatchHarnessCodingTaskTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
@@ -16,6 +19,10 @@ use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Models\TaskChildOutcome;
+use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
+use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
+use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
+use ReflectionMethod;
 use RuntimeException;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
@@ -66,6 +73,47 @@ class CodingJobFromAPlanTest extends TestCase
             fn (WakeAgentForPlanJob $wake): bool => $wake->plan->is($plan)
                 && $wake->reason === WakeAgentForPlanJob::REASON_CHILD_OUTCOME
                 && str_contains((string) $wake->userMessage, 'Opened the pull request.')
+        );
+    }
+
+    /** Woken with the result, the Engineer has only its own tools to close the task and so reach who asked. */
+    public function testTheEngineerClosesTheTaskWithItsOwnToolsAndTheProjectManagerIsWoken(): void
+    {
+        $manager = $this->makeAgent();
+        $project = new CreateProjectAction(ProjectData::from(
+            $manager->app,
+            static::$cachedUser,
+            $manager->company,
+            ['title' => 'Docs', 'agent_id' => $manager->getId()],
+        ))->execute();
+        $plan = $this->makePlan(
+            ['project_id' => $project->getId(), 'created_by_agent_id' => $manager->getId()],
+            $this->engineer(),
+        );
+        $task = $this->makeTask($plan);
+
+        $job = $this->start($plan);
+        AgentTaskSession::query()->forTask($job->getId())->update(['status' => HarnessStatusEnum::COMPLETED->value]);
+
+        new UpdateTaskStatusAction(
+            task: $job,
+            newStatus: TaskStatusEnum::DONE,
+            fromSync: true,
+        )->execute();
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
+
+        $result = $this->ownTool($plan, 'update_nervous_system_task_status')(
+            task_id: $task->getId(),
+            status: 'done',
+            result: 'Pull request opened.',
+        );
+
+        $this->assertSame(TaskStatusEnum::DONE->value, $result['status'] ?? null, (string) json_encode($result));
+        Bus::assertDispatched(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $wake): bool => $wake->project->is($project)
+                && $wake->wakeAgent?->is($manager)
+                && $wake->reportsOn?->is($plan)
         );
     }
 
@@ -143,6 +191,27 @@ class CodingJobFromAPlanTest extends TestCase
 
         $this->assertNull($this->start($plan)->parent_task_id);
         $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
+    }
+
+    private function engineer(): Agent
+    {
+        $agent = $this->makeAgent();
+        $agent->type->handler = SelfHostedProgrammingAgent::class;
+        $agent->type->saveOrFail();
+
+        return $agent->refresh();
+    }
+
+    private function ownTool(Plan $plan, string $name): object
+    {
+        $handler = new SelfHostedProgrammingAgent();
+        $handler->setConfiguration($plan->agent, entity: $plan, user: static::$cachedUser);
+        $tools = new ReflectionMethod($handler, 'tools')->invoke($handler);
+        $tool = array_find($tools, fn (object $tool): bool => $tool->getName() === $name);
+
+        $this->assertNotNull($tool, "The Engineer does not hold {$name}.");
+
+        return $tool;
     }
 
     private function start(Plan $plan, ?int $forTask = null): Task
