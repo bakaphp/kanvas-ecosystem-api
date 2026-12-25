@@ -68,6 +68,10 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
 - **A blocked task leaves its plan open too.** When every step left on an open plan is blocked,
   `ReportStuckPlanJob` wakes the agent that asked for the work a minute later, if it is still stuck. A plan
   its worker blocks itself is not reported twice.
+- **An Engineer tries a `Repo:` task before calling it blocked** (`CodingTaskAttempt`). A block with no
+  coding job, and no refused dispatch (`coding.job.refused`), since the task was handed over is refused by
+  `update_nervous_system_task_status`, and `RunTaskWorkerJob` asks the worker once more. Setting the task
+  back to pending asks for a new attempt.
 - **A run waiting on a person is chased, never left forever** (`ChaseWaitingRunAction`). Waiting ticks
   do not count toward the time limit and keep the heartbeat fresh, so before this an unanswered question
   held the run with no end. On first sight of an ask (`AbsorbHarnessTickAction`, once per ask id) the

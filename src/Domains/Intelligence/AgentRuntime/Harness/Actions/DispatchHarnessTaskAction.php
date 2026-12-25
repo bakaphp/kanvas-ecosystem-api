@@ -27,6 +27,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\LaunchTaskSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingTaskAttempt;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\CreateAgentRunPlanAction;
@@ -116,6 +117,21 @@ class DispatchHarnessTaskAction
     }
 
     public function execute(): Task
+    {
+        try {
+            return $this->dispatch();
+        } catch (Throwable $e) {
+            CodingTaskAttempt::recordRefusal(
+                $this->agent,
+                DelegationOrigin::fromSession($this->session)->task,
+                $e
+            );
+
+            throw $e;
+        }
+    }
+
+    private function dispatch(): Task
     {
         $brief = trim($this->task);
 
