@@ -50,34 +50,25 @@ final class UnsentFirstMessageService
 
     private readonly FirstMessageEligibilityService $eligibility;
 
-    /** @var array<int, bool> */
-    private array $aiEnabled = [];
-
     public function __construct(
         private readonly Apps $app
     ) {
         $this->eligibility = new FirstMessageEligibilityService($app);
     }
 
-    public function report(int $days, ?Companies $company = null): UnsentFirstMessageReport
+    public function report(int $days, ?Companies $company = null, bool $onlyAiActive = false): UnsentFirstMessageReport
     {
         $unsent = new Collection();
         $sent = [];
         $notActive = [];
-        $aiOff = [];
 
         $this->leads($days, $company)->chunkById(
             self::CHUNK,
-            function (Collection $leads) use ($unsent, &$sent, &$notActive, &$aiOff): void {
-                [$leads, $ignored] = $leads
-                    ->filter(fn (Lead $lead): bool => $lead->company !== null)
-                    ->partition(fn (Lead $lead): bool => $this->isAiEnabled($lead->company));
-
-                foreach ($ignored as $lead) {
-                    $aiOff[(int) $lead->companies_id] ??= ['dealer' => (string) $lead->company->name, 'leads' => 0];
-                    $aiOff[(int) $lead->companies_id]['leads']++;
-                }
-
+            function (Collection $leads) use ($unsent, &$sent, &$notActive, $onlyAiActive): void {
+                $leads = $leads->filter(
+                    fn (Lead $lead): bool => $lead->company !== null
+                        && (! $onlyAiActive || $lead->company->isAIEnabled())
+                );
                 $fields = $this->customFields($leads);
                 $crmDates = $this->crmDates($leads);
                 $runs = $this->lastRuns($leads);
@@ -116,13 +107,7 @@ final class UnsentFirstMessageService
             unsent: $unsent,
             sent: $sent,
             notActive: $notActive,
-            aiOff: $aiOff,
         );
-    }
-
-    private function isAiEnabled(Companies $company): bool
-    {
-        return $this->aiEnabled[$company->getId()] ??= $company->isAIEnabled();
     }
 
     /**

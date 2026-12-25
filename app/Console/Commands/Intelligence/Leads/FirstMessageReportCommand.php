@@ -34,7 +34,11 @@ class FirstMessageReportCommand extends Command
         $this->overwriteAppService($app);
 
         $company = $this->option('company_id') ? Companies::getById((int) $this->option('company_id')) : null;
-        $report = new UnsentFirstMessageService($app)->report(max(1, (int) $this->option('days')), $company);
+        $report = new UnsentFirstMessageService($app)->report(
+            days: max(1, (int) $this->option('days')),
+            company: $company,
+            onlyAiActive: true,
+        );
 
         $this->printReport($report);
 
@@ -75,10 +79,6 @@ class FirstMessageReportCommand extends Command
                 $notActive
             ))
         ));
-
-        if ($report->aiOff !== []) {
-            $this->line('Left out, AI not active for the dealer: ' . $report->aiOffByDealer());
-        }
 
         $this->newLine();
         $this->table(['Leads', 'Reason', 'Came by', 'Old in CRM', 'CRM date unknown'], $report->byReason());

@@ -51,16 +51,16 @@ final class FirstMessageCommandsTest extends TestCase
         $this->assertSame([], $this->emailed());
     }
 
-    public function testADealerWithoutAiIsNamedAndEmailsNobody(): void
+    public function testTheReportIgnoresADealerWithoutAi(): void
     {
         $this->firstMessageAgent();
-        $this->unsentLead();
+        $lead = $this->unsentLead();
         $this->dealer->set(ConfigurationEnum::AI_ENABLE->value, 0);
 
         $output = $this->reportCommand(['--email' => 'typed@example.com']);
 
         $this->assertStringContainsString('NOT sent: 0', $output);
-        $this->assertStringContainsString("AI not active for the dealer: {$this->dealer->name} 1", $output);
+        $this->assertStringNotContainsString((string) $lead->getId(), $output);
         $this->assertSame([], $this->emailed());
     }
 
@@ -142,28 +142,6 @@ final class FirstMessageCommandsTest extends TestCase
         $data = $this->emailData('boss@example.com');
         $this->assertEqualsCanonicalizing($leads, array_column($data['leads'], 'lead_id'));
         $this->assertCount(2, $data['dealers']);
-    }
-
-    public function testTheEmailNamesTheDealersWithoutAi(): void
-    {
-        $this->firstMessageAgent();
-        $this->unsentLead();
-        $unsent = $this->reportOf($this->dealer)->unsent;
-        $report = new UnsentFirstMessageReport(
-            days: 1,
-            unsent: $unsent,
-            sent: [],
-            notActive: [],
-            aiOff: [7 => ['dealer' => 'North & Sons', 'leads' => 12]],
-        );
-
-        new SendFirstMessageReportAction($this->kanvasApp, $report)->execute(['typed@example.com']);
-
-        $html = TemplateSandbox::renderHtml(
-            file_get_contents(resource_path('views/emails/firstMessageReport.twig')),
-            $this->emailData('typed@example.com')
-        );
-        $this->assertStringContainsString('AI not active for the dealer: North &amp; Sons 12', $html);
     }
 
     public function testSomeoneOnTwoDealersListsGetsBothDealers(): void

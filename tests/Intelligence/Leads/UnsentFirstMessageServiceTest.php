@@ -206,7 +206,7 @@ final class UnsentFirstMessageServiceTest extends TestCase
         $this->assertSame([], $report->byDealer());
     }
 
-    public function testADealerWithoutAiIsLeftOutWhole(): void
+    public function testDealersWithoutAiAreIgnoredOnlyWhenAsked(): void
     {
         $this->firstMessageAgent();
         $mine = $this->unsentLead();
@@ -218,23 +218,16 @@ final class UnsentFirstMessageServiceTest extends TestCase
         foreach ([$turnedOff, $neverSet] as $dealer) {
             $this->firstMessageAgent(dealer: $dealer);
             $this->unsentLead(dealer: $dealer);
-            $this->unsentLead(
-                [AgentReachOutConfigEnum::STATUS->value => AgentReachOutConfigEnum::STATUS_SENT],
-                $dealer
-            );
-            $this->unsentLead(dealer: $dealer, status: 'Sold');
         }
 
-        $all = new UnsentFirstMessageService($this->kanvasApp)->report(1);
+        $service = new UnsentFirstMessageService($this->kanvasApp);
+        $aiActive = $service->report(days: 1, onlyAiActive: true);
+        $everyone = $service->report(1);
 
-        $this->assertSame([$mine->getId()], array_keys($this->reasons($all->forCompany($this->dealer))));
+        $this->assertSame([$mine->getId()], array_keys($this->reasons($aiActive->forCompany($this->dealer))));
         foreach ([$turnedOff, $neverSet] as $dealer) {
-            $report = $all->forCompany($dealer);
-
-            $this->assertCount(0, $report->unsent);
-            $this->assertSame(0, $report->totalSent());
-            $this->assertSame([], $report->notActiveByStatus());
-            $this->assertSame(3, $report->aiOff[$dealer->getId()]['leads']);
+            $this->assertCount(0, $aiActive->forCompany($dealer)->unsent);
+            $this->assertCount(1, $everyone->forCompany($dealer)->unsent);
         }
     }
 

@@ -12,6 +12,7 @@ use Kanvas\Guild\Customers\Services\ConsentKeywordService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\ResolveLeadChannelPreferencesAction;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Leads\DataTransferObject\FirstMessageSetup;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Leads\Enums\UnsentFirstMessageReasonEnum;
@@ -80,7 +81,8 @@ final class FirstMessageEligibilityService
             ! new LeadConfigurationService()->isFirstMessageEnabled($lead)
                 => UnsentFirstMessageReasonEnum::FIRST_MESSAGE_OFF,
             $lead->isAiMuted() => UnsentFirstMessageReasonEnum::AI_OFF,
-            ! $lead->company->isAIEnabled() => UnsentFirstMessageReasonEnum::COMPANY_AI_OFF,
+            ! $lead->company->getBool(ConfigurationEnum::AI_ENABLE->value, true)
+                => UnsentFirstMessageReasonEnum::COMPANY_AI_OFF,
             $setup !== null && ! $setup->allowsSourceOf($lead) => UnsentFirstMessageReasonEnum::SOURCE_NOT_ALLOWED,
             self::isPersonsAnswer($lead->get(LeadConfigurationEnum::FIRST_ANSWER->value))
                 => UnsentFirstMessageReasonEnum::SALESPERSON_ANSWERED,
