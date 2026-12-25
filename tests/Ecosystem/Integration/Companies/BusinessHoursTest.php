@@ -69,12 +69,19 @@ final class BusinessHoursTest extends TestCase
         $this->assertTrue(new BusinessHours($this->company)->isOpenAt($thanksgivingNoon));
     }
 
-    public function testTheAiGateStaysOpenOnAHoliday(): void
+    public function testTheAiGateClosesOnAHolidayUnlessTheCompanyWorksIt(): void
     {
-        // Thursday 2026-11-26 is Thanksgiving.
+        // Thursday 2026-11-26 is Thanksgiving, Thursday 2026-12-24 is Christmas Eve.
         $thanksgivingNoon = Carbon::parse('2026-11-26 12:00:00', 'America/New_York');
+        $christmasEveNoon = Carbon::parse('2026-12-24 12:00:00', 'America/New_York');
+
+        $this->assertFalse($this->company->isWithinWorkingHours($thanksgivingNoon));
+        $this->assertFalse($this->company->isWithinWorkingHours($christmasEveNoon));
+
+        $this->company->set(ConfigurationEnum::WORKING_HOLIDAY_DAYS->value, ['Thanksgiving Day']);
 
         $this->assertTrue($this->company->isWithinWorkingHours($thanksgivingNoon));
+        $this->assertFalse($this->company->isWithinWorkingHours($christmasEveNoon));
     }
 
     public function testTheToolNamesTheTimezoneItsTimesAreIn(): void

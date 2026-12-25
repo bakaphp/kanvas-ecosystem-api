@@ -56,15 +56,15 @@ final class CompanyWorkingHoursTimezoneTest extends TestCase
     {
         $this->company->timezone = null;
 
-        $this->assertFalse($this->company->isWithinWorkingHours(Carbon::parse('Saturday 12:00 PM', 'America/New_York')));
-        $this->assertTrue($this->company->isWithinWorkingHours(Carbon::parse('Monday 12:00 PM', 'America/New_York')));
+        $this->assertFalse($this->company->isWithinWorkingHours(Carbon::parse('2026-12-12 12:00:00', 'America/New_York')));
+        $this->assertTrue($this->company->isWithinWorkingHours(Carbon::parse('2026-12-14 12:00:00', 'America/New_York')));
     }
 
     public function testIsWithinWorkingHoursWithInvalidTimezone(): void
     {
         $this->company->timezone = 'America/Indiana';
 
-        $this->assertFalse($this->company->isWithinWorkingHours(Carbon::parse('Sunday 12:00 PM', 'America/New_York')));
-        $this->assertTrue($this->company->isWithinWorkingHours(Carbon::parse('Monday 12:00 PM', 'America/New_York')));
+        $this->assertFalse($this->company->isWithinWorkingHours(Carbon::parse('2026-12-13 12:00:00', 'America/New_York')));
+        $this->assertTrue($this->company->isWithinWorkingHours(Carbon::parse('2026-12-14 12:00:00', 'America/New_York')));
     }
 }
