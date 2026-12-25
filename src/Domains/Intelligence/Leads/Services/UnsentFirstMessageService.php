@@ -56,7 +56,7 @@ final class UnsentFirstMessageService
         $this->eligibility = new FirstMessageEligibilityService($app);
     }
 
-    public function report(int $days, ?Companies $company = null): UnsentFirstMessageReport
+    public function report(int $days, ?Companies $company = null, bool $onlyAiActive = false): UnsentFirstMessageReport
     {
         $unsent = new Collection();
         $sent = [];
@@ -64,8 +64,11 @@ final class UnsentFirstMessageService
 
         $this->leads($days, $company)->chunkById(
             self::CHUNK,
-            function (Collection $leads) use ($unsent, &$sent, &$notActive): void {
-                $leads = $leads->filter(fn (Lead $lead): bool => $lead->company !== null);
+            function (Collection $leads) use ($unsent, &$sent, &$notActive, $onlyAiActive): void {
+                $leads = $leads->filter(
+                    fn (Lead $lead): bool => $lead->company !== null
+                        && (! $onlyAiActive || $lead->company->isAIEnabled())
+                );
                 $fields = $this->customFields($leads);
                 $crmDates = $this->crmDates($leads);
                 $runs = $this->lastRuns($leads);

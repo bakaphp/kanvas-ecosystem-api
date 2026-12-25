@@ -51,6 +51,19 @@ final class FirstMessageCommandsTest extends TestCase
         $this->assertSame([], $this->emailed());
     }
 
+    public function testTheReportIgnoresADealerWithoutAi(): void
+    {
+        $this->firstMessageAgent();
+        $lead = $this->unsentLead();
+        $this->dealer->set(ConfigurationEnum::AI_ENABLE->value, 0);
+
+        $output = $this->reportCommand(['--email' => 'typed@example.com']);
+
+        $this->assertStringContainsString('NOT sent: 0', $output);
+        $this->assertStringNotContainsString((string) $lead->getId(), $output);
+        $this->assertSame([], $this->emailed());
+    }
+
     public function testEmailAloneGoesToTheSavedRecipients(): void
     {
         $this->firstMessageAgent();

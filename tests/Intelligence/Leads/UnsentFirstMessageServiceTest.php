@@ -206,6 +206,31 @@ final class UnsentFirstMessageServiceTest extends TestCase
         $this->assertSame([], $report->byDealer());
     }
 
+    public function testDealersWithoutAiAreIgnoredOnlyWhenAsked(): void
+    {
+        $this->firstMessageAgent();
+        $mine = $this->unsentLead();
+        $turnedOff = $this->newDealer();
+        $turnedOff->set(ConfigurationEnum::AI_ENABLE->value, 0);
+        $neverSet = $this->newDealer();
+        $neverSet->del(ConfigurationEnum::AI_ENABLE->value);
+
+        foreach ([$turnedOff, $neverSet] as $dealer) {
+            $this->firstMessageAgent(dealer: $dealer);
+            $this->unsentLead(dealer: $dealer);
+        }
+
+        $service = new UnsentFirstMessageService($this->kanvasApp);
+        $aiActive = $service->report(days: 1, onlyAiActive: true);
+        $everyone = $service->report(1);
+
+        $this->assertSame([$mine->getId()], array_keys($this->reasons($aiActive->forCompany($this->dealer))));
+        foreach ([$turnedOff, $neverSet] as $dealer) {
+            $this->assertCount(0, $aiActive->forCompany($dealer)->unsent);
+            $this->assertCount(1, $everyone->forCompany($dealer)->unsent);
+        }
+    }
+
     public function testAnotherDealersLeadsStayOut(): void
     {
         $this->firstMessageAgent();
