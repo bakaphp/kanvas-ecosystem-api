@@ -1,0 +1,87 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Intelligence\ConversationReview\DataTransferObject;
+
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Kanvas\Guild\Leads\Models\Lead;
+
+/**
+ * Everything said on a lead, whole: the span only says which part is under review.
+ */
+final readonly class LeadConversation
+{
+    /**
+     * @param Collection<int, ConversationEntry> $entries oldest first
+     */
+    public function __construct(
+        public Lead $lead,
+        public Collection $entries,
+        public Carbon $from,
+        public Carbon $to,
+        public bool $handedOff = false,
+        public bool $aiOn = true,
+    ) {
+    }
+
+    /**
+     * @return Collection<int, ConversationEntry>
+     */
+    public function messages(): Collection
+    {
+        return $this->entries->filter(fn (ConversationEntry $entry): bool => $entry->isMessage())->values();
+    }
+
+    /**
+     * @return Collection<int, ConversationEntry>
+     */
+    public function inSpan(): Collection
+    {
+        return $this->entries
+            ->filter($this->covers(...))
+            ->values();
+    }
+
+    public function covers(ConversationEntry $entry): bool
+    {
+        return $entry->at->betweenIncluded($this->from, $this->to);
+    }
+
+    /**
+     * The agent that spoke last in the span; a lead can have one agent for the first message and another
+     * for the replies.
+     */
+    public function agentId(): ?int
+    {
+        return $this->inSpan()
+            ->last(fn (ConversationEntry $entry): bool => $entry->fromAgent() && $entry->agentId !== null)
+            ?->agentId;
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function agentIds(): array
+    {
+        return $this->inSpan()
+            ->filter(fn (ConversationEntry $entry): bool => $entry->fromAgent())
+            ->pluck('agentId')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The AI read costs money, so it is only for a conversation: both sides wrote in the span.
+     */
+    public function isWorthReading(): bool
+    {
+        $span = $this->inSpan();
+
+        return $span->contains(fn (ConversationEntry $entry): bool => $entry->fromCustomer())
+            && $span->contains(fn (ConversationEntry $entry): bool => $entry->fromAgent());
+    }
+}
