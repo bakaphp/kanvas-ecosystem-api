@@ -2,12 +2,16 @@
 
 namespace Kanvas\Notifications\Templates;
 
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Notifications\Notification;
 use Kanvas\Templates\Enums\EmailTemplateEnum;
 use Override;
 
-class ResetPassword extends Notification
+/**
+ * Encrypted because the queued copy holds the token itself, while the profile only keeps its hash.
+ */
+class ResetPassword extends Notification implements ShouldBeEncrypted
 {
     public ?string $templateName = EmailTemplateEnum::RESET_PASSWORD->value;
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Ecosystem\Integration\Auth;
 
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\Actions\RegisterUsersAction;
@@ -46,6 +47,11 @@ final class ResetPasswordTokenTest extends TestCase
 
         $this->expectException(ExceptionsModelNotFoundException::class);
         $service->reset(fake()->password(12), $hashKey);
+    }
+
+    public function testTheQueuedEmailIsEncrypted(): void
+    {
+        $this->assertTrue(is_a(ResetPassword::class, ShouldBeEncrypted::class, true));
     }
 
     public function testOnlyTheHashOfTheTokenIsStored(): void

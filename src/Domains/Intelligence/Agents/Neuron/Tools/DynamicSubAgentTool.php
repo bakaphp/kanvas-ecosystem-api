@@ -27,6 +27,8 @@ use Override;
  */
 class DynamicSubAgentTool extends Tool
 {
+    private bool $outsideContent = false;
+
     public function __construct(
         private readonly AgentRecord $agentRecord,
         private readonly ?Model $entity,
@@ -41,6 +43,16 @@ class DynamicSubAgentTool extends Tool
             ?? $this->agentRecord->name;
 
         $this->setMaxRuns(3);
+    }
+
+    /**
+     * The turn carries nobody's rights, so neither does the agent it delegates to.
+     */
+    public function forUnidentifiedRequester(): static
+    {
+        $this->outsideContent = true;
+
+        return $this;
     }
 
     #[Override]
@@ -71,6 +83,7 @@ class DynamicSubAgentTool extends Tool
             threadId: $parentThread . ':sub-agent:' . $this->agentRecord->getId(),
         );
 
+        $agent->setOutsideContentTurn($this->outsideContent);
         $agent->setSession($this->session);
         $agent->setCurrentLead($this->currentLead);
 
