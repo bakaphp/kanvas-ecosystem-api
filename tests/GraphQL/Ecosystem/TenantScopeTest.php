@@ -17,6 +17,7 @@ use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Jobs\DeleteCompanyJob;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Movipass\Enums\MovipassRolesEnum;
 use Kanvas\Dashboard\Enums\DashboardEnum;
 use Kanvas\Event\Events\Jobs\GenerateTimeSlots;
 use Kanvas\Event\Events\Models\ScheduleHistory;
@@ -43,6 +44,8 @@ use Kanvas\Souk\Affiliates\Models\AffiliateProgram;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderProvider;
 use Kanvas\Souk\Orders\Models\OrderTransitionHistory;
+use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
+use Kanvas\Souk\Payments\Models\Payments;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Templates\Models\Templates;
 use Kanvas\Users\Models\Users;
@@ -564,6 +567,80 @@ final class TenantScopeTest extends TestCase
             'company_id' => $this->outsider->getCurrentCompany()->getId(),
         ]);
         $this->assertTrue($order->acceptsOfflinePaymentFrom($this->outsider));
+    }
+
+    public function testOnlyAdminsAndOperationsOfTheCompanyValidateAPayment(): void
+    {
+        $colleague = $this->customer();
+        $colleague->set(Companies::cacheKey(), $this->company->getId());
+        $corporateAdmin = $this->customer(RolesEnums::ADMIN);
+
+        $this->assertValidation($this->owner, $this->owner, false);
+        $this->assertValidation($colleague, $this->owner, false);
+        $this->assertValidation($corporateAdmin, $corporateAdmin, false);
+
+        foreach ([RolesEnums::ADMIN->value, MovipassRolesEnum::OPERATIONS->value] as $role) {
+            Bouncer::sync($colleague)->roles([$role]);
+            Bouncer::refreshFor($colleague);
+            $this->assertValidation($colleague, $this->owner, true);
+        }
+
+        $appOwner = $this->actingAsAppOwner();
+        $appOwner->set(Companies::cacheKey(), $this->company->getId());
+        $this->assertValidation($appOwner, $this->owner, true);
+    }
+
+    public function testOperationsOfTheProviderValidatesAPayment(): void
+    {
+        $operations = $this->customer();
+        Bouncer::sync($operations)->roles([MovipassRolesEnum::OPERATIONS->value]);
+        Bouncer::refreshFor($operations);
+        $order = $this->draftOrder();
+        OrderProvider::query()->insert([
+            'order_id' => $order->getId(),
+            'company_id' => $operations->getCurrentCompany()->getId(),
+        ]);
+        $payment = $this->authorizedPayment($order);
+
+        $this->as($operations)->graphQL(
+            'mutation ($id: ID!) { validatePaymentByOrder(orderId: $id) { status } }',
+            ['id' => $order->getId()]
+        )->assertJsonPath('data.validatePaymentByOrder.status', 'success');
+        $this->assertSame(PaymentStatusEnum::PAID->value, $payment->fresh()->status);
+    }
+
+    private function authorizedPayment(Order $order): Payments
+    {
+        return $order->payments()->create([
+            'amount' => 500,
+            'payment_date' => date('Y-m-d'),
+            'concept' => 'hung payment',
+            'users_id' => $order->users_id,
+            'companies_id' => $order->companies_id,
+            'status' => PaymentStatusEnum::AUTHORIZED->value,
+        ]);
+    }
+
+    private function assertValidation(Users $user, Users $buyer, bool $allowed): void
+    {
+        $mutations = [
+            'validatePaymentByOrder' => 'mutation ($id: ID!) { validatePaymentByOrder(orderId: $id) { status } }',
+            'validatePayment' => 'mutation ($id: ID!) { validatePayment(paymentId: $id) { status } }',
+        ];
+
+        foreach ($mutations as $name => $mutation) {
+            $order = $this->draftOrder();
+            $order->updateQuietly(['users_id' => $buyer->getId()]);
+            $payment = $this->authorizedPayment($order);
+            $id = $name === 'validatePayment' ? $payment->getId() : $order->getId();
+            $response = $this->as($user)->graphQL($mutation, ['id' => $id]);
+
+            $this->assertSame($allowed, $response->json("data.{$name}.status") === 'success', $response->getContent());
+            $this->assertSame(
+                $allowed ? PaymentStatusEnum::PAID->value : PaymentStatusEnum::AUTHORIZED->value,
+                $payment->fresh()->status
+            );
+        }
     }
 
     public function testABuyerPaysAtLeastWhatIsDue(): void

@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Payments\Models;
 
 use Baka\Casts\Json;
+use Baka\Contracts\AppInterface;
 use Kanvas\Models\BaseModel;
+use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 
 /**
@@ -39,6 +41,15 @@ class PaymentMethods extends BaseModel
     protected $casts = [
         'metadata' => Json::class,
     ];
+
+    public static function findForUser(int $id, Users $user, AppInterface $app): ?self
+    {
+        return self::query()
+            ->fromApp($app)
+            ->notDeleted()
+            ->where('users_id', $user->getId())
+            ->find($id);
+    }
 
     public function getMetadata(string $key): mixed
     {

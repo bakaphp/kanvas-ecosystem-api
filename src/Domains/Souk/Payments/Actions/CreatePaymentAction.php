@@ -42,7 +42,9 @@ class CreatePaymentAction
         }
 
         $paymentMethodId = $formData['payment_methods_id'] ?? $this->order->payment_method_id;
-        $paymentMethod = $paymentMethodId ? PaymentMethods::fromApp($this->order->app)->where('id', $paymentMethodId)->first() : null;
+        $paymentMethod = $paymentMethodId
+            ? PaymentMethods::findForUser((int) $paymentMethodId, $this->user, $this->order->app)
+            : null;
         $paymentIntent = $formData['payment_intent_id'] ?? null;
         $paymentMethodType = $formData['payment_method_type'] ?? null;
 
@@ -51,8 +53,8 @@ class CreatePaymentAction
             PaymentMethodTypesEnum::BANK_TRANSFER->value,
         ]);
 
-        if (! $paymentMethod && ! $paymentIntent && ! $isDirectPaymentMethod) {
-            throw new Exception('Payment method not found');
+        if (! $paymentMethod && ($paymentMethodId || (! $paymentIntent && ! $isDirectPaymentMethod))) {
+            throw new ValidationException('Payment method not found');
         }
 
         if ($this->order->isPaid()) {
