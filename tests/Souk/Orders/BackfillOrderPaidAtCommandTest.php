@@ -11,8 +11,11 @@ use Kanvas\Souk\Orders\Models\OrderStatus;
 use Kanvas\Souk\Orders\Models\OrderTransitionHistory;
 use Kanvas\Souk\Orders\Models\OrderTypes;
 use Kanvas\Souk\Payments\Models\Payments;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
+// The command updates a range of orders, which deadlocks with the orders other paratest processes write.
+#[Group('serial')]
 final class BackfillOrderPaidAtCommandTest extends TestCase
 {
     use DatabaseTransactions;
