@@ -108,12 +108,12 @@ class CreateBaseOrderAction
             $lineItems = [];
 
             foreach ($this->request['input']['items'] as $key => $lineItem) {
-                // Checkout sells at the catalog price, whatever price the client sent.
+                // Checkout sells at the catalog price; the one the client sent only counts on an open-amount variant.
                 $lineItems[$key] = OrderItem::from(
                     $this->app,
                     $this->company,
                     $this->region,
-                    Arr::except($lineItem, 'price')
+                    [...Arr::except($lineItem, 'price'), 'requested_price' => $lineItem['price'] ?? null]
                 );
                 $total += $lineItems[$key]->getTotal();
                 $totalTax += $lineItems[$key]->getTotalTax();
