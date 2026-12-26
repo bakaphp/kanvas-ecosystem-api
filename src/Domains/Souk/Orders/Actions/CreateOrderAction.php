@@ -7,6 +7,7 @@ namespace Kanvas\Souk\Orders\Actions;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +31,8 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 
 class CreateOrderAction
 {
+    private const array PAYMENT_METADATA_KEYS = ['payment_methods_id', 'payment_date', 'concept'];
+
     public bool $runWorkflow = true;
 
     private ?OrderTypes $resolvedOrderType = null;
@@ -155,7 +158,9 @@ class CreateOrderAction
             }
 
             if ($order->metadata && isset($order->metadata['data']['payment_methods_id'])) {
-                new CreatePaymentAction($order, $this->orderData->user)->execute($order->metadata['data']);
+                new CreatePaymentAction($order, $this->orderData->user)->execute(
+                    Arr::only($order->metadata['data'], self::PAYMENT_METADATA_KEYS)
+                );
             }
 
             // Run after commit
