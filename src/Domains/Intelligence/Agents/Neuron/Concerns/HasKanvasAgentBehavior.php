@@ -579,6 +579,7 @@ trait HasKanvasAgentBehavior
             session: $this->session,
             currentLead: $this->resolveLeadForTurn(),
             threadId: $this->getThreadId(),
+            unattended: $this->unattendedTurn,
         );
     }
 

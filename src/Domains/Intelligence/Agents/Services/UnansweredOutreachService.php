@@ -111,8 +111,8 @@ final class UnansweredOutreachService
         $this->lead->set(self::STOPPED_TOLD_AT, now()->toDateTimeString());
         $this->tellTheOwner(
             'Follow-up stopped: no reply',
-            'was written to on ' . self::LAST_DAY . ' days or more and has not replied, so the scheduled follow-up has '
-                . 'stopped. Ask your assistant for a new follow-up if you want to continue.'
+            'was written to on ' . self::LAST_DAY . ' days or more and has not replied, so the scheduled messages have '
+                . 'stopped. To continue, ask your assistant to set a follow-up plan on this lead.'
         );
     }
 
