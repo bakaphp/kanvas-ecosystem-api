@@ -325,9 +325,12 @@ jobs:
         run: |
           mysql -uroot -h127.0.0.1 -ppassword -e 'CREATE DATABASE IF NOT EXISTS hr;'
 
+      # Intersecting an FK index with `is_deleted` locks other tests' rows too, so parallel
+      # processes deadlock on writes like `$people->contacts()->delete()`. See tests/CLAUDE.md.
       - name: Configure MySQL
         run: |
           mysql -uroot -h127.0.0.1 -ppassword -e "SET GLOBAL max_connections = 1000;"
+          mysql -uroot -h127.0.0.1 -ppassword -e "SET GLOBAL optimizer_switch = 'index_merge_intersection=off';"
 
       - name: Install Composer dependencies
         run: composer install --prefer-dist --no-interaction --no-progress
