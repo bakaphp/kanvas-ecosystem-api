@@ -478,11 +478,28 @@ final class ReviewConversationsCommandTest extends TestCase
         $this->assertSame([$reply->getId()], $saved->findings[0]['message_ids']);
     }
 
-    public function testOnlyWhatTheRulesProveTakesMoreThanTwentyPoints(): void
+    public function testTheAiOnlyTakesMoreThanTwentyPointsForWritingAfterAnOptOut(): void
     {
-        foreach (ConversationProblemEnum::forAi() as $problem) {
-            $this->assertLessThanOrEqual(20, $problem->points(), $problem->value);
-        }
+        $this->assertSame([ConversationProblemEnum::WROTE_AFTER_OPT_OUT], array_values(array_filter(
+            ConversationProblemEnum::forAi(),
+            fn (ConversationProblemEnum $problem): bool => $problem->points() > 20
+        )));
+    }
+
+    public function testTheAiCatchesASalesMessageTheRuleTakesForTheOptOutConfirmation(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'STOP']);
+        $sales = $this->message($this->fromAgent('We have a great offer for you!'));
+        StructuredRead::fake([[
+            'verdict' => 'bad',
+            'problems' => [$this->problem('wrote_after_opt_out', [$sales->getId()], 'Sold after a STOP.')],
+        ]]);
+
+        $this->runReview(['--ai' => true, '--save' => true]);
+
+        $saved = $this->saved()->sole();
+        $this->assertSame(50, $saved->score);
+        $this->assertSame(['ai'], array_column($saved->findings, 'source'));
     }
 
     public function testASavedConversationIsNotReviewedAgainUntilSomebodyWrites(): void

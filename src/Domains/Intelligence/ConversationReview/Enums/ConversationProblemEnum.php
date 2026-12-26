@@ -66,7 +66,8 @@ enum ConversationProblemEnum: string
 
     /**
      * What the messages, the tools and the clock prove. The rules alone report it: a model that reads the
-     * same conversation twice answers differently.
+     * same conversation twice answers differently. WROTE_AFTER_OPT_OUT is left to both: the rule takes the first
+     * message after a STOP for its confirmation without reading what it says.
      */
     public function isProvedByRules(): bool
     {
@@ -74,7 +75,6 @@ enum ConversationProblemEnum: string
             self::PROMISE_NOT_DONE,
             self::BOOKED_NO_HANDOFF,
             self::CUSTOMER_UNANSWERED,
-            self::WROTE_AFTER_OPT_OUT,
             self::REPEATED_MESSAGE,
             self::TOOL_ERROR,
             self::SEND_FAILED,
@@ -96,7 +96,7 @@ enum ConversationProblemEnum: string
     }
 
     /**
-     * What the problem takes off a conversation's 100. Only one the rules prove takes 50.
+     * What the problem takes off a conversation's 100. Only one the rules prove takes 50, and writing after an opt-out.
      */
     public function points(): int
     {

@@ -45,6 +45,7 @@ final class ReadConversationAction
         . '- Before the customer writes, "our team will be in touch" is how a first message closes, not a promise. One '
         . "that leaves the customer's own question for the team to answer is question_ignored.\n"
         . "- A handoff that never ran is missed_handoff, whatever the agent told the customer.\n"
+        . "- One message that only confirms an opt-out is right.\n"
         . "- lead_facts is the lead as it is today: a salesperson or a vehicle may have changed since the message.\n"
         . "- Expect the credit application or the trade-in form only when the customer showed interest in it.\n"
         . "- When the vehicle is gone the agent offers another one and hands the lead off without telling the customer.\n"
