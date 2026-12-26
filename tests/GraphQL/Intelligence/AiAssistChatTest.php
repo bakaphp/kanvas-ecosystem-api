@@ -83,6 +83,7 @@ final class AiAssistChatTest extends TestCase
         parent::setUp();
 
         config(['scout.driver' => 'null']);
+        FakeNeuronProvider::$lastMessages = [];
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value);
         $company->del(ConfigurationEnum::AI_ASSIST_AGENT_ID->value);
@@ -434,6 +435,8 @@ final class AiAssistChatTest extends TestCase
 
     public function testAnOrdinaryChatStillReadsOnlyItsOwnThread(): void
     {
+        // What its own thread leaves out is summarized in a queued job, which needs a real model.
+        Queue::fake();
         LeadSummaryStubProviders::reset();
         LeadSummaryStubProviders::$window = 50_000;
         [$lead, $agent] = $this->openAssist(LeadSummaryCustomerAgentStub::class);
