@@ -30,6 +30,8 @@ class AiChatMessagePayload extends Data
         public readonly array $images = [],
         public readonly array $attachment_descriptions = [],
         public readonly ?string $verb = null,
+        public readonly ?bool $from_human = null,
+        public readonly ?string $client_ref = null,
     ) {
     }
 

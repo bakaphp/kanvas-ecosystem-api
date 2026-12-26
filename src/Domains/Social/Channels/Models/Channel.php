@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Inventory\Categories\Traits\HasCategoriesTrait;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageAttachedEvent;
@@ -128,13 +129,7 @@ class Channel extends BaseModel
         Message $message,
         ?UserInterface $user = null
     ): void {
-        $this->attachMessage($message, $user?->getId());
-
-        // Update last_message_id regardless
-        $this->last_message_id = $message->id;
-        $this->saveOrFail();
-
-        ChannelMessageAttachedEvent::dispatch($this, $message);
+        $this->attachAsLastMessage($message, $user);
 
         $this->fireWorkflow(
             WorkflowEnum::UPDATED->value,
@@ -152,6 +147,32 @@ class Channel extends BaseModel
         if ($message->isBroadcastable()) {
             ChannelMessageCreatedEvent::dispatch($this, $message);
         }
+    }
+
+    /**
+     * Posted like addMessage(), but the channel's `updated` rule does not run: for a message somebody
+     * is already answering, which that rule would answer a second time.
+     */
+    public function addMessageWithoutRules(
+        Message $message,
+        ?UserInterface $user = null
+    ): void {
+        $this->attachAsLastMessage($message, $user);
+
+        if ($message->isBroadcastable()) {
+            ChannelMessageCreatedEvent::dispatch($this, $message);
+        }
+    }
+
+    private function attachAsLastMessage(Message $message, ?UserInterface $user): void
+    {
+        $this->attachMessage($message, $user?->getId());
+
+        // Update last_message_id regardless
+        $this->last_message_id = $message->id;
+        $this->saveOrFail();
+
+        ChannelMessageAttachedEvent::dispatch($this, $message);
     }
 
     /**
@@ -264,6 +285,16 @@ class Channel extends BaseModel
     public function isAiAssistChannel(): bool
     {
         return $this->name == ChannelNameEnum::AI_ASSIST->value;
+    }
+
+    /**
+     * Staff asking the assistant about a lead or a person. A rep's own chat with an agent is not one,
+     * though its slug starts with `ai-assist-` too.
+     */
+    public function isRecordAiAssistChannel(): bool
+    {
+        return $this->isAiAssistChannel()
+            && in_array($this->entity_namespace, [Lead::class, People::class], true);
     }
 
     /**

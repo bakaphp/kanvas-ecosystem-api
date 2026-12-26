@@ -1,0 +1,411 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\GraphQL\Intelligence;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Testing\TestResponse;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
+use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
+use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
+use Kanvas\Intelligence\Agents\Jobs\ProcessAgentChatTurnJob;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Notifications\AgentReplyNotification;
+use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Workflow\Enums\WorkflowEnum;
+use NeuronAI\Chat\Messages\Message as NeuronMessage;
+use PHPUnit\Framework\Attributes\Group;
+use Tests\Intelligence\Agents\Concerns\SwitchesBroadcaster;
+use Tests\Stubs\Intelligence\CustomerFacingNeuronAgentStub;
+use Tests\Stubs\Intelligence\FakeAgentHandler;
+use Tests\Stubs\Intelligence\FakeNeuronProvider;
+use Tests\Stubs\Intelligence\LeadSummaryInternalAgentStub;
+use Tests\Stubs\Intelligence\LeadSummaryStubProviders;
+use Tests\Stubs\Intelligence\StreamingNeuronAgentStub;
+use Tests\TestCase;
+use Tests\Traits\MakesLeadConversations;
+use Tests\Workflow\Support\WatchesWorkflowEvents;
+
+/**
+ * Staff ask the assistant about a customer through aiAgentUserChat, on the person's AI Assist session.
+ *
+ * Serial: it turns AI Assist on for the company, a setting every paratest process shares.
+ */
+#[Group('serial')]
+final class AiAssistChatTest extends TestCase
+{
+    use DatabaseTransactions;
+    use MakesLeadConversations;
+    use SwitchesBroadcaster;
+    use WatchesWorkflowEvents;
+
+    protected $connectionsToTransact = [null, 'crm', 'social', 'intelligence', 'workflow'];
+
+    private const string QUESTION = 'What did she ask about the blue one?';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['scout.driver' => 'null']);
+        $company = auth()->user()->getCurrentCompany();
+        $company->del(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value);
+        $company->set(ConfigurationEnum::AI_ASSIST_ENABLED->value, true);
+    }
+
+    protected function tearDown(): void
+    {
+        // Settings are written to Redis first, which no transaction rolls back.
+        auth()->user()->getCurrentCompany()->del(ConfigurationEnum::AI_ASSIST_ENABLED->value);
+
+        parent::tearDown();
+    }
+
+    public function testPersonExposesTheirAssistSession(): void
+    {
+        [$lead, $older] = $this->openAssist(FakeAgentHandler::class);
+        $this->assertSame((string) $older->getId(), $this->aiAssistOf($lead->people)['agent']['id']);
+
+        $newer = $this->agent(FakeAgentHandler::class);
+        new CreateAIAssistChannelAction($lead->people, app(Apps::class), $newer->getId())->execute();
+        $session = $this->personSession($lead->people);
+
+        $this->assertSame(
+            [
+                'agent' => ['id' => (string) $newer->getId()],
+                'session_id' => $session->uuid,
+                'broadcast_channel' => AgentChatBroadcastChannel::nameFor($newer, $session->uuid),
+            ],
+            $this->aiAssistOf($lead->people),
+        );
+    }
+
+    public function testAssistIsNullWhenOffOrDeactivated(): void
+    {
+        $unopened = $this->makeLead();
+        $this->assertNull($this->aiAssistOf($unopened->people), 'No channel yet');
+        $this->assertNull(
+            new PeopleAiAssistChannelService()->findForPeople($unopened->people),
+            'Reading the field must not open one',
+        );
+
+        [$lead, $agent] = $this->openAssist(FakeAgentHandler::class);
+        $company = auth()->user()->getCurrentCompany();
+
+        $company->set(ConfigurationEnum::AI_ASSIST_ENABLED->value, false);
+        $this->assertNull($this->aiAssistOf($lead->people), 'AI Assist is off');
+
+        $company->set(ConfigurationEnum::AI_ASSIST_ENABLED->value, true);
+        $this->assertNotNull($this->aiAssistOf($lead->people));
+
+        $agent->update(['is_active' => false]);
+        $this->assertNull($this->aiAssistOf($lead->people), 'The agent is deactivated');
+    }
+
+    public function testAssistTurnStaysOffTheLeadConversation(): void
+    {
+        [$lead, $agent] = $this->openAssist(CustomerFacingNeuronAgentStub::class);
+
+        $this->assertAsked($this->ask($lead, $agent));
+
+        $feed = new PeopleAiAssistChannelService()->findForPeople($lead->people);
+        $turn = $this->messagesOn($feed);
+
+        $this->assertCount(2, $turn);
+        foreach ($turn as $message) {
+            $this->assertSame([$feed->slug], $message->channels()->pluck('slug')->all());
+        }
+    }
+
+    public function testAssistTurnLeavesCustomerMessagesUnanswered(): void
+    {
+        [$lead, $agent] = $this->openAssist(CustomerFacingNeuronAgentStub::class);
+        $fromCustomer = $this->leadMessage($lead, 'Is it still available?');
+
+        $this->assertAsked($this->ask($lead, $agent));
+
+        $fromCustomer->refresh();
+        $this->assertFalse((bool) $fromCustomer->is_un_response);
+        $this->assertNull($fromCustomer->response_message_id);
+    }
+
+    public function testAssistReplySendsNoPush(): void
+    {
+        Notification::fake();
+        [$lead, $agent] = $this->openAssist(CustomerFacingNeuronAgentStub::class);
+
+        $this->assertAsked($this->ask($lead, $agent));
+
+        Notification::assertNotSentTo(auth()->user(), AgentReplyNotification::class);
+    }
+
+    public function testUnknownAssistSessionIsRejected(): void
+    {
+        [$lead, $agent] = $this->openAssist(CustomerFacingNeuronAgentStub::class);
+        $uuid = $this->personSession($lead->people)->uuid;
+        $sessions = Session::query()->where('agents_id', $agent->getId())->count();
+        $anotherAgent = $this->agent(CustomerFacingNeuronAgentStub::class);
+
+        $unknown = $this->ask($lead, $agent, ['session_id' => 'ai-assist-people-999999999-1-1']);
+        $unknownOfALead = $this->ask($lead, $agent, ['session_id' => 'ai-assist-999999999-1-1']);
+        $ofAnotherAgent = $this->ask($lead, $anotherAgent, ['session_id' => $uuid]);
+
+        foreach ([$unknown, $unknownOfALead, $ofAnotherAgent] as $response) {
+            $this->assertStringContainsString('AI Assist session not found', (string) $response->getContent());
+        }
+        $this->assertSame($sessions, Session::query()->where('agents_id', $agent->getId())->count());
+        $this->assertSame(0, Session::query()->where('agents_id', $anotherAgent->getId())->count());
+
+        // A rep's own chat with an agent starts the same way and keeps the fallback.
+        $ownChat = $this->ask($lead, $agent, ['session_id' => 'ai-assist-999999999-Users-1-1-1']);
+        $this->assertAsked($ownChat);
+        $this->assertNotSame($uuid, $ownChat->json('data.aiAgentUserChat.session_id'));
+    }
+
+    public function testQueuedQuestionIsSavedAndAnnouncedAtOnce(): void
+    {
+        Queue::fake();
+        Event::fake([ChannelMessageCreatedEvent::class]);
+        [$lead, $agent] = $this->openAssist(FakeAgentHandler::class);
+
+        $response = $this->ask($lead, $agent, ['async' => true, 'client_ref' => 'pending-1']);
+
+        $this->assertAsked($response);
+        $this->assertSame('pending', $response->json('data.aiAgentUserChat.status'));
+
+        $feed = new PeopleAiAssistChannelService()->findForPeople($lead->people);
+        $question = $this->messagesOn($feed)->sole();
+        $payload = $question->getMessage();
+
+        $this->assertSame((string) $question->getId(), $response->json('data.aiAgentUserChat.question_id'));
+        $this->assertSame((int) $question->getId(), (int) $feed->last_message_id);
+        $this->assertSame((int) $lead->people->getId(), (int) $question->entity(People::class)?->getId());
+        $this->assertSame((int) auth()->user()->getId(), (int) $question->users_id);
+        $this->assertSame(self::QUESTION, $payload['content']);
+        $this->assertTrue($payload['from_me']);
+        $this->assertTrue($payload['from_human']);
+        $this->assertFalse($payload['from_ia']);
+        $this->assertSame('pending-1', $payload['client_ref']);
+
+        Event::assertDispatched(
+            ChannelMessageCreatedEvent::class,
+            fn (ChannelMessageCreatedEvent $event): bool => $event->broadcastWith()['id'] === $question->getId()
+                && $event->broadcastWith()['channel_slug'] === $feed->slug,
+        );
+        Queue::assertPushed(
+            ProcessAgentChatTurnJob::class,
+            fn (ProcessAgentChatTurnJob $job): bool => $job->questionId === $question->getId()
+                && $job->currentLeadId === $lead->getId(),
+        );
+    }
+
+    public function testSavedQuestionDoesNotRunTheChannelRule(): void
+    {
+        Queue::fake();
+        [$lead, $agent] = $this->openAssist(FakeAgentHandler::class);
+        $feed = new PeopleAiAssistChannelService()->findForPeople($lead->people);
+        $rule = $this->watchWorkflowEvent(
+            WorkflowEnum::UPDATED->value,
+            Channel::class,
+            [['from_human', '==', 'true']],
+        );
+
+        $this->assertAsked($this->ask($lead, $agent, ['async' => true]));
+        $this->assertAsked($this->ask($lead, $agent));
+        $this->assertCount(0, $this->firedWith($rule), 'The agent would answer the question twice');
+
+        // The way an installed older version asks, which the rule still has to answer.
+        $feed->addMessage($this->leadMessage($lead, self::QUESTION, payload: ['from_human' => true]));
+        $this->assertCount(1, $this->firedWith($rule));
+    }
+
+    public function testTurnSavesOneQuestionAndOneReply(): void
+    {
+        Queue::fake();
+        [$lead, $agent] = $this->openAssist(FakeAgentHandler::class);
+        $questionId = (int) $this->ask($lead, $agent, ['async' => true])->json('data.aiAgentUserChat.question_id');
+
+        $this->runQueuedTurn();
+
+        $turn = $this->messagesOn(new PeopleAiAssistChannelService()->findForPeople($lead->people));
+        $this->assertCount(2, $turn);
+        [$question, $reply] = $turn->all();
+
+        $this->assertSame($questionId, (int) $question->getId());
+        $this->assertSame($questionId, (int) $reply->parent_id);
+        $this->assertSame($questionId, (int) $reply->response_message_id);
+        $this->assertTrue($reply->getMessage()['from_ia']);
+        $this->assertSame((int) $lead->people->getId(), (int) $reply->entity(People::class)?->getId());
+    }
+
+    public function testPendingQuestionIsNotInItsOwnHistory(): void
+    {
+        Queue::fake();
+        LeadSummaryStubProviders::reset();
+        LeadSummaryStubProviders::$window = 50_000;
+        [$lead, $agent] = $this->openAssist(LeadSummaryInternalAgentStub::class);
+        $earlier = $this->leadMessage($lead, 'Do you have the blue one?');
+        $earlier->addEntity($lead->people);
+        $this->assertAsked($this->ask($lead, $agent, ['async' => true]));
+
+        $this->runQueuedTurn();
+
+        $sent = implode("\n", array_map(
+            fn (NeuronMessage $message): string => (string) $message->getContent(),
+            FakeNeuronProvider::$lastMessages,
+        ));
+        $this->assertSame(1, substr_count($sent, self::QUESTION));
+        $this->assertStringContainsString($earlier->contentText(), $sent, 'The history did load');
+    }
+
+    public function testAssistSessionNeverStreams(): void
+    {
+        Queue::fake();
+        config(['queue.default' => 'redis']);
+        $this->useBroadcaster('pusher');
+        [$lead, $agent] = $this->openAssist(StreamingNeuronAgentStub::class);
+
+        $response = $this->ask($lead, $agent, ['stream' => true]);
+
+        $this->assertAsked($response);
+        $this->assertSame('pending', $response->json('data.aiAgentUserChat.status'));
+        $this->assertFalse($response->json('data.aiAgentUserChat.streaming'));
+        Queue::assertPushed(ProcessAgentChatTurnJob::class, fn (ProcessAgentChatTurnJob $job): bool => ! $job->streams);
+    }
+
+    public function testAssistReplyIsSavedAsPlainText(): void
+    {
+        LeadSummaryStubProviders::reset();
+        LeadSummaryStubProviders::$window = 50_000;
+        LeadSummaryStubProviders::$chats = new FakeNeuronProvider('{"response": "She wants the blue one."}');
+        [$lead, $agent] = $this->openAssist(LeadSummaryInternalAgentStub::class);
+
+        $this->assertAsked($this->ask($lead, $agent));
+
+        $reply = $this->messagesOn(new PeopleAiAssistChannelService()->findForPeople($lead->people))->last();
+        $this->assertSame('She wants the blue one.', $reply->contentText());
+    }
+
+    /** The question is in every open feed by then, and only this event stops them waiting. */
+    public function testASavedQuestionTheAgentCannotAnswerEndsAsFailed(): void
+    {
+        Queue::fake();
+        [$lead, $agent] = $this->openAssist(FakeAgentHandler::class);
+        $this->assertAsked($this->ask($lead, $agent, ['async' => true]));
+        $agent->update(['is_active' => false]);
+        Event::fake([AgentChatFailedEvent::class]);
+
+        $this->runQueuedTurn();
+
+        Event::assertDispatched(AgentChatFailedEvent::class);
+    }
+
+    /**
+     * @param class-string $handler
+     *
+     * @return array{Lead, Agent}
+     */
+    private function openAssist(string $handler): array
+    {
+        $lead = $this->makeLead();
+        $agent = $this->agent($handler);
+        new CreateAIAssistChannelAction($lead, app(Apps::class), $agent->getId())->execute();
+
+        return [$lead, $agent];
+    }
+
+    /**
+     * @param class-string $handler
+     */
+    private function agent(string $handler): Agent
+    {
+        $app = app(Apps::class);
+        $type = AgentType::factory()
+            ->withAppId($app->getId())
+            ->create(['provider' => 'neuron', 'handler' => $handler]);
+
+        return Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId(auth()->user()->getCurrentCompany()->getId())
+            ->create(['agent_type_id' => $type->getId()]);
+    }
+
+    private function personSession(People $people): Session
+    {
+        return Session::query()
+            ->answeringOn(new PeopleAiAssistChannelService()->findForPeople($people))
+            ->firstOrFail();
+    }
+
+    /**
+     * @return Collection<int, Message>
+     */
+    private function messagesOn(Channel $channel): Collection
+    {
+        return $channel->messages()->orderBy('messages.id')->get();
+    }
+
+    private function runQueuedTurn(): void
+    {
+        // Through the queue's own serialization: the job is rebuilt from the database, as in a worker.
+        unserialize(serialize(Queue::pushed(ProcessAgentChatTurnJob::class)->sole()))->handle();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function aiAssistOf(People $people): ?array
+    {
+        $response = $this->graphQL('
+            query($id: Mixed!) {
+                peoples(where: { column: ID, operator: EQ, value: $id }) {
+                    data { aiAssist { agent { id } session_id broadcast_channel } }
+                }
+            }
+        ', ['id' => $people->getId()]);
+
+        $this->assertArrayNotHasKey('errors', $response->json(), (string) $response->getContent());
+        $this->assertCount(1, $response->json('data.peoples.data'));
+
+        return $response->json('data.peoples.data.0.aiAssist');
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function ask(Lead $lead, Agent $agent, array $input = []): TestResponse
+    {
+        return $this->graphQL('
+            mutation($input: UserChatInput!) {
+                aiAgentUserChat(input: $input) { session_id status streaming question_id }
+            }
+        ', [
+            'input' => [
+                'agent_id' => (string) $agent->getId(),
+                'session_id' => $this->personSession($lead->people)->uuid,
+                'lead_id' => (string) $lead->getId(),
+                'message' => self::QUESTION,
+                ...$input,
+            ],
+        ]);
+    }
+
+    private function assertAsked(TestResponse $response): void
+    {
+        $this->assertArrayNotHasKey('errors', $response->json(), (string) $response->getContent());
+    }
+}

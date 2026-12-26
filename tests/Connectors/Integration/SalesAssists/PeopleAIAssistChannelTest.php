@@ -118,6 +118,19 @@ class PeopleAIAssistChannelTest extends TestCase
         $this->assertSame((int) $answer->getId(), (int) $personChannel->last_message_id);
     }
 
+    public function testAQuestionPostedWithoutRulesOnTheLeadsChannelIsOnThePersonsToo(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
+
+        $question = $this->message('Where do we stand with this lead?', fromHuman: true);
+        $leadChannel->addMessageWithoutRules($question);
+
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
+        $this->assertSame([(int) $question->getId()], $this->messageIdsOn($personChannel));
+        $this->assertSame((int) $question->getId(), (int) $leadChannel->fresh()->last_message_id);
+    }
+
     public function testTheGreetingOfTheLeadsChannelIsOnThePersonsOnce(): void
     {
         [$lead, $people, $agent] = $this->scaffold();

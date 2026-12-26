@@ -224,6 +224,8 @@ class AgentChatKernel
             attachments: $this->attachments,
             currentLead: $this->currentLead,
             documents: array_values($this->documents),
+            // userChat saves an AI Assist question before queueing its turn and passes it as the source.
+            question: $this->session->isAiAssist() ? $this->sourceMessage : null,
         )->execute();
     }
 

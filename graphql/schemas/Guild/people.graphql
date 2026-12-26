@@ -15,6 +15,13 @@ type PeopleAiState {
     currentLead: Lead
 }
 
+"The person's AI Assist: what `aiAgentUserChat` takes to ask about them, and where the end of a turn is announced."
+type PeopleAiAssist {
+    agent: AgentAi!
+    session_id: String!
+    broadcast_channel: String!
+}
+
 input PeopleAiStateInput {
     ai_mode: PeopleAiMode
     follow_up: Boolean
@@ -25,6 +32,11 @@ type People {
     uuid: String!
     aiState: PeopleAiState
         @field(resolver: "App\\GraphQL\\Guild\\Queries\\PeopleAiStateQuery@get")
+    "Null when AI Assist is off, there is no session, or its agent is deactivated. Never creates one."
+    aiAssist: PeopleAiAssist
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\PeopleAiAssistQuery@get"
+        )
     company: Company! @belongsTo
     user: User! @belongsTo
     name: String! @method(name: "getName")

@@ -66,9 +66,16 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   channel) and is answered about the person's newest open lead
   (`AIAssistAgentResponderAction::currentLead()`). What the leads' channels already hold is copied
   each time the person's channel is opened (`copyLeadsHistory()`), never per message.
+- **AI Assist is asked in two ways, and both have to keep working.** SalesAssist asks through
+  `aiAgentUserChat` on the session `People.aiAssist` returns, which runs the turn itself
+  (`Intelligence/Agents/CLAUDE.md` → "Asking on AI Assist"). Installed older versions and the native
+  app still post the question with `createMessage`, and the `updated` rule above answers it. A question
+  the first way saves goes through `Channel::addMessageWithoutRules()`: announced and copied to the
+  person like any other, but the rule does not run, or the agent would answer it twice.
 - **A message on a second channel is attached, not posted.** `Channel::attachMessage()` is the one
-  way: no rule, no announcement, the last message stays. `Channel::addMessage()`, the lead and
-  person conversation services and the AI Assist copy all go through it.
+  way: no rule, no announcement, the last message stays. `Channel::addMessage()`,
+  `addMessageWithoutRules()`, the lead and person conversation services and the AI Assist copy all go
+  through it.
 - **The conversation is the person's, never one lead's.** It is found by slug alone, so one a
   person's earlier lead opened (the legacy per-lead channels) is where a message about a later lead
   lands, and a lead lists the channels it owns (`Lead::socialChannels()`): the earlier lead then shows

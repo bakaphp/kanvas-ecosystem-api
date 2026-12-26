@@ -199,8 +199,14 @@ input UserChatInput {
     `broadcast_channel` as `text`, `reasoning`, `tool-call` and `tool-result` events, each wrapped
     in a `{streamId, sequence, type, data}` envelope; `agent.chat.response` still ends the turn and
     is the reply to keep. When they cannot, the request is answered as if `stream` was not sent.
+    An AI Assist session never streams: the turn is queued without it.
     """
     stream: Boolean
+    """
+    The client's own id for the question, kept on the question saved up front (`question_id`) so the
+    client can swap its pending copy for the saved one.
+    """
+    client_ref: String
 }
 
 input NeuronChatInput {
@@ -217,7 +223,7 @@ type UserChatResponse {
     """
     Null when status is `pending` — the turn is on the queue. The broadcast then carries
     `message_id`; fetch the turn with it (`response` in the payload is dropped whenever the
-    push exceeds Pusher's ~10KB cap, so never rely on it being there).
+    push exceeds Pusher's ~10KB cap, and always on an AI Assist session, so never rely on it being there).
     """
     message: Message
     """
@@ -235,6 +241,11 @@ type UserChatResponse {
     broadcast_channel: String!
     "True when this turn's pieces will be streamed on `broadcast_channel`; false when only the final reply will arrive."
     streaming: Boolean!
+    """
+    The question, already saved and announced on its channel. Only a queued turn on an AI Assist
+    session saves it up front; null on every other turn, where it is saved with the reply.
+    """
+    question_id: ID
 }
 
 extend type Mutation @guard {

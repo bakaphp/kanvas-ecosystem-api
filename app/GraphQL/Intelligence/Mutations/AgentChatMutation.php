@@ -27,8 +27,10 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\AgentTurnCancellationService;
 use Kanvas\Intelligence\Sessions\Actions\CreateSessionAction;
 use Kanvas\Intelligence\Sessions\Actions\CreateUserSessionAction;
+use Kanvas\Intelligence\Sessions\Actions\SaveChatQuestionAction;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session as DataTransferObjectSession;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Intelligence\Sessions\Services\UserAgentChannelService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
@@ -175,12 +177,29 @@ class AgentChatMutation
         // A request for a stream this agent or this server cannot give is answered as if never asked:
         // queueing it anyway would leave a client with no broadcaster waiting for a reply forever. A sync
         // queue runs the job inline, so the stream would be over before the client learns the channel.
-        $streaming = ! empty($input['stream'])
+        // AI Assist never streams: the pieces would put its text on a public channel. Asked to, it queues.
+        $isAiAssist = $session->isAiAssist();
+        $wantsStream = ! empty($input['stream']);
+        $streaming = $wantsStream
+            && ! $isAiAssist
             && config('queue.default') !== 'sync'
             && $agent->streamsReplies()
             && AgentChatBroadcastChannel::streamFor($agent, $session->uuid) !== null;
 
-        if ($streaming || $this->shouldRunAsync($input, $app)) {
+        if ($streaming || ($wantsStream && $isAiAssist) || $this->shouldRunAsync($input, $app)) {
+            $question = $isAiAssist
+                ? new SaveChatQuestionAction(
+                    session: $session,
+                    agent: $agent,
+                    user: $user,
+                    message: $message,
+                    images: array_values($mergedImages),
+                    attachments: $attachments,
+                    documents: array_values($mergedFiles),
+                    clientRef: $input['client_ref'] ?? null,
+                )->execute()
+                : null;
+
             ProcessAgentChatTurnJob::dispatch(
                 app: $app,
                 agent: $agent,
@@ -192,6 +211,7 @@ class AgentChatMutation
                 attachmentIds: array_map(static fn (Filesystem $file): int => $file->getId(), $attachments),
                 currentLeadId: $currentLead?->getId(),
                 streams: $streaming,
+                questionId: $question?->getId(),
             );
 
             return [
@@ -202,6 +222,7 @@ class AgentChatMutation
                 'status' => AgentChatStatusEnum::PENDING->value,
                 'broadcast_channel' => AgentChatBroadcastChannel::nameFor($agent, $session->uuid),
                 'streaming' => $streaming,
+                'question_id' => $question?->getId(),
             ];
         }
 
@@ -214,7 +235,7 @@ class AgentChatMutation
             attachments: $attachments,
             currentLead: $currentLead,
             documents: $mergedFiles,
-            rendersArtifacts: true,
+            rendersArtifacts: ! $isAiAssist,
         );
 
         try {
@@ -236,6 +257,7 @@ class AgentChatMutation
             'status' => AgentChatStatusEnum::COMPLETED->value,
             'broadcast_channel' => AgentChatBroadcastChannel::nameFor($agent, $session->uuid),
             'streaming' => false,
+            'question_id' => null,
         ];
     }
 
@@ -308,7 +330,8 @@ class AgentChatMutation
     }
 
     /**
-     *  - session_id explicit → continue that session (back-compat)
+     *  - session_id explicit → continue that session (back-compat); an AI Assist one that is not
+     *    found is refused, because the fallback below can end on the customer's own conversation
      *  - lead_id → find or create the prospect's People-keyed session (one per
      *    People + Agent for the lifetime of the prospect)
      *  - neither → anonymous User-scoped session
@@ -328,6 +351,10 @@ class AgentChatMutation
 
             if ($session !== null) {
                 return $session;
+            }
+
+            if (SessionChannelService::isAiAssistSessionUuid((string) $input['session_id'])) {
+                throw new ValidationException('AI Assist session not found.');
             }
         }
 
