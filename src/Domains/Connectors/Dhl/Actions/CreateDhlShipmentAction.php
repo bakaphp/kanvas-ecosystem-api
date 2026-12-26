@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Dhl\Actions;
 
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -33,6 +34,11 @@ class CreateDhlShipmentAction
     public const string LOCK_PREFIX = 'dhl-booking:';
     public const int LOCK_SECONDS = 300;
 
+    public static function bookingLock(Order $order): Lock
+    {
+        return Cache::lock(self::LOCK_PREFIX . $order->uuid, self::LOCK_SECONDS);
+    }
+
     public function __construct(protected Order $order)
     {
     }
@@ -45,7 +51,7 @@ class CreateDhlShipmentAction
             return $this->skipped('The order was not quoted with DHL');
         }
 
-        $lock = Cache::lock(self::LOCK_PREFIX . $this->order->uuid, self::LOCK_SECONDS);
+        $lock = self::bookingLock($this->order);
 
         if (! $lock->get()) {
             return $this->skipped('Another booking of this order is running');

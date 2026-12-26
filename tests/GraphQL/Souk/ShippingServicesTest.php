@@ -38,6 +38,16 @@ final class ShippingServicesTest extends TestCase
         $this->assertSame(['inposdom:certificado', 'inposdom:ems'], $codes);
     }
 
+    public function testAServiceARuleCannotNameIsLeftOut(): void
+    {
+        $company = Companies::factory()->create();
+        $this->importRateCards($company, $this->rateCards('inposdom', ['ems' => 'EMS', 'ground saver' => 'Ground Saver']));
+
+        $codes = $this->codes(new ListShippingServicesAction(app(Apps::class), $company)->execute());
+
+        $this->assertSame(['inposdom:ems'], $codes);
+    }
+
     public function testAnActiveDhlIntegrationAddsTheDhlProducts(): void
     {
         $company = Companies::factory()->create();

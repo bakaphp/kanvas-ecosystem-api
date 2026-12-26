@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\Dhl\Activities;
 use Baka\Contracts\AppInterface;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Connectors\Dhl\Actions\CreateDhlShipmentAction;
+use Kanvas\Connectors\Dhl\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Dhl\Exceptions\DhlBookingException;
 use Kanvas\Souk\Orders\Actions\SendOrderEmailsAction;
 use Kanvas\Souk\Orders\Enums\DeliveryOrderStatusEnum;
@@ -58,15 +59,9 @@ class CreateDhlShipmentActivity extends KanvasActivity implements WorkflowActivi
 
     private function failBooking(Model $order, DhlBookingException $exception, ?string $fromStatus = null): array
     {
-        $revertedTo = null;
-
-        if (! $exception->mayExistAtDhl()) {
-            $revertedTo = $fromStatus ?? DeliveryOrderStatusEnum::CONFIRMED->value;
-
-            if (! $order->revertToStatus($order->company->user, $revertedTo)) {
-                $revertedTo = null;
-            }
-        }
+        $revertedTo = $exception->mayExistAtDhl()
+            ? null
+            : $this->revertRefusedBooking($order, $fromStatus ?? DeliveryOrderStatusEnum::CONFIRMED->value);
 
         new SendOrderEmailsAction(
             $order,
@@ -80,5 +75,30 @@ class CreateDhlShipmentActivity extends KanvasActivity implements WorkflowActivi
             'message' => $exception->getMessage(),
             'reverted_to' => $revertedTo,
         ]);
+    }
+
+    private function revertRefusedBooking(Model $order, string $toStatus): ?string
+    {
+        $lock = CreateDhlShipmentAction::bookingLock($order);
+
+        if (! $lock->get()) {
+            return null;
+        }
+
+        try {
+            if ($order->get(CustomFieldEnum::BOOKING_STATE->value) !== null) {
+                return null;
+            }
+
+            $reverted = $order->revertToStatus(
+                $order->company->user,
+                $toStatus,
+                DeliveryOrderStatusEnum::READY_FOR_DISPATCH->value
+            );
+
+            return $reverted ? $toStatus : null;
+        } finally {
+            $lock->release();
+        }
     }
 }

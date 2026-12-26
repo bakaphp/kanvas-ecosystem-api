@@ -76,7 +76,7 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
 - **Service catalog for the rule form.** `shippingServices` (`@can view` on `FreeShippingRule`) lists the
   `provider:service_code` pairs a rule's `services` can name: `ListShippingServicesAction` asks every provider
   `ShippingProviderFactory::forCompany()` returns that implements `ShippingServiceCatalogInterface` (rate cards
-  from their rows, DHL from `DhlProductEnum`). It never quotes.
+  from their rows, DHL from `DhlProductEnum`), keeping only pairs the rule validator accepts (`ShippingService::isValidCode()`, the one format check both use). It never quotes.
 - **The rules are rows**, not a setting: `free_shipping_rules` (name, `is_active`, `mixed_cart`, `services`,
   `starts_at`/`ends_at`) and `free_shipping_rule_conditions` (`type`, `operator`, `value`, `amount`, `currency`),
   both on the `commerce` connection, models under `Shipping\FreeShipping\Models`. Admins manage them with
