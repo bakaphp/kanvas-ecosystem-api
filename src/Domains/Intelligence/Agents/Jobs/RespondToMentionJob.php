@@ -31,6 +31,8 @@ use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
+use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Support\MentionHandle;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
@@ -155,6 +157,10 @@ final class RespondToMentionJob implements ShouldQueue
             handler: $handler,
             media: [...$images, ...$documents],
         )->execute();
+
+        if ($subjectEntity instanceof Plan && $this->agent->is($subjectEntity->agent)) {
+            ReportStuckPlanJob::scheduleIfLeftIdle($subjectEntity, $this->agent);
+        }
 
         // An agent that answers an acknowledgement with an acknowledgement is the loop the budget was
         // added to survive; this is what stops it being spent on nothing in the first place.
