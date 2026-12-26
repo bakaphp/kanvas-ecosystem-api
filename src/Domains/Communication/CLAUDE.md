@@ -66,6 +66,10 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   channel) and is answered about the person's newest open lead
   (`AIAssistAgentResponderAction::currentLead()`). What the leads' channels already hold is copied
   each time the person's channel is opened (`copyLeadsHistory()`), never per message.
+- **An AI Assist channel is known by its slug and record, not its name.** `createMessage` on a slug
+  with no channel yet opens one named after the slug. `Channel::isRecordAiAssistChannel()` (and through
+  it `isAiAssistChannel()` / `isInternalChannel()`) still recognises it, and `CreateAIAssistChannelAction`
+  gives it its name when it opens it, which the rule that answers there goes by.
 - **AI Assist is asked in two ways, and both have to keep working.** SalesAssist asks through
   `aiAgentUserChat` on the session `People.aiAssist` returns, which runs the turn itself
   (`Intelligence/Agents/CLAUDE.md` → "Asking on AI Assist"). Installed older versions and the native

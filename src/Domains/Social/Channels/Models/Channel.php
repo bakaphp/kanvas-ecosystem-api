@@ -18,7 +18,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Inventory\Categories\Traits\HasCategoriesTrait;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageAttachedEvent;
@@ -264,17 +264,26 @@ class Channel extends BaseModel
 
     public function isAiAssistChannel(): bool
     {
-        return $this->name == ChannelNameEnum::AI_ASSIST->value;
+        return $this->name == ChannelNameEnum::AI_ASSIST->value || $this->isRecordAiAssistChannel();
     }
 
     /**
      * Staff asking the assistant about a lead or a person. A rep's own chat with an agent is not one,
      * though its slug starts with `ai-assist-` too.
+     *
+     * By slug and record, never by name: a message sent to a slug that has no channel yet opens one
+     * named after the slug (CreateMessageAction).
      */
     public function isRecordAiAssistChannel(): bool
     {
-        return $this->isAiAssistChannel()
-            && in_array($this->entity_namespace, [Lead::class, People::class], true);
+        return in_array(
+            $this->slug,
+            [
+                SessionChannelService::createChannelSlug('ai-assist', (string) $this->entity_id),
+                SessionChannelService::createChannelSlug('ai-assist', 'people-' . $this->entity_id),
+            ],
+            true
+        );
     }
 
     /**

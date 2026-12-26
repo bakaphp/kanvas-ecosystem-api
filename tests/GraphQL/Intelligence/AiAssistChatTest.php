@@ -13,6 +13,7 @@ use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
 use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
@@ -23,12 +24,19 @@ use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Notifications\AgentReplyNotification;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
+use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Actions\CreateMessageAction;
+use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
+use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use NeuronAI\Chat\Messages\Message as NeuronMessage;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Intelligence\Agents\Concerns\SwitchesBroadcaster;
 use Tests\Stubs\Intelligence\CustomerFacingNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeAgentHandler;
@@ -117,9 +125,11 @@ final class AiAssistChatTest extends TestCase
         $this->assertNull($this->aiAssistOf($lead->people), 'The agent is deactivated');
     }
 
-    public function testAssistTurnStaysOffTheLeadConversation(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAssistTurnStaysOffTheLeadConversation(bool $openedByAMessage): void
     {
-        [$lead, $agent] = $this->openAssist(CustomerFacingNeuronAgentStub::class);
+        [$lead, $agent] = $this->openAssist(CustomerFacingNeuronAgentStub::class, $openedByAMessage);
 
         $this->assertAsked($this->ask($lead, $agent));
 
@@ -132,9 +142,11 @@ final class AiAssistChatTest extends TestCase
         }
     }
 
-    public function testAssistTurnLeavesCustomerMessagesUnanswered(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAssistTurnLeavesCustomerMessagesUnanswered(bool $openedByAMessage): void
     {
-        [$lead, $agent] = $this->openAssist(CustomerFacingNeuronAgentStub::class);
+        [$lead, $agent] = $this->openAssist(CustomerFacingNeuronAgentStub::class, $openedByAMessage);
         $fromCustomer = $this->leadMessage($lead, 'Is it still available?');
 
         $this->assertAsked($this->ask($lead, $agent));
@@ -177,11 +189,13 @@ final class AiAssistChatTest extends TestCase
         $this->assertNotSame($uuid, $ownChat->json('data.aiAgentUserChat.session_id'));
     }
 
-    public function testQueuedQuestionIsSavedAndAnnouncedAtOnce(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testQueuedQuestionIsSavedAndAnnouncedAtOnce(bool $openedByAMessage): void
     {
         Queue::fake();
         Event::fake([ChannelMessageCreatedEvent::class]);
-        [$lead, $agent] = $this->openAssist(FakeAgentHandler::class);
+        [$lead, $agent] = $this->openAssist(FakeAgentHandler::class, $openedByAMessage);
 
         $response = $this->ask($lead, $agent, ['async' => true, 'client_ref' => 'pending-1']);
 
@@ -212,6 +226,21 @@ final class AiAssistChatTest extends TestCase
             fn (ProcessAgentChatTurnJob $job): bool => $job->questionId === $question->getId()
                 && $job->currentLeadId === $lead->getId(),
         );
+    }
+
+    public function testOpeningAChannelAMessageCreatedGivesItItsName(): void
+    {
+        $lead = $this->makeLead();
+        $agent = $this->agent(FakeAgentHandler::class);
+        $created = $this->sendToAssistSlug($lead->people);
+        $this->assertTrue($created->isInternalChannel(), 'Never read as the customer\'s conversation');
+
+        new CreateAIAssistChannelAction($lead->people, app(Apps::class), $agent->getId())->execute();
+
+        $opened = new PeopleAiAssistChannelService()->findForPeople($lead->people);
+        $this->assertSame((int) $created->getId(), (int) $opened->getId());
+        $this->assertSame(ChannelNameEnum::AI_ASSIST->value, $opened->name);
+        $this->assertSame($created->slug, $opened->slug);
     }
 
     public function testSavedQuestionDoesNotRunTheChannelRule(): void
@@ -348,16 +377,52 @@ final class AiAssistChatTest extends TestCase
 
     /**
      * @param class-string $handler
+     * @param bool $openedByAMessage the person's channel as live ones exist: a message sent to its slug
+     *                               opened it, so it is named after the slug, and it got its session later
      *
      * @return array{Lead, Agent}
      */
-    private function openAssist(string $handler): array
+    private function openAssist(string $handler, bool $openedByAMessage = false): array
     {
         $lead = $this->makeLead();
         $agent = $this->agent($handler);
+
+        if ($openedByAMessage) {
+            $this->sendToAssistSlug($lead->people);
+        }
+
         new CreateAIAssistChannelAction($lead, app(Apps::class), $agent->getId())->execute();
 
+        if ($openedByAMessage) {
+            $feed = new PeopleAiAssistChannelService()->findForPeople($lead->people);
+            $feed->update(['name' => $feed->slug]);
+        }
+
         return [$lead, $agent];
+    }
+
+    /** What createMessage does for a slug that has no channel yet. */
+    private function sendToAssistSlug(People $people): Channel
+    {
+        $slug = SessionChannelService::aiAssistSlug($people);
+
+        new CreateMessageAction(
+            new MessageInput(
+                app: $people->app,
+                company: $people->company,
+                user: auth()->user(),
+                type: MessageTypeService::getOrCreate($people->app, LeadMessageTypeEnum::AI_ASSIST->value),
+                message: ['content' => 'Asked before the channel existed', 'from_me' => true, 'from_human' => true],
+                channel_slug: $slug,
+            ),
+            SystemModulesRepository::getByModelName(People::class, $people->app),
+            $people->getId(),
+        )->execute();
+
+        $channel = new PeopleAiAssistChannelService()->findForPeople($people);
+        $this->assertSame($slug, $channel?->name, 'createMessage names a new channel after its slug');
+
+        return $channel;
     }
 
     /**
@@ -384,11 +449,17 @@ final class AiAssistChatTest extends TestCase
     }
 
     /**
+     * What aiAgentUserChat saved there, oldest first.
+     *
      * @return Collection<int, Message>
      */
     private function messagesOn(Channel $channel): Collection
     {
-        return $channel->messages()->orderBy('messages.id')->get();
+        return $channel->messages()
+            ->orderBy('messages.id')
+            ->get()
+            ->filter(fn (Message $message): bool => isset($message->getMessage()['session_id']))
+            ->values();
     }
 
     private function sentToTheModel(): string
