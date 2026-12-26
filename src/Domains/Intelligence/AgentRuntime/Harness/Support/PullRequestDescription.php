@@ -22,7 +22,7 @@ final class PullRequestDescription
         $sections = $handoff === null
             ? [self::section('Summary', self::plain((string) $session->handoff))]
             : [
-                self::section('Summary', self::bullets($handoff['done'] ?? null)),
+                self::section('Summary', self::why($handoff) . self::bullets($handoff['done'] ?? null)),
                 self::section('Testing', self::plain((string) $session->testsReport()) . self::output($handoff)),
                 self::section('Notes', self::bullets([
                     ...self::decisions($handoff['decisions'] ?? null),
@@ -35,6 +35,16 @@ final class PullRequestDescription
             . '. Written by an agent: review before merging._';
 
         return implode("\n\n", array_filter($sections));
+    }
+
+    /**
+     * @param array<string, mixed> $handoff
+     */
+    private static function why(array $handoff): string
+    {
+        $why = is_string($handoff['why'] ?? null) ? Str::trimToNull(Str::squish($handoff['why'])) : null;
+
+        return $why !== null ? self::plain($why) . "\n\n" : '';
     }
 
     /**

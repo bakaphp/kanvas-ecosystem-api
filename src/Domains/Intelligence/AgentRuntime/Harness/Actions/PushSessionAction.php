@@ -131,7 +131,7 @@ class PushSessionAction
         $candidates = [$handoff['title'] ?? null, $done[0] ?? null, $this->session->task?->title];
 
         foreach ($candidates as $candidate) {
-            $title = is_string($candidate) ? Str::trimToNull(Str::squish($candidate)) : null;
+            $title = is_string($candidate) ? Str::trimToNull(Str::squish(str_replace('**', '', $candidate))) : null;
 
             if ($title !== null) {
                 return Str::limit($title, 72, preserveWords: true);

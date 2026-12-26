@@ -14,7 +14,8 @@ class PullRequestDescriptionTest extends TestCase
     {
         $description = $this->describe((string) json_encode([
             'title' => 'Add a checker',
-            'done' => ['Added `check.mjs`.', '', ['not a string']],
+            'why' => 'Missing translations reached the site unnoticed. Now a command finds them.',
+            'done' => ['**Checker.** Added `check.mjs`.', '', ['not a string']],
             'remaining' => [],
             'decisions' => [['what' => 'Used node:test.', 'why' => 'No new dependency.'], 'Kept it small.'],
             'gotchas' => ['Run it from the root.'],
@@ -24,7 +25,9 @@ class PullRequestDescriptionTest extends TestCase
         $this->assertSame(<<<'MD'
             ## Summary
 
-            - Added `check.mjs`.
+            Missing translations reached the site unnoticed. Now a command finds them.
+
+            - **Checker.** Added `check.mjs`.
 
             ## Testing
 
