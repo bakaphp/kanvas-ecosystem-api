@@ -262,16 +262,18 @@ final class FirstMessageCommandsTest extends TestCase
         $this->assertQueued([$lead->getId()]);
     }
 
-    public function testAllLeavesOldLeadsOutAndRespectsTheLimit(): void
+    public function testAllLeavesOldLeadsOutAndSendsToTheNewestUpToTheLimit(): void
     {
         $this->firstMessageAgent();
-        $this->unsentLead(crmCreatedAt: now()->subDays(9));
-        $first = $this->unsentLead();
-        $this->unsentLead();
+        $newest = $this->unsentLead();
+        $older = $this->unsentLead();
+        Lead::query()->whereKey($older->getId())->update(['created_at' => now()->subHours(4)]);
+        $old = $this->unsentLead(crmCreatedAt: now()->subDays(9));
+        Lead::query()->whereKey($old->getId())->update(['created_at' => now()->subHours(2)]);
 
         $this->sendCommand(['--all' => true, '--limit' => 1, '--send' => true]);
 
-        $this->assertQueued([$first->getId()]);
+        $this->assertQueued([$newest->getId()]);
     }
 
     public function testTheSendCommandNeedsToKnowWhichLeads(): void

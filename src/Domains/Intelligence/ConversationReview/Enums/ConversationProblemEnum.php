@@ -65,28 +65,45 @@ enum ConversationProblemEnum: string
     }
 
     /**
-     * The clock is read by the rules alone: a model does not know how long an answer was allowed to take.
-     *
+     * What the messages, the tools and the clock prove. The rules alone report it: a model that reads the
+     * same conversation twice answers differently. WROTE_AFTER_OPT_OUT is left to both: the rule takes the first
+     * message after a STOP for its confirmation without reading what it says.
+     */
+    public function isProvedByRules(): bool
+    {
+        return match ($this) {
+            self::PROMISE_NOT_DONE,
+            self::BOOKED_NO_HANDOFF,
+            self::CUSTOMER_UNANSWERED,
+            self::REPEATED_MESSAGE,
+            self::TOOL_ERROR,
+            self::SEND_FAILED,
+            self::SLOW_ANSWER,
+            self::SLOW_FIRST_MESSAGE => true,
+            default => false,
+        };
+    }
+
+    /**
      * @return list<self>
      */
     public static function forAi(): array
     {
         return array_values(array_filter(
             self::cases(),
-            fn (self $problem): bool => ! in_array($problem, [self::SLOW_ANSWER, self::SLOW_FIRST_MESSAGE], true)
+            fn (self $problem): bool => ! $problem->isProvedByRules()
         ));
     }
 
     /**
-     * What the problem takes off a conversation's 100: 50 when the customer was misled or left waiting.
+     * What the problem takes off a conversation's 100. Only one the rules prove takes 50, and writing after an opt-out.
      */
     public function points(): int
     {
         return match ($this) {
             self::PROMISE_NOT_DONE,
             self::CUSTOMER_UNANSWERED,
-            self::WROTE_AFTER_OPT_OUT,
-            self::WRONG_INFORMATION => 50,
+            self::WROTE_AFTER_OPT_OUT => 50,
             self::WRONG_TONE, self::OTHER => 10,
             default => 20,
         };
