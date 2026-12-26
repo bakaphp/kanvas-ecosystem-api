@@ -23,7 +23,9 @@ class CreateDiscountAction
 
     public function execute(): Discount
     {
-        $isCredit = $this->isAutoAppliedCredit();
+        $type = DiscountType::getById($this->data->discount_type_id);
+        $this->data = $this->data->forType($type);
+        $isCredit = $type->isAutoAppliedCredit();
 
         new AssertDiscountFreeShippingRuleAction($this->app, $this->company, $this->data)->execute();
 
@@ -81,10 +83,5 @@ class CreateDiscountAction
             'min_order_value' => null,
             'max_discount_amount' => null,
         ];
-    }
-
-    protected function isAutoAppliedCredit(): bool
-    {
-        return DiscountType::getById($this->data->discount_type_id)->isAutoAppliedCredit();
     }
 }

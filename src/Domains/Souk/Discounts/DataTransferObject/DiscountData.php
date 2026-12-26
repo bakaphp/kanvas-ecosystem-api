@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Discounts\DataTransferObject;
 
 use DateTime;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Souk\Discounts\Models\DiscountType;
 use Spatie\LaravelData\Attributes\DataCollectionOf;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\DataCollection;
@@ -15,7 +17,7 @@ class DiscountData extends Data
         public string $name,
         public string $description,
         public int $discount_type_id,
-        public float $value,
+        public ?float $value,
         #[DataCollectionOf(DiscountConditionData::class)]
         public DataCollection $conditions,
         public bool $is_percentage = false,
@@ -29,5 +31,23 @@ class DiscountData extends Data
         public ?int $usage_limit = null,
         public ?int $free_shipping_rule_id = null,
     ) {
+    }
+
+    public function forType(DiscountType $type): self
+    {
+        if (! $type->isFreeShipping()) {
+            if ($this->value === null) {
+                throw new ValidationException('A ' . $type->name . ' discount needs a value');
+            }
+
+            return $this;
+        }
+
+        $data = clone $this;
+        $data->value = 0.0;
+        $data->is_percentage = false;
+        $data->max_discount_amount = null;
+
+        return $data;
     }
 }

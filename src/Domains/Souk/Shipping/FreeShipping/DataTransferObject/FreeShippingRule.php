@@ -43,8 +43,8 @@ class FreeShippingRule extends Data
             isActive: (bool) ($data['is_active'] ?? true),
             mixedCart: FreeShippingMixedCartEnum::from((string) ($data['mixed_cart'] ?? 'all_or_nothing')),
             services: $data['services'] ?? [FreeShippingRuleEvaluator::CHEAPEST_SERVICE],
-            startsAt: isset($data['starts_at']) ? Carbon::parse($data['starts_at']) : null,
-            endsAt: isset($data['ends_at']) ? Carbon::parse($data['ends_at']) : null,
+            startsAt: self::dateFrom($data['starts_at'] ?? null, $company),
+            endsAt: self::dateFrom($data['ends_at'] ?? null, $company),
             conditions: self::conditionsFrom($data['conditions'] ?? []),
         );
     }
@@ -65,10 +65,10 @@ class FreeShippingRule extends Data
             mixedCart: FreeShippingMixedCartEnum::from((string) ($data['mixed_cart'] ?? $rule->mixed_cart)),
             services: $data['services'] ?? $rule->services,
             startsAt: array_key_exists('starts_at', $data)
-                ? self::dateFrom($data['starts_at'])
+                ? self::dateFrom($data['starts_at'], $company)
                 : $rule->starts_at,
             endsAt: array_key_exists('ends_at', $data)
-                ? self::dateFrom($data['ends_at'])
+                ? self::dateFrom($data['ends_at'], $company)
                 : $rule->ends_at,
             conditions: isset($data['conditions']) ? self::conditionsFrom($data['conditions']) : null,
             sent: self::sentFields($data),
@@ -96,10 +96,27 @@ class FreeShippingRule extends Data
 
     public function normalizedServices(): array
     {
-        return array_values(array_unique(array_map(
-            fn (string $service): string => strtolower(trim($service)),
-            $this->services
-        )));
+        $services = [];
+
+        foreach ($this->services as $service) {
+            $service = self::canonicalService($service);
+            $services[strtolower($service)] ??= $service;
+        }
+
+        return array_values($services);
+    }
+
+    private static function canonicalService(string $service): string
+    {
+        $service = trim($service);
+
+        if (strcasecmp($service, FreeShippingRuleEvaluator::CHEAPEST_SERVICE) === 0) {
+            return FreeShippingRuleEvaluator::CHEAPEST_SERVICE;
+        }
+
+        [$provider, $code] = array_pad(explode(':', $service, 2), 2, '');
+
+        return strtolower($provider) . ':' . $code;
     }
 
     private static function sentFields(array $data): array
@@ -113,9 +130,13 @@ class FreeShippingRule extends Data
         ));
     }
 
-    private static function dateFrom(mixed $value): ?Carbon
+    private static function dateFrom(mixed $value, CompanyInterface $company): ?Carbon
     {
-        return $value === null ? null : Carbon::parse($value);
+        if ($value === null) {
+            return null;
+        }
+
+        return Carbon::parse($value)->shiftTimezone($company->getTimezoneOrUtc())->utc();
     }
 
     private static function conditionsFrom(array $conditions): array
