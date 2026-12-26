@@ -13,6 +13,7 @@ enum ProjectIngestTypeEnum: string
     case TRANSCRIPT = 'transcript';
     case EMAIL = 'email';
     case MENTION = 'mention';
+    case ERROR_REPORT = 'error_report';
 
     public function messageVerb(): string
     {
@@ -20,6 +21,7 @@ enum ProjectIngestTypeEnum: string
             self::TRANSCRIPT => 'meeting-transcript',
             self::EMAIL => 'project-email',
             self::MENTION => 'project-mention',
+            self::ERROR_REPORT => 'project-error-report',
         };
     }
 
@@ -33,6 +35,7 @@ enum ProjectIngestTypeEnum: string
             self::TRANSCRIPT => 'meeting',
             self::EMAIL => 'email',
             self::MENTION => 'mention',
+            self::ERROR_REPORT => 'error report',
         };
     }
 
@@ -42,6 +45,7 @@ enum ProjectIngestTypeEnum: string
             self::TRANSCRIPT => 'transcript',
             self::EMAIL => 'body',
             self::MENTION => 'message',
+            self::ERROR_REPORT => 'details',
         };
     }
 
@@ -51,6 +55,15 @@ enum ProjectIngestTypeEnum: string
      * mention is the message.
      */
     public function isStoredAsFile(): bool
+    {
+        return $this === self::TRANSCRIPT;
+    }
+
+    /**
+     * Only a meeting covers several subjects at once, so only a transcript is split into topics before
+     * routing; an email, a mention or an error report goes to one place whole.
+     */
+    public function coversSeveralTopics(): bool
     {
         return $this === self::TRANSCRIPT;
     }
