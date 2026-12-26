@@ -147,6 +147,9 @@ trait HasKanvasAgentBehavior
     protected ?int $inboundMessageId = null;
     protected ?string $turnId = null;
 
+    /** The message this turn answers, as it came in. */
+    protected ?string $turnSaid = null;
+
     /** @var list<int> */
     protected array $inboundMessageIds = [];
 
@@ -369,9 +372,18 @@ trait HasKanvasAgentBehavior
         ]))));
     }
 
-    public function setTurnId(?string $turnId): void
+    public function setTurnId(?string $turnId, ?string $said = null): void
     {
         $this->turnId = $turnId;
+        $this->turnSaid = $said;
+    }
+
+    /**
+     * What the person said this turn: nothing on a turn nobody typed, whatever text drove it.
+     */
+    public function personSaid(): ?string
+    {
+        return $this->privateUserTurn || $this->unattendedTurn ? '' : $this->turnSaid;
     }
 
     public function currentTurnId(): ?string

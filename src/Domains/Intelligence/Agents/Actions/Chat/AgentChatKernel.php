@@ -18,8 +18,11 @@ use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
+use Kanvas\Intelligence\Agents\Services\AgentTurnResponse;
 use Kanvas\Intelligence\Sessions\Actions\PersistChatTurnToSocialAction;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Plan\Models\Plan;
+use Kanvas\NervousSystem\Plan\Support\AnsweringTurn;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
@@ -47,6 +50,7 @@ class AgentChatKernel
      *                                backend keeps them URL-in-prompt (it rejects non-image uploads).
      * @param list<Filesystem> $attachments Freshly uploaded files to attach to the persisted user Message.
      * @param list<int> $burstMessageIds Social messages represented in the combined inbound prompt.
+     * @param Plan|null $answersAskerOf The plan whose asker the caller posts this turn's reply to.
      */
     public function __construct(
         protected readonly Agent $agent,
@@ -69,6 +73,7 @@ class AgentChatKernel
         protected readonly ?Users $conversationHuman = null,
         protected readonly bool $streams = false,
         protected readonly bool $outsideContent = false,
+        protected readonly ?Plan $answersAskerOf = null,
     ) {
     }
 
@@ -111,9 +116,13 @@ class AgentChatKernel
         $startTime = microtime(true);
         $sessionId = $this->session?->uuid ?? '';
 
+        $turn = new AnsweringTurn($this->agent, $this->personReading(), $this->answersAskerOf);
+
         try {
-            $response = $this->runHandler();
+            $response = $turn->run(fn (): string => $this->runHandler());
         } catch (Throwable $e) {
+            $turn->settle(replied: false);
+
             throw AgentProviderException::fromThrowable($e, $this->agent);
         }
 
@@ -126,6 +135,8 @@ class AgentChatKernel
         if ($this->persistConversation) {
             $this->persistConversationToSocial($response);
         }
+
+        $turn->settle(replied: ! $this->endedOnFallback() && ! AgentTurnResponse::isNoOp($response));
 
         // A private turn is one nobody typed. Whatever drove it delivers the reply itself, so broadcasting
         // here would show the driving prompt as a chat message and the reply twice.
@@ -141,6 +152,13 @@ class AgentChatKernel
         );
 
         return $response;
+    }
+
+    private function personReading(): ?Users
+    {
+        return $this->unattended || $this->privateUserTurn || $this->outsideContent
+            ? null
+            : $this->conversationHuman ?? $this->user;
     }
 
     /**

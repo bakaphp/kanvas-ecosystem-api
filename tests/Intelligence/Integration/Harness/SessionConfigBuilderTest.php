@@ -64,6 +64,17 @@ class SessionConfigBuilderTest extends TestCase
         }
     }
 
+    /** Exact forms only: `hostname <name>` renames the machine and `date <value>` sets its clock. */
+    public function testBashPermissionsAllowAskingTheMachineWhatItIsButNotChangingIt(): void
+    {
+        $bash = new SessionConfigBuilder(app(Apps::class))->toArray()['permission']['bash'];
+
+        foreach (['hostname', 'date', 'pwd'] as $command) {
+            $this->assertSame('allow', $bash[$command], $command);
+            $this->assertArrayNotHasKey($command . ' *', $bash);
+        }
+    }
+
     public function testProviderIsDeclaredOpenAiCompatibleAndTheApiKeyNeverReachesTheFile(): void
     {
         $app = app(Apps::class);

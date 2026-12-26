@@ -498,6 +498,28 @@ class FileTextExtractorTest extends TestCase
         $this->assertStringContainsString('$45,000.00', $text);
     }
 
+    public function testDataPastABlankStretchAtTheRowLimitMarksTheSheetPartial(): void
+    {
+        $book = new Spreadsheet();
+        $book->getActiveSheet()->setCellValue('A1', 'sku');
+        $book->getActiveSheet()->setCellValue('A2050', 'WIDGET-9');
+
+        $sheets = new FileTextExtractor()->sheetRows($this->xlsxBytes($book), 'xlsx');
+
+        $this->assertTrue($sheets[0]['partial']);
+    }
+
+    public function testFormattingPastTheRowLimitDoesNotMarkTheSheetPartial(): void
+    {
+        $book = new Spreadsheet();
+        $book->getActiveSheet()->setCellValue('A1', 'sku');
+        $book->getActiveSheet()->getStyle('A2050')->getFont()->setBold(true);
+
+        $sheets = new FileTextExtractor()->sheetRows($this->xlsxBytes($book), 'xlsx');
+
+        $this->assertFalse($sheets[0]['partial']);
+    }
+
     private function xlsxBytes(Spreadsheet $book): string
     {
         $path = tempnam(sys_get_temp_dir(), 'xlsxtest') . '.xlsx';

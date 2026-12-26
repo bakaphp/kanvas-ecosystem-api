@@ -216,7 +216,8 @@ final class ReviewConversationsCommandTest extends TestCase
 
     public function testWhatCameAfterTheReviewedDayDoesNotPushItOut(): void
     {
-        $day = now()->subDays(10);
+        // Noon in New York, so the UTC date is also the dealer's date whatever time the test runs.
+        $day = now()->subDays(10)->setTime(17, 0);
         $question = $this->message(['from_me' => false, 'content' => 'Can you call me?'], at: $day);
         $this->message($this->fromAgent('Sure.'), at: $day);
         $dealersDay = $day->copy()->setTimezone('America/New_York')->toDateString();

@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 
+use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
+use Illuminate\Support\Sleep;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
+use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\AgentHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\CodingOutcome;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
@@ -40,6 +43,10 @@ class FinalizeHarnessSessionAction
     use AnnouncesPlanOutcome;
     use PostsSessionActivity;
 
+    private const int HANDOFF_READS = 12;
+    private const int HANDOFF_READ_SECONDS = 5;
+    private const int REFUSED_COMMANDS_SHOWN = 5;
+
     public function __construct(
         private readonly AgentTaskSession $session,
         private readonly ?HarnessTick $tick = null,
@@ -48,6 +55,10 @@ class FinalizeHarnessSessionAction
         private readonly ?HarnessDiff $diff = null,
         /** The runtime went quiet and was given up on: not a verdict on the work, so it may be retried. */
         private readonly bool $silence = false,
+        /** @var list<string> what the parked run was refused, when there is no tick to read it from */
+        private readonly array $refusedCommands = [],
+        /** @var list<string> what it could have run alone, from the same parked run */
+        private readonly array $runnableCommands = [],
     ) {
     }
 
@@ -58,16 +69,25 @@ class FinalizeHarnessSessionAction
 
         // An attended job has no repository to leave notes about, and its answer is already in the
         // conversation: asking for a handoff would only buy one more paid turn.
-        if ($status === HarnessStatusEnum::COMPLETED && ! $resuming && ! $this->session->isAttended()) {
+        $planOnly = $this->session->isPlanOnly();
+
+        // A plan run's answer is its plan; a handoff would be one more paid turn saying it again.
+        if ($status === HarnessStatusEnum::COMPLETED && ! $resuming && ! $this->session->isAttended() && ! $planOnly) {
             $this->captureHandoff();
         }
 
         // Read AFTER the handoff, because the handoff is usually where the claim lives.
         $diff = $this->diff ?? HarnessFactory::diffOrNull($this->session);
 
+        // The handoff alone can take a minute. A job cancelled meanwhile is already closed and announced, and its
+        // work must not be pushed.
+        if ($this->session->endedElsewhere()) {
+            return $this->session->refresh();
+        }
+
         // "Could not read the diff" is not "no changes". Recording it as empty turned a workspace
         // hiccup into a failed run with a post-mortem a person then chased.
-        if ($status === HarnessStatusEnum::COMPLETED && $diff === null) {
+        if ($status === HarnessStatusEnum::COMPLETED && $diff === null && ! $planOnly) {
             $this->parkForDiffVerification();
 
             return $this->session;
@@ -113,11 +133,63 @@ class FinalizeHarnessSessionAction
      */
     private function failEmptyRun(): HarnessStatusEnum
     {
-        $this->session->error_message = 'The agent reported its work as done, but no file in the '
-            . 'workspace changed. Nothing was committed or pushed. This is usually the model answering '
-            . 'in prose instead of calling its editing tools — re-run it, and say only what to change.';
+        $this->session->error_message = $this->refusedCommandsReason()
+            ?? 'The agent reported its work as done, but no file in the '
+                . 'workspace changed. Nothing was committed or pushed. This is usually the model answering '
+                . 'in prose instead of calling its editing tools — re-run it, and say only what to change.';
 
         return HarnessStatusEnum::FAILED;
+    }
+
+    private function refusedCommandsReason(): ?string
+    {
+        $refused = $this->refusedCommands();
+
+        if ($refused === []) {
+            return null;
+        }
+
+        $runnable = $this->runnableCommands();
+        $mayRun = $runnable === []
+            ? ''
+            : 'It may run `' . implode('`, `', $runnable) . '`: those were refused only for sharing a line with it, '
+                . 'and each has to be run by itself. ';
+
+        return 'No file in the workspace changed, so nothing was committed or pushed. The job was not allowed to '
+            . 'run: `' . implode('`, `', $refused) . '`. '
+            . $mayRun
+            . 'Its other work and commands are not affected: ask for the work without the refused ones, or have an '
+            . 'admin allow them.';
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function refusedCommands(): array
+    {
+        return $this->shownCommands($this->tick?->refusedCommands ?? $this->refusedCommands);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function runnableCommands(): array
+    {
+        return $this->shownCommands($this->tick?->runnableCommands ?? $this->runnableCommands);
+    }
+
+    /**
+     * Redacted before it is cut or respaced: a changed secret no longer matches the one to hide.
+     *
+     * @param list<string> $commands
+     * @return list<string>
+     */
+    private function shownCommands(array $commands): array
+    {
+        return array_map(
+            fn (string $command): string => Str::limit(Str::squish($this->redacted($this->session, $command)), 120),
+            array_slice($commands, 0, self::REFUSED_COMMANDS_SHOWN)
+        );
     }
 
     /**
@@ -132,6 +204,11 @@ class FinalizeHarnessSessionAction
             return false;
         }
 
+        // The same command would be refused again, unless some of what it wanted was allowed all along.
+        if ($this->refusedCommands() !== [] && $this->runnableCommands() === []) {
+            return false;
+        }
+
         return $emptyRun || ($this->silence && $this->session->usage()->totalTokens() === 0);
     }
 
@@ -142,7 +219,7 @@ class FinalizeHarnessSessionAction
     private function retry(): bool
     {
         try {
-            new RetryHarnessSessionAction($this->session)->execute();
+            new RetryHarnessSessionAction($this->session, note: $this->refusedCommandsReason())->execute();
 
             return true;
         } catch (Throwable $e) {
@@ -169,6 +246,16 @@ class FinalizeHarnessSessionAction
      */
     private function completedOutcome(HarnessDiff $diff): CodingOutcome
     {
+        // Never pushed: a plan run's edits are denied, and anything a shell command left behind is not
+        // what the person approves.
+        if ($this->session->isPlanOnly()) {
+            $plan = Str::trimToNull((string) ($this->tick?->turnReply ?? $this->tick?->lastSaid));
+
+            return $plan !== null
+                ? CodingOutcome::planned($this->redacted($this->session, $plan))
+                : CodingOutcome::failed($diff, 'The plan run ended without writing a plan.');
+        }
+
         // A browser job's files are its result, not a change awaiting approval: it has no repository to
         // push them to.
         if (! $this->session->expectsChanges() && ($diff->isEmpty() || $this->session->isAttended())) {
@@ -201,7 +288,12 @@ class FinalizeHarnessSessionAction
             'coding_job_verifying_diff',
         );
 
-        VerifyHarnessDiffJob::dispatch($this->session->app, $this->session->getId())
+        VerifyHarnessDiffJob::dispatch(
+            $this->session->app,
+            $this->session->getId(),
+            refusedCommands: $this->refusedCommands(),
+            runnableCommands: $this->runnableCommands(),
+        )
             ->delay(Carbon::now()->addSeconds(VerifyHarnessDiffJob::INTERVAL_SECONDS));
     }
 
@@ -232,17 +324,11 @@ class FinalizeHarnessSessionAction
     private function captureHandoff(): void
     {
         try {
-            $harness = HarnessFactory::forSession($this->session);
-            $harness->ask($this->session, CodingPolicy::HANDOFF_REQUEST);
-
-            // One short read rather than another poll cycle: the answer is a single small message and
-            // the session is about to be torn down.
-            sleep(5);
-            $tick = $harness->poll($this->session);
-            $handoff = trim(implode("\n", $tick->narration));
+            $handoff = $this->askForHandoff(HarnessFactory::forSession($this->session));
 
             if ($handoff !== '') {
-                $this->session->handoff = $handoff;
+                // It becomes the pull request's body and the repository's memories.
+                $this->session->handoff = $this->redacted($this->session, $handoff);
                 $this->session->saveOrFail();
 
                 // Distilled now, while the handoff is in hand: the session row ages out, a memory
@@ -252,6 +338,28 @@ class FinalizeHarnessSessionAction
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * Reads until the answer's own turn closes, for a minute at most: a fixed wait loses a report that takes a
+     * second longer.
+     */
+    private function askForHandoff(AgentHarness $harness): string
+    {
+        $tick = $this->tick ?? $harness->poll($this->session);
+        $turnsBefore = $tick->closedTurns;
+        $harness->ask($this->session, CodingPolicy::HANDOFF_REQUEST);
+
+        for ($read = 0; $read < self::HANDOFF_READS; $read++) {
+            Sleep::for(self::HANDOFF_READ_SECONDS)->seconds();
+            $tick = $harness->poll($this->session);
+
+            if ($tick->closedTurns > $turnsBefore) {
+                break;
+            }
+        }
+
+        return trim(implode("\n", $tick->narration));
     }
 
     /**
@@ -291,6 +399,7 @@ class FinalizeHarnessSessionAction
 
         $detail = match (true) {
             $browserResult => 'Its answer is in its notes above; what it saved is attached.',
+            $outcome->kind === CodingOutcomeEnum::PLANNED => (string) $outcome->reply . "\n\n" . $outcome->line(),
             $status === HarnessStatusEnum::COMPLETED => 'Changes: ' . $diff->summary()
                 . ($diff->isEmpty() ? '' : "\n" . implode("\n", array_map(
                     static fn (string $path): string => '· ' . $path,
@@ -305,12 +414,14 @@ class FinalizeHarnessSessionAction
             ? new CollectSessionOutputFilesAction($this->session)->execute()
             : [];
 
+        $tests = $this->session->testsReport();
         $body = $title . "\n\n" . $detail
+            . ($tests !== null ? "\n\n" . $tests : '')
             . $this->fileLines('Files', $files)
             . $this->fileLines('Screenshots', $screenshots)
             . "\n\n" . $this->costLine();
 
-        $message = $this->announceCodingResult($plan, $title, $body);
+        $message = $this->announceCodingResult($plan, $title, $this->redacted($this->session, $body));
         $this->attachFiles($message, $files, 'output');
         $this->attachFiles($message, $screenshots, 'screenshot');
     }

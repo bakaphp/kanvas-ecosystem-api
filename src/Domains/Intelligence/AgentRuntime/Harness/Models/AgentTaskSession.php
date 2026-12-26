@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Models;
 
+use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Builder;
@@ -14,6 +15,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\HandoffJson;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
@@ -75,6 +78,11 @@ use Override;
 class AgentTaskSession extends BaseModel
 {
     use UuidTrait;
+    /** The plan-input key marking a plan run (`DispatchHarnessTaskAction`). */
+    public const string PLAN_ONLY = 'plan_only';
+
+    /** The plan-input key marking a repository setup job (`set_up_coding_repository`). */
+    public const string SETUP = 'setup';
 
     /** The line a factory task run ends its final reply with; without it a stopped turn is not a finish. */
     public const string RUN_FINISHED_MARKER = 'TASK COMPLETE';
@@ -194,6 +202,21 @@ class AgentTaskSession extends BaseModel
         return self::query()->where('id', $id)->fromApp($app)->first();
     }
 
+    /**
+     * The latest session whose job opened that pull request: a continuation reuses the branch and the
+     * pull request, so the newest one holds the work a reviewer is looking at.
+     */
+    public static function forPullRequest(string $url, Apps $app, CompanyInterface $company): ?self
+    {
+        /** @var self|null */
+        return self::query()
+            ->where('pull_request_url', $url)
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->latest('id')
+            ->first();
+    }
+
     public static function liveChatFor(Agent $agent, Session $chat): ?self
     {
         /** @var self|null */
@@ -226,7 +249,79 @@ class AgentTaskSession extends BaseModel
      */
     public function expectsChanges(): bool
     {
-        return (bool) ($this->expects_changes ?? true);
+        return ! $this->isPlanOnly() && (bool) ($this->expects_changes ?? true);
+    }
+
+    /**
+     * Where the job runs, for an agent to repeat to a person instead of guessing.
+     *
+     * @return array{machine_id: int, machine: string, connected_through_kanvas_agent: bool, folder: string|null}|null
+     */
+    public function runsOn(): ?array
+    {
+        $machine = $this->machine;
+
+        return $machine === null ? null : [
+            'machine_id' => $machine->getId(),
+            'machine' => $machine->name,
+            'connected_through_kanvas_agent' => $machine->isRunner(),
+            'folder' => $this->workspace_path,
+        ];
+    }
+
+    /**
+     * The handoff the run wrote at its end (`CodingPolicy::HANDOFF_REQUEST`), or null when it wrote none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function handoffData(): ?array
+    {
+        return HandoffJson::decode((string) $this->handoff);
+    }
+
+    /**
+     * What the run said about the tests it ran. Said either way, so work whose suite is red never reads as a
+     * clean finish.
+     */
+    public function testsReport(): ?string
+    {
+        $tests = $this->handoffData()['tests'] ?? null;
+
+        if (! is_array($tests) || ! array_key_exists('passed', $tests)) {
+            return null;
+        }
+
+        $summary = Str::trimToNull((string) ($tests['summary'] ?? ''));
+        $command = Str::trimToNull((string) ($tests['command'] ?? ''));
+        $verdict = match ($tests['passed']) {
+            true => '🧪 Tests passed',
+            false => '❌ Tests failing',
+            // A runner that is not installed, a suite that would not start: not a verdict on the change.
+            default => '⚠️ Tests could not run',
+        };
+
+        return $verdict
+            . ($summary !== null ? ': ' . $summary : '')
+            . ($command !== null ? ' (`' . $command . '`)' : '');
+    }
+
+    /**
+     * A plan run reads the repository and answers with a plan for a person to approve; it never edits.
+     * Read off the plan's input, which a retry reuses, so the retry is a plan run too.
+     */
+    public function isPlanOnly(): bool
+    {
+        return self::isPlanRun($this->plan);
+    }
+
+    public static function isPlanRun(?Plan $plan): bool
+    {
+        return (bool) (((array) ($plan?->input ?? []))[self::PLAN_ONLY] ?? false);
+    }
+
+    public function isSetup(): bool
+    {
+        return (bool) (((array) ($this->plan?->input ?? []))[self::SETUP] ?? false);
     }
 
     public function harnessName(): HarnessEnum
@@ -242,6 +337,45 @@ class AgentTaskSession extends BaseModel
     public function isLive(): bool
     {
         return ! $this->harnessStatus()->isTerminal();
+    }
+
+    /**
+     * Another process ended the job while this one was working on its own copy of the row. Saving that copy
+     * would bring the job back to life.
+     */
+    public function endedElsewhere(): bool
+    {
+        $stored = self::query()->useWritePdo()->whereKey($this->getId())->value('status');
+
+        return $stored !== $this->status && in_array($stored, HarnessStatusEnum::terminalValues(), true);
+    }
+
+    /**
+     * Locked, so a cancel lands either before this and stops the turn, or after it and finds a turn to interrupt.
+     *
+     * @throws SessionEndedException
+     */
+    public function startTurn(string $externalSessionId): void
+    {
+        $this->getConnection()->transaction(function () use ($externalSessionId): void {
+            self::query()->whereKey($this->getId())->lockForUpdate()->first();
+            $this->assertNotEndedElsewhere();
+
+            $this->external_session_id = $externalSessionId;
+            $this->status = HarnessStatusEnum::RUNNING->value;
+            $this->touchHeartbeat();
+            $this->saveOrFail();
+        });
+    }
+
+    /**
+     * @throws SessionEndedException
+     */
+    public function assertNotEndedElsewhere(): void
+    {
+        if ($this->endedElsewhere()) {
+            throw new SessionEndedException('Session ' . $this->getId() . ' was ended while it was starting.');
+        }
     }
 
     /**

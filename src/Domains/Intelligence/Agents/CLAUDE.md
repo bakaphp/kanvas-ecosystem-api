@@ -76,7 +76,8 @@ What the customer marker actually gates today (add to this list, don't invent a 
   a prospect who talks the agent into a `filesystem_id` reads another prospect's quote. These are
   **granted per agent from the catalog**, never universal baseline. The task-level pair
   (`attach_file_to_task`, `list_task_files`) rides on every `SystemUserAgent` through
-  `followThroughTools()` so a teammate's reply can be filed on the task it answers; they and the other
+  `taskTools()` so a teammate's reply can be filed on the task it answers. A handler that builds its own
+  list without `followThroughTools()` adds `taskTools()` itself, or it cannot close its work. They and the other
   follow-through tools implement `RequiresSystemAgent`, so a customer-facing agent is refused them at
   grant and at runtime. The plan-level pair stays PM-only; `ProjectManagerAgent` holds it
   intrinsically. Do not add them to `universalTools()` — a baseline addition silently rewrites the
@@ -659,7 +660,10 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
   Who is a staff caller is decided only by `VoiceCallerLookupService::staffCaller()`, which the call
   context, the tools, capture and the transcript all share: a staff call is a colleague's, never filed
-  as a contact or lead.
+  as a contact or lead. The one other colleague call is outbound: a call placed by `request_call(user_id)`.
+  Its request entry names the member (`team_member_user_id`), so `voiceAgentLeadContext` answers it as staff
+  (brief, no lead) and `recordVoiceTranscript` only updates the request. Its tools still run with nobody
+  identified: Kanvas dialed the number, but the voice that answers proves nothing.
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**
@@ -1227,6 +1231,14 @@ cannot serve, or that are not agents:
   `AgentProviderService::DEFAULT_GEMINI_MODEL`. `NoRetiredGeminiModelIdTest` fails on any file naming a
   retired id and lists the few that may (an external API's own model list, the container runtime's
   catalogue). When Google retires another id, add it to that test's `RETIRED` list.
+
+Voice calls take two more models from **company** settings, each the id of one of the admin's LLM configs
+(the company's own or a global one, resolved by `AgentProviderService::tenantConfig()`):
+`voice_backup_llm_config_id` (`ConfigurationEnum::VOICE_BACKUP_LLM_CONFIG`, the model a call switches to
+when its own errors or stalls) and `voice_summary_llm_config_id` (`VOICE_SUMMARY_LLM_CONFIG`, the
+end-of-call summary). `voiceAgentSpec` sends them as `models.backup_llm` / `models.summary_llm` —
+provider, model and base URL, never the key, as for `models.llm`. A setting that no longer resolves is
+null, never an error; a backup equal to the call's own model is null too.
 
 ## Laravel agents: a tool result must never be empty, and a sub-agent needs steps to answer in
 

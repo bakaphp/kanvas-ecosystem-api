@@ -92,6 +92,24 @@ class CodingOutcomeTest extends TestCase
         $this->assertParentResumed($parent, $child);
     }
 
+    public function test_a_run_with_nothing_new_to_commit_is_not_a_failed_push(): void
+    {
+        [$parent, $child, $session] = $this->delegatedCodingJob();
+
+        new RecordCodingOutcomeAction($session, CodingOutcome::fromPush(
+            ['pushed' => false, 'branch' => 'kanvas/fix-login', 'files' => 0],
+            $this->diff(),
+        ))->execute();
+
+        $child->refresh();
+        $this->assertSame(TaskStatusEnum::BLOCKED->value, $child->status);
+        $this->assertSame(CodingOutcomeEnum::NOTHING_TO_PUSH->value, $child->result['outcome']);
+        $this->assertStringContainsString('nothing was pushed', (string) $child->blocked_reason);
+        $this->assertStringContainsString('kanvas/fix-login', (string) $child->blocked_reason);
+        $this->assertStringNotContainsString('failed', (string) $child->blocked_reason);
+        $this->assertParentResumed($parent, $child);
+    }
+
     public function test_awaiting_push_parks_the_task_and_a_rejection_blocks_it(): void
     {
         [$parent, $child, $session] = $this->delegatedCodingJob();

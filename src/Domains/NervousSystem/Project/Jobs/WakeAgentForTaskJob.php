@@ -16,6 +16,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Jobs\RunTaskWorkerJob;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Actions\PostProjectMessageAction;
@@ -127,6 +129,11 @@ class WakeAgentForTaskJob implements ShouldQueue
             payload: $basePayload,
             durationMs: $durationMs,
         );
+
+        // Only for its own task: the plan's other pending ones may be with agents still on their turn.
+        if ($this->task->refresh()->status === TaskStatusEnum::PENDING->value) {
+            ReportStuckPlanJob::scheduleIfLeftIdle($plan, $agent, $response);
+        }
 
         $reply = new PostProjectMessageAction(
             project: $project,

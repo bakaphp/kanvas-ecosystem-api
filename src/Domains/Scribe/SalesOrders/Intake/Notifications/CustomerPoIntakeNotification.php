@@ -10,8 +10,9 @@ use Kanvas\Notifications\Notification;
 use Override;
 
 /**
- * Mail-only: what the PO intake did with a customer's PO, to the person who owns the PO mailbox. A PO became a
- * sales order to review, could not be read and needs a person, or was confirmed but the ERP refused the quote.
+ * What the PO intake did with a customer's PO, to the person who owns the PO mailbox. A PO became a sales order
+ * to review, could not be read and needs a person, or was confirmed but the ERP refused the quote. A PO that needs
+ * a person also lands in the app's notifications; the rest are mail only.
  */
 class CustomerPoIntakeNotification extends Notification
 {
@@ -37,6 +38,7 @@ class CustomerPoIntakeNotification extends Notification
             'company' => $seller,
         ]);
 
+        $this->channels = $kind === self::NEEDS_REVIEW ? ['mail', 'database'] : ['mail'];
         $this->setSubject($headline);
         $this->setData([
             'company_name' => $seller->name,
@@ -44,6 +46,7 @@ class CustomerPoIntakeNotification extends Notification
             'headline' => $headline,
             'details' => $details,
             'link' => $link,
+            'message' => implode(' ', [$headline . '.', ...$details]),
         ]);
     }
 

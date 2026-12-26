@@ -455,6 +455,7 @@ trait MergesRegisteredTools
             $tool->withTurn(
                 method_exists($this, 'getThreadId') ? $this->getThreadId() : null,
                 method_exists($this, 'currentTurnId') ? $this->currentTurnId() : null,
+                method_exists($this, 'personSaid') ? $this->personSaid() : null,
             );
         }
 

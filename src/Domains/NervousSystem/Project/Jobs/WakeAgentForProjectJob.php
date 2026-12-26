@@ -89,6 +89,12 @@ class WakeAgentForProjectJob implements ShouldQueue
     public int $tries = 6;
     public int $maxExceptions = 3;
 
+    /**
+     * The fact carries its own instruction, so the general "reassign it and say nothing" must not follow it.
+     * Not promoted: a wake queued before a deploy needs the default.
+     */
+    public bool $factSaysWhatToDo = false;
+
     private ?Message $mention = null;
 
     /**
@@ -120,7 +126,9 @@ class WakeAgentForProjectJob implements ShouldQueue
         public readonly ?Plan $reportsOn = null,
         public readonly ?Plan $aboutPlan = null,
         public readonly ?string $blockOutcomeId = null,
+        bool $factSaysWhatToDo = false,
     ) {
+        $this->factSaysWhatToDo = $factSaysWhatToDo;
         $this->onQueue('nervous-system-project');
 
         if ($this->waitsForTheLock()) {
@@ -272,6 +280,7 @@ class WakeAgentForProjectJob implements ShouldQueue
             documents: $documents,
             unattended: $unattended,
             conversationHuman: $human,
+            answersAskerOf: $this->planToAnswer(),
         );
 
         // Null means the job was put back behind a busy thread, not that it failed: a block reservation
@@ -283,6 +292,9 @@ class WakeAgentForProjectJob implements ShouldQueue
         }
 
         [$response, $durationMs] = $wake;
+
+        // The agent may have closed or blocked the plan during its turn, through another copy of it.
+        $this->subjectPlan()?->refresh();
 
         $this->project->emitLedgerEvent(
             'project.agent.invoked',
@@ -302,7 +314,7 @@ class WakeAgentForProjectJob implements ShouldQueue
             return;
         }
 
-        $this->answerWhereThePlanWasAskedFor($agent, $response);
+        $this->answerWhereThePlanWasAskedFor($response);
 
         // The PM has a board tool now, so it can answer by commenting on the plan and then be handed
         // the floor again to "reply" — posting the same thing twice, seconds apart, the second one
@@ -340,16 +352,15 @@ class WakeAgentForProjectJob implements ShouldQueue
      * Only in the voice of the agent that asked for the plan: the conversation is between the person
      * and that agent, and the reply is its answer to them. Best-effort — the project channel keeps it.
      */
-    private function answerWhereThePlanWasAskedFor(Agent $agent, string $response): void
+    private function answerWhereThePlanWasAskedFor(string $response): void
     {
-        // A finish always; any other outcome when the person who asked is waiting on it, or an answer the
-        // agent was waiting on in the middle of the person's request, where nobody else would tell them.
-        $plan = $this->reportsOn
-            ?? ($this->answersTheAsker() || $this->reason === self::REASON_CHILD_OUTCOME ? $this->aboutPlan : null);
+        $plan = $this->planToAnswer();
 
-        if ($plan === null || ! $agent->is($plan->createdByAgent)) {
+        if ($plan === null) {
             return;
         }
+
+        $blockCycle = $this->blockCycle();
 
         $post = fn (): bool => $this->alsoPostToOriginConversation(
             $plan,
@@ -359,9 +370,9 @@ class WakeAgentForProjectJob implements ShouldQueue
         ) !== null;
 
         try {
-            $told = $this->blockOutcomeId !== null
+            $told = $blockCycle !== null
                 ? new BlockOutcomeDeliveryService($plan)
-                    ->claimDelivery($this->blockOutcomeId, asCreator: true, deliver: $post)
+                    ->claimDelivery($blockCycle, asCreator: true, deliver: $post)
                 : $post();
         } catch (Throwable $e) {
             $told = false;
@@ -374,6 +385,28 @@ class WakeAgentForProjectJob implements ShouldQueue
             $this->finishAnswerPlan()?->forgetAnswerIsComing();
             $this->letTheBlockedAlertSpeak();
         }
+    }
+
+    /**
+     * The plan whose asker gets this wake's reply: a finish always; any other outcome when the person who
+     * asked is waiting on it, or an answer the agent was waiting on in the middle of the person's request,
+     * where nobody else would tell them.
+     */
+    private function planToAnswer(): ?Plan
+    {
+        $plan = $this->reportsOn
+            ?? ($this->answersTheAsker() || $this->reason === self::REASON_CHILD_OUTCOME ? $this->aboutPlan : null);
+
+        return $plan !== null && $this->agentToWake()?->is($plan->createdByAgent) ? $plan : null;
+    }
+
+    /** The block this wake answers: the one it was sent for, or one its agent made during the turn. */
+    private function blockCycle(): ?string
+    {
+        $plan = $this->planToAnswer();
+
+        return $this->blockOutcomeId
+            ?? ($plan !== null ? new BlockOutcomeDeliveryService($plan)->cycleBlockedByItsCreator() : null);
     }
 
     /**
@@ -410,19 +443,20 @@ class WakeAgentForProjectJob implements ShouldQueue
     private function letTheBlockedAlertSpeak(): void
     {
         $plan = $this->subjectPlan();
+        $blockCycle = $this->blockCycle();
 
-        if ($this->blockOutcomeId === null || $plan === null) {
+        if ($blockCycle === null || $plan === null) {
             return;
         }
 
         $delivery = new BlockOutcomeDeliveryService($plan);
 
-        if (! $delivery->isAwaitingAnAnswer($this->blockOutcomeId)) {
+        if (! $delivery->isAwaitingAnAnswer($blockCycle)) {
             return;
         }
 
-        $delivery->releaseReservation($this->blockOutcomeId);
-        NotifyPlanOwnerOfBlockedPlanJob::dispatch($plan, $this->blockOutcomeId);
+        $delivery->releaseReservation($blockCycle);
+        NotifyPlanOwnerOfBlockedPlanJob::dispatch($plan, $blockCycle);
     }
 
     /**
@@ -552,7 +586,7 @@ class WakeAgentForProjectJob implements ShouldQueue
             $this->reason,
             $this->project->getId(),
             $this->project->uuid,
-        );
+        ) . $this->whoReadsTheReply();
 
         $plan = $this->subjectPlan();
         if ($plan !== null && $this->isDelegatedOutcome()) {
@@ -596,6 +630,14 @@ class WakeAgentForProjectJob implements ShouldQueue
             . $this->noUpdateGuidance()
             . $trigger
             . 'Context: ' . (string) json_encode($bundle->toArray());
+    }
+
+    private function whoReadsTheReply(): string
+    {
+        return $this->planToAnswer()?->origin_channel_id !== null
+            ? 'Your reply is delivered to the person who asked for this work, in their own conversation. Speak to '
+                . "them directly as \"you\", never about them as \"the person who asked\".\n\n"
+            : '';
     }
 
     /**
@@ -678,7 +720,7 @@ class WakeAgentForProjectJob implements ShouldQueue
             : '';
 
         // A finish is always news to the person. Anything else is news only when it cannot be put right.
-        $unfinished = $this->reportsOn === null
+        $unfinished = $this->reportsOn === null && ! $this->factSaysWhatToDo
             ? 'If you can fix it by reassigning, do that and reply ' . self::NO_UPDATE_SENTINEL . '. Otherwise tell the '
                 . "person plainly what is stuck and what is needed, including when it needs an admin.\n\n"
             : '';

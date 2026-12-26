@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Unit\Harness;
 
+use Illuminate\Support\Str;
 use Kanvas\Connectors\OpenCode\Client;
 use Kanvas\Connectors\OpenCode\OpenCodeHarness;
+use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
@@ -346,6 +348,69 @@ class OpenCodeHarnessTest extends TestCase
         $this->assertSame('test added', $done->turnReply);
     }
 
+    public function testTheTickNamesTheCommandsTheRuntimeRefusedThisTurn(): void
+    {
+        $step = fn (string $command, array $state): array => [
+            ...$this->assistantMessage(createdAt: 2_000, text: ''),
+            'content' => [['type' => 'tool', 'name' => 'shell', 'state' => ['input' => ['command' => $command], ...$state]]],
+        ];
+        $refused = ['status' => 'error', 'error' => ['type' => 'permission.rejected', 'message' => 'Permission denied: shell']];
+
+        $tick = $this->harness([
+            'message' => $this->page([
+                $step('sw_vers', $refused),
+                $step('sw_vers', $refused),
+                $step('npm test', ['status' => 'error', 'error' => ['type' => 'unknown', 'message' => 'exit 1']]),
+                $step('git status', ['status' => 'completed']),
+            ], idle: null),
+        ])->poll($this->taskSession());
+
+        $this->assertSame(['sw_vers'], $tick->refusedCommands);
+        $this->assertSame([], $tick->runnableCommands);
+
+        $joined = $step('sw_vers && hostname && git log --format="%h && %s" 2>&1 | grep fix', $refused);
+        $tick = $this->harness(['message' => $this->page([$joined], idle: null)])->poll($this->taskSession());
+
+        $this->assertSame(['sw_vers'], $tick->refusedCommands);
+        $this->assertSame(['hostname', 'git log --format="%h && %s" 2>&1', 'grep fix'], $tick->runnableCommands);
+
+        $tick = $this->harness([
+            'message' => $this->page([
+                $step('sw_vers && hostname', $refused),
+                $step('hostname', ['status' => 'completed']),
+            ], idle: null),
+        ])->poll($this->taskSession());
+
+        $this->assertSame([], $tick->runnableCommands, 'it was run by itself in the end');
+    }
+
+    public function testARefusedLineIsReadWithTheRulesTheRunWasGiven(): void
+    {
+        $session = $this->taskSession();
+        $session->uuid = (string) Str::uuid();
+        new ShellRules(['*' => 'deny', 'ls *' => 'allow', 'xcodebuild *' => 'allow'])->rememberFor($session);
+
+        $tick = $this->harness(['message' => $this->page([[
+            ...$this->assistantMessage(createdAt: 2_000, text: ''),
+            'content' => [['type' => 'tool', 'name' => 'shell', 'state' => [
+                'input' => ['command' => 'xcodebuild -version && ls && npm test'],
+                'status' => 'error',
+                'error' => ['type' => 'permission.rejected', 'message' => 'Permission denied: shell'],
+            ]]],
+        ]], idle: null)])->poll($session);
+
+        $this->assertSame(['npm test'], $tick->refusedCommands);
+        $this->assertSame(['xcodebuild -version', 'ls'], $tick->runnableCommands);
+    }
+
+    public function testALineWithASubstitutionIsNotTakenApart(): void
+    {
+        $this->assertSame(
+            ['refused' => ['sw_vers; ls $(pwd)'], 'allowed' => []],
+            new ShellRules(['ls *' => 'allow'])->takeApart('sw_vers; ls $(pwd)')
+        );
+    }
+
     public function testTheTickSaysTheCurrentTurnsLatestStepAndWhenTheTurnStarted(): void
     {
         $session = $this->taskSession();
@@ -678,8 +743,10 @@ class OpenCodeHarnessTest extends TestCase
      * @param array<string, mixed>|null    $idle     the turn-closing message; null leaves it open
      * @return array<string, mixed>
      */
-    private function page(array $messages, ?array $idle = ['type' => 'idle', 'time' => ['created' => 1200], 'outcome' => 'succeeded']): array
-    {
+    private function page(
+        array $messages,
+        ?array $idle = ['type' => 'idle', 'time' => ['created' => 1200], 'outcome' => 'succeeded']
+    ): array {
         return [
             'data' => $idle === null ? $messages : [...$messages, $idle],
             'cursor' => ['previous' => null, 'next' => 'cur_2'],
@@ -790,8 +857,10 @@ class OpenCodeHarnessTest extends TestCase
      * @param list<array{method: string, path: string, body: array<string, mixed>|null}> $sent
      * @param array<string, mixed>                                                       $response
      */
-    private function recordingTransport(array &$sent, array $response = ['data' => ['id' => 'ses_new']]): HarnessTransport
-    {
+    private function recordingTransport(
+        array &$sent,
+        array $response = ['data' => ['id' => 'ses_new']]
+    ): HarnessTransport {
         return new class ($sent, $response) implements HarnessTransport {
             /**
              * @param list<array{method: string, path: string, body: array<string, mixed>|null}> $sent

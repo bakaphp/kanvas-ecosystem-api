@@ -176,12 +176,59 @@ class Plan extends BaseModel implements HandlesAgentMention
      * The plan's own steps, not the questions they delegated: a sub-task's ending belongs to the task
      * that asked it, so a question left blocked never keeps a finished plan from reporting.
      */
+    public function steps(): HasMany
+    {
+        return $this->tasks()->whereNull('parent_task_id');
+    }
+
     public function everyTaskFinished(): bool
     {
-        $steps = fn () => $this->tasks()->whereNull('parent_task_id');
+        return $this->steps()->exists()
+            && ! $this->steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+    }
 
-        return $steps()->exists()
-            && ! $steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+    public function blockedSteps(): HasMany
+    {
+        return $this->steps()->where('status', TaskStatusEnum::BLOCKED->value);
+    }
+
+    /** Still open, and every step left on it is blocked or held behind one that is, so nothing moves until somebody acts. */
+    public function isStuck(): bool
+    {
+        return in_array($this->status, [PlanStatusEnum::DRAFT->value, PlanStatusEnum::ACTIVE->value], true)
+            && $this->blockedSteps()->exists()
+            && $this->steps()->open()->get()->every(fn (Task $step): bool => $step->isHeldByEarlierSteps());
+    }
+
+    /**
+     * Open with work left, and none of it started, waiting or running: its agent's turn ended without
+     * moving it, and no status change will ever say so.
+     */
+    public function isIdle(): bool
+    {
+        if (! in_array($this->status, [PlanStatusEnum::DRAFT->value, PlanStatusEnum::ACTIVE->value], true)
+            || $this->is_deleted
+            || $this->needsApproval()
+            || $this->everyTaskFinished()
+            || $this->isStuck()
+        ) {
+            return false;
+        }
+
+        return ! $this->steps()->open()->where('status', '!=', TaskStatusEnum::PENDING->value)->exists()
+            && ! $this->hasALiveRun();
+    }
+
+    /**
+     * Who should hear about this plan: the agent that asked for it, preferred over the project's
+     * current PM. That is right for a plan whose project has since changed hands, and it is the only
+     * answer that exists when the creator delegated outside a project.
+     */
+    public function agentAwaitingIt(): ?Agent
+    {
+        $creator = $this->createdByAgent ?? $this->project?->pmAgent;
+
+        return $this->project !== null && $creator?->is_active ? $creator : null;
     }
 
     /**

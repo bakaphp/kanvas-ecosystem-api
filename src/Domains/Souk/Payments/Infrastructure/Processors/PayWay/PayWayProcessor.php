@@ -6,6 +6,7 @@ namespace Kanvas\Souk\Payments\Infrastructure\Processors\PayWay;
 
 use Carbon\Carbon;
 use DomainException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -36,6 +37,7 @@ final class PayWayProcessor implements PaymentProcessorInterface, ThreeDSProcess
     // Status tags used in ThreeDSResult.status — FE can switch on these.
     private const string STATUS_STEP2_WAITING = 'payway_waiting_device_data';
     private const string STATUS_STEP4_OTP = 'payway_pending_otp';
+    private const string STATUS_PENDING_CONFIRMATION = 'payway_pending_confirmation';
     private const string STATUS_TERMINAL = 'payway_terminal';
 
     // Metadata keys written under Payment.metadata['data'] for PayWay flows.
@@ -257,8 +259,8 @@ final class PayWayProcessor implements PaymentProcessorInterface, ThreeDSProcess
      * Payment. The first call runs Step 3 after the FE's device-data iframe completes;
      * if PayWay then requires an OTP challenge (paso=4, returnCode 01), the Payment
      * transitions to PENDING_AUTHORIZATION and the FE re-invokes this method after the
-     * user submits the OTP. Pass $context['otp_terminal_status'] = 'PAID'|'FAILED' on
-     * the second call to map the FE-supplied terminal state into the Payment.
+     * user submits the OTP. Pass $context['otp_terminal_status'] on the second call to
+     * say the OTP step ended; the outcome is always read from PayWay, never from it.
      *
      * Idempotent: invoking on a Payment already in PAID/FAILED/CANCELLED returns a
      * ThreeDSResult reflecting the current state without contacting PayWay.
@@ -282,18 +284,15 @@ final class PayWayProcessor implements PaymentProcessorInterface, ThreeDSProcess
             );
         }
 
-        // Second call after OTP: FE signals the terminal state via context.
-        if (isset($context['otp_terminal_status'])) {
-            $trxInfo = is_array($context['trxInformacion'] ?? null) ? $context['trxInformacion'] : [];
-
-            return $this->handleOtpTerminalResult($payment, $context['otp_terminal_status'], $trxInfo);
-        }
-
         // PENDING_AUTHORIZATION re-entry without OTP terminal status is a no-op —
         // protects against the FE accidentally re-calling finalizeChallenge before
         // the user submits the OTP. PayWay's seguimientoDatos3ds at this stage is
         // for the OTP iframe, not for re-sending to Step 3.
         if ($payment->status === PaymentStatusEnum::PENDING_AUTHORIZATION->value) {
+            if (isset($context['otp_terminal_status'])) {
+                return $this->settleOtpOnce($payment, $order, $context['trxInformacion'] ?? null);
+            }
+
             $payment->addLog('payway_finalize_otp_pending_noop', [
                 'current_status' => $payment->status,
             ]);
@@ -537,50 +536,75 @@ final class PayWayProcessor implements PaymentProcessorInterface, ThreeDSProcess
         );
     }
 
-    private function handleOtpTerminalResult(Payments $payment, string $otpStatus, array $trxInfo = []): ThreeDSResult
+    private function settleOtpOnce(Payments $payment, Order $order, mixed $browserTransaction): ThreeDSResult
     {
-        $isPaid = strtoupper($otpStatus) === 'PAID';
-        $fetchedTrxInfo = false;
+        $lock = Cache::lock('payment:' . $payment->id . ':finalize', 60);
 
-        $this->clearTransientMetadata($payment);
-
-        if ($isPaid) {
-            // FE listener forwards trxInformacion when PayWay's postMessage carries it;
-            // when the manual fallback button is used (or the postMessage shape changes),
-            // reconcile against PayWay by traceId so payment_intent_id is never empty.
-            if ($trxInfo === []) {
-                $trxInfo = $this->fetchTransactionByTrace($payment);
-                $fetchedTrxInfo = $trxInfo !== [];
-            }
-            $this->applyTransactionToPayment($payment, $trxInfo);
-            $payment->processor = $this->name();
-            // markAsPaid() sets status=PAID, saves, AND propagates to the payable
-            // (Order->markAsPaid() / checkPayments()) so order.payment_status flips
-            // to 'paid'. Direct $payment->save() would only fire the Eloquent
-            // updated event and rely on PaymentObserver — which we've seen not
-            // fire reliably in Octane. Matches the pattern used by AzulProcessor,
-            // CardNetProcessor, and handleStep3Terminal (the frictionless path).
-            $payment->markAsPaid();
-        } else {
-            $payment->status = PaymentStatusEnum::FAILED->value;
-            $payment->save();
+        if (! $lock->get()) {
+            return $this->pendingConfirmation();
         }
 
-        $payment->addLog('payway_finalize_otp_submitted', [
-            'otp_terminal_status' => $otpStatus,
-            'mapped_status' => $payment->status,
-            'trx_info_provided' => $trxInfo !== [],
-            'trx_info_from_trace' => $fetchedTrxInfo,
+        try {
+            $payment->refresh();
+
+            return $this->isTerminalStatus($payment->status)
+                ? $this->finalizeChallenge($payment, $order)
+                : $this->confirmOtpResult($payment, $browserTransaction);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function pendingConfirmation(): ThreeDSResult
+    {
+        return new ThreeDSResult(
+            success: false,
+            message: 'PayWay has not confirmed the payment yet. Try again in a few seconds.',
+            status: self::STATUS_PENDING_CONFIRMATION,
+        );
+    }
+
+    private function confirmOtpResult(Payments $payment, mixed $browserTransaction): ThreeDSResult
+    {
+        $response = $this->traceTransaction($payment);
+        $isApproved = $response->isSuccess() && (string) $response->get('numeroAutorizacion', '') !== '';
+
+        $payment->addLog('payway_otp_result_checked', [
+            'return_code' => $response->returnCode,
+            'message' => $response->message,
+            'approved' => $isApproved,
         ]);
 
-        return new ThreeDSResult(
-            success: $isPaid,
-            message: $isPaid ? 'PayWay OTP challenge completed — payment paid' : 'PayWay OTP challenge failed',
-            status: self::STATUS_TERMINAL,
-            data: [
-                self::META_NUMERO_UUID => $payment->getMetadata(self::META_NUMERO_UUID),
-                self::META_NUMERO_COMPRA => $payment->getMetadata(self::META_NUMERO_COMPRA),
-                self::META_NUMERO_AUTORIZACION => $payment->getMetadata(self::META_NUMERO_AUTORIZACION),
+        if ($isApproved) {
+            return $this->handleStep3Terminal($payment, $this->withCardToken($response, $browserTransaction));
+        }
+
+        if ($response->isDeclined()) {
+            return $this->handleStep3Terminal($payment, $response);
+        }
+
+        return $this->pendingConfirmation();
+    }
+
+    private function withCardToken(PayWayResponse $response, mixed $browserTransaction): PayWayResponse
+    {
+        if (! is_array($browserTransaction) || $response->get('numeroUuid')) {
+            return $response;
+        }
+
+        $numeroCompra = (string) $response->get('numeroCompra', '');
+
+        if ($numeroCompra === '' || $numeroCompra !== (string) ($browserTransaction['numeroCompra'] ?? '')) {
+            return $response;
+        }
+
+        return new PayWayResponse(
+            returnCode: $response->returnCode,
+            message: $response->message,
+            rawSuccess: $response->rawSuccess,
+            payload: [
+                ...$response->payload,
+                'numeroUuid' => (string) ($browserTransaction['numeroUuid'] ?? ''),
             ],
         );
     }
@@ -772,45 +796,12 @@ final class PayWayProcessor implements PaymentProcessorInterface, ThreeDSProcess
         ]);
     }
 
-    /**
-     * Fallback when the FE OTP listener doesn't forward trxInformacion: call
-     * /payments/trace/{traceId} so we can still reconcile numeroCompra /
-     * numeroAutorizacion onto the payment. Returns the raw response payload
-     * (already includes the trx fields PayWay exposes) or [] on failure.
-     */
-    private function fetchTransactionByTrace(Payments $payment): array
+    private function traceTransaction(Payments $payment): PayWayResponse
     {
-        $traceId = (string) $payment->idempotency_key;
-        if ($traceId === '') {
-            return [];
-        }
-
         try {
-            $response = $this->client->traceTransaction($traceId);
-
-            if (! $response->isSuccess()) {
-                $payment->addLog('payway_trace_fallback_unsuccessful', [
-                    'trace_id' => $traceId,
-                    'return_code' => $response->returnCode,
-                    'message' => $response->message,
-                ]);
-
-                return [];
-            }
-
-            $payment->addLog('payway_trace_fallback_ok', [
-                'trace_id' => $traceId,
-                'numero_compra' => (string) ($response->payload['numeroCompra'] ?? ''),
-            ]);
-
-            return $response->payload;
+            return $this->client->traceTransaction((string) $payment->idempotency_key);
         } catch (Throwable $e) {
-            $payment->addLog('payway_trace_fallback_failed', [
-                'trace_id' => $traceId,
-                'error' => $e->getMessage(),
-            ]);
-
-            return [];
+            return PayWayResponse::networkFailure($e->getMessage());
         }
     }
 

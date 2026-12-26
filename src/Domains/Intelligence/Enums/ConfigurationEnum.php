@@ -77,6 +77,13 @@ enum ConfigurationEnum: string
     case VOICE_CALLS_PER_PERSON_PER_DAY = 'voice-calls-per-person-per-day';
     // On a person: the calls requested to them, newest first.
     case VOICE_CALL_REQUESTS = 'voice_call_requests';
+    // Company settings for every voice agent of the company: the id of one of the admin's LLM configs
+    // (`agent_llm_configs`, the company's own or a global one) for the model a call switches to when its
+    // own errors or stalls, and for the model that writes the end-of-call summary. `voiceAgentSpec`
+    // sends provider, model and base URL, never the config's key. Unset, inactive or another company's
+    // config: none, and the runtime keeps its env defaults.
+    case VOICE_BACKUP_LLM_CONFIG = 'voice_backup_llm_config_id';
+    case VOICE_SUMMARY_LLM_CONFIG = 'voice_summary_llm_config_id';
     // App setting: the follow-up v2 engine runs for this app's companies.
     case USE_LEAD_FOLLOW_UP_V2 = 'use_lead_follow_up_v2';
     case LEAD_FOLLOW_UP_DISABLED = 'lead_follow_up_disabled';

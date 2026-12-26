@@ -6,6 +6,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 
 use Exception;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Exceptions\ValidationException;
@@ -256,6 +257,27 @@ class ConfirmCustomerPoTest extends TestCase
         $this->assertCount(1, FakeErpCatalog::$quotes);
     }
 
+    public function testARefusalNeverReplacesAQuoteAnotherRunSentMeanwhile(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+        FakeErpCatalog::$onPush = function () use ($salesOrder): void {
+            FakeErpCatalog::$onPush = null;
+            new CreateClientOrderFromSalesOrderAction($salesOrder->fresh())->execute();
+            FakeErpCatalog::$refuseQuote = 'This record already exists';
+        };
+
+        try {
+            new CreateClientOrderFromSalesOrderAction($salesOrder)->execute();
+            $this->fail('A refused quote was taken as sent.');
+        } catch (ValidationException) {
+        }
+
+        $quote = $salesOrder->fresh()->erpQuote();
+        $this->assertSame('sent', $quote['status']);
+        $this->assertSame('EST-' . $salesOrder->order_id, $quote['number']);
+    }
+
     public function testAnOrderMadeBeforeItsLinkWasSavedIsNotMadeTwice(): void
     {
         $black = $this->variant('4511338002490');
@@ -280,6 +302,102 @@ class ConfirmCustomerPoTest extends TestCase
         new CreateClientOrderFromSalesOrderJob($this->kanvasApp, $salesOrder)->failed(new Exception('Customer is on credit hold'));
 
         Notification::assertSentTo($this->user, CustomerPoIntakeNotification::class);
+    }
+
+    public function testAnOrderOfTheCompanyWithUnreadableMetadataDoesNotStopTheNextOne(): void
+    {
+        $black = $this->variant('4511338002490');
+        $first = new CreateClientOrderFromSalesOrderAction(
+            $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']])
+        )->execute();
+        DB::connection('commerce')
+            ->table('orders')
+            ->where('id', $first->getId())
+            ->update(['metadata' => '']);
+
+        $salesOrder = $this->confirmed(
+            [[$black->barcode, 'Black', 12, '2.90', '34.80']],
+            poNumber: 'PO-SECOND'
+        );
+        $second = new CreateClientOrderFromSalesOrderAction($salesOrder)->execute();
+
+        $this->assertNotSame($first->getId(), $second->getId());
+        $this->assertSame('sent', $salesOrder->fresh()->erpQuote()['status']);
+    }
+
+    public function testAnOrderThatCannotBeMadeStopsShowingAQuoteOnItsWay(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+        $line = $salesOrder->lines()->firstOrFail();
+        $line->inventory_variant_id = null;
+        $line->sku = 'NOT-IN-THE-CATALOG';
+        $line->saveOrFail();
+
+        try {
+            new CreateClientOrderFromSalesOrderAction($salesOrder)->execute();
+            $this->fail('An order was made for a line that names no product.');
+        } catch (ValidationException) {
+        }
+
+        $quote = $salesOrder->fresh()->erpQuote();
+        $this->assertSame('failed', $quote['status']);
+        $this->assertStringContainsString('is not a product of the catalog', $quote['error']);
+        $this->assertNull($salesOrder->fresh()->order_id);
+        $this->assertSame([], FakeErpCatalog::$quotes);
+    }
+
+    public function testALineAskingForZeroWaitsForAPersonAndTheRestIsOrdered(): void
+    {
+        $black = $this->variant('4511338002490');
+        $blender = $this->variant('4511338002483');
+
+        $salesOrder = $this->receive([
+            [$black->barcode, 'Black', 6, '2.90', '17.40'],
+            [$blender->barcode, 'Blender', 0, '2.90', '0.00'],
+        ]);
+
+        $this->assertSame(6.0, (float) $salesOrder->lines()->sole()->quantity);
+        $this->assertContains('line_2_unreadable', $salesOrder->openDifferenceKeys());
+    }
+
+    public function testAFailureOnOurSideIsRecordedInPlainWords(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+        Notification::fake();
+
+        new CreateClientOrderFromSalesOrderJob($this->kanvasApp, $salesOrder)
+            ->failed(new Exception('SQLSTATE[HY000]: General error'));
+
+        $quote = $salesOrder->fresh()->erpQuote();
+        $this->assertSame('failed', $quote['status']);
+        $this->assertSame(CreateClientOrderFromSalesOrderAction::FAILED_ON_OUR_SIDE, $quote['error']);
+        Notification::assertSentTo(
+            $this->user,
+            CustomerPoIntakeNotification::class,
+            static fn (CustomerPoIntakeNotification $mail): bool => ! str_contains(
+                $mail->getData()['message'],
+                'SQLSTATE'
+            )
+        );
+    }
+
+    public function testAFailedRunNeverMarksAQuoteAlreadySentOrAnOrderExpectingNone(): void
+    {
+        $black = $this->variant('4511338002490');
+        $sent = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+        new CreateClientOrderFromSalesOrderAction($sent)->execute();
+        $received = $this->receive(
+            [[$black->barcode, 'Black', 12, '2.90', '34.80']],
+            poNumber: 'PO-NOT-CONFIRMED'
+        );
+
+        new CreateClientOrderFromSalesOrderAction($sent->fresh())->recordFailure(new Exception('Timed out'));
+        new CreateClientOrderFromSalesOrderAction($received)->recordFailure(new Exception('Timed out'));
+
+        $this->assertSame('sent', $sent->fresh()->erpQuote()['status']);
+        $this->assertNull($received->fresh()->erpQuote());
     }
 
     public function testACustomerWithNoPortalCompanyIsPricedFromTheCatalogAndItsOrderStaysWithTheSeller(): void
@@ -323,9 +441,9 @@ class ConfirmCustomerPoTest extends TestCase
     /**
      * @param list<array{0: string, 1: string, 2: int, 3: string, 4: string}> $rows
      */
-    private function confirmed(array $rows): SalesOrder
+    private function confirmed(array $rows, ?string $poNumber = null): SalesOrder
     {
-        $salesOrder = $this->receive($rows);
+        $salesOrder = $this->receive($rows, $poNumber);
         Queue::fake();
         new ConfirmSalesOrderAction($salesOrder, feasibilityConfirmed: true)->execute();
 

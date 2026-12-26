@@ -104,7 +104,7 @@ class CodingRuntimeReadinessService
 
         try {
             try {
-                $this->prepareHostDirectory($client, CodingWorkspaceService::rootFor($app), $machine->name);
+                $this->prepareHostDirectory($client, CodingWorkspaceService::rootFor($machine), $machine->name);
             } catch (ValidationException $e) {
                 $problems[] = $e->getMessage();
             }
