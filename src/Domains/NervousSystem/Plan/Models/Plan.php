@@ -150,18 +150,23 @@ class Plan extends BaseModel implements HandlesAgentMention
     }
 
     /**
-     * Handed off from a person's chat to another agent and running now: what `PostStillWorkingUpdateJob`
-     * reports on. An agent working its own plan (a coding chat) answers in that chat itself. A step
+     * Asked for in a person's chat and running now with another agent: what `PostStillWorkingUpdateJob`
+     * reports on. An agent working its own step (a coding chat) answers in that chat itself. A step
      * "running" for hours has stopped, and the stalled-task sweep owns that, not a cheerful update.
      */
     public function scopeWorkingForAConversation(Builder $query): Builder
     {
         return $query->whereNotNull('origin_session_id')
             ->whereNotNull('created_by_agent_id')
-            ->whereColumn('agent_id', '!=', 'created_by_agent_id')
             ->where('status', PlanStatusEnum::ACTIVE->value)
             ->notDeleted()
-            ->whereHas('tasks', fn (Builder $tasks): Builder => $tasks->workingNow());
+            ->whereHas(
+                'tasks',
+                fn (Builder $tasks): Builder => $tasks->workingNow()->whereRaw(
+                    'COALESCE(nervous_system_tasks.agent_id, nervous_system_plans.agent_id)'
+                    . ' != nervous_system_plans.created_by_agent_id'
+                )
+            );
     }
 
     /** `Task::hasALiveRun()` for every task of the plan at once; a run's task lives in its own plan. */
@@ -186,6 +191,12 @@ class Plan extends BaseModel implements HandlesAgentMention
     {
         return $this->steps()->exists()
             && ! $this->steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+    }
+
+    /** "3 of 8 steps done", for a person following along. */
+    public function stepsDone(): string
+    {
+        return sprintf('%d of %d steps done', $this->steps()->finished()->count(), $this->steps()->count());
     }
 
     public function blockedSteps(): HasMany

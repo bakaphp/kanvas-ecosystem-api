@@ -13,6 +13,7 @@ use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportTaskProgressJob;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Scheduling\Actions\CancelTaskWakesAction;
@@ -183,6 +184,8 @@ class UpdateTaskStatusAction
         if (in_array($this->newStatus, TaskStatusEnum::completedStatuses(), true)) {
             new StartHeldTasksAction($task->plan, $task)->execute();
         }
+
+        ReportTaskProgressJob::tellItEnded($task);
 
         return $task;
     }

@@ -148,6 +148,42 @@ class McpAsyncJob extends Model
         return $query->whereNull('resumed_at');
     }
 
+    public function scopeOpen(Builder $query): Builder
+    {
+        return $query->whereIn('status', [
+            McpAsyncJobStatusEnum::RUNNING->value,
+            McpAsyncJobStatusEnum::AWAITING_APPROVAL->value,
+        ]);
+    }
+
+    /**
+     * The tasks whose own conversation is waiting on a call, as a subquery.
+     *
+     * @return Builder<Session>
+     */
+    public static function openTaskIds(): Builder
+    {
+        return Session::query()
+            ->where('entity_namespace', Task::class)
+            ->whereIn('uuid', self::query()->open()->select('session_uuid'))
+            ->select('entity_id');
+    }
+
+    public static function openFor(Task $task): ?self
+    {
+        $sessions = Session::query()
+            ->where('entity_namespace', Task::class)
+            ->where('entity_id', $task->getId())
+            ->select('uuid');
+
+        /** @var self|null */
+        return self::query()
+            ->open()
+            ->whereIn('session_uuid', $sessions)
+            ->latest('id')
+            ->first();
+    }
+
     /** One caller wins, so the agent hears a result once. */
     public function claimResume(): bool
     {

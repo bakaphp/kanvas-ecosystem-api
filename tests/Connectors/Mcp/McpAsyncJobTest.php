@@ -371,6 +371,45 @@ final class McpAsyncJobTest extends McpTestCase
         $this->assertStringContainsString('https://cdn.example.test/v-1.mp4', $job->resumeInstruction());
     }
 
+    /** A finished video also carries a `resource_link`, which reaches us as JSON of its own. */
+    public function testAFileLinkInTheReplyIsNotReadAsTheStatus(): void
+    {
+        $agent = $this->makeAgent();
+        $job = $this->runningJob($agent, $this->videoServer());
+        $job->start_tool = 'createJiraIssue';
+        $job->saveOrFail();
+        $reply = $this->sentence('Job v-1 — completed', ['generation' => ['id' => 'v-1', 'status' => 'completed']]);
+        $reply['content'][] = [
+            'type' => 'resource_link',
+            'name' => 'v-1.mp4',
+            'uri' => 'https://cdn.example.test/v-1.mp4',
+            'mimeType' => 'video/mp4',
+        ];
+
+        $job = new FollowMcpAsyncJobAction($job, FakeMcpServer::handshakeThenCalls($reply))->execute();
+
+        $this->assertSame(McpAsyncJobStatusEnum::COMPLETED->value, $job->status);
+        $this->assertSame('completed', $job->external_status);
+        $this->assertStringContainsString('https://cdn.example.test/v-1.mp4', $job->resumeInstruction());
+    }
+
+    public function testAReplyWithNoStatusIsAFailedCheckNotAJobStillRunning(): void
+    {
+        $agent = $this->makeAgent();
+        $job = $this->runningJob($agent, $this->videoServer());
+        $job->start_tool = 'createJiraIssue';
+        $job->saveOrFail();
+
+        $job = new FollowMcpAsyncJobAction(
+            $job,
+            FakeMcpServer::handshakeThenCalls($this->sentence('Error', ['error' => 'job not found'])),
+        )->execute();
+
+        $this->assertTrue($job->isRunning());
+        $this->assertSame(1, $job->consecutive_errors);
+        $this->assertStringContainsString('job not found', (string) $job->last_error);
+    }
+
     public function testTheModelIsNotBilledTwiceForAnOrdinaryAnswer(): void
     {
         $agent = $this->makeAgent();

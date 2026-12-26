@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Jobs;
 
+use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -16,8 +17,10 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Plan\Support\AnsweringTurn;
 use Throwable;
 
 /**
@@ -66,6 +69,48 @@ class ReportTaskProgressJob implements ShouldQueue
             }
 
             self::dispatch($task, $progress, $progress->icon() . ' ' . $line);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * A step that finished with more to go, or stopped. The last one is left to the report on the whole plan,
+     * and factory work says its own failures. Best-effort: the status change it follows is already saved.
+     */
+    public static function tellItEnded(Task $task): void
+    {
+        try {
+            $progress = match ($task->status) {
+                TaskStatusEnum::DONE->value => TaskProgressEnum::FINISHED,
+                TaskStatusEnum::BLOCKED->value => TaskProgressEnum::BLOCKED,
+                default => null,
+            };
+
+            if ($progress === null
+                || $task->parent_task_id !== null
+                || ! self::isReported($task)
+                || $task->plan->everyTaskFinished()
+                || AnsweringTurn::tellsTheAskerOf($task->plan, $task->plan->createdByAgent)
+                || ($progress === TaskProgressEnum::BLOCKED && $task->runsInFactory())
+            ) {
+                return;
+            }
+
+            $worker = $task->agent?->name ?? $task->plan->agent?->name ?? 'An agent';
+
+            self::tell(
+                $task,
+                $progress,
+                $progress === TaskProgressEnum::FINISHED
+                    ? sprintf('%s finished "%s" · %s.', $worker, (string) $task->title, $task->plan->stepsDone())
+                    : sprintf(
+                        '%s is stuck on "%s": %s',
+                        $worker,
+                        (string) $task->title,
+                        Str::limit(Str::trimToNull($task->blocked_reason) ?? 'no reason was given', 200),
+                    ),
+            );
         } catch (Throwable $e) {
             report($e);
         }

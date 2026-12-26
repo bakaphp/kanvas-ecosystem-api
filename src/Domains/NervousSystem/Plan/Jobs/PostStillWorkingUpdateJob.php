@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Capability\Models\McpAsyncJob;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -24,9 +25,9 @@ use Kanvas\NervousSystem\Plan\Models\Task;
 
 /**
  * Work a person asked for in a chat (research, a plan, a factory build) runs for many minutes, and the
- * chat stays silent until it ends, so a working agent and a stuck one look the same. After three silent
- * minutes the chat hears what is still running and for how long. The update is itself activity, so the
- * next one comes three minutes after it.
+ * chat stays silent until it ends, so a working agent and a stuck one look the same. After ten silent
+ * minutes the chat hears what is still running, for how long and how far the plan is. The update is itself
+ * activity, so the next one comes ten minutes after it.
  */
 class PostStillWorkingUpdateJob implements ShouldQueue
 {
@@ -37,7 +38,7 @@ class PostStillWorkingUpdateJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
-    public const int SILENT_SECONDS = 180;
+    public const int SILENT_SECONDS = 600;
 
     public function __construct(
         public readonly Session $session,
@@ -93,7 +94,8 @@ class PostStillWorkingUpdateJob implements ShouldQueue
                 ? $task->children()->runningRecently()->latest('id')->first()
                 : $task;
             $agent = $run?->agent?->name ?? $task?->agent?->name ?? $plan->agent?->name ?? 'An agent';
-            $since = $run?->started_at ?? $run?->created_at;
+            $timed = $run ?? $task;
+            $since = $timed?->started_at ?? $timed?->created_at;
             $minutes = $since !== null
                 ? max(1, intdiv(now()->getTimestamp() - $since->getTimestamp(), 60))
                 : null;
@@ -109,9 +111,22 @@ class PostStillWorkingUpdateJob implements ShouldQueue
                 );
             }
 
+            $approval = $task !== null ? McpAsyncJob::openFor($task) : null;
+
+            if ($approval?->awaitsApproval()) {
+                return sprintf(
+                    '• %s (%s): %s is waiting for a person to approve "%s"',
+                    (string) $plan->title,
+                    $plan->stepsDone(),
+                    $agent,
+                    Str::headline($approval->start_tool),
+                );
+            }
+
             return sprintf(
-                '• %s: %s %s%s',
+                '• %s (%s): %s %s%s',
                 (string) $plan->title,
+                $plan->stepsDone(),
                 $agent,
                 $step !== null ? 'is on "' . $step . '"' : 'is working on it',
                 $minutes !== null ? ' · ' . $minutes . ' min so far' : '',
@@ -130,13 +145,14 @@ class PostStillWorkingUpdateJob implements ShouldQueue
         return $session?->harnessStatus()->isWaitingOnAHuman() ?? false;
     }
 
-    /** The step on this plan itself, never a sub-step under it. */
+    /** The step on this plan itself, never a sub-step under it, and another agent's before the creator's own. */
     private function workingTask(Plan $plan): ?Task
     {
         /** @var Task|null */
         return $plan->tasks()
             ->workingNow()
             ->orderByRaw('parent_task_id IS NOT NULL')
+            ->orderByRaw('COALESCE(agent_id, ?) = ?', [$plan->agent_id, $plan->created_by_agent_id])
             ->orderBy('id')
             ->first();
     }
