@@ -16,6 +16,7 @@ use Kanvas\Intelligence\ConversationReview\Enums\ConversationProblemEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ProblemCauseEnum;
 use Kanvas\Intelligence\ConversationReview\Services\AgentPromptService;
+use Kanvas\Intelligence\ConversationReview\Services\LeadFactsService;
 
 /**
  * One structured call that reads a whole conversation next to the prompt the agent was given. It judges
@@ -28,6 +29,8 @@ final class ReadConversationAction
     private const int MAX_TEXT = 1500;
     private const int MAX_TOOL_RESULT = 3000;
     private const int MAX_PROMPT = 30000;
+    private const int MAX_FACTS = 6000;
+    private const int SCHEDULE_DAYS = 14;
     private const int TIMEOUT_SECONDS = 120;
 
     private const string INSTRUCTIONS = 'You review the work of an AI agent that talks to the customers of a business. Your '
@@ -37,7 +40,13 @@ final class ReadConversationAction
         . "- Compare what the agent told the customer with the tools it called. No tool row means no tool ran.\n"
         . "- Report a problem only when a message proves it, and give the ids of those messages.\n"
         . "- The first message goes out by text and by email on purpose: the same words on two channels are not a problem.\n"
-        . "- The agent also gets the lead, the store's address, phone and hours, and rules you do not see. A fact missing "
+        . "- One introduction is right: in the agent's first message, or in its first after a person on the team wrote. The "
+        . "customer already knows it after that.\n"
+        . "- lead_facts is the lead as it is today: a salesperson or a vehicle may have changed since the message.\n"
+        . "- Expect the credit application or the trade-in form only when the customer showed interest in it.\n"
+        . "- When the vehicle is gone the agent offers another one and hands the lead off without telling the customer.\n"
+        . "- A message marked closed was written while the business was closed. Writing then is right.\n"
+        . "- The agent also gets the store's address and phone, and rules you do not see. A fact missing "
         . "here is not wrong: report it only when something here contradicts it.\n"
         . "- Never judge by the part of a tool result marked as cut.\n"
         . "- What a person on the team wrote is not the agent's work.\n"
@@ -55,13 +64,20 @@ final class ReadConversationAction
     }
 
     /**
-     * @return array{verdict: ConversationVerdictEnum, findings: list<ConversationFinding>}
+     * @return array{
+     *     verdict: ConversationVerdictEnum,
+     *     findings: list<ConversationFinding>,
+     *     lesson: ?string,
+     *     model: string
+     * }
      */
     public function execute(): array
     {
         $app = $this->conversation->lead->app;
 
-        $answer = StructuredRead::of(
+        $llm = AgentProviderService::llmForApp($app, $this->model);
+
+        $response = StructuredRead::of(
             fn ($schema): array => [
                 'verdict' => $schema->string()
                     ->enum(array_column(ConversationVerdictEnum::cases(), 'value'))
@@ -71,7 +87,7 @@ final class ReadConversationAction
                 'problems' => $schema->array()
                     ->items($schema->object([
                         'problem' => $schema->string()
-                            ->enum(array_column(ConversationProblemEnum::cases(), 'value'))
+                            ->enum(array_column(ConversationProblemEnum::forAi(), 'value'))
                             ->required(),
                         'detail' => $schema->string()
                             ->description('One or two plain sentences: what happened.')
@@ -85,13 +101,19 @@ final class ReadConversationAction
                             ->required(),
                     ]))
                     ->required(),
+                'lesson' => $schema->string()
+                    ->description('One general sentence other conversations can learn from this one: what to repeat '
+                        . 'when it went well, what to avoid when it did not. No names, phones, vehicles or other '
+                        . 'customer details. Empty when it teaches nothing.')
+                    ->required(),
             ],
             $app,
         )->promptOn(
-            AgentProviderService::llmForApp($app, $this->model),
+            $llm,
             $this->prompt(),
             timeout: self::TIMEOUT_SECONDS,
-        )->structured;
+        );
+        $answer = $response->structured;
 
         $findings = $this->findings((array) ($answer['problems'] ?? []));
         $verdict = ConversationVerdictEnum::tryFrom((string) ($answer['verdict'] ?? ''))
@@ -103,6 +125,9 @@ final class ReadConversationAction
                 ? ConversationVerdictEnum::CHECK
                 : $verdict,
             'findings' => $findings,
+            'lesson' => Str::trimToNull((string) ($answer['lesson'] ?? '')),
+            // The fallback may be the one that answered.
+            'model' => $response->meta->model ?? $llm->model,
         ];
     }
 
@@ -153,7 +178,7 @@ final class ReadConversationAction
             self::INSTRUCTIONS,
             "Problem names:\n" . implode("\n", array_map(
                 fn (ConversationProblemEnum $problem): string => "- {$problem->value}: {$problem->label()}",
-                ConversationProblemEnum::cases()
+                ConversationProblemEnum::forAi()
             )),
             sprintf(
                 "Review period: %s to %s (%s).\nLead handed off to a person: %s. AI on for this lead: %s.",
@@ -164,6 +189,7 @@ final class ReadConversationAction
                 $conversation->aiOn ? 'yes' : 'no',
             ),
             ...$this->agentPrompts(),
+            ...$this->facts(),
             "<conversation>\n"
                 . $entries->map(fn (ConversationEntry $entry): string => $this->line($entry, $timezone))->implode("\n")
                 . "\n</conversation>",
@@ -185,10 +211,35 @@ final class ReadConversationAction
             ->map(function (Agent $agent): string {
                 $prompt = AgentPromptService::at($agent, $this->conversation->lastWroteAt($agent->getId()));
 
-                return "<agent_prompt agent=\"{$agent->getId()}\">\n" . Str::limit($prompt, self::MAX_PROMPT) . "\n</agent_prompt>";
+                return "<agent_prompt agent=\"{$agent->getId()}\">\n"
+                    . Str::limit($prompt, self::MAX_PROMPT)
+                    . "\n</agent_prompt>";
             })
             ->values()
             ->all();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function facts(): array
+    {
+        $conversation = $this->conversation;
+        $hours = $conversation->answerLimits->schedule($conversation->firstDay(), self::SCHEDULE_DAYS);
+
+        return array_values(array_filter([
+            $this->block('lead_facts', (string) json_encode(
+                LeadFactsService::for($conversation->lead),
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            )),
+            $this->block('business_hours', implode("\n", $hours)),
+            $this->block('notes_from_the_team', implode("\n", $conversation->notes)),
+        ]));
+    }
+
+    private function block(string $tag, string $text): ?string
+    {
+        return $text === '' ? null : "<{$tag}>\n" . Str::limit($text, self::MAX_FACTS) . "\n</{$tag}>";
     }
 
     private function line(ConversationEntry $entry, string $timezone): string
@@ -214,9 +265,10 @@ final class ReadConversationAction
         }
 
         return sprintf(
-            '[%d] %s %s%s by %s: %s%s',
+            '[%d] %s%s %s%s by %s: %s%s',
             $entry->id,
             $at,
+            $this->conversation->answerLimits->isOpenAt($entry->at) ? '' : ' (closed)',
             $entry->sender->label(),
             $entry->fromAgent() && $entry->agentId !== null ? ' #' . $entry->agentId : '',
             $entry->channel,

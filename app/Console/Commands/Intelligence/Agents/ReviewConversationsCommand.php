@@ -11,23 +11,29 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\ConversationReview\Actions\ReviewConversationAction;
+use Kanvas\Intelligence\ConversationReview\Actions\SaveConversationReviewAction;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationReview;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationProblemEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
+use Kanvas\Intelligence\ConversationReview\Repositories\ConversationReviewRepository;
 use Kanvas\Intelligence\ConversationReview\Services\AgentPromptService;
+use Kanvas\Intelligence\ConversationReview\Services\ConversationRulesService;
 use Kanvas\Intelligence\ConversationReview\Services\LeadConversationReader;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Prints only: it sends nothing, saves nothing and changes no lead or agent.
+ * It sends nothing and changes no lead or agent. Only --save writes, and only to `conversation_reviews`.
  */
 class ReviewConversationsCommand extends Command
 {
     use KanvasJobsTrait;
+
+    private const int WORST_SHOWN = 20;
+
+    private int $skipped = 0;
 
     protected $signature = 'kanvas:intelligence:review-conversations
                             {app_id : The app}
@@ -36,8 +42,10 @@ class ReviewConversationsCommand extends Command
                             {--lead_ids= : Only these leads, separated by commas}
                             {--from= : First day, Y-m-d in the company time zone. Default: yesterday}
                             {--to= : Last day, included. Default: today}
-                            {--ai : Also have the AI read the conversations where the customer wrote. Costs one call each}
-                            {--model= : Model for the AI read, instead of the app\'s own}';
+                            {--ai : Also have the AI read the conversations where the customer wrote or the agent sent its first message. Costs one call each}
+                            {--model= : Model for the AI read, instead of the app\'s own}
+                            {--save : Keep the results, for kanvas:intelligence:conversation-reviews}
+                            {--again : Also review what has a saved review and no new message. With --save, as a new row}';
 
     protected $description = 'Flag the lead conversations where an agent may have done something wrong';
 
@@ -46,6 +54,7 @@ class ReviewConversationsCommand extends Command
         $app = Apps::getById((int) $this->argument('app_id'));
         $this->overwriteAppService($app);
 
+        $this->skipped = 0;
         $from = $this->option('from') ?: 'yesterday';
         $to = $this->option('to') ?: 'today';
 
@@ -69,6 +78,7 @@ class ReviewConversationsCommand extends Command
 
         $this->printSummary($reviews, $from, $to);
         $this->printProblems($reviews);
+        $this->printWorst($reviews);
 
         return self::SUCCESS;
     }
@@ -96,6 +106,19 @@ class ReviewConversationsCommand extends Command
                 continue;
             }
 
+            $before = ConversationReviewRepository::latestFor($conversation);
+            $needsAi = $this->option('ai') && $conversation->isWorthReading();
+
+            $alreadyReviewed = $before !== null
+                && ($before->model !== null || ! $needsAi)
+                && $before->hasEvery(new ConversationRulesService()->findings($conversation));
+
+            if ($alreadyReviewed && ! $this->option('again')) {
+                $this->skipped++;
+
+                continue;
+            }
+
             $review = new ReviewConversationAction(
                 conversation: $conversation,
                 withAi: (bool) $this->option('ai'),
@@ -103,7 +126,12 @@ class ReviewConversationsCommand extends Command
             )->execute();
 
             // As each one finishes: with the AI, a day of a busy dealer takes minutes.
-            $this->printReview($review);
+            $this->printReview($review, $before?->score);
+
+            if ($this->option('save')) {
+                new SaveConversationReviewAction($review)->execute();
+            }
+
             $reviews->push($review);
         }
 
@@ -118,6 +146,10 @@ class ReviewConversationsCommand extends Command
         $this->newLine();
         $this->info(sprintf('Conversations from %s to %s: %d', $from, $to, $reviews->count()));
 
+        if ($this->skipped > 0) {
+            $this->line("Already reviewed, skipped: {$this->skipped}. Use --again to review them again.");
+        }
+
         $worthReading = $reviews
             ->filter(fn (ConversationReview $review): bool => $review->conversation->isWorthReading())
             ->count();
@@ -126,12 +158,15 @@ class ReviewConversationsCommand extends Command
             : 'Rules only. With --ai it would make ' . $worthReading . ' AI calls.');
 
         $this->table(
-            ['Agent', 'Conversations', 'Good', 'Check', 'Bad'],
+            ['Agent', 'Conversations', 'Score', 'Good', 'Check', 'Bad'],
             $reviews
-                ->groupBy(fn (ConversationReview $review): string => $this->agentLabel($review))
+                ->groupBy(
+                    fn (ConversationReview $review): string => $this->agentLabel($review->conversation->agentId())
+                )
                 ->map(fn (Collection $group, string $agent): array => [
                     $agent,
                     $group->count(),
+                    (int) round($group->avg(fn (ConversationReview $review): int => $review->score())),
                     ...array_map(
                         fn (ConversationVerdictEnum $verdict): int => $group
                             ->filter(fn (ConversationReview $review): bool => $review->verdict() === $verdict)
@@ -153,7 +188,7 @@ class ReviewConversationsCommand extends Command
         $rows = $reviews
             ->flatMap(fn (ConversationReview $review): array => array_map(
                 fn (ConversationFinding $finding): array => [
-                    'agent' => $this->agentLabel($review),
+                    'agent' => $this->agentLabel($review->conversation->agentId()),
                     'problem' => $finding->problem,
                     'lead' => $review->conversation->lead->getId(),
                 ],
@@ -174,16 +209,45 @@ class ReviewConversationsCommand extends Command
         }
     }
 
-    private function printReview(ConversationReview $review): void
+    /**
+     * @param Collection<int, ConversationReview> $reviews
+     */
+    private function printWorst(Collection $reviews): void
+    {
+        $rows = $reviews
+            ->reject(fn (ConversationReview $review): bool => $review->isClean())
+            ->sortBy(fn (ConversationReview $review): int => $review->score())
+            ->take(self::WORST_SHOWN)
+            ->map(fn (ConversationReview $review): array => [
+                $review->score(),
+                $review->verdict()->value,
+                $review->conversation->lead->getId(),
+                $this->agentLabel($review->conversation->agentId()),
+                $review->worstFinding()?->problem->label(),
+                $review->worstMessageId(),
+            ])
+            ->values()
+            ->all();
+
+        if ($rows !== []) {
+            $this->line('Worst first:');
+            $this->table(['Score', 'Result', 'Lead', 'Agent', 'Main problem', 'Message'], $rows);
+        }
+    }
+
+    private function printReview(ConversationReview $review, ?int $scoreBefore): void
     {
         $lead = $review->conversation->lead;
 
         $this->line(sprintf(
-            '<options=bold>%s</>  lead %d  %s  company %d',
+            '<options=bold>%s %d</>  lead %d  %s  company %d%s%s',
             strtoupper($review->verdict()->value),
+            $review->score(),
             $lead->getId(),
-            $this->agentLabel($review),
+            $this->agentLabel($review->conversation->agentId()),
             $lead->companies_id,
+            $review->model === null ? '  (rules only)' : '',
+            $scoreBefore !== null ? '  before: ' . $scoreBefore : '',
         ));
 
         if ($review->isClean()) {
@@ -213,17 +277,13 @@ class ReviewConversationsCommand extends Command
 
     private function promptChangedAt(LeadConversation $conversation): ?string
     {
-        $agentId = $conversation->agentId();
-        $agent = $agentId === null ? null : Agent::query()
-            ->fromApp($conversation->lead->app)
-            ->fromCompany($conversation->lead->company)
-            ->find($agentId);
+        $agent = $conversation->agent();
 
-        return $agent instanceof Agent
-            ? AgentPromptService::changedAfter($agent, $conversation->lastWroteAt($agentId))
+        return $agent === null
+            ? null
+            : AgentPromptService::changedAfter($agent, $conversation->lastWroteAt($agent->getId()))
                 ?->setTimezone($conversation->lead->company->getTimezoneOrUtc())
-                ->format('Y-m-d H:i')
-            : null;
+                ->format('Y-m-d H:i');
     }
 
     private function printFinding(ConversationFinding $finding): void
@@ -245,10 +305,8 @@ class ReviewConversationsCommand extends Command
         ));
     }
 
-    private function agentLabel(ConversationReview $review): string
+    private function agentLabel(?int $agentId): string
     {
-        $agentId = $review->conversation->agentId();
-
         return $agentId === null ? 'no agent' : 'agent #' . $agentId;
     }
 }

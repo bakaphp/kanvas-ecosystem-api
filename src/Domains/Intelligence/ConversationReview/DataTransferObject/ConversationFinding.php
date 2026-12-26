@@ -25,4 +25,19 @@ final readonly class ConversationFinding
     {
         return $this->cause === null;
     }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        return [
+            'problem' => $this->problem->value,
+            'source' => $this->isFromRule() ? 'rule' : 'ai',
+            'detail' => $this->detail,
+            'message_ids' => $this->messageIds,
+            'cause' => $this->cause?->value,
+            'should_have' => $this->shouldHave,
+        ];
+    }
 }

@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\ConversationReview\DataTransferObject;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
  * Everything said on a lead, whole: the span only says which part is under review.
@@ -15,6 +16,8 @@ final readonly class LeadConversation
 {
     /**
      * @param Collection<int, ConversationEntry> $entries oldest first
+     * @param list<string> $notes what the team wrote on the lead up to the end of the span, oldest first
+     * @param ?Carbon $firstMessageDueFrom when the lead came in, for one that got an automatic first message
      */
     public function __construct(
         public Lead $lead,
@@ -23,6 +26,9 @@ final readonly class LeadConversation
         public Carbon $to,
         public bool $handedOff = false,
         public bool $aiOn = true,
+        public AgentAnswerLimits $answerLimits = new AgentAnswerLimits(),
+        public ?Carbon $firstMessageDueFrom = null,
+        public array $notes = [],
     ) {
     }
 
@@ -60,6 +66,31 @@ final readonly class LeadConversation
             ?->agentId;
     }
 
+    public function firstDay(): string
+    {
+        return $this->from->copy()->setTimezone($this->lead->company->getTimezoneOrUtc())->toDateString();
+    }
+
+    public function lastDay(): string
+    {
+        return $this->to->copy()->setTimezone($this->lead->company->getTimezoneOrUtc())->toDateString();
+    }
+
+    public function lastMessageId(): ?int
+    {
+        return $this->inSpan()->last(fn (ConversationEntry $entry): bool => $entry->isMessage())?->id;
+    }
+
+    public function agent(): ?Agent
+    {
+        $agentId = $this->agentId();
+
+        return $agentId === null ? null : Agent::query()
+            ->fromApp($this->lead->app)
+            ->fromCompany($this->lead->company)
+            ->find($agentId);
+    }
+
     /**
      * @return list<int>
      */
@@ -82,13 +113,18 @@ final readonly class LeadConversation
     }
 
     /**
-     * The AI read costs money, so it is only for a conversation: both sides wrote in the span.
+     * The AI read costs money, so it is only for what teaches something: both sides wrote in the span, or the
+     * agent opened the conversation in it. A follow-up nobody answered is not read.
      */
     public function isWorthReading(): bool
     {
         $span = $this->inSpan();
+        $opening = $this->messages()->first();
 
-        return $span->contains(fn (ConversationEntry $entry): bool => $entry->fromCustomer())
-            && $span->contains(fn (ConversationEntry $entry): bool => $entry->fromAgent());
+        return $span->contains(fn (ConversationEntry $entry): bool => $entry->fromAgent())
+            && (
+                $span->contains(fn (ConversationEntry $entry): bool => $entry->fromCustomer())
+                || ($opening?->fromAgent() === true && $this->covers($opening))
+            );
     }
 }
