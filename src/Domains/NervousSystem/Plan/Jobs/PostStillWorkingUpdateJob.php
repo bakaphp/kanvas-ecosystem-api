@@ -8,7 +8,6 @@ use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
@@ -64,9 +63,15 @@ class PostStillWorkingUpdateJob implements ShouldQueue
             return;
         }
 
+        $lines = $plans->map($this->planLine(...))->filter();
+
+        if ($lines->isEmpty()) {
+            return;
+        }
+
         $this->alsoPostToOriginConversation(
             $plans->first(),
-            $this->update($plans),
+            "⏳ Still working on it. I'll tell you here when it's done.\n" . $lines->implode("\n"),
             'plan-progress',
             mention: false,
         );
@@ -83,57 +88,62 @@ class PostStillWorkingUpdateJob implements ShouldQueue
         return $last !== null && Carbon::parse($last)->lte(now()->subSeconds(self::SILENT_SECONDS));
     }
 
-    /**
-     * @param Collection<int, Plan> $plans
-     */
-    private function update(Collection $plans): string
+    private function planLine(Plan $plan): ?string
     {
-        $lines = $plans->map(function (Plan $plan): string {
-            $task = $this->workingTask($plan);
-            $run = $task?->status === TaskStatusEnum::WAITING->value
-                ? $task->children()->runningRecently()->latest('id')->first()
-                : $task;
-            $agent = $run?->agent?->name ?? $task?->agent?->name ?? $plan->agent?->name ?? 'An agent';
-            $timed = $run ?? $task;
-            $since = $timed?->started_at ?? $timed?->created_at;
-            $minutes = $since !== null
-                ? max(1, intdiv(now()->getTimestamp() - $since->getTimestamp(), 60))
-                : null;
+        $task = $this->workingTask($plan);
 
-            $step = Str::trimToNull((string) $task?->title);
+        if ($task === null) {
+            return null;
+        }
 
-            if ($run !== null && $this->waitsOnAPerson($run)) {
-                return sprintf(
-                    '• %s: %s is waiting for your answer%s (the request is above)',
-                    (string) $plan->title,
-                    $agent,
-                    $step !== null ? ' on "' . $step . '"' : '',
-                );
-            }
+        $run = $task->status === TaskStatusEnum::WAITING->value
+            ? $task->children()->runningRecently()->latest('id')->first()
+            : $task;
+        $agent = $run?->agent?->name ?? $task->agent?->name ?? $plan->agent?->name ?? 'An agent';
+        $step = Str::trimToNull((string) $task->title);
 
-            $approval = $task !== null ? McpAsyncJob::openFor($task) : null;
-
-            if ($approval?->awaitsApproval()) {
-                return sprintf(
-                    '• %s (%s): %s is waiting for a person to approve "%s"',
-                    (string) $plan->title,
-                    $plan->stepsDone(),
-                    $agent,
-                    Str::headline($approval->start_tool),
-                );
-            }
-
+        if ($run !== null && $this->waitsOnAPerson($run)) {
             return sprintf(
-                '• %s (%s): %s %s%s',
+                '• %s: %s is waiting for your answer%s (the request is above)',
                 (string) $plan->title,
-                $plan->stepsDone(),
                 $agent,
-                $step !== null ? 'is on "' . $step . '"' : 'is working on it',
-                $minutes !== null ? ' · ' . $minutes . ' min so far' : '',
+                $step !== null ? ' on "' . $step . '"' : '',
             );
-        });
+        }
 
-        return "⏳ Still working on it. I'll tell you here when it's done.\n" . $lines->implode("\n");
+        $call = McpAsyncJob::openFor($task);
+
+        if ($call?->awaitsApproval()) {
+            return $this->approvalLine($plan, $agent, $call);
+        }
+
+        $timed = $run ?? $task;
+        $since = $timed->started_at ?? $timed->created_at;
+
+        return sprintf(
+            '• %s (%s): %s %s · %d min so far',
+            (string) $plan->title,
+            $plan->stepsDone(),
+            $agent,
+            $step !== null ? 'is on "' . $step . '"' : 'is working on it',
+            max(1, intdiv(now()->getTimestamp() - $since->getTimestamp(), 60)),
+        );
+    }
+
+    /** Said once: an approval can wait for days, and the approver already has the request. */
+    private function approvalLine(Plan $plan, string $agent, McpAsyncJob $call): ?string
+    {
+        if (! Cache::add('ns:approval-said:' . $call->getId(), true, $call->expires_at)) {
+            return null;
+        }
+
+        return sprintf(
+            '• %s (%s): %s is waiting for a person to approve "%s"',
+            (string) $plan->title,
+            $plan->stepsDone(),
+            $agent,
+            Str::headline($call->start_tool),
+        );
     }
 
     /** A run parked on a permission or a question is not working, and saying so hides the ask. */

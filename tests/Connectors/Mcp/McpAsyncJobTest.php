@@ -343,7 +343,7 @@ final class McpAsyncJobTest extends McpTestCase
         $this->assertStringContainsString('vendor down', $failed->resumeInstruction());
     }
 
-    /** A video that was ready all along was recorded as done with nothing to show, and could be paid for again. */
+    /** A finished video must not be recorded as done with nothing to show, nor paid for again. */
     public function testAJobKanvasLostSightOfIsCheckedOnceAndNeverCalledDone(): void
     {
         [$agent, $integration] = $this->asyncServer();

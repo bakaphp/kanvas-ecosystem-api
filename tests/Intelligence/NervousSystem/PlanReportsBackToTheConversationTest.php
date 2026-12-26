@@ -7,6 +7,7 @@ namespace Tests\Intelligence\NervousSystem;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
@@ -612,7 +613,8 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         $this->assertStringContainsString($worker->name . ' is on "' . $step->title . '" · 12 min so far', $content);
     }
 
-    public function testACallWaitingForApprovalIsNotCalledWorking(): void
+    /** An approval can wait for three days, so it is said once and not on every quiet spell. */
+    public function testACallWaitingForApprovalIsSaidOnce(): void
     {
         [$plan, $pm, $session] = $this->plannedInAConversation();
         $this->stepWaitingOnACall($plan, $plan->agent, McpAsyncJobStatusEnum::AWAITING_APPROVAL);
@@ -620,9 +622,30 @@ final class PlanReportsBackToTheConversationTest extends TestCase
 
         new PostStillWorkingUpdateJob($session)->handle();
 
-        $content = (string) $this->lastMessageOn($session->channel_id)?->message['content'];
+        $said = $this->lastMessageOn($session->channel_id);
+        $content = (string) $said?->message['content'];
         $this->assertStringContainsString('is waiting for a person to approve "Generate Video"', $content);
         $this->assertStringNotContainsString('min so far', $content);
+
+        $this->travel(11)->minutes();
+        // Redis does not travel with the clock, and this lock would hide a repeat.
+        Cache::forget('ns:still-working:' . $session->getId());
+        new PostStillWorkingUpdateJob($session)->handle();
+
+        $this->assertSame($said->getId(), $this->lastMessageOn($session->channel_id)?->getId());
+    }
+
+    public function testACallPastItsTimeLimitIsNotCalledOpen(): void
+    {
+        [$plan] = $this->plannedInAConversation();
+        $step = $this->stepWaitingOnACall($plan, $plan->agent, McpAsyncJobStatusEnum::RUNNING);
+        $call = McpAsyncJob::openFor($step);
+        $this->assertNotNull($call);
+
+        $call->expires_at = now()->subMinute();
+        $call->saveOrFail();
+
+        $this->assertNull(McpAsyncJob::openFor($step));
     }
 
     #[Group('serial')]
@@ -646,7 +669,8 @@ final class PlanReportsBackToTheConversationTest extends TestCase
             new UpdateTaskStatusAction(task: $second->refresh(), newStatus: TaskStatusEnum::DONE)->execute();
         });
 
-        $lines = Bus::dispatched(ReportTaskProgressJob::class)->map(fn (ReportTaskProgressJob $job): string => $job->line);
+        $lines = Bus::dispatched(ReportTaskProgressJob::class)
+            ->map(fn (ReportTaskProgressJob $job): string => $job->line);
         $this->assertCount(2, $lines);
         $this->assertStringContainsString('1 of 2 steps done', $lines[0]);
         $this->assertStringContainsString('The trial does not cover this model.', $lines[1]);

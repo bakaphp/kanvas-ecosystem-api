@@ -155,10 +155,12 @@ class McpAsyncJob extends Model
 
     public function scopeOpen(Builder $query): Builder
     {
-        return $query->whereIn('status', [
-            McpAsyncJobStatusEnum::RUNNING->value,
-            McpAsyncJobStatusEnum::AWAITING_APPROVAL->value,
-        ]);
+        return $query
+            ->where('expires_at', '>', now())
+            ->whereIn('status', [
+                McpAsyncJobStatusEnum::RUNNING->value,
+                McpAsyncJobStatusEnum::AWAITING_APPROVAL->value,
+            ]);
     }
 
     /**
