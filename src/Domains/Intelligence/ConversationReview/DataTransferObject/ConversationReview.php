@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\ConversationReview\DataTransferObject;
 
+use Kanvas\Intelligence\ConversationReview\Enums\ConversationProblemEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
 
 final readonly class ConversationReview
@@ -45,14 +46,22 @@ final readonly class ConversationReview
     }
 
     /**
-     * Counted here and not asked of the model, so the same problems always give the same score. One that a
-     * rule and the AI both saw counts once.
+     * Counted here and not asked of the model, so the same problems always give the same score. A handoff
+     * that never ran counts once, by what the rules proved.
      */
     public function score(): int
     {
-        return max(0, 100 - collect($this->findings)
-            ->unique(fn (ConversationFinding $finding): string => $finding->problem->value)
-            ->sum(fn (ConversationFinding $finding): int => $finding->problem->points()));
+        $problems = collect($this->findings)
+            ->map(fn (ConversationFinding $finding): ConversationProblemEnum => $finding->problem)
+            ->unique();
+
+        if ($problems->contains(ConversationProblemEnum::PROMISE_NOT_DONE)
+            || $problems->contains(ConversationProblemEnum::BOOKED_NO_HANDOFF)
+        ) {
+            $problems = $problems->reject(ConversationProblemEnum::MISSED_HANDOFF);
+        }
+
+        return max(0, 100 - $problems->sum(fn (ConversationProblemEnum $problem): int => $problem->points()));
     }
 
     public function worstFinding(): ?ConversationFinding

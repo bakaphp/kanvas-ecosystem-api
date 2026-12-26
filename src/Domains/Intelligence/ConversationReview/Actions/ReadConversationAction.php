@@ -44,6 +44,7 @@ final class ReadConversationAction
         . "customer already knows it after that.\n"
         . '- Before the customer writes, "our team will be in touch" is how a first message closes, not a promise. One '
         . "that leaves the customer's own question for the team to answer is question_ignored.\n"
+        . "- A handoff that never ran is missed_handoff, whatever the agent told the customer.\n"
         . "- lead_facts is the lead as it is today: a salesperson or a vehicle may have changed since the message.\n"
         . "- Expect the credit application or the trade-in form only when the customer showed interest in it.\n"
         . "- When the vehicle is gone the agent offers another one and hands the lead off without telling the customer.\n"
@@ -136,8 +137,8 @@ final class ReadConversationAction
     }
 
     /**
-     * Dropped: one the model ruled out while explaining it, and one with no message of the span behind it,
-     * which is made up or old.
+     * Dropped: one the model ruled out while explaining it, one with no message of the span behind it, which is
+     * made up or old, and one only the rules report.
      *
      * @param array<array-key, mixed> $problems
      * @return list<ConversationFinding>
@@ -160,9 +161,15 @@ final class ReadConversationAction
                 continue;
             }
 
+            $name = ConversationProblemEnum::tryFrom((string) ($problem['problem'] ?? ''))
+                ?? ConversationProblemEnum::OTHER;
+
+            if ($name->isProvedByRules()) {
+                continue;
+            }
+
             $findings[] = new ConversationFinding(
-                problem: ConversationProblemEnum::tryFrom((string) ($problem['problem'] ?? ''))
-                    ?? ConversationProblemEnum::OTHER,
+                problem: $name,
                 detail: (string) ($problem['detail'] ?? ''),
                 messageIds: $ids,
                 cause: ProblemCauseEnum::tryFrom((string) ($problem['cause'] ?? '')) ?? ProblemCauseEnum::MODEL,

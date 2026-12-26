@@ -453,7 +453,8 @@ final class ReviewConversationsCommandTest extends TestCase
         StructuredRead::fake([[
             'verdict' => 'bad',
             'problems' => [
-                $this->problem('promise_not_done', [$reply->getId()], 'Same one the rule found.'),
+                $this->problem('promise_not_done', [$reply->getId()], 'Only the rules report this one.'),
+                $this->problem('missed_handoff', [$reply->getId()], 'The same handoff the rule found missing.'),
                 $this->problem('wrong_tone', [$reply->getId()], 'Too formal.'),
             ],
             'lesson' => 'Hand off before saying the team knows.',
@@ -469,8 +470,19 @@ final class ReviewConversationsCommandTest extends TestCase
         $this->assertSame($this->dealer->getId(), $saved->companies_id);
         $this->assertSame('Hand off before saying the team knows.', $saved->lesson);
         $this->assertNotNull($saved->model);
+        $this->assertSame(
+            ['promise_not_done', 'missed_handoff', 'wrong_tone'],
+            array_column($saved->findings, 'problem')
+        );
         $this->assertSame(['rule', 'ai', 'ai'], array_column($saved->findings, 'source'));
         $this->assertSame([$reply->getId()], $saved->findings[0]['message_ids']);
+    }
+
+    public function testOnlyWhatTheRulesProveTakesMoreThanTwentyPoints(): void
+    {
+        foreach (ConversationProblemEnum::forAi() as $problem) {
+            $this->assertLessThanOrEqual(20, $problem->points(), $problem->value);
+        }
     }
 
     public function testASavedConversationIsNotReviewedAgainUntilSomebodyWrites(): void
