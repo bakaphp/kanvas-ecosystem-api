@@ -421,6 +421,21 @@ trait HasKanvasAgentBehavior
         return $this->unattendedTurn ? null : $this->personAsking();
     }
 
+    /**
+     * personAtKeyboard(), when the reply lands in that person's own chat with the agent. An own chat (the
+     * admin chat, a Slack DM) is the one session whose record is the person asking; `conversationHuman` is
+     * only set on mentions and boards, which other people read.
+     */
+    public function personInOwnChat(): ?Users
+    {
+        $person = $this->personAtKeyboard();
+        $isOwnChat = $this->conversationHuman === null
+            && $this->entity instanceof Users
+            && $this->entity->getId() === $person?->getId();
+
+        return $isOwnChat ? $person : null;
+    }
+
     public function setRendersArtifacts(bool $renders): void
     {
         $this->rendersArtifacts = $renders;
@@ -591,6 +606,8 @@ trait HasKanvasAgentBehavior
             session: $this->session,
             currentLead: $this->resolveLeadForTurn(),
             threadId: $this->getThreadId(),
+            conversationHuman: $this->conversationHuman,
+            unattended: $this->personAtKeyboard() === null,
         );
     }
 

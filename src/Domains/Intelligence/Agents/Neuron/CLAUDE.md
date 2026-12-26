@@ -36,6 +36,7 @@ the one company setting is `$company->set()`; unset means the default.
 | `kanvas-intelligence-document-read-provider` (+ `-document-read-model`) | app | `ConfigurationEnum::DOCUMENT_READ_PROVIDER` / `DOCUMENT_READ_MODEL` | Claude Sonnet on Bedrock | what reads an inbox document or a bank statement line by line; `default` is the app's own provider (`AgentProviderService::documentReadLlm()`) |
 | `company_assistant_agent_id` | **company** | `CompanyAssistantSettingEnum::AGENT_ID` | oldest active Company Brain | which Company Brain is the company's assistant and owns its Operations board; only matters with more than one |
 | `use_agent_lead_intent_tool` | **company** | `Companies\Enums\ConfigurationEnum::USE_AGENT_LEAD_INTENT_TOOL` | off | the lead intent (`LeadIntentTool`, context and agent tool) is answered by the company's active `Lead Intent Agent` (`CRM/LeadIntentAgent`, prompt from its role) instead of the `adf_sources` mapping; no agent or a failed answer falls back to the mapping |
+| `turn_admin_tools_on` | app | `AgentRunConfigurationEnum::ADMIN_TOOLS` | off | `1` turns on `admin_find_users`, `admin_find_leads` and `admin_find_people`, which search every company of the app for an app owner (`Agents/CLAUDE.md` → "Tenant scoping inside tools") |
 
 Add a row here whenever a new `*ConfigurationEnum` case lands.
 

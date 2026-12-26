@@ -23,7 +23,8 @@ use Override;
  *
  * The nervous-system tool row carries agents_id instead of a PHP handler.
  * This adapter resolves that agent at runtime and forwards the parent turn
- * context so the child sees the same entity, lead, user, and session.
+ * context so the child sees the same entity, lead, user, and session, and the same person asking:
+ * the parent's own user is no AI identity to the child, which would take it for a person.
  */
 class DynamicSubAgentTool extends Tool
 {
@@ -36,6 +37,8 @@ class DynamicSubAgentTool extends Tool
         private readonly ?Session $session = null,
         private readonly ?Lead $currentLead = null,
         private readonly ?string $threadId = null,
+        private readonly ?Users $conversationHuman = null,
+        private readonly bool $unattended = false,
     ) {
         $this->name = Str::snake($this->agentRecord->name);
         $this->description = $this->agentRecord->soul
@@ -84,6 +87,8 @@ class DynamicSubAgentTool extends Tool
         );
 
         $agent->setOutsideContentTurn($this->outsideContent);
+        $agent->setConversationHuman($this->conversationHuman);
+        $agent->setUnattendedTurn($this->unattended);
         $agent->setSession($this->session);
         $agent->setCurrentLead($this->currentLead);
 

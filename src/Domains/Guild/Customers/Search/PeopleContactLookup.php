@@ -9,7 +9,6 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Guild\Customers\Enums\PeopleMatchByEnum;
-use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 
 /**
@@ -85,21 +84,14 @@ class PeopleContactLookup
         array $values,
         int $maxPerValue,
     ): array {
-        // The stored value is put in SQL into the form Contact::normalizeValue() compares in — lowercase
-        // for an email, the last ten digits for a phone — so a number saved with its country code or its
-        // punctuation, or an email kept in the case it was typed, is still found.
-        [$types, $column] = $kind === PeopleMatchByEnum::EMAIL
-            ? [Contact::EMAIL_TYPES, 'LOWER(c.value)']
-            : [Contact::PHONE_TYPES, "RIGHT(REGEXP_REPLACE(c.value, '[^0-9]', ''), 10)"];
-
         $rows = People::query()
             ->join('peoples_contacts as c', 'c.peoples_id', '=', 'peoples.id')
             ->fromApp($app)
             ->fromCompany($company)
             ->notDeleted()
             ->where('c.is_deleted', 0)
-            ->whereIn('c.contacts_types_id', $types)
-            ->whereIn(DB::raw($column), $values)
+            ->whereIn('c.contacts_types_id', $kind->contactTypes())
+            ->whereIn(DB::raw($kind->storedValueSql('c.value')), $values)
             ->orderBy('peoples.id')
             ->toBase()
             ->get(['peoples.id as people_id', 'c.value as value']);

@@ -12,7 +12,9 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Tools\DynamicSubAgentTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\Users\Models\Users;
+use ReflectionMethod;
 use Tests\Stubs\Intelligence\CapturingSystemUserAgentStub;
 use Tests\Stubs\Intelligence\GuardedToolStub;
 use Tests\TestCase;
@@ -47,6 +49,7 @@ final class UnattendedTurnTest extends TestCase
         CapturingSystemUserAgentStub::$lastUnattended = null;
         CapturingSystemUserAgentStub::$lastRequestingHuman = null;
         CapturingSystemUserAgentStub::$lastPersonAtKeyboard = null;
+        CapturingSystemUserAgentStub::$lastPersonInOwnChat = null;
     }
 
     public function testAnAttendedTurnHasThePersonAtTheKeyboard(): void
@@ -161,6 +164,48 @@ final class UnattendedTurnTest extends TestCase
         $delegate('Check the entry');
 
         $this->assertNull(CapturingSystemUserAgentStub::$lastRequestingHuman);
+    }
+
+    public function testAnAgentItDelegatesToKnowsWhoIsAskingAndWhetherTheyAreThere(): void
+    {
+        $agentUser = $this->agent->user;
+
+        $this->delegateFrom($this->human);
+        $this->assertTrue($this->human->is(CapturingSystemUserAgentStub::$lastPersonInOwnChat));
+
+        $this->delegateFrom($this->human, unattended: true);
+        $this->assertNull(CapturingSystemUserAgentStub::$lastPersonAtKeyboard, 'a scheduled run');
+
+        $this->delegateFrom($agentUser);
+        $this->assertNull(CapturingSystemUserAgentStub::$lastPersonAtKeyboard, 'a turn the agent runs as itself');
+
+        $this->delegateFrom($agentUser, mentionedBy: $this->human);
+        $this->assertTrue($this->human->is(CapturingSystemUserAgentStub::$lastPersonAtKeyboard));
+        $this->assertNull(CapturingSystemUserAgentStub::$lastPersonInOwnChat, 'a mention');
+    }
+
+    /**
+     * A turn whose session record is the user running it, handing its work to a sub-agent.
+     */
+    private function delegateFrom(Users $user, bool $unattended = false, ?Users $mentionedBy = null): void
+    {
+        $subAgent = Agent::factory()
+            ->withAppId($this->agent->apps_id)
+            ->withCompanyId($this->agent->companies_id)
+            ->create(['agent_type_id' => $this->agent->agent_type_id, 'is_active' => true]);
+        $row = new Tool()->setRelation('agent', $subAgent);
+
+        $handler = new CapturingSystemUserAgentStub();
+        $handler->setConfiguration(
+            agent: $this->agent,
+            entity: $user,
+            user: $user,
+        );
+        $handler->setUnattendedTurn($unattended);
+        $handler->setConversationHuman($mentionedBy);
+
+        $delegate = new ReflectionMethod($handler, 'resolveRegisteredSubAgentTool')->invoke($handler, $row);
+        $delegate('Find someone');
     }
 
     private function handler(): CapturingSystemUserAgentStub

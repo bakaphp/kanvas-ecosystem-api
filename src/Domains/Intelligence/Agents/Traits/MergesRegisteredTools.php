@@ -13,9 +13,11 @@ use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesToolDependencies;
 use Kanvas\Intelligence\Agents\Contracts\RequiresAgentBrowser;
 use Kanvas\Intelligence\Agents\Contracts\RequiresMcpConnection;
+use Kanvas\Intelligence\Agents\Contracts\RequiresOwnChat;
 use Kanvas\Intelligence\Agents\Contracts\RequiresPersonPresent;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Admin\AdminSearchTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasTurnContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\RemoteMcpToolkit;
@@ -344,7 +346,20 @@ trait MergesRegisteredTools
      */
     private function keepForAgent(?object $tool, ?Agent $agent = null): ?object
     {
-        return $this->keepIfBrowser($this->keepIfSystemAgent($tool, $agent), $agent);
+        $tool = $this->keepIfAdminToolsOn($this->keepIfSystemAgent($tool, $agent), $agent);
+
+        return $this->keepIfBrowser($tool, $agent);
+    }
+
+    private function keepIfAdminToolsOn(?object $tool, ?Agent $agent = null): ?object
+    {
+        if (! $tool instanceof AdminSearchTool) {
+            return $tool;
+        }
+
+        $agent ??= $this->firstCandidateOfType($this->dependencyCandidates(), Agent::class);
+
+        return $agent instanceof Agent && AdminSearchTool::enabledFor($agent->app) ? $tool : null;
     }
 
     private function keepIfBrowser(?object $tool, ?Agent $agent = null): ?object
@@ -444,6 +459,9 @@ trait MergesRegisteredTools
                 : (property_exists($this, 'user') ? $this->user : null);
             if ($tool instanceof RequiresPersonPresent) {
                 $human = method_exists($this, 'personAtKeyboard') ? $this->personAtKeyboard() : null;
+            }
+            if ($tool instanceof RequiresOwnChat) {
+                $human = method_exists($this, 'personInOwnChat') ? $this->personInOwnChat() : null;
             }
 
             if ($human instanceof Users) {
