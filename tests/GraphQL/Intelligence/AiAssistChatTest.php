@@ -256,6 +256,8 @@ final class AiAssistChatTest extends TestCase
         $lead = $this->makeLead();
         $agent = $this->agent(FakeAgentHandler::class);
         $this->assistAgent($agent);
+        $onThePerson = $this->channelSlugsOf($lead->people);
+        $onTheLead = $this->channelSlugsOf($lead);
 
         $opened = $this->openAiAssist($lead->people);
 
@@ -263,11 +265,11 @@ final class AiAssistChatTest extends TestCase
         $this->assertSame($this->personSession($lead->people)->uuid, $opened['session_id']);
         $this->assertSame($this->aiAssistOf($lead->people), $opened);
         $this->assertSame(
-            [SessionChannelService::aiAssistSlug($lead->people)],
+            [...$onThePerson, SessionChannelService::aiAssistSlug($lead->people)],
             $this->channelSlugsOf($lead->people),
-            'No channel a customer is written to on',
+            'Opens that channel and no other',
         );
-        $this->assertSame([], $this->channelSlugsOf($lead));
+        $this->assertSame($onTheLead, $this->channelSlugsOf($lead));
     }
 
     public function testOpeningAssistTwiceKeepsOneSession(): void
@@ -307,6 +309,7 @@ final class AiAssistChatTest extends TestCase
         $lead = $this->makeLead();
         $company = auth()->user()->getCurrentCompany();
         $agent = $this->agent(FakeAgentHandler::class);
+        $channels = $this->channelSlugsOf($lead->people);
 
         $this->assertNull($this->openAiAssist($lead->people), 'No agent to answer');
 
@@ -318,7 +321,7 @@ final class AiAssistChatTest extends TestCase
         $company->set(ConfigurationEnum::AI_ASSIST_ENABLED->value, false);
         $this->assertNull($this->openAiAssist($lead->people), 'AI Assist is off');
 
-        $this->assertSame([], $this->channelSlugsOf($lead->people));
+        $this->assertSame($channels, $this->channelSlugsOf($lead->people));
         $this->assertSame(0, $this->sessionsOf($lead->people));
     }
 
@@ -330,10 +333,12 @@ final class AiAssistChatTest extends TestCase
             ->withCompanyId(Companies::factory()->create()->getId())
             ->create();
 
+        $channels = $this->channelSlugsOf($stranger);
+
         $response = $this->graphQL(self::OPEN, ['id' => $stranger->getId()]);
 
         $this->assertArrayHasKey('errors', $response->json());
-        $this->assertSame([], $this->channelSlugsOf($stranger));
+        $this->assertSame($channels, $this->channelSlugsOf($stranger));
     }
 
     public function testOpeningAssistCorrectsTheChannelName(): void
@@ -617,6 +622,8 @@ final class AiAssistChatTest extends TestCase
     }
 
     /**
+     * Oldest first. A new person or lead already has a notes and a default channel.
+     *
      * @return list<string>
      */
     private function channelSlugsOf(Lead|People $record): array
@@ -624,6 +631,7 @@ final class AiAssistChatTest extends TestCase
         return Channel::query()
             ->where('entity_namespace', $record::class)
             ->where('entity_id', (string) $record->getId())
+            ->orderBy('id')
             ->pluck('slug')
             ->all();
     }
