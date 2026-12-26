@@ -53,4 +53,22 @@ final class McpToolResult
 
         return null;
     }
+
+    /**
+     * Files the server points at (`resource_link`), which a connector hands on as JSON text.
+     *
+     * @return list<string>
+     */
+    public static function fileLinks(mixed $content): array
+    {
+        $links = array_map(static function (string $text): ?string {
+            $item = json_decode($text, true);
+
+            return is_array($item) && ($item['type'] ?? null) === 'resource_link' && is_string($item['uri'] ?? null)
+                ? $item['uri']
+                : null;
+        }, self::texts($content));
+
+        return array_values(array_filter($links));
+    }
 }

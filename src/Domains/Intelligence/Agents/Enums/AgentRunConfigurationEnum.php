@@ -64,7 +64,7 @@ enum AgentRunConfigurationEnum: string
     case LEAD_SUMMARY_KEYS = 'agent_lead_summary_keys';
 
     /**
-     * A chat whose agent handed work to another agent hears "still working" after three silent minutes
+     * A chat whose agent handed work to another agent hears "still working" after ten silent minutes
      * (`PostStillWorkingUpdateJob`). Off by default: the update is posted into every such chat of the
      * app, lands in the agent's transcript and is pushed to Slack or WhatsApp when the chat lives there.
      */
@@ -72,8 +72,9 @@ enum AgentRunConfigurationEnum: string
 
     /**
      * An agent that handed a task to another hears, in the conversation the work was asked in, when the
-     * task starts, when its run is working on the factory Mac, when it waits for the Mac and when it could
-     * not start (`ReportTaskProgressJob`). Off by default for the same reason as the still-working update.
+     * task starts, when its run is working on the factory Mac, when it waits for the Mac, when it could
+     * not start, and when a step finishes or gets stuck (`ReportTaskProgressJob`). Off by default for the
+     * same reason as the still-working update.
      */
     case TASK_PROGRESS_UPDATES = 'agent_task_progress_updates_enabled';
 

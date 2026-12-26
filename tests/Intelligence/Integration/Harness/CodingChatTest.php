@@ -1272,7 +1272,6 @@ class CodingChatTest extends TestCase
         $first->update(['sequence' => 1]);
 
         $this->assertTrue($second->refresh()->waitsOnEarlierTasks());
-        $this->assertFalse($second->waitsOnEarlierFactoryWork());
     }
 
     public function testABlockedDesignHoldsTheTicketsLogicBack(): void

@@ -7,6 +7,7 @@ namespace Tests\Intelligence\NervousSystem;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
@@ -25,6 +26,9 @@ use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\NativeChannelDeliveryService;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Capability\Enums\McpAsyncJobStatusEnum;
+use Kanvas\NervousSystem\Capability\Models\McpAsyncJob;
+use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanBlockedNeedsEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
@@ -491,7 +495,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
     {
         [$plan, $pm, $session] = $this->plannedInAConversation();
         $this->runningTask($plan, startedMinutesAgo: 6);
-        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 4);
+        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 11);
         // The queue runs it with nobody signed in, so the scopes may not fall back to a current user.
         Auth::forgetGuards();
 
@@ -499,7 +503,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
 
         $posted = $this->lastMessageOn($session->channel_id);
 
-        $this->assertNotNull($posted, 'Three silent minutes and the chat heard nothing.');
+        $this->assertNotNull($posted, 'Ten silent minutes and the chat heard nothing.');
         $this->assertStringContainsString('Still working on it', (string) $posted->message['content']);
         $this->assertStringContainsString('6 min so far', (string) $posted->message['content']);
         $this->assertSame($session->uuid, $posted->message['session_id'] ?? null);
@@ -576,15 +580,100 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         );
     }
 
-    public function testAChatThatSpokeInTheLastThreeMinutesHearsNothing(): void
+    public function testAChatThatSpokeInTheLastTenMinutesHearsNothing(): void
     {
         [$plan, $pm, $session] = $this->plannedInAConversation();
         $this->runningTask($plan, startedMinutesAgo: 6);
-        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 1);
+        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 9);
 
         new PostStillWorkingUpdateJob($session)->handle();
 
         $this->assertNull($this->lastMessageOn($session->channel_id));
+    }
+
+    /** The person following along sees how far the plan is, and what a PM's own plan has another agent doing. */
+    public function testTheUpdateSaysHowFarThePlanIsAndWhoIsOnTheVideo(): void
+    {
+        [$plan, $pm, $session] = $this->plannedInAConversation();
+        $this->makeTask($plan, TaskStatusEnum::DONE);
+        $worker = $plan->agent;
+        $pmsOwn = $this->runningTask($plan, startedMinutesAgo: 1);
+        $pmsOwn->agent_id = $pm->getId();
+        $pmsOwn->saveOrFail();
+        $step = $this->stepWaitingOnACall($plan, $worker, McpAsyncJobStatusEnum::RUNNING);
+        $plan->agent_id = $pm->getId();
+        $plan->saveQuietly();
+        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 11);
+        Auth::forgetGuards();
+
+        new PostStillWorkingUpdateJob($session)->handle();
+
+        $content = (string) $this->lastMessageOn($session->channel_id)?->message['content'];
+        $this->assertStringContainsString('1 of 3 steps done', $content);
+        $this->assertStringContainsString($worker->name . ' is on "' . $step->title . '" · 12 min so far', $content);
+    }
+
+    /** An approval can wait for three days, so it is said once and not on every quiet spell. */
+    public function testACallWaitingForApprovalIsSaidOnce(): void
+    {
+        [$plan, $pm, $session] = $this->plannedInAConversation();
+        $this->stepWaitingOnACall($plan, $plan->agent, McpAsyncJobStatusEnum::AWAITING_APPROVAL);
+        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 11);
+
+        new PostStillWorkingUpdateJob($session)->handle();
+
+        $said = $this->lastMessageOn($session->channel_id);
+        $content = (string) $said?->message['content'];
+        $this->assertStringContainsString('is waiting for a person to approve "Generate Video"', $content);
+        $this->assertStringNotContainsString('min so far', $content);
+
+        $this->travel(11)->minutes();
+        // Redis does not travel with the clock, and this lock would hide a repeat.
+        Cache::forget('ns:still-working:' . $session->getId());
+        new PostStillWorkingUpdateJob($session)->handle();
+
+        $this->assertSame($said->getId(), $this->lastMessageOn($session->channel_id)?->getId());
+    }
+
+    public function testACallPastItsTimeLimitIsNotCalledOpen(): void
+    {
+        [$plan] = $this->plannedInAConversation();
+        $step = $this->stepWaitingOnACall($plan, $plan->agent, McpAsyncJobStatusEnum::RUNNING);
+        $call = McpAsyncJob::openFor($step);
+        $this->assertNotNull($call);
+
+        $call->expires_at = now()->subMinute();
+        $call->saveOrFail();
+
+        $this->assertNull(McpAsyncJob::openFor($step));
+    }
+
+    #[Group('serial')]
+    public function testAStepThatFinishedOrGotStuckIsSaidAndTheLastOneIsNot(): void
+    {
+        [$plan] = $this->plannedInAConversation();
+        $first = $this->runningTask($plan, startedMinutesAgo: 1);
+        $second = $this->runningTask($plan, startedMinutesAgo: 1);
+        Bus::fake();
+
+        $this->withAppSetting(AgentRunConfigurationEnum::TASK_PROGRESS_UPDATES->value, true, function () use (
+            $first,
+            $second
+        ): void {
+            new UpdateTaskStatusAction(task: $first, newStatus: TaskStatusEnum::DONE)->execute();
+            new UpdateTaskStatusAction(
+                task: $second,
+                newStatus: TaskStatusEnum::BLOCKED,
+                blockedReason: 'The trial does not cover this model.',
+            )->execute();
+            new UpdateTaskStatusAction(task: $second->refresh(), newStatus: TaskStatusEnum::DONE)->execute();
+        });
+
+        $lines = Bus::dispatched(ReportTaskProgressJob::class)
+            ->map(fn (ReportTaskProgressJob $job): string => $job->line);
+        $this->assertCount(2, $lines);
+        $this->assertStringContainsString('1 of 2 steps done', $lines[0]);
+        $this->assertStringContainsString('The trial does not cover this model.', $lines[1]);
     }
 
     /** Waiting on a person is not "still working": nothing is running. */
@@ -592,7 +681,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
     {
         [$plan, $pm, $session] = $this->plannedInAConversation();
         $this->makeTask($plan);
-        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 10);
+        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 11);
 
         new PostStillWorkingUpdateJob($session)->handle();
 
@@ -659,7 +748,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         [$plan, $pm, $session] = $this->plannedInAConversation();
         $this->factoryStepWithItsRun($plan);
 
-        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 4);
+        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 11);
 
         new PostStillWorkingUpdateJob($session)->handle();
 
@@ -673,7 +762,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         [$plan, $pm, $session] = $this->plannedInAConversation();
         [, $run] = $this->factoryStepWithItsRun($plan);
         $this->runSession($run, HarnessStatusEnum::AWAITING_PERMISSION);
-        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 4);
+        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 11);
 
         new PostStillWorkingUpdateJob($session)->handle();
 
@@ -832,6 +921,28 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         $run->saveOrFail();
 
         return [$step, $run];
+    }
+
+    private function stepWaitingOnACall(Plan $plan, Agent $worker, McpAsyncJobStatusEnum $status): Task
+    {
+        $step = $this->makeTask($plan, TaskStatusEnum::WAITING);
+        $step->agent_id = $worker->getId();
+        $step->started_at = now()->subMinutes(12);
+        $step->saveOrFail();
+        $session = Session::firstOrCreateForEntity($step, create: ['agents_id' => $worker->getId()]);
+        new McpAsyncJob()->forceFill([
+            'apps_id' => $plan->apps_id,
+            'companies_id' => $plan->companies_id,
+            'agents_id' => $worker->getId(),
+            'integrations_id' => 1,
+            'session_uuid' => $session->uuid,
+            'start_tool' => 'generate_video',
+            'external_id' => 'v-' . $step->getId(),
+            'status' => $status->value,
+            'expires_at' => now()->addHour(),
+        ])->saveOrFail();
+
+        return $step;
     }
 
     private function runSession(Task $run, HarnessStatusEnum $status): AgentTaskSession

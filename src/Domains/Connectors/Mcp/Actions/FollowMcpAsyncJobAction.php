@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Mcp\Actions;
 
+use Illuminate\Support\Str;
 use Kanvas\Connectors\Mcp\DataTransferObject\McpAsyncJobConfig;
 use Kanvas\Connectors\Mcp\Exceptions\McpFetchException;
 use Kanvas\Connectors\Mcp\Jobs\ResumeAgentFromMcpAsyncJob;
@@ -14,6 +15,7 @@ use Kanvas\NervousSystem\Capability\Models\McpAsyncJob;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Scheduling\Actions\DeliverScheduledMessageToChannelAction;
 use NeuronAI\MCP\McpTransportInterface;
+use NeuronAI\Tools\ToolOutput;
 use Throwable;
 
 /**
@@ -47,21 +49,30 @@ class FollowMcpAsyncJobAction
         }
 
         try {
-            $payload = $this->checkStatus($config);
+            $reply = $this->checkStatus($config);
+            $payload = McpToolResult::json($reply) ?? throw new McpFetchException(
+                sprintf('`%s` did not answer with a JSON status.', $config->statusTool)
+            );
+            // Read as "still running", a reply with no status would leave the agent waiting until the deadline.
+            $status = $config->statusFrom($payload) ?? throw new McpFetchException(sprintf(
+                '`%s` answered without a status: %s',
+                $config->statusTool,
+                Str::limit((string) json_encode($payload, JSON_UNESCAPED_SLASHES), 300),
+            ));
         } catch (Throwable $e) {
             return $this->recordFailedCheck($e);
         }
 
         $this->job->poll_count++;
         $this->job->consecutive_errors = 0;
-        $this->job->external_status = $config->statusFrom($payload);
+        $this->job->external_status = $status;
         $this->job->live_url = $config->liveUrlFrom($payload) ?? $this->job->live_url;
         $this->job->saveOrFail();
 
         if ($config->isDone($this->job->external_status)) {
             $this->storeArtifacts();
 
-            return $this->end(McpAsyncJobStatusEnum::COMPLETED, result: $this->encode($payload));
+            return $this->end(McpAsyncJobStatusEnum::COMPLETED, result: $this->resultFrom($payload, $reply));
         }
 
         if ($this->job->isExpired()) {
@@ -75,17 +86,11 @@ class FollowMcpAsyncJobAction
         return $this->job;
     }
 
-    /**
-     * @return array<string, mixed>
-     */
-    private function checkStatus(McpAsyncJobConfig $config): array
+    private function checkStatus(McpAsyncJobConfig $config): ToolOutput
     {
-        $content = new McpConnectionService($this->job->agent, $this->job->integration, $this->transport)
+        return new McpConnectionService($this->job->agent, $this->job->integration, $this->transport)
             ->connector()
             ->callRemoteTool($config->statusTool, $config->statusArguments($this->job->external_id));
-
-        return McpToolResult::json($content)
-            ?? throw new McpFetchException(sprintf('`%s` did not answer with a JSON status.', $config->statusTool));
     }
 
     private function recordFailedCheck(Throwable $e): McpAsyncJob
@@ -193,10 +198,18 @@ class FollowMcpAsyncJobAction
     }
 
     /**
+     * A file can be linked beside the status and nowhere in it. Links go first: a long result is cut at the end.
+     *
      * @param array<string, mixed> $payload
      */
-    private function encode(array $payload): string
+    private function resultFrom(array $payload, ToolOutput $reply): string
     {
-        return (string) json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $result = (string) json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $links = array_filter(
+            McpToolResult::fileLinks($reply),
+            static fn (string $link): bool => ! str_contains($result, $link),
+        );
+
+        return implode("\n", [...$links, $result]);
     }
 }

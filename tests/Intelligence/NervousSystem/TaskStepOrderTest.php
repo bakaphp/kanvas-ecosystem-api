@@ -11,6 +11,7 @@ use Kanvas\NervousSystem\Plan\Actions\DeleteTaskAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -61,6 +62,19 @@ final class TaskStepOrderTest extends TestCase
         $this->move($first, $ending);
 
         Bus::assertDispatchedTimes(WakeAgentForTaskJob::class, $starts ? 1 : 0);
+    }
+
+    /** The last step is often left without an agent; it still cannot move while the one before it is blocked. */
+    public function testABlockedStepWithAnUnassignedOneBehindItWakesTheAgentThatAsked(): void
+    {
+        [$first, $second] = $this->steps(0, 1);
+        $second->agent_id = null;
+        $second->saveQuietly();
+
+        $this->move($first, TaskStatusEnum::BLOCKED);
+        $this->assertTrue($first->plan->refresh()->isStuck());
+
+        Bus::assertDispatchedTimes(ReportStuckPlanJob::class, 1);
     }
 
     public function testAStepThatBecameReadyWhileThePlanWasBlockedStartsWhenItReopens(): void
