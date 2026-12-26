@@ -9,7 +9,6 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
-use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetUpHarnessCodingRepositoryTool;
 use ReflectionMethod;
@@ -125,16 +124,16 @@ final class CodingRepositoryRecipeTest extends TestCase
         [$run] = $this->codingJobInAConversation();
 
         $run->handoff = '{"done":["x"],"tests":{"command":".kanvas-setup/test.sh","passed":false,"summary":"2 failed"}}';
-        $this->assertSame("\n\n❌ Tests failing: 2 failed (`.kanvas-setup/test.sh`)", $this->testsLine($run));
+        $this->assertSame('❌ Tests failing: 2 failed (`.kanvas-setup/test.sh`)', $run->testsReport());
 
         $run->handoff = '{"done":["x"],"tests":{"passed":true,"summary":"42 passed"}}';
-        $this->assertSame("\n\n🧪 Tests passed: 42 passed", $this->testsLine($run));
+        $this->assertSame('🧪 Tests passed: 42 passed', $run->testsReport());
 
         $run->handoff = '{"done":["x"],"tests":{"passed":null,"summary":"eslint was not found"}}';
-        $this->assertSame("\n\n⚠️ Tests could not run: eslint was not found", $this->testsLine($run));
+        $this->assertSame('⚠️ Tests could not run: eslint was not found', $run->testsReport());
 
         $run->handoff = '{"done":["x"]}';
-        $this->assertSame('', $this->testsLine($run));
+        $this->assertNull($run->testsReport());
     }
 
     /**
@@ -145,12 +144,5 @@ final class CodingRepositoryRecipeTest extends TestCase
         $builder = new SessionConfigBuilder(app(Apps::class), planOnly: $planOnly, recipe: $recipe, setup: $setup);
 
         return new ReflectionMethod($builder, 'permissions')->invoke($builder)['bash'];
-    }
-
-    private function testsLine(AgentTaskSession $run): string
-    {
-        $action = new FinalizeHarnessSessionAction($run);
-
-        return new ReflectionMethod($action, 'testsLine')->invoke($action);
     }
 }

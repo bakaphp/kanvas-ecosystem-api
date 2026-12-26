@@ -145,10 +145,14 @@ class PollHarnessSessionJob implements ShouldQueue
         try {
             $tick = HarnessFactory::forSession($session)->poll($session);
         } catch (Throwable $e) {
-            if (! $this->nudge) {
+            if (! $this->nudge && ! $session->endedElsewhere()) {
                 $this->handleUnreachable($session, $e);
             }
 
+            return;
+        }
+
+        if ($session->endedElsewhere()) {
             return;
         }
 

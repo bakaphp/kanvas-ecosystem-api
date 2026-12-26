@@ -11,6 +11,7 @@ use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Services\GitHubRepositoryService;
 use Kanvas\Connectors\OpenCode\Services\RepoAllowListService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\PullRequestDescription;
 use Throwable;
 
 /**
@@ -100,7 +101,7 @@ class PushSessionAction
             $branch,
             $repository->baseBranch,
             $this->title(),
-            $this->pullRequestBody()
+            PullRequestDescription::for($this->session)
         );
 
         if ($result === null) {
@@ -117,30 +118,6 @@ class PushSessionAction
         $this->session->saveOrFail();
 
         return ['pull_request' => (string) $result['url']];
-    }
-
-    /**
-     * The agent's own handoff is already a decent description — what it did, what it decided and why,
-     * and what it was unsure about. Better than anything generated a second time from the diff.
-     */
-    private function pullRequestBody(): string
-    {
-        $lines = ['Opened by Kanvas for coding job #' . $this->session->task_id . '.'];
-        $handoff = Str::trimToNull((string) $this->session->handoff);
-
-        if ($handoff !== null) {
-            $lines[] = '';
-            $lines[] = '## What the agent reported';
-            $lines[] = '';
-            $lines[] = '```json';
-            $lines[] = $handoff;
-            $lines[] = '```';
-        }
-
-        $lines[] = '';
-        $lines[] = '_Written by an agent. Review before merging._';
-
-        return implode("\n", $lines);
     }
 
     /**

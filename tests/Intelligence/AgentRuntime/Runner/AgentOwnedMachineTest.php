@@ -89,6 +89,17 @@ final class AgentOwnedMachineTest extends TestCase
         $this->assertSame('NameError: x', $result['output']);
     }
 
+    public function testAScriptStoppedAtTheTimeLimitIsSaidToPossiblyWaitOnAPermission(): void
+    {
+        $agent = $this->agentOf(new OperatorAgent());
+        $commands = $this->fakeCommands($this->machine($agent), '', -1, timedOut: true);
+
+        $result = new RunOnMachineTool($agent, $commands)('find ~ -size +1M');
+
+        $this->assertSame('timeout', $result['outcome']);
+        $this->assertStringContainsString('permission pop-up', (string) json_encode($result));
+    }
+
     public function testAnAgentThatOwnsNoMachineRunsNothing(): void
     {
         $agent = $this->agentOf(new OperatorAgent());
@@ -400,9 +411,13 @@ final class AgentOwnedMachineTest extends TestCase
         return $machine;
     }
 
-    private function fakeCommands(AgentMachine $machine, string $output, int $exitCode = 0): RunnerCommandService
-    {
-        return new class ($machine, $output, $exitCode) extends RunnerCommandService {
+    private function fakeCommands(
+        AgentMachine $machine,
+        string $output,
+        int $exitCode = 0,
+        bool $timedOut = false
+    ): RunnerCommandService {
+        return new class ($machine, $output, $exitCode, $timedOut) extends RunnerCommandService {
             /** @var list<string> */
             public array $scripts = [];
 
@@ -413,6 +428,7 @@ final class AgentOwnedMachineTest extends TestCase
                 AgentMachine $machine,
                 private readonly string $output,
                 private readonly int $exitCode,
+                private readonly bool $timedOut,
             ) {
                 parent::__construct($machine);
             }
@@ -428,7 +444,11 @@ final class AgentOwnedMachineTest extends TestCase
             {
                 $this->scripts[] = $payload['script'];
 
-                return ['exit_code' => $this->exitCode, 'output_base64' => base64_encode($this->output)];
+                return [
+                    'exit_code' => $this->exitCode,
+                    'output_base64' => base64_encode($this->output),
+                    'timed_out' => $this->timedOut,
+                ];
             }
         };
     }
