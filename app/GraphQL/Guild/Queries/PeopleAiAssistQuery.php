@@ -25,6 +25,9 @@ class PeopleAiAssistQuery
             'agent' => $session->agent,
             'session_id' => $session->uuid,
             'broadcast_channel' => AgentChatBroadcastChannel::nameFor($session->agent, $session->uuid),
+            'stream_channel' => AgentChatBroadcastChannel::canStream($session->agent, $session)
+                ? AgentChatBroadcastChannel::streamNameFor($session->agent, $session->uuid)
+                : null,
         ];
     }
 }

@@ -14,7 +14,7 @@ use Throwable;
 
 /**
  * The chat shows which tool runs, never what it read or was given: a tool's inputs and output can hold
- * whole lead lists, and the agent chat channel is public.
+ * whole lead lists, and the agent chat channel is public (AI Assist's is private, and the same holds).
  */
 class AgentChatStreamAdapter extends AgentChunkAdapter
 {
