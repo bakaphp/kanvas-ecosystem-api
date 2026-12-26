@@ -22,6 +22,8 @@ use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
+use NeuronAI\Chat\Messages\Message as NeuronMessage;
+use Tests\Stubs\Intelligence\FakeNeuronProvider;
 
 /**
  * A lead whose person has AI Assist, and a question asked on it through aiAgentUserChat. Needs
@@ -109,8 +111,23 @@ trait AsksAiAssist
 
     private function runQueuedTurn(): void
     {
-        // Through the queue's own serialization: the job is rebuilt from the database, as in a worker.
-        unserialize(serialize(Queue::pushed(ProcessAgentChatTurnJob::class)->sole()))->handle();
+        $this->runTurn(Queue::pushed(ProcessAgentChatTurnJob::class)->sole());
+    }
+
+    /**
+     * Through the queue's own serialization: the job is rebuilt from the database, as in a worker.
+     */
+    private function runTurn(ProcessAgentChatTurnJob $job): void
+    {
+        unserialize(serialize($job))->handle();
+    }
+
+    private function sentToTheModel(): string
+    {
+        return implode("\n", array_map(
+            fn (NeuronMessage $message): string => (string) $message->getContent(),
+            FakeNeuronProvider::$lastMessages,
+        ));
     }
 
     /**

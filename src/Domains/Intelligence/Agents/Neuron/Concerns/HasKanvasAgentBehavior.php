@@ -826,7 +826,7 @@ trait HasKanvasAgentBehavior
     #[Override]
     protected function middleware(): array
     {
-        $cancel = new CancelsOnRequestMiddleware();
+        $cancel = new CancelsOnRequestMiddleware($this->inboundMessageIds);
         $middleware = [
             ToolNode::class => [new BoundToolResultsMiddleware(), $cancel],
             ChatNode::class => [$cancel],

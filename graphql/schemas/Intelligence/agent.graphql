@@ -182,6 +182,8 @@ input AgentSessionInput {
 input CancelAgentChatInput {
     agent_id: ID!
     session_id: String!
+    "The question to stop. Required on an AI Assist session, where only who asked can stop it."
+    question_id: ID
 }
 
 input UserChatInput {
@@ -274,6 +276,7 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\AgentChatMutation@userChat"
         )
+    "True when the stop was taken; false when the named question is already over."
     aiAgentCancelChat(input: CancelAgentChatInput!): Boolean!
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\AgentChatMutation@cancel"

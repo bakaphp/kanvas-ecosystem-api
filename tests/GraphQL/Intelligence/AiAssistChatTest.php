@@ -31,7 +31,6 @@ use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\WorkflowEnum;
-use NeuronAI\Chat\Messages\Message as NeuronMessage;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\GraphQL\Intelligence\Concerns\AsksAiAssist;
@@ -494,14 +493,6 @@ final class AiAssistChatTest extends TestCase
             ->get()
             ->filter(fn (Message $message): bool => isset($message->getMessage()['session_id']))
             ->values();
-    }
-
-    private function sentToTheModel(): string
-    {
-        return implode("\n", array_map(
-            fn (NeuronMessage $message): string => (string) $message->getContent(),
-            FakeNeuronProvider::$lastMessages,
-        ));
     }
 
     private function assistAgent(Agent $agent): void

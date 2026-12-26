@@ -27,6 +27,7 @@ abstract class AgentChatSessionEvent implements ShouldBroadcastNow
     public function __construct(
         protected Agent $agent,
         protected string $sessionId,
+        protected ?int $questionId = null,
     ) {
     }
 
@@ -38,6 +39,9 @@ abstract class AgentChatSessionEvent implements ShouldBroadcastNow
     }
 
     /**
+     * `question_id` names the question this ended when it was saved before the turn (AI Assist): several
+     * people can be waiting on one session, each for their own.
+     *
      * @return array<string, mixed>
      */
     public function broadcastWith(): array
@@ -46,6 +50,7 @@ abstract class AgentChatSessionEvent implements ShouldBroadcastNow
             'agent_id' => $this->agent->getId(),
             'agent_name' => $this->agent->name,
             'session_id' => $this->sessionId,
+            'question_id' => $this->questionId,
         ];
     }
 

@@ -22,6 +22,14 @@ use Override;
  */
 final class CancelsOnRequestMiddleware extends AgentMiddleware
 {
+    /**
+     * @param list<int> $questionIds The Social messages this turn answers, when they were filed before it.
+     */
+    public function __construct(
+        private readonly array $questionIds = [],
+    ) {
+    }
+
     #[Override]
     protected function beforeAgentNode(
         AgentNodeInterface $node,
@@ -35,7 +43,10 @@ final class CancelsOnRequestMiddleware extends AgentMiddleware
 
         $threadId = $resources->history->getThreadId();
 
-        if (AgentTurnCancellationService::isRequested($threadId)) {
+        if (
+            AgentTurnCancellationService::isRequested($threadId)
+            || array_any($this->questionIds, AgentTurnCancellationService::isRequestedForQuestion(...))
+        ) {
             throw new AgentTurnCancelledException($threadId);
         }
     }

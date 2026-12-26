@@ -18,6 +18,7 @@ use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
+use Kanvas\Intelligence\Agents\Enums\AgentTurnStatusEnum;
 use Kanvas\Intelligence\Agents\Helpers\ConversationUsageSqlHelper;
 use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
@@ -295,6 +296,11 @@ class EntityRollupMessageStore extends KanvasMessageStore
         }
 
         $stored = $message->getMessage();
+
+        // The person took it back; read again, the next turn would answer it.
+        if (($stored['turn_status'] ?? null) === AgentTurnStatusEnum::STOPPED->value) {
+            return false;
+        }
 
         // PersistChatTurnToSocialAction writes the session UUID under `session_id`; persist()
         // writes it under `thread_id`. Both refer to the same value — accept either so

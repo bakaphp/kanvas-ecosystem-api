@@ -22,6 +22,8 @@ type PeopleAiAssist {
     broadcast_channel: String!
     "Private channel for the live answer. Null when this agent or server can't write live."
     stream_channel: String
+    "Whether a question to this agent can be stopped."
+    can_stop: Boolean!
 }
 
 input PeopleAiStateInput {
