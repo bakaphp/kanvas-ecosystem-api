@@ -43,6 +43,6 @@ class CreateZohoLeadChannelsAction
         $company = $this->lead->company;
 
         return new CompanySalesAgentLocatorService($app, $company)->conversationAgent()
-            ?? Agent::fromApp($app)->fromCompany($company)->notDeleted()->first();
+            ?? Agent::fromApp($app->getId())->fromCompany($company->getId())->notDeleted()->first();
     }
 }

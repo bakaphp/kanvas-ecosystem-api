@@ -71,11 +71,12 @@ class CompanySalesAgentLocatorService
     }
 
     /**
-     * The agent that answers the team on AI Assist, never the customer.
+     * The agent that answers the team on AI Assist, never the customer. A requested id can come from a
+     * client, so it counts only when it is one of the company's own active agents.
      */
-    public function aiAssistAgent(): ?Agent
+    public function aiAssistAgent(int $requestedAgentId = 0): ?Agent
     {
-        $agent = $this->configured(ConfigurationEnum::AI_ASSIST_AGENT_ID->value);
+        $agent = $this->active($requestedAgentId) ?? $this->configured(ConfigurationEnum::AI_ASSIST_AGENT_ID->value);
 
         if ($agent !== null) {
             return $agent;
@@ -103,8 +104,11 @@ class CompanySalesAgentLocatorService
 
     protected function configured(string $setting): ?Agent
     {
-        $agentId = (int) $this->company->get($setting);
+        return $this->active((int) $this->company->get($setting));
+    }
 
+    protected function active(int $agentId): ?Agent
+    {
         return $agentId > 0 ? $this->serving()->whereKey($agentId)->first() : null;
     }
 
@@ -118,7 +122,7 @@ class CompanySalesAgentLocatorService
      */
     protected function ofType(string $handler): Collection
     {
-        return $this->serving()->ofHandler($handler)->whereNull('parent_id')->get();
+        return $this->serving()->ofHandler($handler)->whereNull('parent_id')->where('is_sub_agent', 0)->get();
     }
 
     protected function serving(): Builder

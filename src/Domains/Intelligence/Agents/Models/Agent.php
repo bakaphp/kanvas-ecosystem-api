@@ -580,8 +580,9 @@ class Agent extends BaseModel
         string $name
     ): Builder {
         return $query
-            ->fromApp($app)
-            ->fromCompany($company)
+            ->fromApp($app->getId())
+            // By id: given the model, an app key widens this to every company's agents.
+            ->fromCompany($company->getId())
             ->where('name', $name)
             ->notDeleted()
             ->orderBy('id');

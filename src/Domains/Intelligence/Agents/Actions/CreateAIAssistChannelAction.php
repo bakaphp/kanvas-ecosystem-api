@@ -61,9 +61,9 @@ class CreateAIAssistChannelAction
             return null;
         }
 
-        $agentId = $params['ai_assist_agent_id']
-            ?? new CompanySalesAgentLocatorService($app, $entity->company)->aiAssistAgent()?->getId()
-            ?? $fallbackAgentId;
+        $agentId = new CompanySalesAgentLocatorService($app, $entity->company)
+            ->aiAssistAgent((int) ($params['ai_assist_agent_id'] ?? 0))
+            ?->getId() ?? $fallbackAgentId;
 
         return $agentId !== null ? new self($entity, $app, (int) $agentId) : null;
     }

@@ -6,9 +6,11 @@ namespace Tests\Intelligence\Agents;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Exceptions;
+use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesAgent;
@@ -22,7 +24,7 @@ class CompanySalesAgentLocatorServiceTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected array $connectionsToTransact = ['mysql', 'intelligence'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence'];
 
     private Companies $company;
 
@@ -147,6 +149,43 @@ class CompanySalesAgentLocatorServiceTest extends TestCase
         }
 
         Exceptions::assertReportedCount(1);
+    }
+
+    public function testAnAgentMarkedAsSubAgentWithNoParentIsNeverPicked(): void
+    {
+        $this->agent('Research', SalesAgent::class, ['is_sub_agent' => true]);
+        $this->agent('Audit', SalesManagerAgent::class, ['is_sub_agent' => true]);
+        $main = $this->agent('Casey', SalesAgent::class);
+        $manager = $this->agent('Polly', SalesManagerAgent::class);
+
+        $this->assertSame($main->getId(), $this->locator()->conversationAgent()?->getId());
+        $this->assertSame($manager->getId(), $this->locator()->aiAssistAgent()?->getId());
+    }
+
+    public function testAnAppKeyNeverReachesAnotherCompanysSally(): void
+    {
+        $other = Companies::factory()->create();
+        $this->agent('Sally', SalesAgent::class, ['companies_id' => $other->getId()]);
+        $this->company->set(ConversationAgentEnum::NAME_SETTING->value, 'Casey');
+        app()->instance(AppKey::class, new AppKey());
+        app()->forgetInstance(CompaniesBranches::class);
+        unset(app()[CompaniesBranches::class]);
+
+        $this->assertNull($this->locator()->conversationAgent());
+    }
+
+    public function testARequestedAgentCountsOnlyWhenItIsTheCompanysOwn(): void
+    {
+        $polly = $this->agent('Polly', SalesManagerAgent::class);
+        $requested = $this->agent('Coach', null);
+        $foreign = $this->agent(
+            'Foreign',
+            SalesManagerAgent::class,
+            ['companies_id' => auth()->user()->getCurrentCompany()->getId()]
+        );
+
+        $this->assertSame($requested->getId(), $this->locator()->aiAssistAgent($requested->getId())?->getId());
+        $this->assertSame($polly->getId(), $this->locator()->aiAssistAgent($foreign->getId())?->getId());
     }
 
     public function testACompanyThatNeverSetUpASalesAgentIsNotReported(): void
