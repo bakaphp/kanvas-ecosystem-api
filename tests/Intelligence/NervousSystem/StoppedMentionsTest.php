@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem;
 
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\ClaudeAgent\AgentTypes\ClaudeAgent;
 use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Listeners\RespondToAgentMentionListener;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -19,12 +22,17 @@ use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Support\MentionHandle;
+use Kanvas\NervousSystem\Project\Actions\ReportStoppedMentionsAction;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Services\ProjectMentionTriggerService;
+use Kanvas\NervousSystem\Project\Support\ChannelBoard;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
 use Kanvas\Social\Messages\Events\MessageMentionsStoredEvent;
 use Kanvas\Social\Messages\Models\Message;
+use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionMethod;
+use RuntimeException;
 use Tests\TestCase;
 use Tests\Traits\DelegatesWork;
 
@@ -81,6 +89,38 @@ final class StoppedMentionsTest extends TestCase
                 && str_contains((string) $job->triggerMessage, 'the go-ahead for B and C')
                 && str_contains((string) $job->triggerMessage, (string) $plan->agent->name)
         );
+    }
+
+    public function testWithNoManagerThePersonWhoAskedIsCalledOnTheBoard(): void
+    {
+        [$plan] = $this->teamPlan();
+        $asker = $this->someoneElse();
+        $plan->origin_users_id = $asker->getId();
+        $plan->saveQuietly();
+        $plan->project->pmAgent->update(['is_active' => false]);
+        $this->exhaust($this->board($plan));
+
+        $this->mentionWorker($plan, 'you have the go-ahead');
+        $this->mentionWorker($plan, 'please go on');
+
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
+        $notices = $this->board($plan)->messages()->get()
+            ->map(fn (Message $message): string => $message->contentText())
+            ->filter(fn (string $text): bool => str_contains($text, 'back and forth'));
+        $this->assertCount(1, $notices);
+        $this->assertStringStartsWith('@' . MentionHandle::forUser($asker, $plan->app) . ' ', $notices->first());
+    }
+
+    /** The plan listener wakes it and charges the hop, so the mention path must not charge or report it too. */
+    public function testAHostedAgentsLastMentionIsNotReportedAsMissed(): void
+    {
+        [$plan] = $this->teamPlan();
+        $plan->agent->type->update(['handler' => ClaudeAgent::class]);
+        $this->exhaust($this->board($plan));
+
+        $this->mentionWorker($plan->fresh(), 'you have the go-ahead');
+
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
     }
 
     /** It is sent once, often while the manager's own turn holds the lock. */
@@ -165,10 +205,10 @@ final class StoppedMentionsTest extends TestCase
         $agent = $this->agentNamed('Shared ', $owner);
         $company = $agent->company;
 
-        $this->assertTrue($agent->is(Agent::fromUser($owner->getId(), $agent->app, $company)));
+        $this->assertTrue($agent->is(Agent::reachedByMention($owner->getId(), $agent->app, $company)));
 
         $company->users_id = $owner->getId();
-        $this->assertNull(Agent::fromUser($owner->getId(), $agent->app, $company));
+        $this->assertNull(Agent::reachedByMention($owner->getId(), $agent->app, $company));
     }
 
     public function testAnAgentThatIsTurnedOffIsNotReachedByMention(): void
@@ -177,7 +217,79 @@ final class StoppedMentionsTest extends TestCase
         $agent->is_active = false;
         $agent->saveQuietly();
 
-        $this->assertNull(Agent::fromUser((int) $agent->user_id, $agent->app, $agent->company));
+        $this->assertNull(Agent::reachedByMention((int) $agent->user_id, $agent->app, $agent->company));
+    }
+
+    /** The owner's login hides an agent from mentions, not from having written its own message. */
+    #[DataProvider('repliesToTheOwnersAgent')]
+    public function testAnAgentOnTheOwnersLoginIsStillTheAuthorOfWhatItWrote(bool $named): void
+    {
+        [$plan] = $this->teamPlan();
+        $owner = $this->someoneElse();
+        $asker = $this->agentNamed('Shared ', $owner);
+        $message = new PostPlanActivityMessageAction($plan, 'Any news?', author: $owner)->execute();
+        $this->assertNotNull($message);
+        $worker = $plan->agent;
+        $worker->company->users_id = $owner->getId();
+        $reply = new PostPlanActivityMessageAction(
+            $plan,
+            ($named ? '@' . $this->handleOf($asker) . ' ' : '') . 'Done.',
+            author: $worker->user,
+        )->execute();
+
+        $this->assertStringContainsString(
+            'agent_id=' . $asker->getId(),
+            new ProjectMentionTriggerService()->buildTrigger($message),
+        );
+
+        new ReflectionMethod(RespondToMentionJob::class, 'notifyMentioner')
+            ->invoke(new RespondToMentionJob($worker, $message), $reply, $asker);
+
+        Bus::assertDispatched(
+            RespondToMentionJob::class,
+            fn (RespondToMentionJob $job): bool => $asker->is($job->agent)
+        );
+    }
+
+    /**
+     * @return array<string, array{0: bool}>
+     */
+    public static function repliesToTheOwnersAgent(): array
+    {
+        return ['a plain reply' => [false], 'a reply that names it' => [true]];
+    }
+
+    public function testAReportThatCouldNotBeQueuedIsTriedAgain(): void
+    {
+        [$plan] = $this->teamPlan();
+        $board = $this->board($plan);
+        $message = new PostPlanActivityMessageAction($plan, 'Go ahead.', author: $plan->createdByAgent->user)
+            ->execute();
+        $report = new ReportStoppedMentionsAction($board, $message, [$plan->agent]);
+        $queue = app(Dispatcher::class);
+
+        $this->mock(Dispatcher::class)->shouldReceive('dispatch')->andThrow(new RuntimeException('queue down'));
+
+        try {
+            $report->execute();
+            $this->fail('A report that was not queued must not read as sent.');
+        } catch (RuntimeException) {
+        }
+
+        $this->app->instance(Dispatcher::class, $queue);
+        $this->assertTrue($report->execute());
+        $this->assertFalse($report->execute());
+    }
+
+    public function testABoardIsOnlyFoundInItsChannelsCompany(): void
+    {
+        [$plan] = $this->teamPlan();
+        $board = $this->board($plan);
+        $this->assertTrue($plan->is(ChannelBoard::of($board)));
+
+        $board->setRelation('company', Companies::factory()->create());
+
+        $this->assertNull(ChannelBoard::of($board));
     }
 
     /** Whoever typed it gets the answer, not an agent that happens to share their login. */

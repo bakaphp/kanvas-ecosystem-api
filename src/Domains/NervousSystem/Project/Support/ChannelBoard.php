@@ -19,6 +19,11 @@ final class ChannelBoard
             return null;
         }
 
-        return $class::query()->whereKey((int) $channel->entity_id)->notDeleted()->first();
+        return $class::query()
+            ->whereKey((int) $channel->entity_id)
+            ->fromApp($channel->app)
+            ->fromCompany($channel->company)
+            ->notDeleted()
+            ->first();
     }
 }

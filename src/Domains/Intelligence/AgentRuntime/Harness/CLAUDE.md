@@ -78,7 +78,8 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   task no job was tried for (`CodingTaskAttempt`); its worker still may not.
 - **Agents get 6 mentions between them on a board** (`AgentConversationBudget`), counted from the last step that
   finished; a job's outcome alert is free. A refused mention wakes nobody, so the project manager is told once
-  (`ReportStoppedMentionsAction`) and may clear it with `resume_agent_mentions`, three times without progress.
+  (`ReportStoppedMentionsAction`; a person on the board when there is no manager) and may clear it with
+  `resume_agent_mentions`, three times without progress.
 - **An agent is not woken by its own plan change when its reply already reaches the person who asked.**
   `AnsweringTurn` says who reads the running turn's reply; the outcome listener asks it before waking the
   creator, and holds the blocked and done alerts back for that reply. A turn whose reply goes elsewhere (a

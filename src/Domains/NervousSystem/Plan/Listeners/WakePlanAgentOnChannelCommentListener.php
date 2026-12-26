@@ -7,7 +7,6 @@ namespace Kanvas\NervousSystem\Plan\Listeners;
 use Kanvas\Intelligence\Agents\Enums\AgentProviderEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentDeployment;
-use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
 use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
 use Kanvas\NervousSystem\Plan\Jobs\PushCommentToKanbanJob;
@@ -67,7 +66,7 @@ class WakePlanAgentOnChannelCommentListener
 
         // The mention path answers a Neuron agent and threads the reply under the question, charging
         // its own hop there. It drops anything else without a trace, so those are woken here.
-        if ($namesTheAssignee && $this->mentionPathHandles($agent)) {
+        if ($namesTheAssignee && $agent->answersMentions()) {
             return;
         }
 
@@ -119,21 +118,6 @@ class WakePlanAgentOnChannelCommentListener
         }
 
         WakeAgentForPlanJob::dispatch($plan, WakeAgentForPlanJob::REASON_COMMENT, $comment);
-    }
-
-    /**
-     * Whether `RespondToMentionJob` will actually answer for this agent.
-     *
-     * It only runs a Neuron-shaped handler, so a hosted or container agent named in a comment would
-     * otherwise be left to a path that returns without a trace.
-     */
-    private function mentionPathHandles(Agent $agent): bool
-    {
-        $handler = $agent->type?->handler;
-
-        return is_string($handler)
-            && class_exists($handler)
-            && is_a($handler, BehavesAsKanvasAgent::class, true);
     }
 
     /**

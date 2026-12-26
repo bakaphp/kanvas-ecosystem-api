@@ -62,9 +62,6 @@ final class RespondToMentionJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
-    /** How far back to look for a person to call in when an exchange stalls. */
-    private const int HUMAN_LOOKBACK = 30;
-
     public function __construct(
         public readonly Agent $agent,
         public readonly Message $mentionMessage,
@@ -335,85 +332,27 @@ final class RespondToMentionJob implements ShouldQueue
             return;
         }
 
+        if (! $mentioner->is_active) {
+            return;
+        }
+
         // An agent-to-agent mention is routed by RespondToAgentMentionListener, which charges the same
         // budget. If this reply NAMES the mentioner, that path already wakes them — threaded, and once.
         // Waking them here as well is the same turn delivered twice.
-        if (MentionHandle::isNamedIn($replyMessage->contentText(), $mentioner->user, $this->agent->app)) {
+        // It does not reach an agent on the owner's login, so that one is still woken here.
+        if (MentionHandle::isNamedIn($replyMessage->contentText(), $mentioner->user, $this->agent->app)
+            && Agent::reachedByMention((int) $mentioner->user_id, $this->agent->app, $this->agent->company) !== null
+        ) {
             return;
         }
 
         if (! AgentConversationBudget::spend($channel)) {
-            // A person is only called in where no project manager can take it.
-            if (! new ReportStoppedMentionsAction($channel, $replyMessage, [$mentioner])->execute()
-                && AgentConversationBudget::claimStopNotice($channel)
-            ) {
-                // No @ on the names: a stop notice is not an ask, and an agent name is not a handle —
-                // writing one would read as a mention that reaches nobody.
-                $this->postStopNotice($channel, $replyMessage, $mentioner->name);
-            }
+            new ReportStoppedMentionsAction($channel, $replyMessage, [$mentioner])->execute();
 
             return;
         }
 
         RespondToMentionJob::dispatch($mentioner, $replyMessage);
-    }
-
-    private function postStopNotice(?Channel $channel, Message $replyMessage, string $mentionerName): void
-    {
-        if ($channel === null) {
-            return;
-        }
-
-        new PostChannelMessageAction(
-            channel: $channel,
-            author: $this->agent->user,
-            verb: 'agent',
-            content: trim(sprintf(
-                '%s %s and I have gone back and forth %d times here without resolving it, so I am '
-                . 'stopping. Reply and we will pick it up again.',
-                $this->callForAHuman($channel),
-                $mentionerName,
-                AgentConversationBudget::MAX_HOPS,
-            )),
-            extraPayload: ['from_ia' => true, 'from_me' => true],
-            parentId: $replyMessage->joinAncestors()->last()->getId(),
-        )->execute();
-    }
-
-    /**
-     * `@handle` of the last person who actually spoke here, or '' when there is none.
-     *
-     * "A human should take a look" notifies nobody on its own, and the channel's OWNER is no help —
-     * on an agent-created plan board that is the agent itself, so tagging it re-tags the loop. The
-     * last human to participate is the one in this conversation. Silence beats a fake mention: an
-     * unmentionable name written with an `@` reads as a notification and sends none.
-     */
-    private function callForAHuman(Channel $channel): string
-    {
-        $recent = $channel->messages()
-            ->orderByDesc('messages.id')
-            ->limit(self::HUMAN_LOOKBACK)
-            ->get();
-
-        foreach ($recent as $message) {
-            if (AgentChannelActivity::isAgentAuthored($message)) {
-                continue;
-            }
-
-            try {
-                // Someone who has since left the company is not a candidate, and must not take the
-                // stop notice down with them — `getById` throws rather than returning null.
-                $handle = MentionHandle::forUser(Users::getById((int) $message->users_id), $this->agent->app);
-            } catch (Throwable) {
-                continue;
-            }
-
-            if ($handle !== null) {
-                return '@' . $handle;
-            }
-        }
-
-        return '';
     }
 
     private function recordInteractionInLedger(

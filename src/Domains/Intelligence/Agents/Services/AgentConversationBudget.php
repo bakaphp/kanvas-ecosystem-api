@@ -141,4 +141,14 @@ class AgentConversationBudget
 
         return true;
     }
+
+    /** The announcement did not go out, so the next caller may make it. */
+    public static function releaseStopNotice(?Channel $channel): void
+    {
+        try {
+            $channel?->set(self::STOPPED_FIELD, 0);
+        } catch (Throwable) {
+            // Nothing to do: the dispatch failure that led here is the one being reported.
+        }
+    }
 }
