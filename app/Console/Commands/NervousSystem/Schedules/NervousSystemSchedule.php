@@ -99,7 +99,7 @@ final class NervousSystemSchedule
             ->withoutOverlapping(5)
             ->runInBackground();
 
-        // A chat silent for three minutes while the work it asked for runs hears that it is still
+        // A chat silent for ten minutes while the work it asked for runs hears that it is still
         // running, in apps with `agent_still_working_updates_enabled`. Pure dispatcher, one cheap job per
         // chat; the job's own silence check paces it.
         $schedule->command(PostStillWorkingUpdatesCommand::class)

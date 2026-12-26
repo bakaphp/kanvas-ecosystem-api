@@ -177,7 +177,8 @@ class CachedMcpConnector extends McpConnector
     /**
      * Some servers answer in a sentence and keep the job id and status in `structuredContent`, which Neuron
      * drops whenever there is text. Only calls Kanvas has to parse get it back: on every call it would bill the
-     * model twice for the same answer.
+     * model twice for the same answer. It goes first: a finished job can also carry a file link, which reaches us
+     * as JSON too and would be read as the status.
      *
      * @param array<string, mixed> $arguments
      */
@@ -185,13 +186,14 @@ class CachedMcpConnector extends McpConnector
     {
         $result = (array) ($this->client()->callTool($remoteName, $arguments)['result'] ?? []);
         $data = $result['structuredContent'] ?? null;
-        $blocks = array_map(
-            $this->contentBlock(...),
-            array_values(array_filter((array) ($result['content'] ?? []), is_array(...))),
-        );
+        $content = array_values(array_filter((array) ($result['content'] ?? []), is_array(...)));
+        $blocks = array_map($this->contentBlock(...), $content);
 
-        if (is_array($data) && McpToolResult::json(new ToolOutput($blocks)) === null) {
-            $blocks[] = new TextContent((string) json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        if (is_array($data) && McpToolResult::json($content) === null) {
+            array_unshift(
+                $blocks,
+                new TextContent((string) json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)),
+            );
         }
 
         return new ToolOutput($blocks, ($result['isError'] ?? false) === true);

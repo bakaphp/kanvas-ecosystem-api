@@ -10,6 +10,8 @@ enum TaskProgressEnum: string
     case LAUNCHED = 'launched';
     case WAITING_FOR_FACTORY = 'waiting_for_factory';
     case LAUNCH_FAILED = 'launch_failed';
+    case FINISHED = 'finished';
+    case BLOCKED = 'blocked';
 
     public function icon(): string
     {
@@ -17,7 +19,8 @@ enum TaskProgressEnum: string
             self::STARTED => '▶️',
             self::LAUNCHED => '🚀',
             self::WAITING_FOR_FACTORY => '⏳',
-            self::LAUNCH_FAILED => '⚠️',
+            self::LAUNCH_FAILED, self::BLOCKED => '⚠️',
+            self::FINISHED => '✅',
         };
     }
 
@@ -29,7 +32,7 @@ enum TaskProgressEnum: string
     public function onceEverySeconds(): int
     {
         return match ($this) {
-            self::STARTED => 120,
+            self::STARTED, self::FINISHED, self::BLOCKED => 120,
             self::WAITING_FOR_FACTORY => 900,
             self::LAUNCHED, self::LAUNCH_FAILED => 86400,
         };
