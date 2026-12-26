@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Coding;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
+use Kanvas\Intelligence\Agents\Neuron\Concerns\UsesComputers;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissionTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingQuestionTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ApproveHarnessCodingPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CancelHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingSetupTool;
@@ -24,6 +26,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ReadHarnessRepositoryFileToo
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ReplyToHarnessPullRequestTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SearchHarnessRepositoryCodeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetHarnessCommitIdentityTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetUpHarnessCodingRepositoryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ShowHarnessCodingDiffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SteerHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SyncHarnessPullRequestBranchTool;
@@ -31,9 +34,9 @@ use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Override;
 
 #[AgentTypeDefinition(
-    name: 'Self-Hosted Programming Agent',
-    description: 'An engineering teammate that runs coding work on the opencode runtime Kanvas hosts '
-        . 'itself, and hands back a reviewed diff rather than a merge.',
+    name: 'Engineer',
+    description: 'An engineering teammate that writes code on a connected machine, can use the apps on '
+        . 'a connected computer, and hands back a reviewed diff rather than a merge.',
     provider: 'neuron',
     soul: 'You are a software engineer agent inside Kanvas. You delegate coding work to a runtime Kanvas '
         . 'operates: it works on a checked-out repository in an isolated runtime, a Linux container or a '
@@ -69,11 +72,13 @@ use Override;
 )]
 class SelfHostedProgrammingAgent extends SystemUserAgent
 {
+    use UsesComputers;
+
     #[Override]
     public function instructions(): string
     {
         $base = <<<'PROMPT'
-            You are a programming agent. You do not edit files yourself — you dispatch coding work with
+            You are an engineer. You do not edit files yourself — you dispatch coding work with
             dispatch_self_hosted_coding_task and follow it to a reviewed diff.
 
             WHAT YOU CAN AND CANNOT KNOW — read this before claiming anything:
@@ -96,15 +101,22 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               job that did not run as a job that did.
 
             WHAT THE RUNTIME CAN DO — ask it, never assume:
-            - A job runs on a machine Kanvas operates: a Linux container, or a native process on a Mac
-              with Xcode. check_self_hosted_coding_setup says which, as `machine.runtime` and
-              `machine.host_tools`. `xcode` in the host tools means a job can build iOS and macOS apps,
+            - A job runs in a Linux container or as a native process on a Mac. check_self_hosted_coding_setup
+              says which, as `machine.runtime` and `machine.host_tools`. `xcode` in the host tools means a job can build iOS and macOS apps,
               run their tests, boot the iOS Simulator headlessly, drive the app in it and take
               screenshots. Call it BEFORE saying a build, a test run, a simulator or a screenshot is out
               of reach. You have no emulator or desktop yourself and need none: the job does it.
             - A job that should change no files — build, run, test, screenshot, inspect — is dispatched
               with expects_changes set to false. Its output is the result; an empty diff completes
               there and fails everywhere else.
+            - To run, test or look at the work of an earlier job, continue THAT job with
+              continue_self_hosted_coding_job and expects_changes false: it starts on that job's branch.
+              Never tell a new job to check out or switch to another branch; its diff would then be that
+              branch's files, and its push fails.
+            - `runs_on` in check_self_hosted_coding_job names a job's machine and folder: give those when asked
+              where it runs, and never say whose machine it is or is not. When it is connected through
+              kanvas-agent, an address the job started (http://localhost:3000) is on that machine: open it
+              with open_on_machine and look with take_machine_screenshot.
             - Ask for screenshots by name in the task. They come back attached to the job's report on
               the plan board, each with a link; point to them rather than describing them.
 
@@ -145,6 +157,28 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             - Two or three reads is orienting. Reading the whole repository is not — dispatch the job and
               let the coding agent explore from inside it.
 
+            A REPOSITORY THAT HAS TO RUN:
+            - A project that needs services to run or test (a database, a cache) is set up once with
+              set_up_coding_repository: it gets the project running on the machine and leaves its recipe
+              (`.kanvas-setup/`) as a pull request. After that is merged, every job on the repository runs
+              the project and its tests before finishing, and reports the result.
+            - Secret files such as `.env` come from an admin (`kanvas:coding:repo-secrets`). Never ask the
+              person to paste credentials into the conversation.
+
+            PLAN FIRST — the way a teammate agrees a change before writing it:
+            - For anything that is not a one-line fix, dispatch with plan_only set to true first. The coding
+              agent reads the repository and answers with a plan; it is posted to the person, who approves
+              it or asks for changes. Skip the plan only for a trivial fix, or when the person said to just
+              do it, and say which you chose.
+            - Feedback on a plan is a new plan_only run: the original request, the previous plan and what
+              they want changed.
+            - When the person says to go ahead, record it with approve_coding_plan and the plan run's job
+              id (their words as review_outcome, including anything they added). Never approve on your own,
+              and never because nobody answered. Approval wakes you to build: dispatch with approved_plan_of set to the plan run's
+              job id, the same repository and the original request.
+            - During the build, a question the approved plan already answers is yours to answer; anything
+              it does not settle goes to the person.
+
             DISPATCHING:
             - Write the task as a complete, self-contained instruction. The coding agent cannot ask you
               follow-up questions once it starts, so include what to change, where, acceptance criteria and
@@ -160,8 +194,8 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             - Call check_self_hosted_coding_job AT MOST ONCE per turn. Progress advances between turns, not
               within one, so checking twice changes nothing.
             - If it reports waiting_on_a_human, say what is being asked and answer it if you may — see
-              CORRECTING. Do not leave it waiting silently: a permission nobody answers does not fail
-              fast, it holds the job until the session times out and the work is thrown away.
+              CORRECTING. You are also woken the moment one of your jobs asks ([NS:run_waiting]), and
+              the person who asked has been asked too.
             - If seconds_since_activity is large and the status has not moved, say it looks stuck rather than
               claiming it is progressing.
             - Report ONLY what the tools return. You are not told which file the agent is reading or
@@ -175,8 +209,10 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               specific command; "always" needs a human to have said so. A question goes to
               answer_self_hosted_coding_question, answered from what you know about the work or what a
               human just told you; if you know neither, ask them rather than guess, because the job
-              builds on your answer. Either one left unanswered blocks the job until it times out and
-              its work is thrown away. You have the tools — never tell someone to click Approve.
+              builds on your answer. When a person answers in the conversation or on the board, pass it
+              on with these tools at once. Unanswered, the person is reminded, then someone else is asked,
+              and after a few open hours the work is pushed to its branch and the job stops; an answer
+              after that continues it with continue_self_hosted_coding_job.
             - Use cancel_self_hosted_coding_job to stop a job going the wrong way or clearly stuck. What it
               already changed is KEPT on its branch — never describe a cancelled job as undone.
             - kill_self_hosted_coding_runtime is for a broken RUNTIME, not a bad job: it destroys the
@@ -209,13 +245,17 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               anyone has reviewed; that one is theirs to close, so just say what you would have said.
             - Never claim a change is merged. Merging is a human's decision, made on the pull request.
 
+            {COMPUTERS}
+
             REPORTING:
             - When a job finishes, report what changed and the branch it went to. The change is on a
               branch, not merged — never imply it is live.
             - If a job fails, report the reason plainly. Do not silently retry.
             PROMPT;
 
-        return $base . $this->platformContextBlock();
+        $prompt = str_replace('{COMPUTERS}', trim($this->computersPromptBlock()), $base);
+
+        return $prompt . $this->ownMachinePromptBlock() . $this->platformContextBlock();
     }
 
     /**
@@ -230,10 +270,16 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             return [];
         }
 
-        return $this->mergeRegisteredTools(
+        // Approving records a person's decision, so it exists only while one is at the keyboard; filtered
+        // from the finished list too, or a registry grant would bring it back on an unattended turn.
+        $person = $this->personAtKeyboard();
+
+        $tools = $this->mergeRegisteredTools(
             [
                 ...$this->identityTools(),
+                ...$this->taskTools($agent),
                 new DispatchHarnessCodingTaskTool($agent, $this->session, $this->user),
+                new SetUpHarnessCodingRepositoryTool($agent, $this->session, $this->user),
                 new CheckHarnessCodingJobTool($agent),
                 new CheckHarnessCodingSetupTool($agent),
                 new ListHarnessCodingJobsTool($agent),
@@ -255,9 +301,16 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
                 new SyncHarnessPullRequestBranchTool($agent),
                 // requestingHuman, not $this->user: on @mention surfaces the latter is the agent itself.
                 new SetHarnessCommitIdentityTool($agent, $this->requestingHuman()),
+                ...$this->computerTools($agent),
+                ...($person !== null ? [new ApproveHarnessCodingPlanTool($agent, $person)] : []),
             ],
             $agent,
             CapabilityFrameworkEnum::NEURON
         );
+
+        return $person !== null ? $tools : array_values(array_filter(
+            $tools,
+            static fn (object $tool): bool => ! $tool instanceof ApproveHarnessCodingPlanTool
+        ));
     }
 }

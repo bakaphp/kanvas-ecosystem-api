@@ -17,10 +17,17 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\CachedMcpConnector;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Capability\Enums\McpAsyncJobStatusEnum;
 use Kanvas\NervousSystem\Capability\Models\McpAsyncJob;
+use Kanvas\NervousSystem\Plan\Actions\WaitOnBackgroundJobAction;
+use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\RunTaskWorkerJob;
+use Kanvas\NervousSystem\Plan\Models\Plan;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\Workflow\Models\Integrations;
 use NeuronAI\MCP\McpTransportInterface;
 use NeuronAI\Testing\FakeMcpTransport;
 use NeuronAI\Tools\ToolOutput;
+use RuntimeException;
 use Tests\Stubs\Connectors\Mcp\FakeMcpServer;
 
 /**
@@ -30,6 +37,8 @@ use Tests\Stubs\Connectors\Mcp\FakeMcpServer;
  */
 final class McpAsyncJobTest extends McpTestCase
 {
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'workflow', 'intelligence', 'social'];
+
     private const string LIVE_URL = 'https://live.example.test/session/s-1';
 
     protected function setUp(): void
@@ -334,6 +343,121 @@ final class McpAsyncJobTest extends McpTestCase
         $this->assertStringContainsString('vendor down', $failed->resumeInstruction());
     }
 
+    /** Higgsfield answers in a sentence, keeps the job in structuredContent, and nests it differently per tool. */
+    public function testAJobIsFollowedWhenTheServerAnswersInASentence(): void
+    {
+        $agent = $this->makeAgent();
+        $integration = $this->videoServer();
+        $this->invokeStart(
+            $agent,
+            $integration,
+            $this->sentence('Video submitted.', ['results' => [['id' => 'v-1', 'status' => 'queued']]]),
+            $this->makeSession($agent)
+        );
+        $job = $this->onlyJobFor($agent);
+
+        $this->assertSame('v-1', $job->external_id);
+        $this->assertSame('queued', $job->external_status);
+
+        $transport = FakeMcpServer::handshakeThenCalls($this->sentence('Done.', ['generation' => [
+            'id' => 'v-1',
+            'status' => 'completed',
+            'results' => ['rawUrl' => 'https://cdn.example.test/v-1.mp4'],
+        ]]));
+        $job = new FollowMcpAsyncJobAction($job, $transport)->execute();
+
+        $this->assertSame(['jobId' => 'v-1'], $this->statusCallArguments($transport));
+        $this->assertSame(McpAsyncJobStatusEnum::COMPLETED->value, $job->status);
+        $this->assertStringContainsString('https://cdn.example.test/v-1.mp4', $job->resumeInstruction());
+    }
+
+    public function testTheModelIsNotBilledTwiceForAnOrdinaryAnswer(): void
+    {
+        $agent = $this->makeAgent();
+        $connector = $this->connectorFor(
+            $agent,
+            $this->videoServer(),
+            $this->sentence('160 credits.', ['credits' => 160]),
+            $this->makeSession($agent)
+        );
+
+        $answer = $connector->invokeTool(['name' => 'fake__searchJiraIssuesUsingJql'], []);
+
+        $this->assertSame('160 credits.', $answer->getText());
+    }
+
+    public function testATaskWaitsForTheJobItStartedAndIsResumedWithTheResultOnce(): void
+    {
+        [$agent, $integration] = $this->asyncServer();
+        [$task, $session] = $this->taskWithSession($agent);
+        $job = $this->runningJob($agent, $integration, $session->uuid);
+
+        $this->assertTrue(new WaitOnBackgroundJobAction($task, $session)->execute());
+        $task->refresh();
+        $this->assertSame(TaskStatusEnum::WAITING->value, $task->status);
+        $this->assertTrue($task->wake_at?->isAfter($job->expires_at), 'The heartbeat leaves it alone until the job is overdue.');
+
+        $job->finish(McpAsyncJobStatusEnum::COMPLETED, result: '{"url": "https://cdn.example.test/v-1.mp4"}');
+        new ResumeAgentFromMcpAsyncJob($agent->app, $job)->handle();
+        new ResumeAgentFromMcpAsyncJob($agent->app, $job)->handle();
+
+        $this->assertSame(TaskStatusEnum::IN_PROGRESS->value, $task->refresh()->status);
+        Queue::assertPushedTimes(RunTaskWorkerJob::class, 1);
+        Queue::assertPushed(
+            RunTaskWorkerJob::class,
+            fn (RunTaskWorkerJob $worker): bool => $worker->task->is($task)
+                && str_contains((string) $worker->resumeFact, 'v-1.mp4')
+        );
+        $this->assertFalse(new WaitOnBackgroundJobAction($task, $session)->execute(), 'Every result was delivered.');
+    }
+
+    public function testAResultThatArrivesWhileTheTurnIsStillGoingWaitsForItToEnd(): void
+    {
+        [$agent, $integration] = $this->asyncServer();
+        [$task, $session] = $this->taskWithSession($agent, TaskStatusEnum::IN_PROGRESS);
+        $job = $this->runningJob($agent, $integration, $session->uuid);
+        $job->finish(McpAsyncJobStatusEnum::COMPLETED, result: '{}');
+
+        $resume = new ResumeAgentFromMcpAsyncJob($agent->app, $job)->withFakeQueueInteractions();
+        $resume->handle();
+
+        $resume->assertReleased();
+        Queue::assertNotPushed(RunTaskWorkerJob::class);
+        $this->assertTrue(
+            new WaitOnBackgroundJobAction($task, $session)->execute(),
+            'The turn ends with a result nobody read, so the task is not done.'
+        );
+    }
+
+    public function testAWorkerThatCannotBeQueuedLeavesTheTaskParkedWithItsResult(): void
+    {
+        [$agent, $integration] = $this->asyncServer();
+        [$task, $session] = $this->taskWithSession($agent);
+        $job = $this->runningJob($agent, $integration, $session->uuid);
+        new WaitOnBackgroundJobAction($task, $session)->execute();
+        $job->finish(McpAsyncJobStatusEnum::COMPLETED, result: '{}');
+        Queue::shouldReceive('connection')->andThrow(new RuntimeException('Redis is down'));
+
+        try {
+            new ResumeAgentFromMcpAsyncJob($agent->app, $job)->handle();
+            $this->fail('The failure is not swallowed.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('Redis is down', $e->getMessage());
+        }
+
+        $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
+        $this->assertNotNull($task->wake_at);
+        $this->assertNull($job->refresh()->resumed_at);
+    }
+
+    public function testATaskThatStartedNoJobIsNotParked(): void
+    {
+        [$task, $session] = $this->taskWithSession($this->makeAgent(), TaskStatusEnum::IN_PROGRESS);
+
+        $this->assertFalse(new WaitOnBackgroundJobAction($task, $session)->execute());
+        $this->assertSame(TaskStatusEnum::IN_PROGRESS->value, $task->refresh()->status);
+    }
+
     public function testTheSessionResolvesThroughTheAgentThatStartedTheJob(): void
     {
         [$agent, $integration] = $this->asyncServer();
@@ -344,6 +468,58 @@ final class McpAsyncJobTest extends McpTestCase
         $this->makeSession($this->makeAgent(), $session->uuid);
 
         $this->assertSame($session->getId(), $job->resolveSession()?->getId());
+    }
+
+    private function videoServer(): Integrations
+    {
+        return $this->makeIntegration(['async_jobs' => ['createJiraIssue' => [
+            'status_tool' => 'searchJiraIssuesUsingJql',
+            'id_field' => 'results.0.id',
+            'start_status_field' => 'results.0.status',
+            'status_id_argument' => 'jobId',
+            'status_field' => 'generation.status',
+            'done_statuses' => ['completed', 'failed'],
+        ]]]);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function sentence(string $text, array $data): array
+    {
+        return ['content' => [['type' => 'text', 'text' => $text]], 'structuredContent' => $data];
+    }
+
+    /**
+     * @return array{0: Task, 1: Session}
+     */
+    private function taskWithSession(Agent $agent, TaskStatusEnum $status = TaskStatusEnum::PENDING): array
+    {
+        $plan = Plan::create([
+            'apps_id' => $agent->apps_id,
+            'companies_id' => $agent->companies_id,
+            'users_id' => $this->mcpUser->getId(),
+            'agent_id' => $agent->getId(),
+            'plan_type' => 'test',
+            'title' => 'Make the ad',
+            'status' => PlanStatusEnum::ACTIVE->value,
+            'priority' => 0,
+            'completion_pct' => 0,
+            'wake_count' => 0,
+        ]);
+        $task = Task::create([
+            'plan_id' => $plan->getId(),
+            'apps_id' => $plan->apps_id,
+            'companies_id' => $plan->companies_id,
+            'agent_id' => $agent->getId(),
+            'sequence' => 0,
+            'title' => 'Render the video',
+            'status' => $status->value,
+            'is_deleted' => 0,
+        ]);
+
+        return [$task, Session::firstOrCreateForEntity($task, create: ['agents_id' => $agent->getId()])];
     }
 
     /**

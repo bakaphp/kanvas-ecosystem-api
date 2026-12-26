@@ -25,7 +25,7 @@ class NotifyMentionedUsersListener
             }
 
             // Agent users are driven by RespondToAgentMentionListener (a wake), not a notification.
-            if (Agent::fromUser($userId, $message->app, $message->company) !== null) {
+            if (Agent::reachedByMention($userId, $message->app, $message->company) !== null) {
                 continue;
             }
 

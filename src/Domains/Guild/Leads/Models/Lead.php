@@ -30,6 +30,7 @@ use Kanvas\Event\Events\Contracts\EventResourceInterface;
 use Kanvas\Guild\Agents\Models\Agent;
 use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\TracksClosedAt;
+use Kanvas\Guild\Concerns\TracksLastActivity;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Deals\Models\Deal;
@@ -115,6 +116,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     use HasManualFollowUpPlan;
     use EmitsLedgerEventsForEntity;
     use TracksClosedAt;
+    use TracksLastActivity;
     use HasConnectedStatus;
     use HasFirstAnswer;
     use HasPeopleAiState;

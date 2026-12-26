@@ -17,7 +17,7 @@ through `GuardedHttpMcpTransport`.
 
 | What | Where | Key / shape |
 |---|---|---|
-| Server definition | `integrations` (workflow DB) | `name` is the stable slug (`google_sheets_mcp`); `metadata` = `url`, `auth_methods`, `prefix`, `exclude`, `timeout_ms`, `oauth`, `url_per_connection`, `auth_query_param`, `auth_header`, `async_jobs`, `artifacts_handler`, `tool_arguments` |
+| Server definition | `integrations` (workflow DB) | `name` is the stable slug (`google_sheets_mcp`); `metadata` = `url`, `auth_methods`, `prefix`, `exclude`, `timeout_ms`, `oauth`, `url_per_connection`, `auth_query_param`, `auth_header`, `async_jobs`, `artifacts_handler`, `tool_arguments`, `approval_required` |
 | Catalog / grantable row | `nervous_system_tools` (intelligence) | human title (`Google Sheets`); `is_active = 0` hides it |
 | Agent's grant + status | `nervous_system_agent_tools.config.mcp` | `{auth, status: active\|failed, last_error, connected_at}` |
 | Agent's credential | agent custom field (ecosystem) | `mcp_credentials_{integrations_id}` = `{access_token, refresh_token, expires_at, server_url, auth}` — `auth` is the method it was obtained with; a refresh never changes it, and a grant stored before it existed is told apart by `expires_at` (`McpCredentialService::isOAuthGrant()`) |
@@ -80,7 +80,7 @@ Never print a credential while debugging — check presence (`rawToken() !== nul
 | Browserless | Token in the query string (`auth_query_param: token`), like Browserbase — and like it, a wrong token still completes `initialize` and lists all 14 tools; it is only checked when a browser runs. **`tools/list` needs the `Mcp-Session-Id` from the handshake** or the server answers with an empty list rather than an error (checked 2026-09-20, server 1.30.0). No `async_jobs`: `browserless_agent` is a loop OUR model drives, so a long flow is bounded by the per-turn MCP call budget, not by a background job. Saved logins live in its own profiles (`browserless_profiles` → pass the name as `profile`). |
 | Browser Use | Key goes bare in its own header (`auth_header: x-browser-use-api-key`), not `Authorization: Bearer`. The 401 advertises OAuth metadata with a registration endpoint, but `/oauth/register` and `/oauth/authorize` 404 (checked 2026-09-19) — key only. `tools/list` answers without a key, so a wrong one first fails on `run_session`. `run_session`/`send_task` are `async_jobs`; `live_url` reads `null` once the session idles, so it is caught during the poll. |
 | TikTok Ads | Points at the progressive `tt-ads-mcp-layer` endpoint — the flat one's ~400 tools overwhelm a prompt. Issuer is `{server}/oauth`, resolved through the OIDC-suffixed well-known. **Writes with no paused-by-default.** |
-| Higgsfield | Must be `mcp.higgsfield.ai/mcp`; `higgsfield.ai/mcp` 307-redirects and the transport refuses redirects by design. Clerk registers the client. |
+| Higgsfield | Must be `mcp.higgsfield.ai/mcp`; `higgsfield.ai/mcp` 307-redirects and the transport refuses redirects by design. Clerk registers the client. About 270 tools (2026-12-26), including purchases and GPU rental (`exclude`, with `apps_invoke`/`use_higgsfield`, which run other tools by name) and live ads, publishing and websites (`approval_required`). Answers are sentences with the data in `structuredContent`. Only `generate_video` is under `async_jobs`: with `count` above 1, only the first result is followed. |
 | Vercel | **Hidden.** Registration is allow-listed **by redirect URI**, which is how "only clients Vercel has approved" is enforced: `claude.ai/api/mcp/auth_callback` and `localhost` register, `{app.url}/v1/oauth/callback` gets `invalid_redirect_uri`. Re-probed 2026-09-20, unchanged — `api.vercel.com/login/oauth/register` still answers 201 for the two approved hosts and 400 for ours, so an `invalid_redirect_uri` here is never our bug. No bearer fallback either — a token in the header returns `401 "No authorization provided"`, so the server never reads it as a credential. Needs a hand-made client (`client_key: vercel`) whose redirect Vercel accepts; discovery itself is clean, so don't pin an authorization server. `offline_access` is added to the advertised `openid` or there is no refresh token. **Two things to check before assuming a hand-made client is enough**: the authorization server publishes no `none` in `token_endpoint_auth_methods_supported`, so the client is confidential and its secret must be set alongside the id (`client_secret_post` is what we send); and `response_modes_supported` is `web_message.opener` **alone** — a popup `postMessage` flow, not the query redirect our shared callback is, which may be the real shape of the approval. Prove both against a real Vercel client before flipping the catalog row active. The MCP path is the host root (`https://mcp.vercel.com`); `/mcp` and `/sse` 404. |
 | Jotform | The 401 has no `WWW-Authenticate`, but the well-known documents exist and discovery finds `oauth2.jotform.com` on its own. Its `/register-public-client` accepted `{app.url}/v1/oauth/callback` first try (2026-10-01) — one click. OAuth only: a non-Jotform bearer gets `INVALID_JWT`. The only scopes are `readOnly` and `full`; the row asks for `full` on purpose. The tool list is unprobed — check it for long-running jobs on the first real connection. |
 | Mercury | The 401 names no `resource_metadata` and the path-aware well-known 404s; the **origin-level** protected-resource document works and points at `mcp.mercury.com` itself. `/register` accepted `{app.url}/v1/oauth/callback` as a public client (2026-10-08) — one click — but renamed the client "Mercury MCP for Kanvas"; a `client_name` starting with "Mercury" is refused. PKCE S256 only. Write scopes are advertised (`transfers:request`, `transactions:update`, …) but the row asks for `read` + `offline_access` alone, on purpose. Catalog title `Mercury (MCP)` — unrelated to the native Mercury connector. Tool list unprobed. |
@@ -104,16 +104,31 @@ Never print a credential while debugging — check presence (`rawToken() !== nul
 ## Tools that start background jobs (`async_jobs`)
 
 **Getting this wrong is not cosmetic.** Without the declaration the model polls the status tool itself,
-and Neuron's per-turn run cap (10 identical calls) kills the turn with "I kept retrying the same lookup…"
+and Neuron's per-turn run cap (10 identical calls) kills the turn with "I used <tool> as many times as one turn allows…"
 while the vendor's job finishes unseen and unpaid-for work is thrown away.
 
 Some tools start a job and return before it finishes — Browser Use's `run_session` ran ~10 minutes. Left to
 the model, it polls the status tool until Neuron's per-turn run cap (10 identical calls) kills the turn with
-"I kept retrying the same lookup…". A server row declares those tools under `metadata.async_jobs.{remote
+"I used <tool> as many times as one turn allows…". A server row declares those tools under `metadata.async_jobs.{remote
 tool}` (`status_tool`, `id_field`, `status_field`, `done_statuses`, `live_url_field`, `poll_seconds`,
 `timeout_seconds`); an incomplete block is ignored. `id_field` is the job id in the start tool's result
 and the status tool's argument; when the vendor names the two differently (Pomerado: `id` and
-`job_id`), `status_id_argument` names the argument.
+`job_id`), `status_id_argument` names the argument. Every `*_field` can be a path (`results.0.id`), and
+`start_status_field` says where the start tool's own result keeps the status when the status tool keeps it
+somewhere else (Higgsfield: `results.0.status`, then `generation.status`).
+
+A server may answer in a sentence and keep the job in `structuredContent`. Neuron drops that whenever there is
+text, so `CachedMcpConnector` adds it back, only for tools under `async_jobs` and for Kanvas's own calls.
+
+**Tools under `approval_required` run only after a person approves that call.** `CachedMcpConnector` never calls
+the server for one: `RequestMcpToolApprovalAction` stores it as an `awaiting_approval` job with the arguments
+frozen on an approval request (`mcp_tool_call`, company owner or any admin, 72 hours). Approved, it runs once
+with those arguments (`RunApprovedMcpToolJob`, never retried); declined or unanswered, nothing runs. Either way
+the agent is resumed like any background job. The same call is not asked for twice, even after a no.
+
+**A job started from a plan task parks the task** (`WaitOnBackgroundJobAction`, `waiting`), because "it has
+started" was recorded as the finished work. `ResumeAgentFromMcpAsyncJob` resumes it through `RunTaskWorkerJob`,
+once per job (`resumed_at`). Any other conversation is woken in place.
 
 A status that waits on a person belongs in `done_statuses`: polling a job that is waiting for a login
 only runs out its clock, while ending the follow wakes the agent to ask.
@@ -231,10 +246,14 @@ per action type is the agreed direction once the feature matures.
 
 - **A tool-level error kills the whole agent turn.** Some vendors wrap a well-formed MCP error result in HTTP 403
   (Google), and timeouts throw. Both surface as a dead turn instead of reaching the model. Changing that touches
-  the path that drives `markFailed` and credential deletion, so it needs a deliberate decision.
+  the path that drives `markFailed` and credential deletion, so it needs a deliberate decision. The one
+  exception is a JSON-RPC "invalid params" refusal (`-32602`): `CachedMcpConnector` hands it to the model as a
+  tool error, because nothing ran and the connection is fine.
 - **`McpToolSchema` inlines local `$ref`s, but a recursive one stops at the first repeat.** Past that point
   the nested object travels as a JSON string and is decoded before the call (Google Analytics' filter
-  expressions). `readOnly` fields are never offered to the model. Remote (`https://…`) refs stay unresolved.
+  expressions). An optional field published as `anyOf: [<shape>, null]` (Tavily, any Pydantic server) takes that
+  shape; a union led by an object takes the fields of every object in it (Higgsfield's `generate_video.params`);
+  any other union is still a string. `readOnly` fields are never offered to the model. Remote (`https://…`) refs stay unresolved.
 - **`auth_methods: ["none"]` is not rendered by the frontend yet.** Microsoft Learn and self-hosted Playwright
   cannot be connected from the UI until it is.
 - **Not added, on purpose:** LinkedIn (no official server; community options breach its User Agreement §8.2) and

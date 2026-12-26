@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Support;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
@@ -13,6 +18,8 @@ use Kanvas\NervousSystem\Plan\Models\Task;
  *
  * A worker's session is keyed on its Task and a plan wake's on its Plan, so the session is the one
  * place that says whether a new coding job or sub-task has a parent — and which task waits for it.
+ * A plan wake names no task, so the job is matched to one of the plan's (`forTask()`): with no parent task
+ * its ending reaches nobody.
  * A user chat has neither; the outcome then goes back to the conversation the way it always has.
  */
 final readonly class DelegationOrigin
@@ -57,5 +64,85 @@ final readonly class DelegationOrigin
         }
 
         return self::none();
+    }
+
+    /**
+     * The same origin, with the plan's task this work is for: the one named, else the only one it can be.
+     *
+     * @throws ValidationException when the task named is not one this agent can work here
+     */
+    public function forTask(Agent $agent, ?int $taskId = null): self
+    {
+        if (! $this->isAPlanWithTasksToPick()) {
+            return $this;
+        }
+
+        $open = $this->openTasksFor($agent);
+
+        if ($taskId === null) {
+            return $open->count() === 1 ? new self($open->first(), $this->plan) : $this;
+        }
+
+        $task = $open->find($taskId);
+
+        if ($task === null) {
+            throw new ValidationException(sprintf(
+                'Task #%d is not an open task of yours on this plan. Those are: %s.',
+                $taskId,
+                $open->isEmpty() ? 'none' : self::describe($open),
+            ));
+        }
+
+        return new self($task, $this->plan);
+    }
+
+    /** What to ask the agent when the work could be for more than one task; null when there is nothing to ask. */
+    public function whichTask(Agent $agent): ?string
+    {
+        $open = $this->openTasksFor($agent);
+
+        return $open->count() > 1
+            ? 'This plan has several open tasks. Say which one this job is for: ' . self::describe($open) . '.'
+            : null;
+    }
+
+    /** A coding job's own plan holds only the job itself, and what follows it is not its child. */
+    private function isAPlanWithTasksToPick(): bool
+    {
+        return $this->task === null
+            && $this->plan !== null
+            && $this->plan->plan_type !== DispatchHarnessTaskAction::PLAN_TYPE;
+    }
+
+    /**
+     * @return Collection<int, Task>
+     */
+    private function openTasksFor(Agent $agent): Collection
+    {
+        if (! $this->isAPlanWithTasksToPick()) {
+            return new Collection();
+        }
+
+        return $this->plan->steps()
+            ->open()
+            ->notDeleted()
+            ->where(
+                fn (Builder $query): Builder => $query
+                    ->whereNull('agent_id')
+                    ->orWhere('agent_id', $agent->getId())
+            )
+            ->orderBy('sequence')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * @param Collection<int, Task> $tasks
+     */
+    private static function describe(Collection $tasks): string
+    {
+        return $tasks
+            ->map(fn (Task $task): string => sprintf('#%d "%s"', $task->getId(), $task->title))
+            ->implode(', ');
     }
 }

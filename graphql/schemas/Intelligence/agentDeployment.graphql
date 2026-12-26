@@ -64,6 +64,14 @@ type AgentMachineType {
     port_range_start: Int @adminOnlyField
     port_range_end: Int @adminOnlyField
     max_agents: Int!
+    network_mode: String!
+    runtime: String!
+    "company: any of the company's agents may use it; personal: only when an agent is pinned to it"
+    scope: String!
+    user: User @belongsTo(relation: "user")
+    "kanvas-agent version and what the machine reported it has (Xcode, Simulators, browsers, tools)"
+    runner_agent_version: String
+    runner_capabilities: Mixed
     is_active: Boolean!
     is_connected: Boolean!
     last_ping_at: DateTime

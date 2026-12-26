@@ -688,6 +688,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
      */
     public function testAFactoryRunsPermissionIsAskedWhereTheWorkWasRequested(): void
     {
+        Notification::fake();
         [$plan, , $session] = $this->plannedInAConversation();
         [, $run] = $this->factoryStepWithItsRun($plan);
         $runSession = $this->runSession($run, HarnessStatusEnum::AWAITING_PERMISSION);
@@ -697,7 +698,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
 
             public function ask(AgentTaskSession $session, HarnessPermissionRequest $permission): void
             {
-                $this->postPermissionRequest($session, $permission);
+                $this->postPermissionRequests($session, [$permission]);
             }
         };
         $poster->ask($runSession, new HarnessPermissionRequest('per_1', 'webfetch', ['https://example.com/a.php']));
@@ -715,6 +716,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
      */
     public function testEveryNewAskIsSaidOnceEvenWithoutLeavingTheWaitingState(): void
     {
+        Notification::fake();
         [$plan, , $session] = $this->plannedInAConversation();
         [, $run] = $this->factoryStepWithItsRun($plan);
         $runSession = $this->runSession($run, HarnessStatusEnum::AWAITING_PERMISSION);

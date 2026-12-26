@@ -8,6 +8,7 @@ use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
@@ -41,6 +42,7 @@ use Override;
  * @property array|null $result
  * @property string|null $blocked_reason
  * @property Carbon|null $wake_at
+ * @property Carbon|null $queued_at
  * @property int|null $waiting_on_users_id
  * @property int|null $waiting_on_channel_id
  * @property string|null $current_attempt_id
@@ -90,6 +92,7 @@ class Task extends BaseModel
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
             'wake_at' => 'datetime',
+            'queued_at' => 'datetime',
         ];
     }
 
@@ -240,6 +243,14 @@ class Task extends BaseModel
             ->contains(fn (self $earlier): bool => $earlier->runsInFactory());
     }
 
+    /** Not started, and handed to its agent (or factory work) while an earlier step still has to finish. */
+    public function isHeldByEarlierSteps(): bool
+    {
+        return $this->status === TaskStatusEnum::PENDING->value
+            && $this->waitsOnEarlierTasks()
+            && ($this->queued_at !== null || $this->runsInFactory() || $this->waitsOnEarlierFactoryWork());
+    }
+
     /** Its agent works it on a factory machine, not in Kanvas. */
     public function runsInFactory(): bool
     {
@@ -247,17 +258,18 @@ class Task extends BaseModel
     }
 
     /**
-     * The assigned task that may start now that this one is done: the earliest pending one after it with
-     * nothing unfinished before it.
+     * The next step's tasks that were handed to their agents too early and may start now that this one is
+     * done. Factory work starts even if it was never held.
+     *
+     * @return Collection<int, self>
      */
-    public function nextInLine(): ?self
+    public function heldTasksThatMayStart(): Collection
     {
         if ($this->parent_task_id !== null) {
-            return null;
+            return new Collection();
         }
 
-        /** @var self|null $next */
-        $next = self::query()
+        return self::query()
             ->where('plan_id', $this->plan_id)
             ->whereNull('parent_task_id')
             ->where('sequence', '>', (int) $this->sequence)
@@ -266,15 +278,27 @@ class Task extends BaseModel
             ->notDeleted()
             ->orderBy('sequence')
             ->orderBy('id')
-            ->first();
+            ->get()
+            ->filter(fn (self $next): bool => ! $next->waitsOnEarlierTasks()
+                && ($next->queued_at !== null || $this->runsInFactory() || $next->runsInFactory()))
+            ->values();
+    }
 
-        return $next !== null && ! $next->waitsOnEarlierTasks() ? $next : null;
+    /** One caller wins, so two earlier steps ending together start this one once. */
+    public function claimQueued(): bool
+    {
+        return self::query()->whereKey($this->getKey())->whereNotNull('queued_at')->update(['queued_at' => null]) === 1;
     }
 
     /** Not yet at a terminal status — pending, in progress or waiting. */
     public function scopeOpen(Builder $query): Builder
     {
         return $query->whereNotIn('status', TaskStatusEnum::terminalStatusValues());
+    }
+
+    public function scopeFinished(Builder $query): Builder
+    {
+        return $query->whereIn('status', TaskStatusEnum::completedStatusValues());
     }
 
     public function isTerminal(): bool

@@ -40,7 +40,7 @@ class UpdateTaskStatusAction
 
     public function execute(): Task
     {
-        return DB::connection('intelligence')->transaction(function (): Task {
+        $task = DB::connection('intelligence')->transaction(function (): Task {
             $oldStatus = $this->task->status;
             $newStatus = $this->newStatus->value;
 
@@ -179,6 +179,12 @@ class UpdateTaskStatusAction
 
             return $this->task->fresh() ?? $this->task;
         });
+
+        if (in_array($this->newStatus, TaskStatusEnum::completedStatuses(), true)) {
+            new StartHeldTasksAction($task->plan, $task)->execute();
+        }
+
+        return $task;
     }
 
     /**

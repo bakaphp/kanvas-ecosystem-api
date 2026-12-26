@@ -168,6 +168,7 @@ class McpConnectionService
             $this->integration->getId(),
             array_keys($this->config()->asyncJobs),
             $this->config()->toolArguments,
+            $this->config()->approvalRequired,
         );
     }
 

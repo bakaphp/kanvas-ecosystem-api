@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Services;
 
+use Illuminate\Support\Carbon;
+use Kanvas\NervousSystem\Project\Support\ChannelBoard;
 use Kanvas\Social\Channels\Models\Channel;
 use Throwable;
 
@@ -15,9 +17,9 @@ use Throwable;
  * notice, and then carried straight on under a new root, because a new thread meant a new counter. The
  * budget has to sit above the thread or it is only ever a speed bump.
  *
- * A human speaking on the channel RESETS it. That is the difference between a runaway loop and a
- * conversation: a person re-entering is the signal that the exchange is wanted, and it means nobody
- * has to wait out a cooldown or find an admin to clear a counter.
+ * A human speaking on the channel RESETS it, and so does the work on its board moving forward
+ * (`Plan::lastMovedForwardAt()`): agents that finish steps between their mentions are working, not looping.
+ * A project manager can clear it too (`ResumeAgentMentionsAction`).
  */
 class AgentConversationBudget
 {
@@ -29,6 +31,8 @@ class AgentConversationBudget
      * agent, so a channel can read as spent there without two agents having spoken.
      */
     private const string FIELD = 'AGENT_TO_AGENT_HOPS';
+
+    private const string LAST_HOP_FIELD = 'AGENT_TO_AGENT_LAST_HOP_AT';
 
     private const string STOPPED_FIELD = 'AGENT_TO_AGENT_HOPS_STOPPED';
 
@@ -48,7 +52,12 @@ class AgentConversationBudget
         }
 
         try {
+            if ($used === 0) {
+                self::reset($channel);
+            }
+
             $channel->set(self::FIELD, $used + 1);
+            $channel->set(self::LAST_HOP_FIELD, now()->toDateTimeString());
         } catch (Throwable) {
             // A counter we cannot persist would read as zero forever, so refuse the hop rather than
             // hand back an unbounded yes.
@@ -65,9 +74,29 @@ class AgentConversationBudget
         }
 
         try {
-            return (int) ($channel->get(self::FIELD) ?? 0);
+            $used = (int) ($channel->get(self::FIELD) ?? 0);
+
+            return $used > 0 && self::movedForwardSinceTheLastHop($channel) ? 0 : $used;
         } catch (Throwable) {
             return 0;
+        }
+    }
+
+    public static function isSpent(?Channel $channel): bool
+    {
+        return self::used($channel) >= self::MAX_HOPS;
+    }
+
+    private static function movedForwardSinceTheLastHop(Channel $channel): bool
+    {
+        try {
+            $movedAt = ChannelBoard::of($channel)?->lastMovedForwardAt();
+            $lastHopAt = $channel->get(self::LAST_HOP_FIELD);
+
+            return $movedAt !== null && ($lastHopAt === null || $movedAt->gt(Carbon::parse($lastHopAt)));
+        } catch (Throwable) {
+            // Not knowing must keep the count: reading it as progress would refill the budget on every hop.
+            return false;
         }
     }
 
@@ -111,5 +140,15 @@ class AgentConversationBudget
         }
 
         return true;
+    }
+
+    /** The announcement did not go out, so the next caller may make it. */
+    public static function releaseStopNotice(?Channel $channel): void
+    {
+        try {
+            $channel?->set(self::STOPPED_FIELD, 0);
+        } catch (Throwable) {
+            // Nothing to do: the dispatch failure that led here is the one being reported.
+        }
     }
 }

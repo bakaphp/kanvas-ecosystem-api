@@ -163,7 +163,8 @@ class ApprovePendingItemTool extends Tool
             $request = $requests->get($id);
 
             $outcome = match (true) {
-                $request === null => [
+                // Only accounting's own: another domain's request (a held tool call) is decided where it was sent.
+                $request === null || ! Str::startsWith((string) $request->approval_type, 'approve_') => [
                     'approved' => false,
                     'reason' => 'not_found',
                     'message' => "No approval request {$id} in this company.",

@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Contracts\HandlesAgentMention;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Models\AgentSwarm;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\LedgerConfigurationEnum;
@@ -176,12 +177,85 @@ class Plan extends BaseModel implements HandlesAgentMention
      * The plan's own steps, not the questions they delegated: a sub-task's ending belongs to the task
      * that asked it, so a question left blocked never keeps a finished plan from reporting.
      */
+    public function steps(): HasMany
+    {
+        return $this->tasks()->whereNull('parent_task_id');
+    }
+
     public function everyTaskFinished(): bool
     {
-        $steps = fn () => $this->tasks()->whereNull('parent_task_id');
+        return $this->steps()->exists()
+            && ! $this->steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+    }
 
-        return $steps()->exists()
-            && ! $steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+    public function blockedSteps(): HasMany
+    {
+        return $this->steps()->where('status', TaskStatusEnum::BLOCKED->value);
+    }
+
+    /** Still open, and every step left on it is blocked or held behind one that is, so nothing moves until somebody acts. */
+    public function isStuck(): bool
+    {
+        return in_array($this->status, [PlanStatusEnum::DRAFT->value, PlanStatusEnum::ACTIVE->value], true)
+            && $this->blockedSteps()->exists()
+            && $this->steps()->open()->get()->every(fn (Task $step): bool => $step->isHeldByEarlierSteps());
+    }
+
+    /**
+     * Open with work left, and none of it started, waiting or running: its agent's turn ended without
+     * moving it, and no status change will ever say so.
+     */
+    public function isIdle(): bool
+    {
+        if (! in_array($this->status, [PlanStatusEnum::DRAFT->value, PlanStatusEnum::ACTIVE->value], true)
+            || $this->is_deleted
+            || $this->needsApproval()
+            || $this->everyTaskFinished()
+            || $this->isStuck()
+        ) {
+            return false;
+        }
+
+        return ! $this->steps()->open()->where('status', '!=', TaskStatusEnum::PENDING->value)->exists()
+            && ! $this->hasALiveRun();
+    }
+
+    /**
+     * When the plan last moved forward: a step finished, or the person wrote in the chat it came from. The
+     * limits on agents going back and forth count from here; sending work back is part of that loop, so it
+     * does not count.
+     */
+    public function lastMovedForwardAt(): ?Carbon
+    {
+        $typed = $this->originSession !== null
+            ? AgentConversationMessage::query()
+                ->ofSession($this->originSession)
+                ->typedByAPerson()
+                ->max('created_at')
+            : null;
+
+        return collect([$this->steps()->finished()->max('completed_at'), $typed])
+            ->filter()
+            ->map(static fn (string $at): Carbon => Carbon::parse($at))
+            ->max();
+    }
+
+    /** Where a daily limit on this plan counts from. */
+    public function limitsCountFrom(): Carbon
+    {
+        return collect([now()->subDay(), $this->lastMovedForwardAt()])->filter()->max();
+    }
+
+    /**
+     * Who should hear about this plan: the agent that asked for it, preferred over the project's
+     * current PM. That is right for a plan whose project has since changed hands, and it is the only
+     * answer that exists when the creator delegated outside a project.
+     */
+    public function agentAwaitingIt(): ?Agent
+    {
+        $creator = $this->createdByAgent ?? $this->project?->pmAgent;
+
+        return $this->project !== null && $creator?->is_active ? $creator : null;
     }
 
     /**
@@ -209,6 +283,21 @@ class Plan extends BaseModel implements HandlesAgentMention
             changeType: PlanChangeTypeEnum::UPDATED,
             previousStatus: $from,
         );
+    }
+
+    /**
+     * Handed over while an earlier step was open, and that step ended while the plan was not being worked on.
+     *
+     * @return Collection<int, Task>
+     */
+    public function heldTasksThatMayStart(): Collection
+    {
+        return $this->tasks()
+            ->whereNotNull('queued_at')
+            ->where('status', TaskStatusEnum::PENDING->value)
+            ->get()
+            ->reject(fn (Task $task): bool => $task->waitsOnEarlierTasks())
+            ->values();
     }
 
     /**
@@ -667,7 +756,7 @@ class Plan extends BaseModel implements HandlesAgentMention
 
         $done = (int) $this->tasks()
             ->where('is_deleted', 0)
-            ->whereIn('status', TaskStatusEnum::completedStatusValues())
+            ->finished()
             ->count();
 
         $pct = intdiv($done * 100, $total);

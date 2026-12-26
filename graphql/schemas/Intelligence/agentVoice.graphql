@@ -18,6 +18,10 @@ type VoiceAgentPrompts {
 type VoiceAgentModels {
     stt: VoiceAgentSttModel
     llm: VoiceAgentLlmModel!
+    "The company's backup model for calls (company setting voice_backup_llm_config_id); null when unset or the same as llm."
+    backup_llm: VoiceAgentLlmModel
+    "The model that writes the end-of-call summary (company setting voice_summary_llm_config_id); null when unset."
+    summary_llm: VoiceAgentLlmModel
     tts: VoiceAgentTtsModel
 }
 
@@ -114,11 +118,11 @@ extend type Query @guardByAppKey {
     voiceAgentLeadContext(
         agent_uuid: String!
         phone: String!
-        "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
+        "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone, or hold request_ref; otherwise the phone decides."
         people_id: ID
-        "The requested call being placed (its context's request_ref): adds its call_brief and call_context."
+        "The requested call being placed (its context's request_ref): adds its call_brief and call_context. One placed to a colleague answers as staff (is_staff), with no lead."
         request_ref: String
-        "inbound or outbound. Only an inbound call identifies a company user calling in (is_staff)."
+        "inbound or outbound. Only an inbound call identifies a company user calling in (is_staff), apart from a requested call to a colleague."
         direction: String
     ): VoiceAgentLeadContext
         @field(
@@ -172,9 +176,9 @@ extend type Mutation @guardByAppKey {
         key_questions: [String!]
         "What was discussed (product, budget, timeline...). Shown under Topics."
         topics: [String!]
-        "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
+        "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone, or hold request_ref; otherwise the phone decides."
         people_id: ID
-        "The requested call this was (the call context's request_ref): whoever asked for it is told how it went."
+        "The requested call this was (the call context's request_ref): whoever asked for it is told how it went. A call placed to a colleague only does that (reason colleague_call): no message is filed."
         request_ref: String
         "How the call went: conversation or voicemail. Without it the summary header decides."
         outcome: String

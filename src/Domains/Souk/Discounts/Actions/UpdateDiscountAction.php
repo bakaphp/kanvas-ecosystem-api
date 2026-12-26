@@ -18,6 +18,13 @@ class UpdateDiscountAction
 
     public function execute(): Discount
     {
+        new AssertDiscountFreeShippingRuleAction(
+            $this->discount->app,
+            $this->discount->company,
+            $this->data,
+            $this->discount->free_shipping_rule_id === null ? null : (int) $this->discount->free_shipping_rule_id
+        )->execute();
+
         $this->discount->name = $this->data->name;
         $this->discount->description = $this->data->description;
         $this->discount->discount_type_id = $this->data->discount_type_id;
@@ -31,6 +38,7 @@ class UpdateDiscountAction
         $this->discount->is_active = $this->data->is_active;
         $this->discount->usage_limit = $this->data->usage_limit ?? $this->discount->usage_limit;
         $this->discount->is_one_per_customer = $this->data->is_one_per_customer;
+        $this->discount->free_shipping_rule_id = $this->data->free_shipping_rule_id;
         $this->discount->saveOrFail();
 
         // Update conditions if provided

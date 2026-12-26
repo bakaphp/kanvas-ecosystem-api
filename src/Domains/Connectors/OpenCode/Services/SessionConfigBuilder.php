@@ -9,6 +9,7 @@ use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
+use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 
@@ -40,7 +41,7 @@ class SessionConfigBuilder
      *
      * @var array<string, string>
      */
-    private const array DEFAULT_BASH_RULES = [
+    public const array DEFAULT_BASH_RULES = [
         '*' => 'deny',
         'git *' => 'allow',
         'ls *' => 'allow',
@@ -56,6 +57,56 @@ class SessionConfigBuilder
         'node *' => 'allow',
         './vendor/bin/*' => 'allow',
         'vendor/bin/*' => 'allow',
+        // Exact on purpose: with an argument, `hostname` renames the machine and `date` sets its clock.
+        'hostname' => 'allow',
+        'date' => 'allow',
+        'pwd' => 'allow',
+    ];
+
+    /**
+     * On a machine the agent owns: anything on that machine. Pushing and merging reach outside it, and are
+     * done by Kanvas and by a person.
+     */
+    public const array OWN_MACHINE_BASH_RULES = [
+        '*' => 'allow',
+        'git push*' => 'deny',
+        'git -* push*' => 'deny',
+        'gh pr merge*' => 'deny',
+        'gh -* pr merge*' => 'deny',
+    ];
+
+    /**
+     * A plan run reads and answers; nothing it may run writes a file. The repository's own toolchain
+     * (php, composer, npm) is left out with everything else, since any of them can.
+     *
+     * @var array<string, string>
+     */
+    private const array PLAN_BASH_RULES = [
+        '*' => 'deny',
+        'ls *' => 'allow',
+        'cat *' => 'allow',
+        'grep *' => 'allow',
+        'find *' => 'allow',
+        'git log*' => 'allow',
+        'git show *' => 'allow',
+        'git diff*' => 'allow',
+        'git status*' => 'allow',
+        'git blame *' => 'allow',
+        // Last, because opencode takes the last matching rule: a reading command can still write or run
+        // another through the shell or its own options (`cat a > b`, `find -exec`, `git diff --output`, which
+        // git also takes shortened). `git grep` is not allowed at all: `-O`, alone or grouped, opens a program.
+        '*>*' => 'deny',
+        '*|*' => 'deny',
+        '*;*' => 'deny',
+        '*&*' => 'deny',
+        '*`*' => 'deny',
+        '*$(*' => 'deny',
+        'find *-exec*' => 'deny',
+        'find *-ok*' => 'deny',
+        'find *-delete*' => 'deny',
+        'find *-fprint*' => 'deny',
+        'find *-fls*' => 'deny',
+        'git *--ou*' => 'deny',
     ];
 
     /**
@@ -70,12 +121,21 @@ class SessionConfigBuilder
         private readonly ?Agent $agent = null,
         private readonly array $hostTools = [],
         private readonly array $mcpServers = [],
+        private readonly bool $planOnly = false,
+        private readonly ?CodingRecipe $recipe = null,
+        private readonly bool $setup = false,
+        private readonly bool $ownsMachine = false,
     ) {
     }
 
     public function toJson(): string
     {
         return (string) json_encode($this->toArray(), JSON_UNESCAPED_SLASHES);
+    }
+
+    public function shellRules(): ShellRules
+    {
+        return new ShellRules($this->permissions()['bash']);
     }
 
     /**
@@ -214,11 +274,44 @@ class SessionConfigBuilder
     }
 
     /**
+     * A job driving a browser keeps the short list: the pages it reads are not the agent's own instructions.
+     */
+    private function hasOpenShell(): bool
+    {
+        return $this->ownsMachine
+            && ! $this->planOnly
+            && ! array_key_exists(AgentBrowser::SERVER_NAME, $this->mcpServers);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function permissions(): array
     {
-        $bash = [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)];
+        $openShell = $this->hasOpenShell();
+        $hostRules = CodingHostToolsService::bashRules($this->hostTools);
+        $bash = match (true) {
+            $this->planOnly => self::PLAN_BASH_RULES,
+            $openShell => [...self::OWN_MACHINE_BASH_RULES, ...$hostRules],
+            default => [...self::DEFAULT_BASH_RULES, ...$hostRules],
+        };
+
+        // Setting a project up, or working on one that has a recipe, needs more than reading and the
+        // toolchain: what is listed runs, anything else asks a person instead of failing, and the never
+        // list comes last so no recipe line can reopen it.
+        if (! $this->planOnly && ! $openShell && ($this->setup || ($this->recipe?->exists ?? false))) {
+            $bash['*'] = 'ask';
+            $bash = [...$bash, ...CodingRecipe::SETUP_BASH_RULES];
+
+            foreach ($this->recipe?->allow ?? [] as $pattern) {
+                $bash[$pattern] = 'allow';
+            }
+
+            foreach (CodingRecipe::NEVER_ALLOW as $pattern => $rule) {
+                unset($bash[$pattern]);
+                $bash[$pattern] = $rule;
+            }
+        }
 
         // A browser job's only way to hand back a file, which the deny-all would otherwise refuse.
         if (array_key_exists(AgentBrowser::SERVER_NAME, $this->mcpServers)) {
@@ -234,11 +327,15 @@ class SessionConfigBuilder
         }
 
         $permission = [
-            'edit' => 'allow',
+            'edit' => $this->planOnly ? 'deny' : 'allow',
             // The container has no egress restrictions yet, so the agent does not get a fetch tool.
-            'webfetch' => 'deny',
+            'webfetch' => $openShell ? 'allow' : 'deny',
             'bash' => $bash,
         ];
+
+        if ($openShell) {
+            $permission['external_directory'] = 'allow';
+        }
 
         $read = CodingHostToolsService::readRules($this->hostTools);
 

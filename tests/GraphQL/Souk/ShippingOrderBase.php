@@ -174,6 +174,18 @@ abstract class ShippingOrderBase extends OrderBase
         ], [], $this->cartHeaders());
     }
 
+    protected function updateCodes(array $codes): TestResponse
+    {
+        return $this->graphQL('
+            mutation cartDiscountCodesUpdate($discountCodes: [String!]!) {
+                cartDiscountCodesUpdate(discountCodes: $discountCodes) {
+                    subtotal
+                    total
+                }
+            }
+        ', ['discountCodes' => $codes], [], $this->cartHeaders());
+    }
+
     protected function cartShipping(): ?array
     {
         return $this->graphQL('

@@ -12,6 +12,10 @@ use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
 use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
+use Kanvas\NervousSystem\Plan\Models\Plan;
+use Kanvas\NervousSystem\Project\Actions\ReportStoppedMentionsAction;
+use Kanvas\NervousSystem\Project\Models\Project;
+use Kanvas\NervousSystem\Project\Support\ChannelBoard;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Events\MessageMentionsStoredEvent;
 use Kanvas\Social\Messages\Models\Message;
@@ -46,18 +50,26 @@ class RespondToAgentMentionListener
 
         /** @var Channel|null $channel */
         $channel = $message->channels()->first();
-        $agents = $this->mentionedAgents($event);
+        $board = ChannelBoard::of($channel);
+        $agents = array_values(array_filter(
+            $this->mentionedAgents($event),
+            fn (Agent $agent): bool => ! $this->wokenByItsPlan($agent, $board),
+        ));
 
         // An agent naming another agent is a handoff, so it has to reach it — a worker finishing step 1
         // and passing step 2 on is the whole point. The BUDGET is what bounds it, not a blanket
         // refusal: an agent-to-agent exchange gets MAX_HOPS and then stops, and a human speaking resets
         // it, because a person re-entering is the signal the conversation is wanted. Only a mention that
         // names an agent is a hop: the daily inactivity nudge names a person, and charging it spends a
-        // quiet plan's budget before two agents ever speak there.
+        // quiet plan's budget before two agents ever speak there. Nor is a job's outcome.
         if (! AgentChannelActivity::isAgentAuthored($message)) {
             AgentConversationBudget::reset($channel);
-        } elseif ($agents !== [] && ! AgentConversationBudget::spend($channel)) {
+        } elseif ($agents !== []
+            && ! AgentChannelActivity::isOutcomeAlert($message)
+            && ! AgentConversationBudget::spend($channel)
+        ) {
             $this->recordRefusedHandoff($message, $channel, $agents);
+            new ReportStoppedMentionsAction($channel, $message, $agents)->execute();
 
             return;
         }
@@ -98,6 +110,14 @@ class RespondToAgentMentionListener
         }
     }
 
+    /** `WakePlanAgentOnChannelCommentListener` already charged and woke it, or reported that it could not. */
+    private function wokenByItsPlan(Agent $agent, Plan|Project|null $board): bool
+    {
+        return $board instanceof Plan
+            && $agent->is($board->agent)
+            && ! $agent->answersMentions();
+    }
+
     /**
      * @return list<Agent>
      */
@@ -106,7 +126,7 @@ class RespondToAgentMentionListener
         $agents = [];
 
         foreach ($event->mentionedUserIds as $userId) {
-            $agent = Agent::fromUser($userId, $event->message->app, $event->message->company);
+            $agent = Agent::reachedByMention($userId, $event->message->app, $event->message->company);
 
             if ($agent !== null) {
                 $agents[] = $agent;
@@ -117,8 +137,8 @@ class RespondToAgentMentionListener
     }
 
     /**
-     * A handoff refused for budget wakes nobody and posts nothing, so this is the only record that
-     * the agent was named. Best-effort: a ledger failure must not fail the mention pipeline.
+     * A handoff refused for budget posts nothing, so this is the only record of each one: the project
+     * manager is told once. Best-effort: a ledger failure must not fail the mention pipeline.
      *
      * @param list<Agent> $agents
      */
@@ -151,8 +171,12 @@ class RespondToAgentMentionListener
      *
      * @param list<HandlesAgentMention> $entities
      */
-    private function routeThroughEntities(array $entities, Agent $agent, Message $mention, int $threadRootId): ?object
-    {
+    private function routeThroughEntities(
+        array $entities,
+        Agent $agent,
+        Message $mention,
+        int $threadRootId
+    ): ?object {
         foreach ($entities as $entity) {
             $route = $entity->handleAgentMention(
                 $agent,

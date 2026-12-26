@@ -8,9 +8,11 @@ use Baka\Support\Str;
 use Kanvas\Connectors\OpenCode\Actions\PrepareSessionWorktreeAction;
 use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
+use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionScreenshotsAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\CodingRepositoryMemory;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineShellService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
@@ -121,6 +123,11 @@ class SessionContextBuilder
         private readonly ?string $simulatorName = null,
         private readonly ?int $packagerPort = null,
         private readonly ?AgentBrowser $browser = null,
+        private readonly ?CodingRecipe $recipe = null,
+        /** The Docker Compose project this job's services run under (`CodingRecipe::composeProject()`). */
+        private readonly ?string $composeProject = null,
+        /** What this session's shell lets it run (`SessionConfigBuilder::shellRules()`). */
+        private readonly ?ShellRules $shellRules = null,
     ) {
     }
 
@@ -153,12 +160,104 @@ class SessionContextBuilder
         $lines[] = CodingPolicy::BLOCK;
         $lines = [
             ...$lines,
+            ...$this->shellSection(),
             ...$this->hostToolsSection(),
             ...$this->appStoreConnectSection(),
             ...$this->browserSection(),
+            ...$this->recipeSection(),
         ];
 
         return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * The runtime answers a refusal with "Permission denied: shell" and nothing else, which a model reads as
+     * having no shell at all.
+     *
+     * @return list<string>
+     */
+    private function shellSection(): array
+    {
+        if ($this->shellRules?->isOpen() ?? false) {
+            return $this->ownMachineSection($this->shellRules);
+        }
+
+        $allowed = $this->shellRules?->allowed() ?? [];
+
+        if ($allowed === []) {
+            return [];
+        }
+
+        return [
+            '',
+            '## Your shell',
+            '',
+            'These commands run without asking (`*` is anything): `' . implode('`, `', $allowed) . '`.',
+            '',
+            '- Run one command per call. A line that joins several is refused whole when any one of them is not '
+                . 'allowed.',
+            '- "Permission denied: shell" is about that line only. Run the allowed commands by themselves and go on.',
+            '- If the task needs a command you cannot run, do the rest and say in your report which command it was. '
+                . 'Never guess its output.',
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function ownMachineSection(ShellRules $rules): array
+    {
+        $tools = MachineShellService::toolsDirectory($this->agent);
+
+        return [
+            '',
+            '## Your machine',
+            '',
+            'This computer is yours. Run any command, install what you need in your own account, and write a script '
+                . 'when that gets the work done.',
+            '',
+            '- Keep helper scripts in `' . $tools . '`, never in this checkout, so they stay out of the change. Look '
+                . 'there first: you may have written it already.',
+            '- Refused: `' . implode('`, `', $rules->refused()) . '`. A refusal is an answer: never reach the same '
+                . 'thing another way. Report it.',
+            '- Never guess the output of something you did not run.',
+        ];
+    }
+
+    /**
+     * The repository's own recipe, read from its base branch. Running it first is what turns "edit blind"
+     * into "edit, run, test" like a developer at a desk.
+     *
+     * @return list<string>
+     */
+    private function recipeSection(): array
+    {
+        if (! ($this->recipe?->exists ?? false)) {
+            return [];
+        }
+
+        $lines = [
+            '',
+            '## Running this project',
+            '',
+            '- Before you change anything, run `.kanvas-setup/setup.sh` (safe to run twice) to bring the project '
+                . 'and its services up, and read `.kanvas-setup/NOTES.md`.',
+            '- Before you finish, run `.kanvas-setup/test.sh` (arguments go to the test runner, so run what your '
+                . 'change touches) and report the result truthfully: a failing suite is reported as failing.',
+            '- If the setup itself is broken (a new dependency, a migration), fix `.kanvas-setup/` in the same change '
+                . 'and say so.',
+        ];
+
+        if (! ($this->shellRules?->isOpen() ?? false)) {
+            $lines[] = '- A command outside what this project allows asks a person first. Ask only when you need it.';
+        }
+
+        if ($this->composeProject !== null) {
+            $lines[] = '- Services run under the Docker Compose project `' . $this->composeProject . '`: always '
+                . '`docker compose -p ' . $this->composeProject . ' ...`, and no fixed host ports.';
+        }
+
+        return $lines;
     }
 
     /**

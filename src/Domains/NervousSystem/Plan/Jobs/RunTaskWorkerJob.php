@@ -18,19 +18,21 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\OpenCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingTaskAttempt;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\Actions\WaitOnBackgroundJobAction;
+use Kanvas\NervousSystem\Plan\Actions\WaitOnDelegatedWorkAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
-use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -116,15 +118,7 @@ class RunTaskWorkerJob implements ShouldQueue
         try {
             $response = $inTheFactory
                 ? $this->workInTheFactory($agent, $owner)
-                : WorkerToolPolicy::within(fn (): string => new AgentChatKernel(
-                    agent: $agent,
-                    session: $this->workerSession(),
-                    message: $this->resumeFact !== null ? $this->resumeBrief() : $this->brief(),
-                    user: $owner,
-                    persistConversation: false,
-                    // A worker runs as the plan's owner, who is not there.
-                    unattended: true,
-                )->execute());
+                : $this->workInKanvas($agent, $owner);
         } catch (Throwable $e) {
             $this->markBlocked($e->getMessage());
 
@@ -172,6 +166,10 @@ class RunTaskWorkerJob implements ShouldQueue
             return;
         }
 
+        if (new WaitOnBackgroundJobAction($this->task, $this->workerSession())->execute()) {
+            return;
+        }
+
         // A worker that says it could not do the work must not close its own task. The people-audit
         // task returned "### Task Status Report: Blocked — the health report does not expose that
         // metric" and was still marked done; the orchestrator then reported the count as 0, because a
@@ -207,30 +205,66 @@ class RunTaskWorkerJob implements ShouldQueue
             durationMs: (int) ((microtime(true) - $startedAt) * 1000.0),
         );
 
-        $this->startNextInLine();
         $this->wakeOrchestratorIfUnbatched();
     }
 
-    /**
-     * A factory task that was assigned while this one ran has been waiting for it (`WakeAgentForTaskJob`);
-     * it starts now that this one is done. Only on done: a blocked task stops the line for the
-     * orchestrator to decide.
-     */
-    private function startNextInLine(): void
+    private function workInKanvas(Agent $agent, Users $owner): string
     {
-        $next = $this->task->nextInLine();
-        $agent = $next?->agent;
+        $response = $this->ask($agent, $owner, $this->resumeFact !== null ? $this->resumeBrief() : $this->brief());
 
-        if ($next === null || $agent === null) {
-            return;
+        if (! TaskDirectives::reportsItselfBlocked($response)) {
+            return $response;
         }
 
-        // A Kanvas step after a factory step was held for it (WakeAgentForTaskJob), so it starts here too.
-        if (! $this->task->runsInFactory() && ! CodingChatSettingEnum::runsTaskInFactory($agent, $next->fullText())) {
-            return;
+        $untried = CodingTaskAttempt::missingReason($this->task);
+
+        if ($untried === null) {
+            return $response;
         }
 
-        WakeAgentForTaskJob::dispatch($next);
+        // Failing loudly: the fallback sentence for a dead provider does not read as blocked, and would close the task.
+        $response = $this->ask(
+            $agent,
+            $owner,
+            $this->tryFirstBrief($untried),
+            fallbackOnFailure: false
+        );
+        $stillUntried = TaskDirectives::reportsItselfBlocked($response)
+            ? CodingTaskAttempt::missingReason($this->task)
+            : null;
+
+        // Whoever reads the reason has to know that nothing ran, or an old error passes for a new one.
+        return $stillUntried !== null ? 'BLOCKED — ' . $stillUntried . ' It said: ' . $response : $response;
+    }
+
+    protected function ask(
+        Agent $agent,
+        Users $owner,
+        string $message,
+        bool $fallbackOnFailure = true
+    ): string {
+        return WorkerToolPolicy::within(fn (): string => new AgentChatKernel(
+            agent: $agent,
+            session: $this->workerSession(),
+            message: $message,
+            user: $owner,
+            persistConversation: false,
+            fallbackOnFailure: $fallbackOnFailure,
+            // A worker runs as the plan's owner, who is not there.
+            unattended: true,
+        )->execute());
+    }
+
+    private function tryFirstBrief(string $untried): string
+    {
+        return sprintf(
+            "[NS:task_worker] task_id=%d plan_id=%d not_tried=1\n\n"
+            . '%s An error from an earlier job is not a reason to block: it may be fixed since. Start a coding '
+            . 'job for this task now. Only if that job cannot be started, answer BLOCKED with the reason you were given.',
+            $this->task->getId(),
+            $this->task->plan->getId(),
+            $untried,
+        );
     }
 
     /**
@@ -461,17 +495,10 @@ class RunTaskWorkerJob implements ShouldQueue
      */
     private function markWaitingOnChildren(string $response, array $childTitles): void
     {
-        $titles = implode(', ', array_map(
-            static fn (string $title): string => '"' . Str::limit($title, 80) . '"',
-            $childTitles,
-        ));
-
-        new UpdateTaskStatusAction(
+        new WaitOnDelegatedWorkAction(
             task: $this->task,
-            newStatus: TaskStatusEnum::WAITING,
+            titles: $childTitles,
             result: $this->resultWithSummary($response),
-            blockedReason: Str::limit('Waiting on delegated work: ' . $titles, 500),
-            fromSync: true,
         )->execute();
     }
 

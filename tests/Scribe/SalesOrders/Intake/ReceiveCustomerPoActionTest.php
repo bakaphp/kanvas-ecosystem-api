@@ -7,6 +7,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\SalesOrders\Actions\CancelSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferencesAction;
 use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
@@ -221,13 +222,14 @@ class ReceiveCustomerPoActionTest extends TestCase
         $matches = $salesOrder->lines->sortBy('line_number')->pluck('match')->values();
         $this->assertSame([6.0, 4.0], [(float) $matches[0]['allocated_quantity'], (float) $matches[1]['allocated_quantity']]);
         $this->assertContains('short', $matches[1]['flags']);
+        $this->assertSame(['line_2_stock'], $salesOrder->openDifferenceKeys());
         $this->assertContains('repeated_item', $matches[0]['flags']);
         $this->assertContains('repeated_item', $matches[1]['flags']);
     }
 
     public function testALineWhoseTotalIsQuantityTimesPriceIsNotAskedAboutItsPackSize(): void
     {
-        $nibs = $this->variant('4511338010082', price: 2.16);
+        $nibs = $this->variant('4511338010082', price: 2.16, stock: 100);
         $portrait = $this->variant('4511338062951', price: 11.96);
 
         $salesOrder = $this->submit($this->csv([
@@ -325,6 +327,58 @@ class ReceiveCustomerPoActionTest extends TestCase
             (int) $result->salesOrder?->customer_organization_id,
             implode(' ', $result->problems)
         );
+    }
+
+    public function testAWholeTableReadingTheFileConfirmsIsAnOrderWithNothingToCompare(): void
+    {
+        $this->assertSame([], $this->submitWholeTable(total: 8.70)->openDifferenceKeys());
+    }
+
+    public function testAWholeTableReadingTheFileDoesNotConfirmIsAnOrderAPersonHasToCompare(): void
+    {
+        $salesOrder = $this->submitWholeTable(total: 99.0);
+
+        $this->assertSame([CustomerPoReviewService::FILE_READING_KEY], $salesOrder->openDifferenceKeys());
+        $this->assertStringContainsString("the PO's total is 99", $salesOrder->differences()[0]['quote_value']);
+
+        try {
+            new ResolveSalesOrderDifferencesAction($salesOrder, [], 'fine by us')->execute();
+            $this->fail('A blanket answer took the file reading check.');
+        } catch (ValidationException) {
+            $this->assertNotSame([], $salesOrder->refresh()->openDifferenceKeys());
+        }
+
+        new ResolveSalesOrderDifferencesAction(
+            $salesOrder->refresh(),
+            [CustomerPoReviewService::FILE_READING_KEY],
+            'compared with the file'
+        )->execute();
+
+        $this->assertSame([], $salesOrder->refresh()->openDifferenceKeys());
+    }
+
+    private function submitWholeTable(float $total): SalesOrder
+    {
+        $black = $this->variant('4511338002490', stock: 100);
+        $this->clientPrices([$black->barcode => 2.90]);
+        CustomerPoColumnMapAgent::fake([['mapping' => [], 'skip_row_patterns' => []]]);
+        StructuredRead::fake([[
+            'lines' => [['upc' => $black->barcode, 'quantity' => 3, 'unit_price' => 2.90, 'line_total' => 8.70]],
+            'po_total' => $total,
+        ]]);
+
+        $result = new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'console',
+            fileBytes: "a,b,c,d\n{$black->barcode},3,2.90,8.70\n",
+            client: $this->customer,
+        ))->execute();
+
+        $this->assertNotNull($result->salesOrder, implode(' ', $result->problems));
+
+        return $result->salesOrder;
     }
 
     private function submit(string $csv, ?string $poNumber = null, ?string $sender = null): CustomerPoIntakeResult

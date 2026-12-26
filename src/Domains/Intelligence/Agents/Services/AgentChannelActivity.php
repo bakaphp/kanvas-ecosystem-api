@@ -35,6 +35,15 @@ class AgentChannelActivity
     }
 
     /**
+     * The outcome of a job or a plan, posted by the platform in the agent's voice. There is one per piece of
+     * work, so it is not one agent talking to another.
+     */
+    public static function isOutcomeAlert(Message $message): bool
+    {
+        return is_array($message->message) && isset($message->message['alert']);
+    }
+
+    /**
      * The newest message on a channel — the baseline to compare against after the turn.
      */
     public static function latestMessageId(?Channel $channel): ?int

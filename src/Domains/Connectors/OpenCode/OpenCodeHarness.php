@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\OpenCode;
 
 use Baka\Support\Str;
+use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\CodingHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
@@ -46,10 +47,7 @@ class OpenCodeHarness implements CodingHarness
             throw new HarnessTransportException('opencode did not return a session id');
         }
 
-        $session->external_session_id = $sessionId;
-        $session->status = HarnessStatusEnum::RUNNING->value;
-        $session->touchHeartbeat();
-        $session->saveOrFail();
+        $session->startTurn($sessionId);
 
         // Belt and braces: the model is passed at creation AND set explicitly, because a session that
         // cannot resolve the configured provider silently falls back to the runtime's own hosted model
@@ -59,6 +57,12 @@ class OpenCodeHarness implements CodingHarness
         }
 
         $this->client->prompt($sessionId, $prompt->toText());
+
+        // A cancel that read the row before the turn had an id had nothing to interrupt.
+        if ($session->endedElsewhere()) {
+            $this->stop($session);
+            $session->assertNotEndedElsewhere();
+        }
     }
 
     #[Override]
@@ -94,6 +98,7 @@ class OpenCodeHarness implements CodingHarness
         $currentTurn = $this->currentTurn($assistant, $idle, $turnOffset);
         $settledIdle = $this->settledIdle($page['messages'], $currentTurnIdle);
         $error = $this->lastError($settledIdle, $currentTurn);
+        [$refused, $runnable] = $this->refusedCommands($session, $currentTurn);
 
         return new HarnessTick(
             status: $this->resolveStatus(
@@ -116,6 +121,8 @@ class OpenCodeHarness implements CodingHarness
             turnReply: $this->lastSaid($currentTurn),
             activity: $this->latestStep($currentTurn, $this->directory($session)),
             turnStartedAt: $this->turnStartedAt($currentTurn),
+            refusedCommands: $refused,
+            runnableCommands: $runnable,
         );
     }
 
@@ -135,6 +142,41 @@ class OpenCodeHarness implements CodingHarness
         }
 
         return null;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $currentTurn
+     * @return array{0: list<string>, 1: list<string>} refused, and allowed but sharing a line with it
+     */
+    private function refusedCommands(AgentTaskSession $session, array $currentTurn): array
+    {
+        $rules = null;
+        $refused = [];
+        $runnable = [];
+        $ran = [];
+
+        foreach ($currentTurn as $message) {
+            foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $part) {
+                $command = $part['state']['input']['command'] ?? null;
+
+                if (! is_string($command)) {
+                    continue;
+                }
+
+                if (($part['state']['error']['type'] ?? null) !== 'permission.rejected') {
+                    $ran[] = trim($command);
+
+                    continue;
+                }
+
+                $rules ??= ShellRules::givenTo($session);
+                $line = $rules->takeApart($command);
+                $refused = [...$refused, ...$line['refused']];
+                $runnable = [...$runnable, ...$line['allowed']];
+            }
+        }
+
+        return [array_values(array_unique($refused)), array_values(array_unique(array_diff($runnable, $ran)))];
     }
 
     /**

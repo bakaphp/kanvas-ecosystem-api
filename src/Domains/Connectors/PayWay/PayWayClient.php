@@ -107,10 +107,12 @@ final class PayWayClient implements PayWayClientInterface
         $requestBody = $this->injectAuth($body);
 
         try {
-            $response = $this->http->post($path, ['json' => $requestBody]);
-            $decoded = json_decode((string) $response->getBody(), true) ?? [];
+            $response = $this->http->post($path, ['json' => $requestBody, 'http_errors' => false]);
+            $decoded = json_decode((string) $response->getBody(), true);
 
-            return PayWayResponse::fromArray($decoded);
+            return isset($decoded['returnCode'])
+                ? PayWayResponse::fromArray($decoded)
+                : PayWayResponse::networkFailure('PayWay HTTP ' . $response->getStatusCode() . ' without returnCode');
         } catch (GuzzleException $e) {
             return PayWayResponse::networkFailure($e->getMessage());
         }

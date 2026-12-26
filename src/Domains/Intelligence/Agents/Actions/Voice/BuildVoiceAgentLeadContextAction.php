@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Services\LeadConversationTranscriptService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
+use Kanvas\Intelligence\Agents\Support\CompanyTeam;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
 use Kanvas\Users\Models\Users;
 use Throwable;
@@ -29,7 +30,10 @@ use function Sentry\captureException;
  * contact data, even when their number is also on a contact or lead.
  *
  * A call placed on request (`$requestRef`) also gets that request's `call_brief` and
- * `call_context` (placeholder values), when this agent is the one placing it.
+ * `call_context` (placeholder values), when this agent is the one placing it. A request to a
+ * colleague (`request_call(user_id)`, its `team_member_user_id`) is a colleague's call too, though
+ * outbound: the staff context and the brief, never the lead or contact history of a record that
+ * shares their number.
  *
  * Best-effort: returns null rather than throwing, so a call is never blocked by a lookup miss.
  * The `summary` is a short, bounded block to hand the LLM as call context.
@@ -67,6 +71,12 @@ class BuildVoiceAgentLeadContextAction
                 return null; // truly unknown number — nothing to recognize
             }
 
+            $requested = $this->request($person);
+            $colleague = $this->requestedColleague($requested);
+            if ($colleague !== null) {
+                return [...$this->staffContext($colleague, calling: true), ...$this->briefOf($requested)];
+            }
+
             // Known lead -> full context. Known contact with no lead -> a lighter
             // "returning caller" context (recognition without pretending we have a
             // lead). Both set is_returning so callers can tailor the greeting.
@@ -74,7 +84,7 @@ class BuildVoiceAgentLeadContextAction
                 ? $this->leadContext($lead)
                 : $this->contactContext($person);
 
-            return [...$context, ...$this->requestedCall($person)];
+            return [...$context, ...$this->briefOf($requested)];
         } catch (Throwable $e) {
             captureException($e);
 
@@ -89,7 +99,7 @@ class BuildVoiceAgentLeadContextAction
      *
      * @return array<string, mixed>
      */
-    private function staffContext(Users $staff): array
+    private function staffContext(Users $staff, bool $calling = false): array
     {
         $name = trim(($staff->firstname ?? '') . ' ' . ($staff->lastname ?? ''));
         $name = $name !== '' ? $name : Str::trimToNull((string) $staff->displayname);
@@ -110,19 +120,52 @@ class BuildVoiceAgentLeadContextAction
             'summary' => implode("\n", [
                 "You're speaking with {$who}, a member of {$of}, not a customer.",
                 "Help them as a colleague: don't sell to them, qualify them or book them as a lead.",
-                'When they ask you to do something your tools can do (call someone, look something up), use the tool: '
-                . 'it acts as them, and their permissions decide what it may do. If a tool refuses, say why.',
+                $calling
+                    ? 'You called them because a colleague asked you to: pass on what they asked, '
+                        . 'and answer their questions about it.'
+                    : 'When they ask you to do something your tools can do (call someone, look something up), '
+                        . 'use the tool: it acts as them, and their permissions decide what it may do. '
+                        . 'If a tool refuses, say why.',
             ]),
         ];
     }
 
     /**
-     * @return array{call_brief?: string, call_context?: array<string, string>}
+     * The request this call was placed for, when this agent is the one placing it.
+     *
+     * @return array<string, mixed>|null
      */
-    private function requestedCall(People $person): array
+    private function request(People $person): ?array
     {
         $request = $this->requestRef !== null ? new CallRequestLog($person)->find($this->requestRef) : null;
-        if ($request === null || (int) ($request['agent_id'] ?? 0) !== $this->agent->getId()) {
+
+        return $request !== null && (int) ($request['agent_id'] ?? 0) === $this->agent->getId() ? $request : null;
+    }
+
+    /**
+     * The colleague a request was placed to, while they are still an active member of the company.
+     *
+     * @param array<string, mixed>|null $request
+     */
+    private function requestedColleague(?array $request): ?Users
+    {
+        $userId = CallRequestLog::teamMemberOf($request);
+        $company = $this->agent->company;
+        if ($userId === null || $company === null) {
+            return null;
+        }
+
+        return new CompanyTeam($this->agent->app, $company)->member($userId);
+    }
+
+    /**
+     * @param array<string, mixed>|null $request
+     *
+     * @return array{call_brief?: string, call_context?: array<string, string>}
+     */
+    private function briefOf(?array $request): array
+    {
+        if ($request === null) {
             return [];
         }
 
@@ -145,7 +188,8 @@ class BuildVoiceAgentLeadContextAction
                 $this->agent->app,
                 $company,
                 $this->phone,
-                $this->peopleId
+                $this->peopleId,
+                $this->requestRef
             )
             : null;
         if ($person === null) {

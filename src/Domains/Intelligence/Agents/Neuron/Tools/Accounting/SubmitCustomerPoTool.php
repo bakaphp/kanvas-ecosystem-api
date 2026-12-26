@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
 use Baka\Support\Money;
 use Baka\Support\Str;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
@@ -147,7 +148,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         $results = [];
 
         foreach ($files === [] ? [null] : $files as $file) {
-            $results[] = $this->describe(new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            $results[] = $this->submit(new CustomerPoSubmission(
                 app: $this->app,
                 seller: $this->company,
                 submittedBy: $this->contextUser(),
@@ -160,10 +161,55 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 sourceReference: $message_id !== null ? (string) $message_id : null,
                 columnMap: is_array($columnMap) ? $columnMap : null,
                 notify: $this->contextUser(),
-            ))->execute());
+            ));
         }
 
-        return count($results) === 1 ? $results[0] : $this->ok(['pos' => $results]);
+        return count($results) === 1 ? $results[0] : $this->together($results);
+    }
+
+    /**
+     * A file with no sales order is easy to miss inside the list, so the answer for the whole email says it too.
+     *
+     * @param list<array<string, mixed>> $results
+     * @return array<string, mixed>
+     */
+    private function together(array $results): array
+    {
+        $unmade = array_filter($results, fn (array $result): bool => ! isset($result['sales_order_id']));
+
+        if (count($unmade) === count($results)) {
+            return $this->denied('None of the PO files became a sales order.', ['pos' => $results]);
+        }
+
+        $names = implode(', ', array_column($unmade, 'file'));
+
+        return $this->ok(
+            ['pos' => $results],
+            $unmade === [] ? null : "No sales order was created for: {$names}. Tell the person which and why."
+        );
+    }
+
+    /**
+     * A PO the sales order refuses is an answer for the person, and must not lose the other files of the email.
+     *
+     * @return array<string, mixed>
+     */
+    private function submit(CustomerPoSubmission $submission): array
+    {
+        $source = $submission->file === null ? [] : [
+            'file' => $submission->file->name,
+            'filesystem_id' => $submission->file->getId(),
+        ];
+
+        try {
+            return [...$source, ...$this->describe(new ReceiveCustomerPoAction($submission)->execute())];
+        } catch (ValidationException $e) {
+            return $this->denied(
+                $e->getMessage(),
+                $source,
+                'No sales order was created. Tell the person what the PO needs.'
+            );
+        }
     }
 
     /**
@@ -192,9 +238,17 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
             return "Message {$messageId} is not a message of this company.";
         }
 
-        $files = $message->getFiles()->values()->all();
+        // The link says the file is on the message, not that this company owns it.
+        $files = $message->files()
+            ->get()
+            ->map(fn (Filesystem $file): ?Filesystem => $this->findTenantFile($file->getId()))
+            ->filter()
+            ->values()
+            ->all();
 
-        return $files === [] ? "Message {$messageId} has no attachments; pass the PO text as po_text." : $files;
+        return $files === []
+            ? "Message {$messageId} has no attachments of this company; pass the PO text as po_text."
+            : $files;
     }
 
     /**
@@ -240,7 +294,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 . ($open !== []
                     ? 'Settle each open difference before confirming: resolve_customer_po_line for a line the '
                         . 'catalog could not match or read, resolve_po_difference for a price or quantity the person '
-                        . 'clarified.'
+                        . 'clarified. If lines are short of stock, tell the person which and ask whether to go on.'
                     : 'Nothing is open: confirm it with confirm_customer_order when the person says so.')
         );
     }

@@ -168,7 +168,7 @@ class ContainerRuntimeDriver extends AbstractCodingRuntimeDriver
     {
         $app = $agent->app;
         $handle = $this->handleFor($agent);
-        $root = CodingWorkspaceService::rootFor($app);
+        $root = CodingWorkspaceService::rootFor($this->machine);
         $worktreeRoot = $root . '/agents/' . $agent->getId() . '/worktrees';
         $image = CodingImageService::configuredFor($app);
         $resolver = new CodingModelResolver($app, $agent);
@@ -321,7 +321,7 @@ class ContainerRuntimeDriver extends AbstractCodingRuntimeDriver
         return match ($this->machine->networkMode()) {
             MachineNetworkModeEnum::SHARED_NETWORK => 'http://' . $handle . ':4096',
             MachineNetworkModeEnum::PRIVATE_IP => 'http://' . $this->privateHost() . ':' . (int) $port,
-            MachineNetworkModeEnum::SSH_EXEC => 'http://127.0.0.1:4096',
+            MachineNetworkModeEnum::SSH_EXEC, MachineNetworkModeEnum::RUNNER => 'http://127.0.0.1:4096',
         };
     }
 
