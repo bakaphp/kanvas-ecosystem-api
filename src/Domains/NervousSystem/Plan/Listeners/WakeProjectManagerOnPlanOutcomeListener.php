@@ -14,6 +14,7 @@ use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Services\BlockOutcomeDeliveryService;
+use Kanvas\NervousSystem\Plan\Support\AnsweringTurn;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Throwable;
@@ -36,6 +37,10 @@ class WakeProjectManagerOnPlanOutcomeListener
     public function handle(PlanBroadcast $event): void
     {
         if ($this->leftThePlanStuck($event)) {
+            if (AnsweringTurn::tellsTheAskerOf($event->plan, $event->plan->agentAwaitingIt())) {
+                return;
+            }
+
             ReportStuckPlanJob::schedule($event->plan, $event->plan->agent);
 
             return;
@@ -58,6 +63,13 @@ class WakeProjectManagerOnPlanOutcomeListener
 
         [$project, $creator] = $target;
         $plan = $event->plan;
+
+        if (! $finishedEveryTask && AnsweringTurn::tellsTheAskerOf($plan, $creator)) {
+            $this->leaveItToTheReply($plan);
+
+            return;
+        }
+
         // The creator answers the person who asked in their conversation: work it handed off, or a plan
         // it created from that conversation on a board it runs itself.
         $answersTheAsker = $creator->is($plan->createdByAgent)
@@ -123,6 +135,25 @@ class WakeProjectManagerOnPlanOutcomeListener
             }
 
             throw $e;
+        }
+    }
+
+    /** The creator made this change itself and is about to say so, so the alerts must not say it as well. */
+    private function leaveItToTheReply(Plan $plan): void
+    {
+        AnsweringTurn::leaveToTheReply($plan);
+
+        if ($plan->status === PlanStatusEnum::DONE->value) {
+            $plan->rememberAnswerIsComing();
+
+            return;
+        }
+
+        $delivery = new BlockOutcomeDeliveryService($plan);
+        $cycle = $plan->status === PlanStatusEnum::BLOCKED->value ? $delivery->currentCycleId() : null;
+
+        if ($cycle !== null) {
+            $delivery->reserveForCreator($cycle, blockedByIt: true);
         }
     }
 

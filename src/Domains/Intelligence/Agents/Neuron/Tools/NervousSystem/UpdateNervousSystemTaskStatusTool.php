@@ -120,7 +120,9 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
             )];
         }
 
-        $untried = $newStatus === TaskStatusEnum::BLOCKED ? CodingTaskAttempt::missingReason($task) : null;
+        $untried = $newStatus === TaskStatusEnum::BLOCKED
+            ? CodingTaskAttempt::missingReason($task, $this->contextAgent())
+            : null;
 
         if ($untried !== null) {
             return $this->invalidArgs(
