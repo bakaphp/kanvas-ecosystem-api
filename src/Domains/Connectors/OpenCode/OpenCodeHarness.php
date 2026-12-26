@@ -47,10 +47,7 @@ class OpenCodeHarness implements CodingHarness
             throw new HarnessTransportException('opencode did not return a session id');
         }
 
-        $session->external_session_id = $sessionId;
-        $session->status = HarnessStatusEnum::RUNNING->value;
-        $session->touchHeartbeat();
-        $session->saveOrFail();
+        $session->startTurn($sessionId);
 
         // Belt and braces: the model is passed at creation AND set explicitly, because a session that
         // cannot resolve the configured provider silently falls back to the runtime's own hosted model
@@ -60,6 +57,12 @@ class OpenCodeHarness implements CodingHarness
         }
 
         $this->client->prompt($sessionId, $prompt->toText());
+
+        // A cancel that read the row before the turn had an id had nothing to interrupt.
+        if ($session->endedElsewhere()) {
+            $this->stop($session);
+            $session->assertNotEndedElsewhere();
+        }
     }
 
     #[Override]

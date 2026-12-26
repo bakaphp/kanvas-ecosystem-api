@@ -23,6 +23,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPrompt;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\LaunchTaskSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
@@ -383,6 +384,8 @@ class DispatchHarnessTaskAction
             )
                 ->execute();
             HarnessFactory::forSession($session)->start($session, $this->buildPrompt($brief, $repository));
+        } catch (SessionEndedException) {
+            return;
         } catch (Throwable $e) {
             $session->status = HarnessStatusEnum::FAILED->value;
             $session->error_message = $e->getMessage();

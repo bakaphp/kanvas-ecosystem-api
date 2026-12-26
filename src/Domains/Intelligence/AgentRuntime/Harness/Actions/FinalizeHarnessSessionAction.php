@@ -79,6 +79,12 @@ class FinalizeHarnessSessionAction
         // Read AFTER the handoff, because the handoff is usually where the claim lives.
         $diff = $this->diff ?? HarnessFactory::diffOrNull($this->session);
 
+        // The handoff alone can take a minute. A job cancelled meanwhile is already closed and announced, and its
+        // work must not be pushed.
+        if ($this->session->endedElsewhere()) {
+            return $this->session->refresh();
+        }
+
         // "Could not read the diff" is not "no changes". Recording it as empty turned a workspace
         // hiccup into a failed run with a post-mortem a person then chased.
         if ($status === HarnessStatusEnum::COMPLETED && $diff === null && ! $planOnly) {
@@ -408,8 +414,9 @@ class FinalizeHarnessSessionAction
             ? new CollectSessionOutputFilesAction($this->session)->execute()
             : [];
 
+        $tests = $this->session->testsReport();
         $body = $title . "\n\n" . $detail
-            . $this->testsLine()
+            . ($tests !== null ? "\n\n" . $tests : '')
             . $this->fileLines('Files', $files)
             . $this->fileLines('Screenshots', $screenshots)
             . "\n\n" . $this->costLine();
@@ -417,33 +424,6 @@ class FinalizeHarnessSessionAction
         $message = $this->announceCodingResult($plan, $title, $this->redacted($this->session, $body));
         $this->attachFiles($message, $files, 'output');
         $this->attachFiles($message, $screenshots, 'screenshot');
-    }
-
-    /**
-     * What the run said about the tests it ran, from its handoff. Said either way, so a pull request
-     * whose suite is red never reads as a clean finish.
-     */
-    private function testsLine(): string
-    {
-        $tests = $this->session->handoffData()['tests'] ?? null;
-        $tests = is_array($tests) ? $tests : null;
-
-        if ($tests === null || ! array_key_exists('passed', $tests)) {
-            return '';
-        }
-
-        $summary = Str::trimToNull((string) ($tests['summary'] ?? ''));
-        $command = Str::trimToNull((string) ($tests['command'] ?? ''));
-        $verdict = match ($tests['passed']) {
-            true => '🧪 Tests passed',
-            false => '❌ Tests failing',
-            // A runner that is not installed, a suite that would not start: not a verdict on the change.
-            default => '⚠️ Tests could not run',
-        };
-
-        return "\n\n" . $verdict
-            . ($summary !== null ? ': ' . $summary : '')
-            . ($command !== null ? ' (`' . $command . '`)' : '');
     }
 
     private function costLine(): string

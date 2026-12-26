@@ -36,6 +36,12 @@ class RunOnMachineTool extends Tool implements RequiresSystemAgent
 
     private const int RECORDED_SCRIPT_LIMIT = 2000;
 
+    private const string TIMEOUT_GUIDANCE = 'It may have been waiting, not slow. On a Mac, a program that opens '
+        . 'Desktop, Documents, Downloads, Pictures, Music or another app\'s data waits on a permission pop-up until '
+        . 'someone at the screen answers it. Start it again in the background and check its processor time with ps: '
+        . 'if that does not grow, stop it, say that access has to be allowed on the machine, and leave those folders '
+        . 'out if the work allows it.';
+
     /** What a credential written into a script looks like; the group is the part that is kept. */
     private const array SECRETS = [
         '/((?:bearer|basic)\s+)[^\s"\']{6,}/i',
@@ -173,7 +179,8 @@ class RunOnMachineTool extends Tool implements RequiresSystemAgent
         if ($run['timed_out']) {
             return $this->withOutcome(
                 ToolOutcomeEnum::TIMEOUT,
-                [...$payload, 'success' => false, 'error' => 'It was stopped at the time limit.']
+                [...$payload, 'success' => false, 'error' => 'It was stopped at the time limit.'],
+                self::TIMEOUT_GUIDANCE
             );
         }
 

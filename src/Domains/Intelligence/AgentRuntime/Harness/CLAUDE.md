@@ -505,6 +505,13 @@ one to a local command the task names (VinSolutions: a script on the Mac that st
 user), and the agent reports only that command's output; with no such command it reports the capture
 and stops.
 
+## A job can be cancelled while a worker holds it
+
+Starting takes seconds to minutes and finishing up to a minute, and the worker doing either holds a copy of the
+row loaded before a cancel. Before saving a status or acting outside Kanvas after a slow step, check
+`AgentTaskSession::endedElsewhere()`; a turn starts only through `startTurn()`, which locks the row. A start that
+finds the job ended throws `SessionEndedException`: return quietly, whoever ended it already announced it.
+
 ## The `coding` queue is not optional
 
 `LaunchTaskSessionJob`, `PollHarnessSessionJob` and `VerifyHarnessDiffJob` ride a queue of their own,
