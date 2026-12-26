@@ -277,6 +277,19 @@ final class PeopleOptOutSyncTest extends TestCase
         }
     }
 
+    public function test_clearing_do_not_email_leaves_an_email_the_crm_does_not_have_closed(): void
+    {
+        $people = $this->seedPeople();
+        $this->pull($people, doNotCall: false, doNotEmail: true);
+        $people->addEmail('second@example.com');
+        $people->optOutEmailContacts();
+
+        $this->applyOptOuts($this->vinContact(false, []), $people);
+
+        $this->assertFalse(ConsentGuard::isDestinationOptedOut($people, self::EMAIL, true));
+        $this->assertTrue(ConsentGuard::isDestinationOptedOut($people, 'second@example.com', true));
+    }
+
     /**
      * The customer stopped, VinSolutions was told, and we read its opt-out back.
      */

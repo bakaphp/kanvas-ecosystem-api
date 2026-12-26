@@ -342,9 +342,10 @@ class PushPeopleAction
         }
 
         if ($consent->emailReopenedInCrm($contact)) {
-            $people->getEmails()
-                ->filter(fn (CustomerContact $email): bool => $email->isOptedOut())
-                ->each(fn (CustomerContact $email): bool => $email->optIn());
+            // Only the emails it lists: the flag says nothing about one it does not have.
+            foreach ($contact->information['Emails'] ?? [] as $email) {
+                $people->optInAddress((string) ($email['EmailAddress'] ?? ''), CustomerContact::EMAIL_TYPES);
+            }
         }
 
         $contact->information = [
