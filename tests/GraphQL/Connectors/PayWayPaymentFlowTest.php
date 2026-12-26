@@ -237,9 +237,6 @@ class PayWayPaymentFlowTest extends TestCase
         // Only 1 completePayment call so far.
         $this->assertCount(1, $this->fakeClient->getCalls('completePayment'));
 
-        // Second GraphQL call: payment is PENDING_AUTHORIZATION, schema has no context param.
-        // The resolver routes to finalizeChallenge() which — without otp_terminal_status —
-        // returns the idempotent no-op (payway_pending_otp) without calling PayWay again.
         $secondResponse = $this->graphQL('
             mutation($paymentId: ID!) {
                 finalizePaymentChallenge(paymentId: $paymentId) {
@@ -264,13 +261,43 @@ class PayWayPaymentFlowTest extends TestCase
             'No additional completePayment call should be made while OTP is still pending'
         );
 
-        // Simulate the processor receiving otp_terminal_status=PAID via direct model update
-        // (as would happen when FE triggers the OTP terminal call through a separate endpoint).
-        $payment->status = PaymentStatusEnum::PAID->value;
-        $payment->save();
+        $this->fakeClient->queueResponse('traceTransaction', PayWayResponse::fromArray([
+            'returnCode' => '14',
+            'message' => 'No existe datos de la transaccion solicitada',
+        ]));
 
-        $payment->refresh();
-        $this->assertSame(PaymentStatusEnum::PAID->value, $payment->status);
+        $this->assertSame('payway_pending_confirmation', $this->finalizeAfterOtp($payment)['status']);
+        $this->assertSame(PaymentStatusEnum::PENDING_AUTHORIZATION->value, $payment->refresh()->status);
+        $this->assertFalse($order->refresh()->isPaid());
+
+        $this->fakeClient->queueResponse('traceTransaction', PayWayResponse::fromArray([
+            'returnCode' => '00',
+            'message' => 'TRANSACCION EXITOSA',
+            'numeroCompra' => 1997,
+            'numeroAutorizacion' => '32110Z',
+        ]));
+
+        $this->assertSame('payway_terminal', $this->finalizeAfterOtp($payment)['status']);
+        $this->assertSame(PaymentStatusEnum::PAID->value, $payment->refresh()->status);
+        $this->assertSame('1997', (string) $payment->payment_intent_id);
+        $this->assertTrue($order->refresh()->isPaid());
+    }
+
+    private function finalizeAfterOtp(Payments $payment): array
+    {
+        return $this->graphQL('
+            mutation($paymentId: ID!, $metadata: Mixed) {
+                finalizePaymentChallenge(paymentId: $paymentId, metadata: $metadata) {
+                    success
+                    status
+                }
+            }
+        ', [
+            'paymentId' => (string) $payment->id,
+            'metadata' => ['otp_terminal_status' => 'PAID'],
+        ], [], [
+            'X-Kanvas-Location' => $this->currentCompany->branch->uuid,
+        ])->assertSuccessful()->json('data.finalizePaymentChallenge');
     }
 
     public function testVoidPaymentTransitionsToCancelled(): void
