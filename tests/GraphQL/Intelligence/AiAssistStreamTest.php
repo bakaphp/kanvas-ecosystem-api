@@ -167,7 +167,6 @@ final class AiAssistStreamTest extends TestCase
             'something after the name' => AgentChatBroadcastChannel::streamNameFor($agent, $assist) . '-1',
             'an encrypted channel' => 'private-encrypted-agent-chat-' . $tenant . '-' . $assist,
             'a machine\'s channel' => 'private-runner-machine-1',
-            'nothing' => '',
         ];
 
         foreach ($refused as $what => $channel) {
@@ -178,6 +177,11 @@ final class AiAssistStreamTest extends TestCase
             $this->sign(AgentChatBroadcastChannel::streamNameFor($agent, $assist), socket: '1.2:presence-x'),
             'a socket that is not one',
         );
+
+        // An empty name becomes null on the way in, so GraphQL refuses it before the resolver does.
+        $nothing = $this->sign('');
+        $this->assertNotEmpty($nothing->json('errors'));
+        $this->assertNull($nothing->json('data.authorizeAiAssistStream'));
     }
 
     public function testPiecesGoOnlyToThePrivateChannel(): void
