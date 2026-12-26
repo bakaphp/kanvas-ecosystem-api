@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Tools;
 
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
@@ -19,7 +20,11 @@ use Tests\TestCase;
 
 class UnansweredOutreachTest extends TestCase
 {
+    use DatabaseTransactions;
+
     private const string PHONE = '15551234567';
+
+    protected $connectionsToTransact = [null, 'crm', 'social', 'ecosystem'];
 
     private int $sent = 0;
 

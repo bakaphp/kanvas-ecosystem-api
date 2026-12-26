@@ -15,6 +15,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\DynamicSubAgentTool;
 use Kanvas\NervousSystem\Capability\Actions\CreateToolAction;
 use Kanvas\NervousSystem\Capability\DataTransferObject\Tool as ToolData;
 use Kanvas\NervousSystem\Capability\Enums\ToolTypeEnum;
+use Tests\Stubs\Intelligence\CapturingSystemUserAgentStub;
 use Tests\TestCase;
 
 class NeuronDynamicSubAgentTest extends TestCase
@@ -59,6 +60,26 @@ class NeuronDynamicSubAgentTest extends TestCase
             $handler->resolvedTools(),
             fn (object $tool): bool => $tool instanceof DynamicSubAgentTool,
         ));
+    }
+
+    public function testTheSubAgentKnowsWhetherAnyoneIsThere(): void
+    {
+        [$mainAgent] = $this->makeAgentPair(CapturingSystemUserAgentStub::class);
+
+        foreach ([true, false] as $unattended) {
+            $handler = new class () extends KanvasGenericNeuronAgent {
+                public function resolvedTools(): array
+                {
+                    return $this->tools();
+                }
+            };
+            $handler->setConfiguration($mainAgent, user: auth()->user());
+            $handler->setUnattendedTurn($unattended);
+
+            $handler->resolvedTools()[0]('Text the customer');
+
+            $this->assertSame($unattended, CapturingSystemUserAgentStub::$lastUnattended);
+        }
     }
 
     /**
