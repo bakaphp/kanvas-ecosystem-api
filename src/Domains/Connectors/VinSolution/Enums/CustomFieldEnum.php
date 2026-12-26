@@ -10,6 +10,8 @@ enum CustomFieldEnum: string
     case USER = 'VIN_SOLUTION_USER';
     case LEADS = 'VIN_SOLUTION_LEADS';
     case CONTACT = 'VIN_SOLUTION_CONTACT';
+    /** On the person: the text status per number and the DoNotEmail flag, as last read from VinSolutions. */
+    case CONSENT_LAST_SEEN = 'VIN_SOLUTION_CONSENT_LAST_SEEN';
     /**
      * The lead manager's name from the customer's dealer team. The key is the one the legacy app wrote,
      * so the names it already saved stay readable.

@@ -142,18 +142,57 @@ class Contact
         return new self($data);
     }
 
-    public function hasOptedOutOfTexts(string $number): bool
+    /**
+     * One number can have more than one entry: a single opt-out among them closes it.
+     *
+     * @return array<int|string, string> status by normalized number
+     */
+    public function textStatuses(): array
     {
-        foreach ($this->smsPreferenceKeys($number) as $key) {
-            if ($this->isSmsOptedOut($key)) {
-                return true;
+        $statuses = [];
+
+        foreach ($this->smsPreferences as $preference) {
+            $number = self::normalizePhone((string) ($preference['PhoneNumber'] ?? ''));
+            $status = $preference['SubscriberStatus'] ?? null;
+
+            if ($number === '' || $status === null) {
+                continue;
+            }
+
+            if (($statuses[$number] ?? null) !== SmsSubscriberStatusEnum::OPTED_OUT->value) {
+                $statuses[$number] = $status;
             }
         }
 
-        return false;
+        return $statuses;
+    }
+
+    public function textStatus(string $number): ?string
+    {
+        return $this->textStatuses()[self::normalizePhone($number)] ?? null;
+    }
+
+    public function hasOptedOutOfTexts(string $number): bool
+    {
+        return $this->textStatus($number) === SmsSubscriberStatusEnum::OPTED_OUT->value;
+    }
+
+    public function isDoNotCall(): bool
+    {
+        return (bool) ($this->information['DoNotCall'] ?? false);
     }
 
     public function optOutOfTexts(string $number): void
+    {
+        $this->setTextStatus($number, SmsSubscriberStatusEnum::OPTED_OUT);
+    }
+
+    public function optInToTexts(string $number): void
+    {
+        $this->setTextStatus($number, SmsSubscriberStatusEnum::OPTED_IN);
+    }
+
+    private function setTextStatus(string $number, SmsSubscriberStatusEnum $status): void
     {
         $keys = $this->smsPreferenceKeys($number);
 
@@ -166,11 +205,11 @@ class Contact
         }
 
         foreach ($keys as $key) {
-            if ($this->isSmsOptedOut($key)) {
+            if (($this->smsPreferences[$key]['SubscriberStatus'] ?? null) === $status->value) {
                 continue;
             }
 
-            $this->smsPreferences[$key]['SubscriberStatus'] = SmsSubscriberStatusEnum::OPTED_OUT->value;
+            $this->smsPreferences[$key]['SubscriberStatus'] = $status->value;
             $this->smsPreferencesChanged = true;
         }
     }
@@ -276,11 +315,6 @@ class Contact
         return $changed;
     }
 
-    private function isSmsOptedOut(int $key): bool
-    {
-        return ($this->smsPreferences[$key]['SubscriberStatus'] ?? null) === SmsSubscriberStatusEnum::OPTED_OUT->value;
-    }
-
     /**
      * The preferences are per phone entry, so one number can have more than one.
      *
@@ -297,7 +331,7 @@ class Contact
         ));
     }
 
-    private static function normalizePhone(string $number): string
+    public static function normalizePhone(string $number): string
     {
         return CustomerContact::normalizeValue($number, ContactTypeEnum::CELLPHONE->value);
     }

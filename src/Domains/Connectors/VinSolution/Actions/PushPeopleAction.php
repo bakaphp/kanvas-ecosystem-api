@@ -12,6 +12,7 @@ use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\ClientCredential;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
+use Kanvas\Connectors\VinSolution\Services\ConsentSyncService;
 use Kanvas\Connectors\VinSolution\Services\ContactService;
 use Kanvas\Connectors\VinSolution\Support\Address;
 use Kanvas\Connectors\VinSolution\Support\Phone;
@@ -308,13 +309,43 @@ class PushPeopleAction
     }
 
     /**
-     * A stopped number is a text opt-out on that number. The customer-wide flags are only ever set here,
-     * never cleared: the dealer may be the one who set them.
+     * A stopped number is a text opt-out on that number, unless a rep opted it back in there: then it is
+     * reopened here instead. The customer-wide flags are only ever set here, never cleared: the dealer may
+     * be the one who set them.
      */
     protected function applyOptOuts(Contact $contact, People $people): void
     {
-        $this->phonesOptedOut($people)
-            ->each(fn (CustomerContact $phone) => $contact->optOutOfTexts((string) $phone->value));
+        $consent = new ConsentSyncService($people);
+
+        foreach ($people->getAllPhones() as $phone) {
+            $number = (string) $phone->value;
+
+            if ($consent->textsReopenedHere($contact, $number)) {
+                $contact->optInToTexts($number);
+
+                continue;
+            }
+
+            if (! $phone->isOptedOut()) {
+                continue;
+            }
+
+            if (! $consent->textsReopenedInCrm($contact, $number)) {
+                $contact->optOutOfTexts($number);
+
+                continue;
+            }
+
+            if (! $contact->isDoNotCall()) {
+                $people->optInAddress($number, CustomerContact::PHONE_TYPES);
+            }
+        }
+
+        if ($consent->emailReopenedInCrm($contact)) {
+            $people->getEmails()
+                ->filter(fn (CustomerContact $email): bool => $email->isOptedOut())
+                ->each(fn (CustomerContact $email): bool => $email->optIn());
+        }
 
         $contact->information = [
             ...$contact->information,
@@ -368,7 +399,9 @@ class PushPeopleAction
         $contact->emails = $emails;
         $contact->phones = $phone;
 
+        $seenBefore = new ConsentSyncService($people)->seen($contact);
         $this->applyOptOuts($contact, $people);
+        $consentPushed = new ConsentSyncService($people)->seen($contact) !== $seenBefore;
 
         if (! empty($address)) {
             $contact->addresses = $this->alignAddressIds($address, $contact->addresses);
@@ -386,6 +419,21 @@ class PushPeopleAction
             $contact->personalInformation = $creditAppInfo['personalInformation'];
         }
 
-        return $contact->update($this->vinCredential->dealer, $this->vinCredential->user);
+        $updated = $contact->update($this->vinCredential->dealer, $this->vinCredential->user);
+
+        // Read back, never assumed: an opt-out VinSolutions did not take would later read as a rep's opt-in.
+        $consentPushed
+            ? rescue(fn () => $this->rememberConsent($people, $vinContactService->getContactByPeople($people)))
+            : $this->rememberConsent($people, $contact);
+
+        return $updated;
+    }
+
+    private function rememberConsent(People $people, Contact $contact): void
+    {
+        $people->set(
+            CustomFieldEnum::CONSENT_LAST_SEEN->value,
+            new ConsentSyncService($people)->seen($contact)
+        );
     }
 }
