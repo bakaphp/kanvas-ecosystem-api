@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents;
 
+use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Social\Messages\Models\Message;
 use NeuronAI\Workflow\Streaming\Channel\PusherChannel;
+use PHPUnit\Framework\Attributes\TestWith;
 use ReflectionProperty;
 use Tests\Intelligence\Agents\Concerns\SwitchesBroadcaster;
 use Tests\TestCase;
@@ -64,6 +67,30 @@ final class AgentChatBroadcastChannelTest extends TestCase
         $this->useBroadcaster('log');
 
         $this->assertNull(AgentChatBroadcastChannel::streamFor($this->makeAgent(), 'session-1'));
+    }
+
+    /** The channel is public and its name can be guessed from a lead's or a person's id. */
+    #[TestWith(['ai-assist-people-512-31-9659', false])]
+    #[TestWith(['ai-assist-512-31-9659', false])]
+    #[TestWith(['ai-assist-77-Users-4-31-9659', true])]
+    #[TestWith(['wa-chat-18095551234-31-9659', true])]
+    public function testAssistResponseCarriesIdsOnly(string $sessionId, bool $carriesText): void
+    {
+        $reply = new Message();
+        $reply->id = 4242;
+
+        $payload = new AgentChatResponseEvent(
+            $this->makeAgent(),
+            $sessionId,
+            'Is she ready to buy?',
+            'She asked for a trade-in value.',
+            $reply,
+        )->broadcastWith();
+
+        $this->assertSame(4242, $payload['message_id']);
+        $this->assertSame($sessionId, $payload['session_id']);
+        $this->assertSame($carriesText ? 'Is she ready to buy?' : null, $payload['message']);
+        $this->assertSame($carriesText ? 'She asked for a trade-in value.' : null, $payload['response']);
     }
 
     private function makeAgent(): Agent

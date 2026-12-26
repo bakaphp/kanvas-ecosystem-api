@@ -159,7 +159,8 @@ Every run needs `setThreadId()` before `chat()`; v4 throws without one. The id i
 agent or a connector: `AgentChatKernel::threadId()` picks the session **entity's uuid** when the turn
 comes from a channel (so a prospect's email, WhatsApp and follow-up runs share one thread) and the
 session uuid otherwise. `HasKanvasAgentBehavior::sessionThreadId()` returns the thread only when it is
-a session uuid, which is how `EntityRollupMessageStore` knows whether to filter to one session. The
+a session uuid, which is how `EntityRollupMessageStore` knows whether to filter to one session; never
+on an AI Assist session, where the agent needs the record's whole conversation. The
 `KanvasAgentCommand` CLI and `NeuronAgentFactory` take the thread explicitly for the same reason, and
 `RunNeuronChatAction` binds the session uuid itself when a caller that skips the kernel
 (`RespondToMentionJob`, `DraftCustomerUpdateAction`) hands it an unbound handler.

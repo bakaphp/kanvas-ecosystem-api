@@ -188,7 +188,7 @@ new AgentChatKernel(
     user: $actorUser,               // who is "talking" — staff in userChat, AI agent user on channels
     currentLead: $lead,             // optional, per-turn lead-in-scope
     sourceChannel: $this->channel,  // connector path only
-    sourceMessage: $this->message,  // connector path only
+    sourceMessage: $this->message,  // connector path, and userChat on AI Assist
     persistConversation: false,     // connector path only — see below
 )->execute();
 ```
@@ -1004,6 +1004,42 @@ An appointment is on the calendar of the user its date rows carry, and it follow
 changed without model events is caught at the next move. `get_user_availability` returns the owner's
 busy times without titles: they name other prospects.
 
+## Asking on AI Assist
+
+`userChat` on the AI Assist session of a lead or a person is staff talking to the assistant about the
+customer: nothing said there may reach or change the customer's conversation. `Session::isAiAssist()`
+is the one check (`SessionChannelService::isAiAssistSessionUuid()` where only the uuid is at hand). A
+rep's own chat with an agent (`ai-assist-{agent}-Users-{user}`) is not one and behaves as any other.
+
+- **`People.aiAssist`** gives a client the agent, the session and the broadcast channel, or null; it
+  never opens one. Many people have AI Assist on a lead only, so a client that gets null calls
+  `openPeopleAiAssist`, which opens the person's (that channel alone, once for calls at the same time)
+  or answers null when it is off or no active agent of the company would answer. The open lead travels
+  as `lead_id`, per turn.
+- **An unknown AI Assist `session_id` is refused.** Any other falls back to a new or existing session,
+  which for a customer-facing agent is the customer's own conversation.
+- **A queued turn saves its question first** (`SaveChatQuestionAction`) and returns `question_id`, so
+  teammates see it while the agent works. It carries `from_me` and `from_human`, as the apps write a
+  rep's message, plus the caller's `client_ref`. The job passes it to the kernel as `sourceMessage`,
+  which keeps it out of the turn's own history, and `PersistChatTurnToSocialAction` then writes only the
+  reply. `sourceChannel` stays unset: it would change the thread, and Stop is keyed on the session.
+- **The history is the record's, not the session's.** `sessionThreadId()` is null here, so a
+  customer-facing agent reads the whole customer conversation; it drops AI Assist rows, and narrowed to
+  the session it would read nothing. The thread id is still the session uuid.
+- **The turn stays on the AI Assist channel**, marks no customer message as answered and pushes no
+  notification.
+- **One text reply per question**, as the workflow gives. The feed shows what is saved, so a JSON
+  envelope is unwrapped first; no cards are offered, because an older app version shows one as raw JSON;
+  and a cut-short turn is not continued, because that follow-up is posted without `from_me`, which the
+  apps draw as the customer's message.
+- **No text on the wire.** The Pusher channel is public and its name can be guessed from an id, so
+  `agent.chat.response` carries ids only for these sessions, whoever dispatches it, and the turn never
+  streams.
+- **A saved question always ends**: with the reply, or with `agent.chat.failed` / `.cancelled`. That
+  includes an agent deactivated in between, which on any other session stays silent.
+
+Coverage: `AiAssistChatTest`, `AgentChatBroadcastChannelTest`.
+
 ## Stopping a turn
 
 `aiAgentCancelChat(agent_id, session_id)` sets a Redis flag keyed by the thread
@@ -1026,6 +1062,7 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 channel factory from `AgentChatBroadcastChannel::streamFor()`. The run then calls `chat(stream: true)`
 with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_channel`. Rules:
 
+- **Never on AI Assist.** Asked to stream there, `userChat` queues the turn without it.
 - **Opt-in per request, `userChat` only.** Pusher bills every event to every subscriber, so a client
   that did not ask must not receive them. Channel responders, mentions and the sync path never stream.
 - **A stream that cannot be given is answered as if never asked.** `Agent::streamsReplies()` (an

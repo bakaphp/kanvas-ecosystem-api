@@ -237,7 +237,13 @@ trait HasKanvasAgentBehavior
     {
         $threadId = $this->getThreadId();
 
-        return $threadId !== null && $threadId === $this->session?->uuid ? $threadId : null;
+        // A customer-facing agent drops every AI Assist row, so narrowed to that session it would answer
+        // staff about a customer whose conversation it cannot see.
+        if ($threadId === null || $threadId !== $this->session?->uuid || $this->session->isAiAssist()) {
+            return null;
+        }
+
+        return $threadId;
     }
 
     public function setSession(?Session $session): void

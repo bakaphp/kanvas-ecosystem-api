@@ -120,6 +120,15 @@ class Session extends BaseModel
         );
     }
 
+    /**
+     * Staff asking the assistant about a lead or a person. What is said here never reaches the
+     * customer's conversation, so whatever saves, announces or streams a turn asks this first.
+     */
+    public function isAiAssist(): bool
+    {
+        return $this->channel?->isRecordAiAssistChannel() ?? false;
+    }
+
     public function channel(): BelongsTo
     {
         return $this->belongsTo(Channel::class, 'channel_id');

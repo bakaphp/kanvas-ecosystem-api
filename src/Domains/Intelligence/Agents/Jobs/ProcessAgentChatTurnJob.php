@@ -20,6 +20,7 @@ use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -46,6 +47,7 @@ class ProcessAgentChatTurnJob implements ShouldQueue
      * @param list<string> $images
      * @param list<string> $documents
      * @param list<int> $attachmentIds Filesystem ids for files uploaded with this turn.
+     * @param int|null $questionId The question, when it was saved before the turn was queued (AI Assist).
      */
     public function __construct(
         public readonly Apps $app,
@@ -58,6 +60,7 @@ class ProcessAgentChatTurnJob implements ShouldQueue
         public readonly array $attachmentIds = [],
         public readonly ?int $currentLeadId = null,
         public readonly bool $streams = false,
+        public readonly ?int $questionId = null,
     ) {
         $this->onQueue('agent-chat');
     }
@@ -65,6 +68,10 @@ class ProcessAgentChatTurnJob implements ShouldQueue
     public function handle(): void
     {
         $this->overwriteAppService($this->app);
+
+        // `??` for a turn queued before the property existed, as with `streams` below.
+        $questionId = $this->questionId ?? null;
+        $isAiAssist = $this->session->isAiAssist();
 
         try {
             $kernel = new AgentChatKernel(
@@ -75,9 +82,11 @@ class ProcessAgentChatTurnJob implements ShouldQueue
                 images: $this->images,
                 attachments: $this->resolveAttachments(),
                 currentLead: $this->resolveCurrentLead(),
+                sourceMessage: $questionId !== null ? Message::getById($questionId, $this->app) : null,
                 documents: $this->documents,
-                // Only userChat queues this job, and its reply lands in the admin chat.
-                rendersArtifacts: true,
+                // Only userChat queues this job, and its reply lands in the admin chat. An AI Assist
+                // reply lands in the apps, where an older version would show a card as raw JSON.
+                rendersArtifacts: ! $isAiAssist,
                 // A turn queued before this property existed unserializes without it, and reading an
                 // uninitialized typed property fails the turn; `??` reads it safely.
                 streams: $this->streams ?? false,
@@ -85,7 +94,12 @@ class ProcessAgentChatTurnJob implements ShouldQueue
             $reply = $kernel->execute();
         } catch (AgentReplySkippedException) {
             // A deactivated agent is not a failed turn, so the chat gets no error banner — it simply
-            // never answers. report() would be a no-op here anyway, but the event would not.
+            // never answers. report() would be a no-op here anyway, but the event would not. A question
+            // already in the feed is different: every screen showing it is waiting for an answer.
+            if ($questionId !== null) {
+                AgentChatFailedEvent::dispatch($this->agent, $this->session->uuid);
+            }
+
             return;
         } catch (AgentTurnCancelledException) {
             AgentChatCancelledEvent::dispatch($this->agent, $this->session->uuid);
@@ -103,8 +117,11 @@ class ProcessAgentChatTurnJob implements ShouldQueue
         }
 
         // Outside the try: the turn has already been saved and shown, so a failure to queue the follow-up
-        // must not tell the chat that this turn failed.
-        ContinueAgentTurnJob::dispatchIfCutShort($kernel, $reply);
+        // must not tell the chat that this turn failed. AI Assist gets one reply per question: the
+        // follow-up is posted without `from_me`, which its feed draws as the customer's message.
+        if (! $isAiAssist) {
+            ContinueAgentTurnJob::dispatchIfCutShort($kernel, $reply);
+        }
     }
 
     /**

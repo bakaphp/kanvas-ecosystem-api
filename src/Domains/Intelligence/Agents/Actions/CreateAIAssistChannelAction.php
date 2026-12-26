@@ -66,6 +66,17 @@ class CreateAIAssistChannelAction
         return new self($entity, $app, (int) $agentId);
     }
 
+    /**
+     * False when nobody would answer on the channel this opens.
+     */
+    public function hasActiveAgent(): bool
+    {
+        return Agent::query()
+            ->servingCompany($this->app, $this->entity->company)
+            ->whereKey($this->agentId)
+            ->exists();
+    }
+
     public function execute(): array
     {
         $owner = $this->channelOwner();
@@ -82,6 +93,12 @@ class CreateAIAssistChannelAction
         ]);
 
         $channel = new CreateChannelAction($channelDto)->execute();
+
+        // A message sent before this opened the channel under its slug as the name, and the rule that
+        // answers here goes by the name.
+        if ($channel->name !== ChannelNameEnum::AI_ASSIST->value) {
+            $channel->update(['name' => ChannelNameEnum::AI_ASSIST->value]);
+        }
 
         $channel->set(ConfigurationEnum::AGENT_CHANNEL_TYPE->value, 'AI_ASSIST');
 

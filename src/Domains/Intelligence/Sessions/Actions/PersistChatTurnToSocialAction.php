@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Sessions\Actions;
 
-use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -15,6 +14,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
+use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Notifications\AgentReplyNotification;
 use Kanvas\Intelligence\Sessions\Jobs\GenerateChannelTitleJob;
@@ -51,6 +51,7 @@ class PersistChatTurnToSocialAction
      * @param list<string> $images
      * @param list<Filesystem> $attachments Freshly uploaded files attached to the user prompt.
      * @param list<string> $documents Non-image native attachment URLs (audio / PDF) on the prompt.
+     * @param Message|null $question The prompt, when it was saved and posted before the agent ran.
      */
     public function __construct(
         protected readonly Session $session,
@@ -64,6 +65,7 @@ class PersistChatTurnToSocialAction
         protected readonly array $attachments = [],
         protected readonly ?Lead $currentLead = null,
         protected readonly array $documents = [],
+        protected readonly ?Message $question = null,
     ) {
     }
 
@@ -75,48 +77,25 @@ class PersistChatTurnToSocialAction
         // Agent's own user → company AI user → human (last resort): message always has an author.
         $aiUser = $this->agent->user ?? $this->company->getAiAgentUser() ?? $this->user;
 
-        $incoming = $this->createMessage(
-            $type,
-            $this->user,
-            $this->userMessage,
-            fromIa: false,
+        $isAiAssist = $this->session->isAiAssist();
+        $incoming = $this->question ?? new SaveChatQuestionAction(
+            session: $this->session,
+            agent: $this->agent,
+            user: $this->user,
+            message: $this->userMessage,
             images: $this->images,
-        );
+            attachments: $this->attachments,
+            documents: $this->documents,
+        )->create();
 
-        // Use a unique tag per upload — AttachFilesystemAction replaces on tag collision, so
-        // a shared "attachment" tag would let later uploads silently overwrite earlier ones.
-        $attachedUrls = [];
-        foreach ($this->attachments as $filesystem) {
-            $tag = $filesystem->name !== '' ? $filesystem->name : 'attachment-' . (string) $filesystem->getId();
-            $incoming->addFile($filesystem, $tag);
-            $attachedUrls[(string) $filesystem->url] = true;
-        }
-
-        // Client-provided URL media (already hosted on the CDN, not uploaded this turn) isn't in
-        // $this->attachments, so it never lands on the message — attach it too so the file shows on
-        // the message and feeds the cross-channel file rollup. addFileFromUrl only records the URL
-        // reference (no re-download). Reuse the existing Filesystem's real name (set when the file
-        // was first uploaded) for the attachment tag so filesystem_entities mirrors the file's
-        // actual name instead of the hashed URL basename.
-        foreach ([...$this->images, ...$this->documents] as $url) {
-            if (isset($attachedUrls[$url])) {
-                continue;
-            }
-
-            $name = $this->resolveFileName($url);
-            $incoming->addFileFromUrl(
-                $url,
-                $name !== '' ? $name : Str::fileNameFromUrl($url, 'attachment-' . md5($url)),
-                $this->app
-            );
-        }
-
-        $reply = $this->createMessage(
+        $reply = $this->createReply(
             $type,
             $aiUser,
-            $this->assistantResponse,
-            fromIa: true,
-            parent: $incoming,
+            // The AI Assist feed shows the text as it is saved; other chats parse an envelope themselves.
+            $isAiAssist
+                ? ChatHelper::extractTextFromResponse($this->assistantResponse)
+                : $this->assistantResponse,
+            $incoming,
         );
 
         $reply->response_message_id = $incoming->getId();
@@ -127,10 +106,21 @@ class PersistChatTurnToSocialAction
             $reply->addEntity($entity);
         }
 
-        $channel->addMessage($incoming, $this->user);
+        // AI Assist has a rule that answers whatever a person posts there; this turn is the answer.
+        if ($this->question === null) {
+            $post = fn () => $channel->addMessage($incoming, $this->user);
+            $isAiAssist ? $channel->withoutWorkflows($post) : $post();
+        }
+
         $channel->addMessage($reply, $aiUser);
 
         $this->maybeGenerateChannelTitle($channel);
+
+        // Staff talking to the assistant about the customer: it is on no customer conversation,
+        // answers no customer message, and the rep has the feed open, so nothing is pushed.
+        if ($isAiAssist) {
+            return $reply;
+        }
 
         // Internal system agents never post into the lead timeline (chat stays on the
         // user↔agent channel). Others fall back to the People's active Lead so a mid-turn
@@ -260,31 +250,11 @@ class PersistChatTurnToSocialAction
         return $channel;
     }
 
-    /**
-     * The real name of the file behind a URL — the Filesystem row created when it was uploaded
-     * carries the original name (e.g. "invoice.pdf") even though the URL is a hash. Empty string
-     * when the URL was never uploaded through us (a raw external link).
-     */
-    private function resolveFileName(string $url): string
-    {
-        $filesystem = Filesystem::fromApp($this->app)
-            ->fromCompany($this->company)
-            ->where('url', $url)
-            ->first();
-
-        return $filesystem !== null ? (string) $filesystem->name : '';
-    }
-
-    /**
-     * @param list<string> $images
-     */
-    protected function createMessage(
+    protected function createReply(
         MessageType $type,
         Users $author,
         string $content,
-        bool $fromIa,
-        ?Message $parent = null,
-        array $images = [],
+        Message $parent
     ): Message {
         $input = new MessageInput(
             app: $this->app,
@@ -293,13 +263,12 @@ class PersistChatTurnToSocialAction
             type: $type,
             message: AiChatMessagePayload::from([
                 'content' => $content,
-                'from_me' => $fromIa,
-                'from_ia' => $fromIa,
+                'from_me' => true,
+                'from_ia' => true,
                 'session_id' => $this->session->uuid,
                 'agent_id' => (int) $this->agent->getId(),
-                'images' => $images,
             ])->toArray(),
-            parent_id: $parent?->getId(),
+            parent_id: $parent->getId(),
             is_public: 1,
         );
 

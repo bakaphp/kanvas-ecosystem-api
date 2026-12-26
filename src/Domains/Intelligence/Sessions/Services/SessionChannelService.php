@@ -65,6 +65,16 @@ class SessionChannelService
     }
 
     /**
+     * Whether a session uuid is that of a lead's or a person's AI Assist, for a caller that has only
+     * the string: `aiAssistSlug()` as `buildChannelSessionUuid()` ends it. A rep's own chat with an
+     * agent (`ai-assist-{agent}-Users-{user}-…`) is not one.
+     */
+    public static function isAiAssistSessionUuid(string $uuid): bool
+    {
+        return preg_match('/\Aai-assist-(?:people-)?\d+-\d+-\d+\z/', $uuid) === 1;
+    }
+
+    /**
      * Canonical Session.uuid for a channel-scoped agent conversation. Every runtime chat path
      * keys on this so OpenClaw/Hermes transcripts, the Intelligence Session, and the Social
      * channel share one id.
