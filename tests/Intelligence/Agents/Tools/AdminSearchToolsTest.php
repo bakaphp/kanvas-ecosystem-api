@@ -16,6 +16,7 @@ use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadStatus;
+use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesAgent;
@@ -367,6 +368,38 @@ class AdminSearchToolsTest extends TestCase
         foreach ($refused as $where => $tool) {
             $this->assertSame('not_app_owner', $tool($this->token)['reason'] ?? null, $where);
         }
+    }
+
+    public function testAPersonShowsOnlyAnOrganizationOfThisApp(): void
+    {
+        [$company] = $this->foreignCompanies();
+        $person = $this->person($company, $this->token);
+        $organization = Organization::create([
+            'apps_id' => $this->otherAppId(),
+            'companies_id' => $company->getId(),
+            'users_id' => $this->human->getId(),
+            'name' => 'Org ' . $this->token,
+        ]);
+        $person->organizations()->attach($organization->getId(), ['created_at' => now()]);
+        $tool = $this->bind(new AdminFindPeopleTool(), $this->human);
+        $search = fn (): ?string => $tool($this->token)['people'][0]['organization'];
+
+        $this->assertNull($search());
+
+        Organization::query()->whereKey($organization->getId())->update(['apps_id' => $this->kanvasApp->getId()]);
+        $this->assertSame($organization->name, $search());
+    }
+
+    public function testAFailedSearchIsReportedToTheModelAndNotThrown(): void
+    {
+        [$company] = $this->foreignCompanies();
+        $this->person($company, $this->token);
+        People::retrieved(fn () => throw new RuntimeException('crm down'));
+
+        $result = $this->bind(new AdminFindPeopleTool(), $this->human)($this->token);
+
+        $this->assertSame('error', $result['status']);
+        $this->assertArrayNotHasKey('people', $result);
     }
 
     public function testNothingIsReadWhenTheSearchCannotBeAudited(): void

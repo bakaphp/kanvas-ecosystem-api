@@ -685,7 +685,8 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   `admin_find_people` search every company of the app. All three conditions must hold: the app setting
   `turn_admin_tools_on` is `1`, an app owner (`Users::isOwnerOf($app)`, never `isAdmin()`) is asking in their
   own chat with the agent (`RequiresOwnChat`: a mention, a board or a shared channel would show the rows to
-  other members), and an internal agent was granted the tool. Off, the tool is withheld from the agent
+  other members; `DynamicSubAgentTool` hands a sub-agent the same person and presence, so delegating widens
+  nothing), and an internal agent was granted the tool. Off, the tool is withheld from the agent
   (`MergesRegisteredTools::keepForAgent()`) and refuses if it is reached anyway. Each call writes one
   `agent.cross_company_read` event with `whole_app: true` and never the search text, and no event means no
   search. A new admin tool extends `AdminSearchTool`, which owns those checks, and only adds its query and

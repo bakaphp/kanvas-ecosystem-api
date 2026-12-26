@@ -606,6 +606,8 @@ trait HasKanvasAgentBehavior
             session: $this->session,
             currentLead: $this->resolveLeadForTurn(),
             threadId: $this->getThreadId(),
+            conversationHuman: $this->conversationHuman,
+            unattended: $this->personAtKeyboard() === null,
         );
     }
 

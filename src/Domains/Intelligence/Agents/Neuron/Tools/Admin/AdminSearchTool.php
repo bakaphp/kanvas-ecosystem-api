@@ -19,6 +19,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
+use Throwable;
 
 /**
  * A search over every company of the app. These reads carry no company scope, so the checks here are the
@@ -123,13 +124,24 @@ abstract class AdminSearchTool extends Tool implements RequiresOwnChat, Requires
         $limit = max(1, min(self::MAX_LIMIT, $limit ?? self::DEFAULT_LIMIT));
 
         // One row past the limit says there are more; counting them all would scan the whole app twice.
-        $found = $this->search($query)->limit($limit + 1)->get();
-        $records = $found->take($limit);
+        try {
+            $found = $this->search($query)->limit($limit + 1)->get();
+            $records = $found->take($limit);
+            $rows = $this->present($records);
+        } catch (Throwable $e) {
+            report($e);
+
+            return [
+                'status' => 'error',
+                'message' => 'The search failed, so it is not known whether anything matches. Say so and suggest '
+                    . 'trying again later. Do not retry now.',
+            ];
+        }
 
         return [
             'count' => $records->count(),
             'truncated' => $found->count() > $limit,
-            $this->resultKey() => $this->present($records),
+            $this->resultKey() => $rows,
             ...($records->isEmpty() ? ['message' => 'Nothing in the app matches. Do not retry this query.'] : []),
         ];
     }

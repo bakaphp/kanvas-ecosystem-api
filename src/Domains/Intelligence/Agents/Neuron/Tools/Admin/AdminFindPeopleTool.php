@@ -38,7 +38,11 @@ class AdminFindPeopleTool extends AdminSearchTool
     protected function search(string $query): Builder
     {
         return $this->peopleMatching($query)
-            ->with(['company', 'contacts', 'organizations' => fn ($q) => $q->select('organizations.id', 'name')])
+            ->with([
+                'company',
+                'contacts',
+                'organizations' => fn ($q) => $q->fromApp($this->app)->select('organizations.id', 'name'),
+            ])
             ->orderByDesc('updated_at');
     }
 
