@@ -19,8 +19,7 @@ use RuntimeException;
 
 /**
  * Which of a company's agents its channels are opened under: the one its settings point at, else
- * the one of the right type. The type is the net: an agent renamed without its setting left a dealer's
- * leads with no channel at all, and nothing said so.
+ * the one of the right type, since a name setting stops matching the day the agent is renamed.
  */
 class CompanySalesAgentLocatorService
 {
@@ -113,8 +112,7 @@ class CompanySalesAgentLocatorService
     }
 
     /**
-     * Sub-agents share the type (a first message or follow-up engager) and are often older than the
-     * agent they work for.
+     * Oldest first, without sub-agents: they share the type of the agent they work for.
      *
      * @param class-string $handler
      *
@@ -122,7 +120,11 @@ class CompanySalesAgentLocatorService
      */
     protected function ofType(string $handler): Collection
     {
-        return $this->serving()->ofHandler($handler)->whereNull('parent_id')->where('is_sub_agent', 0)->get();
+        return $this->serving()
+            ->ofHandler($handler)
+            ->whereNull('parent_id')
+            ->where('is_sub_agent', 0)
+            ->get();
     }
 
     protected function serving(): Builder

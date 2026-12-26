@@ -168,7 +168,6 @@ class CompanySalesAgentLocatorServiceTest extends TestCase
         $this->agent('Sally', SalesAgent::class, ['companies_id' => $other->getId()]);
         $this->company->set(ConversationAgentEnum::NAME_SETTING->value, 'Casey');
         app()->instance(AppKey::class, new AppKey());
-        app()->forgetInstance(CompaniesBranches::class);
         unset(app()[CompaniesBranches::class]);
 
         $this->assertNull($this->locator()->conversationAgent());
@@ -214,6 +213,9 @@ class CompanySalesAgentLocatorServiceTest extends TestCase
     private function agent(string $name, ?string $handler, array $attributes = []): Agent
     {
         $app = app(Apps::class);
+        $type = AgentType::factory()
+            ->withAppId($app->getId())
+            ->create(['handler' => $handler]);
 
         return Agent::factory()
             ->withAppId($app->getId())
@@ -221,7 +223,7 @@ class CompanySalesAgentLocatorServiceTest extends TestCase
             ->create([
                 'name' => $name,
                 'user_id' => auth()->user()->getId(),
-                'agent_type_id' => AgentType::factory()->withAppId($app->getId())->create(['handler' => $handler])->getId(),
+                'agent_type_id' => $type->getId(),
                 ...$attributes,
             ]);
     }

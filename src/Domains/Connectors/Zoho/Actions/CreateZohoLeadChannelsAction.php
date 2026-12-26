@@ -10,8 +10,8 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 
 /**
- * Opens the channels of a lead pulled from Zoho, owned by the company's SalesAssist agent or, when no
- * agent is one, its first agent. A company with no agent gets no channels.
+ * Opens the channels of a lead pulled from Zoho, owned by the company's sales agent or, when it has
+ * none, its first agent. A company with no agent gets no channels.
  */
 class CreateZohoLeadChannelsAction
 {
