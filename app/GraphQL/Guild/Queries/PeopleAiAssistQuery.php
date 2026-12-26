@@ -28,6 +28,8 @@ class PeopleAiAssistQuery
             'stream_channel' => AgentChatBroadcastChannel::canStream($session->agent, $session)
                 ? AgentChatBroadcastChannel::streamNameFor($session->agent, $session->uuid)
                 : null,
+            // The in-process agents that stream are the ones that check for a stop between steps.
+            'can_stop' => $session->agent->streamsReplies(),
         ];
     }
 }

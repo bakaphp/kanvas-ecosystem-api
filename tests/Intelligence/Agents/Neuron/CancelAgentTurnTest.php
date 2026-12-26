@@ -68,6 +68,29 @@ class CancelAgentTurnTest extends TestCase
         $this->assertSame([], $provider->secondCallMessages, 'The model never got the tool result');
     }
 
+    public function testAStopOnTheQuestionLandsBeforeTheNextModelCall(): void
+    {
+        $question = random_int(1_000_000_000, 2_000_000_000);
+        $tool = new CallbackTool('search_leads', 'Find leads.', function () use ($question): string {
+            AgentTurnCancellationService::requestForQuestion($question);
+
+            return 'found 3';
+        });
+        $provider = new ScriptedToolCallNeuronProvider($tool);
+        $agent = new CapturingNeuronAgentStub()->setThreadId('cancel-' . Str::uuid());
+        $agent->setInboundMessageId($question);
+        $agent->capturedProvider = $provider;
+        $agent->addTool($tool);
+
+        try {
+            $agent->chat(new UserMessage('Find my leads'));
+            $this->fail('The turn must stop after the tool, before the model answers');
+        } catch (AgentTurnCancelledException) {
+        }
+
+        $this->assertSame([], $provider->secondCallMessages, 'The model never got the tool result');
+    }
+
     public function testAStopOnAnotherThreadDoesNotTouchThisTurn(): void
     {
         $thread = 'cancel-' . Str::uuid();

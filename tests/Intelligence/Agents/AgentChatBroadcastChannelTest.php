@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents;
 
+use Kanvas\Intelligence\Agents\Events\AgentChatCancelledEvent;
+use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -91,6 +93,22 @@ final class AgentChatBroadcastChannelTest extends TestCase
         $this->assertSame($sessionId, $payload['session_id']);
         $this->assertSame($carriesText ? 'Is she ready to buy?' : null, $payload['message']);
         $this->assertSame($carriesText ? 'She asked for a trade-in value.' : null, $payload['response']);
+    }
+
+    /** Several people can be waiting on one session, each for their own question. */
+    public function testAnEndedTurnNamesItsQuestion(): void
+    {
+        $session = 'ai-assist-people-512-31-9659';
+
+        foreach ([AgentChatFailedEvent::class, AgentChatCancelledEvent::class] as $event) {
+            $named = new $event($this->makeAgent(), $session, 4242)->broadcastWith();
+            $this->assertSame(4242, $named['question_id']);
+            $this->assertSame($session, $named['session_id']);
+
+            $unnamed = new $event($this->makeAgent(), $session)->broadcastWith();
+            $this->assertArrayHasKey('question_id', $unnamed);
+            $this->assertNull($unnamed['question_id']);
+        }
     }
 
     private function makeAgent(): Agent

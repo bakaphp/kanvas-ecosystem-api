@@ -1055,6 +1055,27 @@ reply cannot cancel the resend. The key is the thread, and userChat threads by s
 is why the mutation takes a session: a channel turn (threaded by the entity) is out of its reach.
 Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 
+**On AI Assist a stop names its question** (`question_id`), because the whole team asks on one
+customer's thread: a stop for the thread would end a teammate's question, and one that lands after the
+`finally` above would end the next question instead.
+
+- `StopAiAssistQuestionAction` takes it only from who asked, answers false when the question is over (it
+  has a reply or a `turn_status`), and refuses an agent that never checks (`can_stop`, which is
+  `Agent::streamsReplies()`). A question an older app version posted is not one it finds: the rule that
+  answers those has nobody to tell.
+- The flag is the question's own (`requestForQuestion()`), read by the same middleware through
+  `inboundMessageIds`. It is never cleared and lives a day: no other turn reads it, and the question may
+  still be waiting in line. Do not "fix" a late stop by clearing the thread's flag when a turn starts;
+  that loses the stop of a queued question.
+- `ProcessAgentChatTurnJob` writes how it ended on the question (`turn_status`: `stopped` / `failed`,
+  `AgentTurnStatusEnum`) before announcing it with `question_id`. Whoever reopens the feed heard no
+  event. The write runs no rule (`withoutWorkflows()`), and the observer still clears the cached reads.
+- A stopped question is left out of the record's history (`EntityRollupMessageStore`). What the turn had
+  already done stays done, and its tool rows stay readable, so the agent knows it did it.
+
+Every other chat still stops by thread. The late-stop hole above is open there too.
+Coverage: `AiAssistStopTest`, `CancelAgentTurnTest`, `CancelAgentChatTest`.
+
 ## Streaming a turn
 
 `userChat` with `stream: true` queues the turn whatever `async` says and answers `streaming: true`;

@@ -17,6 +17,7 @@ use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\Actions\Chat\StopAiAssistQuestionAction;
 use Kanvas\Intelligence\Agents\Enums\AgentChatStatusEnum;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
@@ -278,6 +279,14 @@ class AgentChatMutation
 
         if ($session === null) {
             throw new ValidationException('Session not found.');
+        }
+
+        if ($session->isAiAssist()) {
+            return new StopAiAssistQuestionAction(
+                session: $session,
+                user: $user,
+                questionId: isset($input['question_id']) ? (int) $input['question_id'] : null,
+            )->execute();
         }
 
         AgentTurnCancellationService::request($session->uuid);

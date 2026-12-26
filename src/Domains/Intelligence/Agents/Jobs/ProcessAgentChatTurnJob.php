@@ -14,6 +14,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\Enums\AgentTurnStatusEnum;
 use Kanvas\Intelligence\Agents\Events\AgentChatCancelledEvent;
 use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
@@ -97,21 +98,21 @@ class ProcessAgentChatTurnJob implements ShouldQueue
             // never answers. report() would be a no-op here anyway, but the event would not. A question
             // already in the feed is different: every screen showing it is waiting for an answer.
             if ($questionId !== null) {
-                AgentChatFailedEvent::dispatch($this->agent, $this->session->uuid);
+                $this->rememberHowItEnded($questionId, AgentTurnStatusEnum::FAILED);
+                AgentChatFailedEvent::dispatch($this->agent, $this->session->uuid, $questionId);
             }
 
             return;
         } catch (AgentTurnCancelledException) {
-            AgentChatCancelledEvent::dispatch($this->agent, $this->session->uuid);
+            $this->rememberHowItEnded($questionId, AgentTurnStatusEnum::STOPPED);
+            AgentChatCancelledEvent::dispatch($this->agent, $this->session->uuid, $questionId);
 
             return;
         } catch (Throwable $e) {
             report($e);
 
-            AgentChatFailedEvent::dispatch(
-                $this->agent,
-                $this->session->uuid
-            );
+            $this->rememberHowItEnded($questionId, AgentTurnStatusEnum::FAILED);
+            AgentChatFailedEvent::dispatch($this->agent, $this->session->uuid, $questionId);
 
             return;
         }
@@ -122,6 +123,22 @@ class ProcessAgentChatTurnJob implements ShouldQueue
         if (! $isAiAssist) {
             ContinueAgentTurnJob::dispatchIfCutShort($kernel, $reply);
         }
+    }
+
+    /**
+     * On the question itself, before the end is announced: whoever reopens the feed heard no event, and
+     * would wait for an answer that is not coming. Nobody edited the message, so no rule runs for it.
+     */
+    private function rememberHowItEnded(?int $questionId, AgentTurnStatusEnum $status): void
+    {
+        if ($questionId === null) {
+            return;
+        }
+
+        rescue(function () use ($questionId, $status): void {
+            $question = Message::getById($questionId, $this->app);
+            $question->withoutWorkflows(fn () => $question->addMessage(['turn_status' => $status->value]));
+        });
     }
 
     /**
