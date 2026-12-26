@@ -6,6 +6,7 @@ namespace Kanvas\NervousSystem\Plan\Jobs;
 
 use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
+use Carbon\CarbonInterface;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -110,7 +111,7 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
             return;
         }
 
-        $idleReports = $stuck ? 0 : $this->idleReportsToday($plan);
+        $idleReports = $stuck ? 0 : self::idleReportsSince($plan, now()->subDay());
 
         if ($idleReports >= self::MAX_IDLE_REPORTS_PER_DAY) {
             return;
@@ -140,13 +141,15 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
         );
     }
 
-    private function idleReportsToday(Plan $plan): int
+    /** From the writer: the wake this report sent can already be running. */
+    public static function idleReportsSince(Plan $plan, CarbonInterface $since): int
     {
         return Event::query()
+            ->useWritePdo()
             ->fromApp($plan->app)
             ->where('source_entity_type', Plan::class)
             ->where('source_entity_id', $plan->getId())
-            ->where('occurred_at', '>=', now()->subDay())
+            ->where('occurred_at', '>=', $since)
             ->where('event_type', self::WAKE_EVENT)
             ->where('payload->reason', self::REASON_IDLE)
             ->count();

@@ -15,6 +15,7 @@ use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Throwable;
 
@@ -26,8 +27,12 @@ final class CodingTaskAttempt
 {
     public const string REFUSED_EVENT = 'coding.job.refused';
 
-    /** Why this task cannot be called blocked yet, or null when it can. */
-    public static function missingReason(Task $task): ?string
+    /**
+     * Why this task cannot be called blocked yet, or null when it can.
+     *
+     * @param Agent|null $blocker who wants to block it, when that is not the agent working it
+     */
+    public static function missingReason(Task $task, ?Agent $blocker = null): ?string
     {
         $agent = $task->agent ?? $task->plan?->agent;
 
@@ -44,7 +49,10 @@ final class CodingTaskAttempt
             return null;
         }
 
-        if ($repo === null || self::wasTried($task, $agent)) {
+        if ($repo === null
+            || self::wasTried($task, $agent)
+            || self::cameBackToItsCreator($task, $agent, $blocker)
+        ) {
             return null;
         }
 
@@ -108,6 +116,21 @@ final class CodingTaskAttempt
             ->contains(
                 fn (Event $refusal): bool => in_array($refusal->payload['task_id'] ?? null, [null, $task->getId()], true)
             );
+    }
+
+    /**
+     * The worker looked, found nothing to code and stopped, and the agent that asked for the work has been
+     * told: the call is that agent's now, and no job would change it.
+     */
+    private static function cameBackToItsCreator(Task $task, Agent $worker, ?Agent $blocker): bool
+    {
+        $plan = $task->plan;
+
+        return $plan !== null
+            && $blocker !== null
+            && ! $blocker->is($worker)
+            && $blocker->is($plan->agentAwaitingIt())
+            && ReportStuckPlanJob::idleReportsSince($plan, self::handedOverAt($task)) > 0;
     }
 
     /** Going back to pending is what asks for the work again. */
