@@ -358,8 +358,14 @@ final class AiAssistChatTest extends TestCase
         $this->assistAgent($this->agent(FakeAgentHandler::class));
         $this->sendToAssistSlug($lead->people, namesThePerson: false);
 
-        $this->assertNotNull($this->openAiAssist($lead->people));
-        $this->assertNotNull($this->aiAssistOf($lead->people));
+        $opened = $this->openAiAssist($lead->people);
+
+        $this->assertNotNull($opened);
+        $this->assertSame($opened, $this->aiAssistOf($lead->people));
+        $this->assertSame(
+            (int) new PeopleAiAssistChannelService()->findForPeople($lead->people)->getId(),
+            (int) Session::query()->where('uuid', $opened['session_id'])->sole()->channel_id,
+        );
     }
 
     public function testSavedQuestionDoesNotRunTheChannelRule(): void
