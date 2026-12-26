@@ -15,8 +15,8 @@ enum ConversationAgentEnum: string
     case DEFAULT_NAME = 'Sally';
 
     /**
-     * A company whose agent is not called Sally names it here. Read through
-     * Agent::scopeConversationDefaultOf(), never by hand.
+     * A company whose agent is not called Sally names it here. A name that matches nobody is
+     * skipped. Read through CompanySalesAgentLocatorService, never by hand.
      */
     case NAME_SETTING = 'sales_assist_agent_name';
 }

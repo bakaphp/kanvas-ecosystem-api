@@ -7,6 +7,7 @@ namespace Tests\Guild\Integration;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
 use Kanvas\Companies\Enums\ConfigurationEnum;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Meta\Enums\ConfigurationEnum as MetaConfigurationEnum;
 use Kanvas\Connectors\Meta\Handlers\MetaWhatsAppHandler;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
@@ -46,16 +47,18 @@ final class ContactObserverSocialChannelsTest extends TestCase
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
         app(Apps::class)->set(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value, true);
-        $company->set(ConversationAgentEnum::NAME_SETTING->value, 'contact-observer-agent');
-
-        $this->createAgent('contact-observer-agent');
+        $company->set(
+            ConversationAgentEnum::SETTING->value,
+            $this->createAgent('contact-observer-agent')->getId()
+        );
     }
 
     protected function tearDown(): void
     {
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
-        $company->del(ConversationAgentEnum::NAME_SETTING->value);
+        $company->del(ConversationAgentEnum::SETTING->value);
+        $company->del(IntelligenceConfigurationEnum::AI_ASSIST_AGENT_ID->value);
         $company->del(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value);
         app(Apps::class)->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
         $company->del(MetaConfigurationEnum::PHONE_NUMBER_ID->value);
@@ -182,14 +185,33 @@ final class ContactObserverSocialChannelsTest extends TestCase
         $this->assertFalse($this->channelOpensForNewContact());
     }
 
-    public function testDoesNothingWhenTheDefaultAgentDoesNotExist(): void
+    /**
+     * A company of its own: the shared one holds agents other tests left, and one of them would do.
+     */
+    public function testAiAssistOpensWithItsOwnAgentWhenThereIsNoSalesAgent(): void
     {
-        auth()->user()->getCurrentCompany()->set(
-            ConversationAgentEnum::NAME_SETTING->value,
-            'contact-observer-missing-' . uniqid()
-        );
+        $company = Companies::factory()->create();
+        $company->set(ConversationAgentEnum::NAME_SETTING->value, 'Casey');
+        $company->set(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value, true);
+        $assistant = $this->createAgent('Polly', $company);
+        $company->set(IntelligenceConfigurationEnum::AI_ASSIST_AGENT_ID->value, $assistant->getId());
 
-        $this->assertFalse($this->channelOpensForNewContact());
+        $people = $this->createPerson($company);
+        $phone = $this->uniquePhone();
+        $people->addCellPhone($phone);
+        $lead = $this->createLead($people->fresh(), self::ACTIVE_STATUS_ID, $company);
+
+        $channel = $lead->socialChannels()->where('slug', SessionChannelService::aiAssistSlug($lead))->first();
+
+        $this->assertNotNull($channel);
+        $this->assertNotNull(new PeopleAiAssistChannelService()->findForPeople($people));
+        $this->assertSame(
+            $assistant->getId(),
+            (int) SessionModel::query()->answeringOn($channel)->value('agents_id')
+        );
+        $this->assertFalse(
+            $lead->socialChannels()->where('slug', SessionChannelService::createChannelSlug('sms', $phone))->exists()
+        );
     }
 
     public function testContactWithoutLeadSavesWithoutChannels(): void
@@ -356,7 +378,7 @@ final class ContactObserverSocialChannelsTest extends TestCase
             ->exists();
     }
 
-    private function createAgent(string $name): Agent
+    private function createAgent(string $name, ?Companies $company = null): Agent
     {
         $app = app(Apps::class);
 
@@ -366,33 +388,33 @@ final class ContactObserverSocialChannelsTest extends TestCase
 
         return Agent::factory()
             ->withAppId($app->getId())
-            ->withCompanyId(auth()->user()->getCurrentCompany()->getId())
+            ->withCompanyId(($company ?? auth()->user()->getCurrentCompany())->getId())
             ->create([
                 'agent_type_id' => $agentType->getId(),
                 'name' => $name,
             ]);
     }
 
-    private function createPerson(): People
+    private function createPerson(?Companies $company = null): People
     {
         $user = auth()->user();
 
         /** @var People $people */
         $people = PeopleFactory::new()
             ->withAppId(app(Apps::class)->getId())
-            ->withCompanyId($user->getCurrentCompany()->getId())
+            ->withCompanyId(($company ?? $user->getCurrentCompany())->getId())
             ->withUserId($user->getId())
             ->create();
 
         return $people->fresh();
     }
 
-    private function createLead(People $people, int $leadsStatusId): Lead
+    private function createLead(People $people, int $leadsStatusId, ?Companies $company = null): Lead
     {
         $user = auth()->user();
 
         return Lead::factory()
-            ->withAppAndCompany(app(Apps::class)->getId(), $user->getCurrentCompany()->getId())
+            ->withAppAndCompany(app(Apps::class)->getId(), ($company ?? $user->getCurrentCompany())->getId())
             ->withUserId($user->getId())
             ->withPeopleId($people->getId())
             ->create(['leads_status_id' => $leadsStatusId]);
