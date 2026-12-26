@@ -68,6 +68,11 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
 - **A blocked task leaves its plan open too.** When every step left on an open plan is blocked,
   `ReportStuckPlanJob` wakes the agent that asked for the work a minute later, if it is still stuck. A plan
   its worker blocks itself is not reported twice.
+- **So does a turn that ends with the work not started** (`Plan::isIdle()`). A question left in a plan note
+  notifies nobody and changes no status, so every turn on a plan ends in
+  `ReportStuckPlanJob::scheduleIfLeftIdle()`, which sends the last note to the agent that asked, at most three
+  times a day per plan. A task left `in_progress` is not covered: a run may hold it, and the heartbeat's
+  stalled check (30 minutes) owns it.
 - **The runtime refuses a joined shell line whole**, and says only "Permission denied: shell". So `agent.md`
   lists the commands the session may run (`ShellRules`), and the harness takes a refused line apart: the tick's
   `refusedCommands` are what was not allowed, `runnableCommands` what was refused only for sharing the line. An
