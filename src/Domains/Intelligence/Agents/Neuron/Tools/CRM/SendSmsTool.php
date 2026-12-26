@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\LimitsUnattendedOutreach;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -23,6 +24,7 @@ use Throwable;
 #[AgentTool(name: 'Send SMS To Lead', category: 'crm')]
 class SendSmsTool extends Tool
 {
+    use LimitsUnattendedOutreach;
     use ResolvesLeadForTool;
 
     protected string $name = 'send_lead_sms';
@@ -91,6 +93,12 @@ class SendSmsTool extends Tool
             ];
         }
 
+        $outreach = $this->unattendedOutreachTo($lead);
+        $refusal = $outreach?->refusal($message, $contact->value);
+        if ($refusal !== null) {
+            return ['status' => 'error', 'message' => $refusal];
+        }
+
         try {
             $sent = $this->send($lead, $message, $contact->value);
         } catch (Throwable $e) {
@@ -115,6 +123,7 @@ class SendSmsTool extends Tool
             'SMS sent to the prospect: ' . $message,
             'agent-sms',
         );
+        $outreach?->tellTheOwnerWhenDue();
 
         return [
             'status' => 'success',

@@ -18,6 +18,7 @@ use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasTurnContext;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\LimitsUnattendedOutreach;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\RemoteMcpToolkit;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -456,6 +457,10 @@ trait MergesRegisteredTools
                 method_exists($this, 'getThreadId') ? $this->getThreadId() : null,
                 method_exists($this, 'currentTurnId') ? $this->currentTurnId() : null,
             );
+        }
+
+        if (in_array(LimitsUnattendedOutreach::class, $uses, true)) {
+            $tool->onUnattendedTurn(method_exists($this, 'isUnattendedTurn') && $this->isUnattendedTurn());
         }
 
         // The record in scope can't come from toolDependencyCandidates() by type (Apps/Companies/Users
