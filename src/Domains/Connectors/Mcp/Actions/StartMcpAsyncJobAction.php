@@ -40,7 +40,7 @@ class StartMcpAsyncJobAction
         }
 
         $externalId = $config->jobIdFrom($payload);
-        $status = $config->statusFrom($payload);
+        $status = $config->startStatusFrom($payload);
 
         if ($externalId === null || $config->isDone($status)) {
             return null;

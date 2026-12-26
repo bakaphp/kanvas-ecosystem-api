@@ -286,6 +286,21 @@ class Plan extends BaseModel implements HandlesAgentMention
     }
 
     /**
+     * Handed over while an earlier step was open, and that step ended while the plan was not being worked on.
+     *
+     * @return Collection<int, Task>
+     */
+    public function heldTasksThatMayStart(): Collection
+    {
+        return $this->tasks()
+            ->whereNotNull('queued_at')
+            ->where('status', TaskStatusEnum::PENDING->value)
+            ->get()
+            ->reject(fn (Task $task): bool => $task->waitsOnEarlierTasks())
+            ->values();
+    }
+
+    /**
      * A failed run the work has moved past: its own task was dropped, or the task that sent it closed.
      * Left failed, it stays in the board's Blocked column for good though nothing waits on it any more.
      * The failure itself stays readable on `error_message` and the session row.

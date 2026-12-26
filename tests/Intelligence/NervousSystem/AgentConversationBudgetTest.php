@@ -6,6 +6,7 @@ namespace Tests\Intelligence\NervousSystem;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
@@ -136,6 +137,8 @@ final class AgentConversationBudgetTest extends TestCase
      */
     public function testTheStopNoticeCallsTheLastHumanWhoSpokeNotTheChannelOwner(): void
     {
+        // The mention emails that person, from a template CI does not seed.
+        Notification::fake();
         [$plan, $agent] = $this->boardWithAgent();
         $channel = $plan->socialChannels()->first();
         $handle = $this->giveHandle(static::$cachedUser);

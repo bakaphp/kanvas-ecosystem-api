@@ -370,8 +370,8 @@ Things that bite:
   ship run one after the other on `ticket/<n>-<slug>` in the app's checkout, so each builds on the
   commits before it. **Order is the plan's `sequence`, enforced, not trusted to the orchestrator**: a
   factory task assigned while an earlier top-level task of its plan is not done waits
-  (`Task::waitsOnEarlierTasks()`, ledger `plan.task.queued`), and the worker that finishes a task DONE
-  starts the next one in line (`Task::nextInLine()`). A BLOCKED task holds the line for the orchestrator.
+  (`Task::waitsOnEarlierTasks()`, ledger `plan.task.queued`), and finishing, skipping or deleting a task
+  starts the next step (`StartHeldTasksAction`). A BLOCKED task holds the line for the orchestrator.
   This exists because a live orchestrator assigned design, logic and ship all at once, two of them to
   the wrong agent.
 - **An orchestrator builds on the Mac without its chat going there**: `CODING_FACTORY_TASKS` on an agent
@@ -438,10 +438,11 @@ Things that bite:
   (API not deployed, a message type to create) lands the ticket with a "Waiting on backend" list instead
   of BLOCKED, and the release pull request gathers them. A one-off `start_factory_task` runs on the
   same branch; asked for `develop`, it detaches to `origin/develop` and switches back when done.
-- **Mixed plans: a Kanvas step waits for the factory step ahead of it** (`Task::waitsOnEarlierFactoryWork()`),
-  and the factory worker that finishes starts it. A reopened task on a factory-owned plan, or one that runs
-  on the Mac, is woken as a task; its blocked plan unblocks itself (`Plan::resumeIfNothingBlocks()`), only
-  for factory work. Plans with no factory work behave as before.
+- **A task handed over early is held, on every plan** (`WakeAgentForTaskJob`, `queued_at`): with an earlier
+  step open it starts when that step ends, whoever ends it. A step nobody handed over is not started, because
+  a plan whose orchestrator runs its own bands would start it twice. A reopened task on a factory-owned plan,
+  or one that runs on the Mac, is woken as a task; its blocked plan unblocks itself
+  (`Plan::resumeIfNothingBlocks()`), only for factory work.
 - **The orchestrator hears every step of a task it handed over, not only the end.** With the app's
   `agent_task_progress_updates_enabled`, `ReportTaskProgressJob` posts a line, as the orchestrator, in the
   conversation the plan was asked in: started (`RunTaskWorkerJob`, any worker), running on the Mac,

@@ -133,11 +133,16 @@ class RemoteMcpToolkit implements ToolkitInterface
                 return [];
             }
 
-            $descriptors = $this->cache()->descriptors();
+            $config = $this->cache()->connection()->config();
+            // Again here: a list cached before a tool was blocked still carries it.
+            $descriptors = array_values(array_filter(
+                $this->cache()->descriptors(),
+                static fn (array $tool): bool => ! $config->isExcluded((string) ($tool['name'] ?? '')),
+            ));
 
             return $descriptors === []
                 ? []
-                : $this->connector()->toolsFromDescriptors($descriptors, $this->cache()->connection()->config()->prefix);
+                : $this->connector()->toolsFromDescriptors($descriptors, $config->prefix);
         } catch (Throwable $e) {
             Log::warning('MCP toolkit resolution failed', [
                 'tool_id' => $this->tool->getId(),

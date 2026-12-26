@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Observers;
 
+use Kanvas\NervousSystem\Plan\Actions\StartHeldTasksAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\NotifyPlanOwnerOfBlockedPlanJob;
 use Kanvas\NervousSystem\Plan\Jobs\NotifyPlanOwnerOfCompletedPlanJob;
@@ -52,6 +53,8 @@ class PlanObserver
         if (! $plan->wasChanged('status')) {
             return;
         }
+
+        new StartHeldTasksAction($plan)->execute();
 
         // Success needs telling as much as failure does. Unlike a block it goes to the plan's OWNER
         // even when a project exists: the PM is who finished the work, so routing "it's done" to the
