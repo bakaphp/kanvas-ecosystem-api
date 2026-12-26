@@ -122,7 +122,9 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   never by GraphQL or a custom field). There its coding jobs run `SessionConfigBuilder::OWN_MACHINE_BASH_RULES` (everything
   but pushing and merging), and the Engineer and the Operator get `run_on_machine`
   (`MachineShellService`): their own scripts through kanvas-agent, kept in `~/.kanvas/agents/<id>/tools`, outside every
-  checkout, each run written to the ledger as `machine.script_run`, best-effort and with credentials masked. The limit is the account kanvas-agent runs under, not the
+  checkout, each run written to the ledger as `machine.script_run`, best-effort and with credentials masked. `attach_machine_file`
+  (`MachineFileService`) brings a finished file back onto a task: cut into 8 MB pieces on the machine, 50 MB at most, the
+  types of `AgentFileTypes` (shared with `.kanvas/out/`), never a hidden folder, `~/Library` or a login. The limit is the account kanvas-agent runs under, not the
   list, so the command refuses an administrator account unless `--accept-admin-account`. Plan runs and jobs with a
   browser keep the short list. Every other machine is unchanged.
 - **A plan run agrees the change before any code** (`plan_only` on `dispatch_self_hosted_coding_task`,
