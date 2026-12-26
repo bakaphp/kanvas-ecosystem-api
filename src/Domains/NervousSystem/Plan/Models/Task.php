@@ -284,6 +284,11 @@ class Task extends BaseModel
         return $query->whereNotIn('status', TaskStatusEnum::terminalStatusValues());
     }
 
+    public function scopeFinished(Builder $query): Builder
+    {
+        return $query->whereIn('status', TaskStatusEnum::completedStatusValues());
+    }
+
     public function isTerminal(): bool
     {
         return in_array($this->status, TaskStatusEnum::terminalStatusValues(), true);

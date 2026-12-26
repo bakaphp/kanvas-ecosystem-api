@@ -780,17 +780,25 @@ class Agent extends BaseModel
      * The agent whose identity is this user, within a tenant — how any user-targeted
      * signal (assignment, @mention, ...) asks "is this teammate actually an agent?".
      * Company-scoped, so it never resolves an agent from another tenant.
+     *
+     * Active agents only, and never the company's owner: an agent given a person's login would otherwise
+     * take that person's mentions and answer in their name.
      */
     public static function fromUser(
         int $userId,
         AppInterface $app,
         CompanyInterface $company
     ): ?self {
+        if ((int) $company->users_id === $userId && $company->getAiAgentUser()?->getId() !== $userId) {
+            return null;
+        }
+
         /** @var self|null $agent */
         $agent = self::query()
             ->fromApp($app)
             ->fromCompany($company)
             ->notDeleted()
+            ->where('is_active', 1)
             ->where('user_id', $userId)
             ->first();
 

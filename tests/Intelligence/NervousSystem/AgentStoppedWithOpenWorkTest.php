@@ -7,9 +7,12 @@ namespace Tests\Intelligence\NervousSystem;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
-use Kanvas\Apps\Models\Apps;
+use Illuminate\Support\Str;
+use Kanvas\Intelligence\Agents\Enums\ConversationMessageKindEnum;
 use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
-use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentConversation;
+use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
@@ -17,23 +20,21 @@ use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
-use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
-use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeWorkerForPlanJob;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
-use Kanvas\Users\Models\UsersAssociatedApps;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionMethod;
-use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
+use Tests\Traits\DelegatesWork;
 
 /** An agent that ends its turn with a question in a note, and its task still pending, is heard by whoever asked. */
 final class AgentStoppedWithOpenWorkTest extends TestCase
 {
     use DatabaseTransactions;
+    use DelegatesWork;
 
     protected $connectionsToTransact = ['mysql', 'intelligence', 'social'];
 
@@ -232,6 +233,112 @@ final class AgentStoppedWithOpenWorkTest extends TestCase
         $this->assertStringContainsString('do not send it back again', $facts[2]);
     }
 
+    public function testAFinishedStepStartsTheCountAgain(): void
+    {
+        [$plan, $task] = $this->delegatedWork();
+        $this->stopUntilTheLimit($plan);
+
+        $finished = $task->replicate(['uuid']);
+        $finished->status = TaskStatusEnum::DONE->value;
+        $finished->completed_at = now();
+        $finished->save();
+        $this->travel(1)->minutes();
+        $this->report($plan);
+
+        Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, 4);
+        $this->assertStringNotContainsString(
+            'do not send it back again',
+            (string) Bus::dispatched(WakeAgentForProjectJob::class)->last()->triggerMessage,
+        );
+    }
+
+    /** Only a person's own words count: the prompt of a wake is a user row too. */
+    #[DataProvider('chatRows')]
+    public function testOnlyThePersonsMessageStartsTheCountAgain(array $row, int $reports): void
+    {
+        [$plan] = $this->delegatedWork();
+        $session = $this->askedInAChat($plan);
+        $this->stopUntilTheLimit($plan);
+
+        $this->chatRow($session, $row);
+        $this->travel(1)->minutes();
+        $this->report($plan->refresh());
+
+        Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, $reports);
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: int}>
+     */
+    public static function chatRows(): array
+    {
+        return [
+            'the person' => [['role' => 'user'], 4],
+            'an agent reply' => [['role' => 'assistant'], 3],
+            'the prompt of a wake' => [['role' => 'user', 'is_public' => 0], 3],
+            'a compaction summary' => [['role' => 'user', 'kind' => ConversationMessageKindEnum::SUMMARY->value], 3],
+        ];
+    }
+
+    private function stopUntilTheLimit(Plan $plan): void
+    {
+        $this->fakeJobs();
+
+        foreach (range(1, 4) as $stop) {
+            $this->report($plan);
+        }
+
+        Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, 3);
+        $this->travel(1)->minutes();
+    }
+
+    private function askedInAChat(Plan $plan): Session
+    {
+        $session = Session::create([
+            'uuid' => 'ai-assist-' . fake()->unique()->lexify('??????????'),
+            'apps_id' => $plan->apps_id,
+            'companies_id' => $plan->companies_id,
+            'entity_namespace' => Users::class,
+            'entity_id' => $this->user()->getId(),
+            'agents_id' => $plan->created_by_agent_id,
+            'channel_id' => 0,
+            'content' => '',
+            'user' => ['id' => $this->user()->getId()],
+        ]);
+        $plan->rememberOrigin($session);
+
+        return $session;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function chatRow(Session $session, array $row): void
+    {
+        $conversation = AgentConversation::create([
+            'id' => (string) Str::uuid7(),
+            'user_id' => $this->user()->getId(),
+            'agent_id' => $session->agents_id,
+            'apps_id' => $session->apps_id,
+            'companies_id' => $session->companies_id,
+            'title' => $session->uuid,
+        ]);
+
+        AgentConversationMessage::create([
+            'id' => (string) Str::uuid7(),
+            'conversation_id' => $conversation->id,
+            'user_id' => $this->user()->getId(),
+            'agent' => 'test',
+            'content' => 'Go ahead.',
+            'attachments' => [],
+            'steps' => [],
+            'usage' => [],
+            'meta' => [],
+            'is_public' => 1,
+            ...$row,
+        ]);
+    }
+
     private function report(Plan $plan): void
     {
         new ReportStuckPlanJob($plan, $plan->createdByAgent)->handle();
@@ -262,95 +369,5 @@ final class AgentStoppedWithOpenWorkTest extends TestCase
         $this->assertNotNull($message);
 
         return $message;
-    }
-
-    /**
-     * @return array{0: Plan, 1: Task}
-     */
-    private function delegatedWork(): array
-    {
-        $user = $this->user();
-        $pm = $this->agentNamed('PM ');
-        $project = new CreateProjectAction(ProjectData::from(
-            app(Apps::class),
-            $user,
-            $user->getCurrentCompany(),
-            [
-                'title' => 'Open work ' . fake()->unique()->lexify('?????'),
-                'agent_id' => $pm->getId(),
-            ],
-        ))->execute();
-        $worker = $this->agentNamed('Worker ');
-        $worker->type->update(['handler' => SalesNeuronAgentStub::class]);
-
-        $plan = Plan::create([
-            'apps_id' => $project->apps_id,
-            'companies_id' => $project->companies_id,
-            'users_id' => $user->getId(),
-            'project_id' => $project->getId(),
-            'agent_id' => $worker->getId(),
-            'created_by_agent_id' => $pm->getId(),
-            'plan_type' => 'test',
-            'title' => 'Fix the 2019 prices',
-            'status' => PlanStatusEnum::DRAFT->value,
-            'priority' => 0,
-            'completion_pct' => 0,
-            'wake_count' => 0,
-        ]);
-        $task = Task::create([
-            'plan_id' => $plan->getId(),
-            'apps_id' => $plan->apps_id,
-            'companies_id' => $plan->companies_id,
-            'agent_id' => $worker->getId(),
-            'sequence' => 0,
-            'title' => 'Update docs/pricing-2019.md',
-            'status' => TaskStatusEnum::PENDING->value,
-            'is_deleted' => 0,
-        ]);
-
-        return [$plan->refresh(), $task->refresh()];
-    }
-
-    private function agentNamed(string $prefix): Agent
-    {
-        return Agent::factory()
-            ->withAppId(app(Apps::class)->getId())
-            ->withCompanyId($this->user()->getCurrentCompany()->getId())
-            ->create([
-                'user_id' => $this->user()->getId(),
-                'name' => $prefix . fake()->unique()->lexify('?????'),
-                'is_active' => true,
-            ]);
-    }
-
-    private function someoneElse(): Users
-    {
-        $user = Users::factory()->create();
-
-        UsersAssociatedApps::updateOrCreate(
-            [
-                'users_id' => $user->getId(),
-                'apps_id' => app(Apps::class)->getId(),
-                'companies_id' => 0,
-            ],
-            [
-                'identify_id' => (string) $user->getId(),
-                'displayname' => 'other' . fake()->unique()->lexify('?????'),
-                'password' => $user->password,
-                'email' => $user->email,
-                'user_active' => 1,
-                'status' => 1,
-            ],
-        );
-
-        return $user;
-    }
-
-    private function user(): Users
-    {
-        /** @var Users $user */
-        $user = auth()->user();
-
-        return $user;
     }
 }

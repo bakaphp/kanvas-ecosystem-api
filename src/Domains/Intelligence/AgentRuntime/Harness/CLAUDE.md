@@ -71,9 +71,14 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
 - **So does a turn that ends with the work not started** (`Plan::isIdle()`). A question left in a plan note
   notifies nobody and changes no status, so every turn on a plan ends in
   `ReportStuckPlanJob::scheduleIfLeftIdle()`, which sends the last note to the agent that asked, at most three
-  times a day per plan. A task left `in_progress` is not covered: a run may hold it, and the heartbeat's
-  stalled check (30 minutes) owns it. Once that report is out, the agent that asked may block a repository
+  times a day per plan. The count starts again when a step finishes or the person writes in the chat the plan
+  came from: the limit is for two agents going back and forth, and a spent one leaves the plan silent. A task
+  left `in_progress` is not covered: a run may hold it, and the heartbeat's stalled check (30 minutes) owns it.
+  Once that report is out, the agent that asked may block a repository
   task no job was tried for (`CodingTaskAttempt`); its worker still may not.
+- **Agents get 6 mentions between them on a board** (`AgentConversationBudget`), counted from the last step that
+  finished; a job's outcome alert is free. A refused mention wakes nobody, so the project manager is told once
+  (`ReportStoppedMentionsAction`) and may clear it with `resume_agent_mentions`, three times without progress.
 - **An agent is not woken by its own plan change when its reply already reaches the person who asked.**
   `AnsweringTurn` says who reads the running turn's reply; the outcome listener asks it before waking the
   creator, and holds the blocked and done alerts back for that reply. A turn whose reply goes elsewhere (a

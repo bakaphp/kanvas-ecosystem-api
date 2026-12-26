@@ -14,6 +14,7 @@ use Kanvas\NervousSystem\Plan\Jobs\PushCommentToKanbanJob;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Support\MentionHandle;
+use Kanvas\NervousSystem\Project\Actions\ReportStoppedMentionsAction;
 use Kanvas\NervousSystem\Project\Jobs\WakeWorkerForPlanJob;
 use Kanvas\Social\Channels\Events\ChannelMessageAttachedEvent;
 use Kanvas\Social\Channels\Models\Channel;
@@ -76,7 +77,11 @@ class WakePlanAgentOnChannelCommentListener
         // the conversation is wanted.
         if (! AgentChannelActivity::isAgentAuthored($event->message)) {
             AgentConversationBudget::reset($event->channel);
-        } elseif (! AgentConversationBudget::spend($event->channel)) {
+        } elseif (! AgentChannelActivity::isOutcomeAlert($event->message)
+            && ! AgentConversationBudget::spend($event->channel)
+        ) {
+            new ReportStoppedMentionsAction($event->channel, $event->message, [$agent])->execute();
+
             return;
         }
 

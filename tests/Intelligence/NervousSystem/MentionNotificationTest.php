@@ -55,8 +55,12 @@ class MentionNotificationTest extends TestCase
             ->create(['user_id' => $user->getId(), 'is_active' => true]);
     }
 
-    private function makeProject(Apps $app, Companies $company, Users $user, Agent $pm): Project
-    {
+    private function makeProject(
+        Apps $app,
+        Companies $company,
+        Users $user,
+        Agent $pm
+    ): Project {
         return new CreateProjectAction(
             ProjectData::from(
                 $app,
@@ -185,7 +189,7 @@ class MentionNotificationTest extends TestCase
 
     /**
      * The anti-loop guarantee, now carried by the budget instead of a blanket refusal: two agents get
-     * MAX_HOPS between them on a channel and then the exchange stops on its own.
+     * MAX_HOPS between them on a channel, then the exchange stops and the project manager is told once.
      */
     public function testAgentToAgentMentionsStopOnceTheHopBudgetIsSpent(): void
     {
@@ -203,6 +207,11 @@ class MentionNotificationTest extends TestCase
             );
         }
 
-        Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, AgentConversationBudget::MAX_HOPS);
+        $wakes = Bus::dispatched(WakeAgentForProjectJob::class)->countBy(
+            fn (WakeAgentForProjectJob $job): string => $job->reason
+        );
+
+        $this->assertSame(AgentConversationBudget::MAX_HOPS, $wakes[WakeAgentForProjectJob::REASON_MENTION]);
+        $this->assertSame(1, $wakes[WakeAgentForProjectJob::REASON_MENTIONS_STOPPED]);
     }
 }

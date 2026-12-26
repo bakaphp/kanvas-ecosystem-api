@@ -34,6 +34,7 @@ use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Support\MentionHandle;
+use Kanvas\NervousSystem\Project\Actions\ReportStoppedMentionsAction;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
 use Kanvas\Social\Messages\Models\Message;
@@ -126,7 +127,9 @@ final class RespondToMentionJob implements ShouldQueue
 
         // Silence is only an option when the counterpart is another agent — a person who asks a
         // question and gets nothing has simply been ignored.
-        $mentioner = Agent::fromUser((int) $this->mentionMessage->users_id, $app, $company);
+        $mentioner = AgentChannelActivity::isAgentAuthored($this->mentionMessage)
+            ? Agent::fromUser((int) $this->mentionMessage->users_id, $app, $company)
+            : null;
         $mentionText = $this->mentionMessage->contentText()
             . ($mentioner !== null ? AgentTurnResponse::noOpGuidance() : '');
 
@@ -317,8 +320,11 @@ final class RespondToMentionJob implements ShouldQueue
         $channel = $replyMessage->channels()->first();
 
         if ($mentioner === null) {
-            // A person is in the exchange, so it is wanted — hand the pair their budget back.
-            AgentConversationBudget::reset($channel);
+            // A person is in the exchange, so it is wanted — hand the pair their budget back. An agent
+            // writing under a person's login is not that person.
+            if (! AgentChannelActivity::isAgentAuthored($this->mentionMessage)) {
+                AgentConversationBudget::reset($channel);
+            }
 
             // The concrete Users model (Message->user is a UserFullTableName variant) so the
             // notification routes and the notifiable class is the canonical one.
@@ -337,7 +343,10 @@ final class RespondToMentionJob implements ShouldQueue
         }
 
         if (! AgentConversationBudget::spend($channel)) {
-            if (AgentConversationBudget::claimStopNotice($channel)) {
+            // A person is only called in where no project manager can take it.
+            if (! new ReportStoppedMentionsAction($channel, $replyMessage, [$mentioner])->execute()
+                && AgentConversationBudget::claimStopNotice($channel)
+            ) {
                 // No @ on the names: a stop notice is not an ask, and an agent name is not a handle —
                 // writing one would read as a mention that reaches nobody.
                 $this->postStopNotice($channel, $replyMessage, $mentioner->name);

@@ -15,7 +15,6 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
-use Kanvas\Intelligence\Agents\Models\AgentConversation;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
@@ -78,15 +77,7 @@ class PostStillWorkingUpdateJob implements ShouldQueue
      */
     private function conversationIsSilent(): bool
     {
-        $conversations = AgentConversation::query()
-            ->fromApp($this->session->app)
-            ->fromCompany($this->session->company)
-            ->where('title', $this->session->uuid)
-            ->select('id');
-
-        $last = AgentConversationMessage::query()
-            ->whereIn('conversation_id', $conversations)
-            ->max('created_at');
+        $last = AgentConversationMessage::query()->ofSession($this->session)->max('created_at');
 
         return $last !== null && Carbon::parse($last)->lte(now()->subSeconds(self::SILENT_SECONDS));
     }
