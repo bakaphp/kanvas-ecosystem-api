@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Services;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
@@ -20,14 +24,71 @@ use Kanvas\Social\Messages\Models\Message;
  */
 class PeopleAiAssistChannelService
 {
+    /** Holds back a second opening of the same person until the first one has its session. */
+    public const string OPENING_LOCK = 'people-ai-assist-opening:';
+
     public function findForPeople(People $people): ?Channel
     {
         return Channel::query()
             ->fromApp($people->app)
             ->fromCompany($people->company)
             ->where('slug', SessionChannelService::aiAssistSlug($people))
+            // A message sent to this slug with no record named opens a channel of its own under it.
+            ->where('entity_id', (string) $people->getId())
             ->notDeleted()
             ->first();
+    }
+
+    /**
+     * The session the team asks about this person on. Null when AI Assist is off, nobody opened one,
+     * or its agent is deactivated.
+     */
+    public function answeringSession(People $people): ?Session
+    {
+        if (! CreateAIAssistChannelAction::isEnabled($people, $people->app)) {
+            return null;
+        }
+
+        $channel = $this->findForPeople($people);
+        $session = $channel !== null ? Session::query()->answeringOn($channel)->first() : null;
+
+        return $session?->agent?->is_active ? $session : null;
+    }
+
+    /**
+     * The same session, opened when it is missing with the agent CreatePeopleSocialChannelsAction
+     * would give it. Only the AI Assist channel: nothing a customer is written to on.
+     */
+    public function open(People $people): ?Session
+    {
+        return $this->answeringSession($people) ?? Cache::lock(self::OPENING_LOCK . $people->getId(), 30)->block(
+            10,
+            function () use ($people): ?Session {
+                $session = $this->answeringSession($people);
+
+                if ($session !== null) {
+                    return $session;
+                }
+
+                $agentId = LeadsRepository::getPeopleCurrentLead($people)?->conversationAgentId()
+                    ?? Agent::query()->conversationDefaultOf($people->app, $people->company)->value('id');
+
+                $opening = CreateAIAssistChannelAction::ifEnabled(
+                    $people,
+                    $people->app,
+                    [],
+                    (int) $agentId
+                );
+
+                if ($opening === null || ! $opening->hasActiveAgent()) {
+                    return null;
+                }
+
+                $opening->execute();
+
+                return $this->answeringSession($people);
+            }
+        );
     }
 
     /**

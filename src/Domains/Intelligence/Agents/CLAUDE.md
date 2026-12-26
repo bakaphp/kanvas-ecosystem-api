@@ -1012,7 +1012,10 @@ is the one check (`SessionChannelService::isAiAssistSessionUuid()` where only th
 rep's own chat with an agent (`ai-assist-{agent}-Users-{user}`) is not one and behaves as any other.
 
 - **`People.aiAssist`** gives a client the agent, the session and the broadcast channel, or null; it
-  never opens one. The open lead travels as `lead_id`, per turn.
+  never opens one. Many people have AI Assist on a lead only, so a client that gets null calls
+  `openPeopleAiAssist`, which opens the person's (that channel alone, once for calls at the same time)
+  or answers null when it is off or no active agent of the company would answer. The open lead travels
+  as `lead_id`, per turn.
 - **An unknown AI Assist `session_id` is refused.** Any other falls back to a new or existing session,
   which for a customer-facing agent is the customer's own conversation.
 - **A queued turn saves its question first** (`SaveChatQuestionAction`) and returns `question_id`, so

@@ -6,11 +6,15 @@ namespace Tests\GraphQL\Intelligence;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
@@ -66,6 +70,14 @@ final class AiAssistChatTest extends TestCase
 
     private const string QUESTION = 'What did she ask about the blue one?';
 
+    private const string OPEN = '
+        mutation($id: ID!) {
+            openPeopleAiAssist(people_id: $id) { agent { id } session_id broadcast_channel }
+        }
+    ';
+
+    private mixed $defaultAgentNameBefore = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -73,13 +85,23 @@ final class AiAssistChatTest extends TestCase
         config(['scout.driver' => 'null']);
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value);
+        $company->del(ConfigurationEnum::AI_ASSIST_AGENT_ID->value);
         $company->set(ConfigurationEnum::AI_ASSIST_ENABLED->value, true);
+
+        // Nobody by default: an agent another test left on the shared company must not answer for this one.
+        $this->defaultAgentNameBefore = $company->get(ConversationAgentEnum::NAME_SETTING->value);
+        $company->set(ConversationAgentEnum::NAME_SETTING->value, 'Nobody ' . uniqid());
     }
 
     protected function tearDown(): void
     {
         // Settings are written to Redis first, which no transaction rolls back.
-        auth()->user()->getCurrentCompany()->del(ConfigurationEnum::AI_ASSIST_ENABLED->value);
+        $company = auth()->user()->getCurrentCompany();
+        $company->del(ConfigurationEnum::AI_ASSIST_ENABLED->value);
+        $company->del(ConfigurationEnum::AI_ASSIST_AGENT_ID->value);
+        $this->defaultAgentNameBefore === null
+            ? $company->del(ConversationAgentEnum::NAME_SETTING->value)
+            : $company->set(ConversationAgentEnum::NAME_SETTING->value, $this->defaultAgentNameBefore);
 
         parent::tearDown();
     }
@@ -228,19 +250,115 @@ final class AiAssistChatTest extends TestCase
         );
     }
 
-    public function testOpeningAChannelAMessageCreatedGivesItItsName(): void
+    public function testOpeningAssistGivesThePersonASession(): void
     {
         $lead = $this->makeLead();
         $agent = $this->agent(FakeAgentHandler::class);
+        $this->assistAgent($agent);
+
+        $opened = $this->openAiAssist($lead->people);
+
+        $this->assertSame((string) $agent->getId(), $opened['agent']['id']);
+        $this->assertSame($this->personSession($lead->people)->uuid, $opened['session_id']);
+        $this->assertSame($this->aiAssistOf($lead->people), $opened);
+        $this->assertSame(
+            [SessionChannelService::aiAssistSlug($lead->people)],
+            $this->channelSlugsOf($lead->people),
+            'No channel a customer is written to on',
+        );
+        $this->assertSame([], $this->channelSlugsOf($lead));
+    }
+
+    public function testOpeningAssistTwiceKeepsOneSession(): void
+    {
+        $lead = $this->makeLead();
+        $this->assistAgent($this->agent(FakeAgentHandler::class));
+
+        $opened = $this->openAiAssist($lead->people);
+
+        $this->assertSame($opened, $this->openAiAssist($lead->people));
+        $this->assertSame(1, $this->sessionsOf($lead->people));
+    }
+
+    public function testOpeningAssistWhileAnotherCallOpensItWaitsForThatOne(): void
+    {
+        $lead = $this->makeLead();
+        $agent = $this->agent(FakeAgentHandler::class);
+        $this->assistAgent($agent);
+        $otherCall = Cache::lock(PeopleAiAssistChannelService::OPENING_LOCK . $lead->people->getId(), 30);
+        $this->assertTrue($otherCall->get());
+
+        Sleep::fake();
+        Sleep::whenFakingSleep(function () use ($lead, $agent, $otherCall): void {
+            new CreateAIAssistChannelAction($lead->people, app(Apps::class), $agent->getId())->execute();
+            $otherCall->release();
+        });
+
+        $opened = $this->openAiAssist($lead->people);
+
+        Sleep::assertSleptTimes(1);
+        $this->assertSame($this->personSession($lead->people)->uuid, $opened['session_id']);
+        $this->assertSame(1, $this->sessionsOf($lead->people));
+    }
+
+    public function testOpeningAssistIsNullWhenOff(): void
+    {
+        $lead = $this->makeLead();
+        $company = auth()->user()->getCurrentCompany();
+        $agent = $this->agent(FakeAgentHandler::class);
+
+        $this->assertNull($this->openAiAssist($lead->people), 'No agent to answer');
+
+        $this->assistAgent($agent);
+        $agent->update(['is_active' => false]);
+        $this->assertNull($this->openAiAssist($lead->people), 'The agent is deactivated');
+
+        $agent->update(['is_active' => true]);
+        $company->set(ConfigurationEnum::AI_ASSIST_ENABLED->value, false);
+        $this->assertNull($this->openAiAssist($lead->people), 'AI Assist is off');
+
+        $this->assertSame([], $this->channelSlugsOf($lead->people));
+        $this->assertSame(0, $this->sessionsOf($lead->people));
+    }
+
+    public function testAPersonOfAnotherCompanyIsNotOpened(): void
+    {
+        $this->assistAgent($this->agent(FakeAgentHandler::class));
+        $stranger = People::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId(Companies::factory()->create()->getId())
+            ->create();
+
+        $response = $this->graphQL(self::OPEN, ['id' => $stranger->getId()]);
+
+        $this->assertArrayHasKey('errors', $response->json());
+        $this->assertSame([], $this->channelSlugsOf($stranger));
+    }
+
+    public function testOpeningAssistCorrectsTheChannelName(): void
+    {
+        $lead = $this->makeLead();
+        $this->assistAgent($this->agent(FakeAgentHandler::class));
         $created = $this->sendToAssistSlug($lead->people);
         $this->assertTrue($created->isInternalChannel(), 'Never read as the customer\'s conversation');
 
-        new CreateAIAssistChannelAction($lead->people, app(Apps::class), $agent->getId())->execute();
+        $this->assertNotNull($this->openAiAssist($lead->people));
 
         $opened = new PeopleAiAssistChannelService()->findForPeople($lead->people);
         $this->assertSame((int) $created->getId(), (int) $opened->getId());
         $this->assertSame(ChannelNameEnum::AI_ASSIST->value, $opened->name);
         $this->assertSame($created->slug, $opened->slug);
+    }
+
+    /** Older than the person's own and with no session, it would otherwise be the one found by slug. */
+    public function testAChannelAMessageOpenedForNoRecordIsNotThePersons(): void
+    {
+        $lead = $this->makeLead();
+        $this->assistAgent($this->agent(FakeAgentHandler::class));
+        $this->sendToAssistSlug($lead->people, namesThePerson: false);
+
+        $this->assertNotNull($this->openAiAssist($lead->people));
+        $this->assertNotNull($this->aiAssistOf($lead->people));
     }
 
     public function testSavedQuestionDoesNotRunTheChannelRule(): void
@@ -402,7 +520,7 @@ final class AiAssistChatTest extends TestCase
     }
 
     /** What createMessage does for a slug that has no channel yet. */
-    private function sendToAssistSlug(People $people): Channel
+    private function sendToAssistSlug(People $people, bool $namesThePerson = true): ?Channel
     {
         $slug = SessionChannelService::aiAssistSlug($people);
 
@@ -415,14 +533,17 @@ final class AiAssistChatTest extends TestCase
                 message: ['content' => 'Asked before the channel existed', 'from_me' => true, 'from_human' => true],
                 channel_slug: $slug,
             ),
-            SystemModulesRepository::getByModelName(People::class, $people->app),
-            $people->getId(),
+            $namesThePerson ? SystemModulesRepository::getByModelName(People::class, $people->app) : null,
+            $namesThePerson ? $people->getId() : null,
         )->execute();
 
-        $channel = new PeopleAiAssistChannelService()->findForPeople($people);
-        $this->assertSame($slug, $channel?->name, 'createMessage names a new channel after its slug');
+        $this->assertSame(
+            $slug,
+            Channel::getBySlug($slug, $people->app, $people->company)?->name,
+            'createMessage names a new channel after its slug',
+        );
 
-        return $channel;
+        return new PeopleAiAssistChannelService()->findForPeople($people);
     }
 
     /**
@@ -468,6 +589,42 @@ final class AiAssistChatTest extends TestCase
             fn (NeuronMessage $message): string => (string) $message->getContent(),
             FakeNeuronProvider::$lastMessages,
         ));
+    }
+
+    private function assistAgent(Agent $agent): void
+    {
+        auth()->user()->getCurrentCompany()->set(ConfigurationEnum::AI_ASSIST_AGENT_ID->value, $agent->getId());
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function openAiAssist(People $people): ?array
+    {
+        $response = $this->graphQL(self::OPEN, ['id' => $people->getId()]);
+        $this->assertArrayNotHasKey('errors', $response->json(), (string) $response->getContent());
+
+        return $response->json('data.openPeopleAiAssist');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function channelSlugsOf(Lead|People $record): array
+    {
+        return Channel::query()
+            ->where('entity_namespace', $record::class)
+            ->where('entity_id', (string) $record->getId())
+            ->pluck('slug')
+            ->all();
+    }
+
+    private function sessionsOf(People $people): int
+    {
+        return Session::query()
+            ->where('entity_namespace', People::class)
+            ->where('entity_id', $people->getId())
+            ->count();
     }
 
     private function runQueuedTurn(): void

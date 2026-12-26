@@ -365,6 +365,11 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleAiStateMutation@update"
         )
+    "Opens the person's AI Assist when it is missing. Safe to repeat. Null when AI Assist is off or no active agent can answer."
+    openPeopleAiAssist(people_id: ID!): PeopleAiAssist
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleAiAssistMutation@open"
+        )
     updatePeople(id: ID!, input: PeopleInput!): People
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleManagementMutation@update"
