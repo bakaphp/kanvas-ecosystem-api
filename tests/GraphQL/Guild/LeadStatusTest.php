@@ -68,6 +68,149 @@ class LeadStatusTest extends TestCase
         ]);
     }
 
+    public function testCreateLeadStatusWithColor(): void
+    {
+        $input = [
+            'name' => fake()->word,
+            'is_default' => 0,
+            'color' => '#22C55E',
+        ];
+
+        $this->graphQL(
+            '
+            mutation createLeadStatus($input: LeadStatusInput!) {
+                createLeadStatus(input: $input){
+                    color,
+                }
+            }
+            ',
+            [
+                'input' => $input,
+            ]
+        )->assertJson([
+            'data' => [
+                'createLeadStatus' => [
+                    'color' => '#22C55E',
+                ],
+            ],
+        ]);
+    }
+
+    public function testCreateLeadStatusRejectsAMalformedColor(): void
+    {
+        $response = $this->graphQL(
+            '
+            mutation createLeadStatus($input: LeadStatusInput!) {
+                createLeadStatus(input: $input){
+                    color,
+                }
+            }
+            ',
+            [
+                'input' => [
+                    'name' => fake()->word,
+                    'is_default' => 0,
+                    'color' => 'garbage',
+                ],
+            ]
+        );
+
+        $this->assertNotEmpty($response->json('errors'));
+    }
+
+    public function testCreateLeadStatusWithoutColorIsNull(): void
+    {
+        $this->graphQL(
+            '
+            mutation createLeadStatus($input: LeadStatusInput!) {
+                createLeadStatus(input: $input){
+                    color,
+                }
+            }
+            ',
+            [
+                'input' => [
+                    'name' => fake()->word,
+                    'is_default' => 0,
+                ],
+            ]
+        )->assertJson([
+            'data' => [
+                'createLeadStatus' => [
+                    'color' => null,
+                ],
+            ],
+        ]);
+    }
+
+    public function testUpdateLeadStatusColor(): void
+    {
+        $id = $this->graphQL(
+            '
+            mutation createLeadStatus($input: LeadStatusInput!) {
+                createLeadStatus(input: $input){
+                    id,
+                }
+            }
+            ',
+            [
+                'input' => [
+                    'name' => fake()->word,
+                    'is_default' => 0,
+                    'color' => '#9CA3AF',
+                ],
+            ]
+        )->json('data.createLeadStatus.id');
+
+        $this->graphQL(
+            '
+            mutation updateLeadStatus($id: ID!, $input: LeadStatusInput!) {
+                updateLeadStatus(id: $id, input: $input){
+                    color,
+                }
+            }
+            ',
+            [
+                'id' => $id,
+                'input' => [
+                    'name' => fake()->word,
+                    'is_default' => 0,
+                    'color' => '#EF4444',
+                ],
+            ]
+        )->assertJson([
+            'data' => [
+                'updateLeadStatus' => [
+                    'color' => '#EF4444',
+                ],
+            ],
+        ]);
+    }
+
+    public function testGlobalDefaultStatusesHaveAColor(): void
+    {
+        $this->graphQL(
+            '
+            {
+                leadStatuses(where: { column: NAME, operator: EQ, value: "Active" }) {
+                    data {
+                        name
+                        color
+                    }
+                }
+            }
+            '
+        )->assertJson([
+            'data' => [
+                'leadStatuses' => [
+                    'data' => [
+                        ['name' => 'Active', 'color' => '#22C55E'],
+                    ],
+                ],
+            ],
+        ]);
+    }
+
     public function testUpdateLeadStatus(): void
     {
         $input = [
