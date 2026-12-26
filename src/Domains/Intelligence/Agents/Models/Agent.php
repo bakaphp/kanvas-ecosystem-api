@@ -643,6 +643,19 @@ class Agent extends BaseModel
     }
 
     /**
+     * Whether `RespondToMentionJob` answers for this agent. It only runs a Neuron-shaped handler and drops
+     * a hosted or container agent without a trace, so the plan listener wakes those itself.
+     */
+    public function answersMentions(): bool
+    {
+        $handler = $this->type?->handler;
+
+        return is_string($handler)
+            && class_exists($handler)
+            && is_a($handler, BehavesAsKanvasAgent::class, true);
+    }
+
+    /**
      * Only an in-process Neuron agent can push its reply piece by piece; a runtime or laravel/ai agent
      * hands the kernel a finished answer. Mirrors the kernel's own routing.
      */
@@ -791,6 +804,32 @@ class Agent extends BaseModel
             ->fromApp($app)
             ->fromCompany($company)
             ->notDeleted()
+            ->where('user_id', $userId)
+            ->first();
+
+        return $agent;
+    }
+
+    /**
+     * The agent a mention of this user wakes. Active agents only, and never through the company owner's
+     * login: an agent given it would take that person's mentions and answer in their name. For who WROTE
+     * a message, use `fromUser()`.
+     */
+    public static function reachedByMention(
+        int $userId,
+        AppInterface $app,
+        CompanyInterface $company
+    ): ?self {
+        if ((int) $company->users_id === $userId && $company->getAiAgentUser()?->getId() !== $userId) {
+            return null;
+        }
+
+        /** @var self|null $agent */
+        $agent = self::query()
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->notDeleted()
+            ->where('is_active', 1)
             ->where('user_id', $userId)
             ->first();
 

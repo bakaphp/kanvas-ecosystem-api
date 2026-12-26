@@ -12,8 +12,10 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Intelligence\Agents\Helpers\ConversationStepsHelper;
 use Kanvas\Intelligence\Models\ImmutableBaseModel;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\Enums\MessageStatus;
+use NeuronAI\Chat\Enums\MessageRole;
 use Override;
 
 /**
@@ -96,6 +98,24 @@ class AgentConversationMessage extends ImmutableBaseModel
     public function scopeWithInternal(Builder $query, bool $include): Builder
     {
         return $include ? $query : $query->whereNull('kind');
+    }
+
+    public function scopeOfSession(Builder $query, Session $session): Builder
+    {
+        return $query->whereIn(
+            'conversation_id',
+            AgentConversation::query()
+                ->fromApp($session->app)
+                ->fromCompany($session->company)
+                ->where('title', $session->uuid)
+                ->select('id'),
+        );
+    }
+
+    /** A wake's prompt and a compaction summary are user-role rows too, and nobody typed them. */
+    public function scopeTypedByAPerson(Builder $query): Builder
+    {
+        return $query->where('role', MessageRole::USER->value)->where('is_public', 1)->whereNull('kind');
     }
 
     protected function toolCalls(): Attribute

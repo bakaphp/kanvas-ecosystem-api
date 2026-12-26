@@ -45,8 +45,11 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
     private const int NOTE_CHARS = 1500;
     private const int NOTES_LOOKBACK = 10;
 
-    /** The asker can send the work back and the worker stop again, which has no end of its own. */
-    private const int MAX_IDLE_REPORTS_PER_DAY = 3;
+    /**
+     * The asker can send the work back and the worker stop again, which has no end of its own. Counted per
+     * day, and from zero again once the plan moves forward (`Plan::limitsCountFrom()`).
+     */
+    private const int MAX_IDLE_REPORTS = 3;
 
     private const string WAKE_EVENT = 'plan.project_manager.wake_dispatched';
     private const string REASON_STUCK = 'stuck';
@@ -111,9 +114,9 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
             return;
         }
 
-        $idleReports = $stuck ? 0 : self::idleReportsSince($plan, now()->subDay());
+        $idleReports = $stuck ? 0 : self::idleReportsSince($plan, $plan->limitsCountFrom());
 
-        if ($idleReports >= self::MAX_IDLE_REPORTS_PER_DAY) {
+        if ($idleReports >= self::MAX_IDLE_REPORTS) {
             return;
         }
 
@@ -122,7 +125,7 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
             WakeAgentForProjectJob::REASON_PLAN_OUTCOME,
             $stuck
                 ? $this->stuckFact($plan)
-                : $this->idleFact($plan, isLast: $idleReports + 1 === self::MAX_IDLE_REPORTS_PER_DAY),
+                : $this->idleFact($plan, isLast: $idleReports + 1 === self::MAX_IDLE_REPORTS),
             wakeAgent: $this->creator,
             aboutPlan: $plan,
             factSaysWhatToDo: ! $stuck,
@@ -173,8 +176,9 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
                 ? "The last note an agent left on the plan, which was sent to nobody:\n" . $note
                 : 'No agent left a note saying why.',
             $isLast
-                ? 'It has stopped like this several times today, so do not send it back again: tell the person who '
-                    . 'asked for this work what was found and exactly what you need from them.'
+                ? 'It has stopped like this several times with nothing finished in between, so do not send it back '
+                    . 'again: tell the person who asked for this work what was found and exactly what you need '
+                    . 'from them.'
                 : 'If you already know the answer, give it to ' . $worker . ' by @mention on the plan, or reassign the '
                     . 'work. If you do not, tell the person who asked for this work what was found and exactly what '
                     . 'you need from them.',

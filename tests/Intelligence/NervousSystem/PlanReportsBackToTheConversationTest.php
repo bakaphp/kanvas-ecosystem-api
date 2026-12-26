@@ -688,6 +688,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
      */
     public function testAFactoryRunsPermissionIsAskedWhereTheWorkWasRequested(): void
     {
+        Notification::fake();
         [$plan, , $session] = $this->plannedInAConversation();
         [, $run] = $this->factoryStepWithItsRun($plan);
         $runSession = $this->runSession($run, HarnessStatusEnum::AWAITING_PERMISSION);
@@ -715,6 +716,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
      */
     public function testEveryNewAskIsSaidOnceEvenWithoutLeavingTheWaitingState(): void
     {
+        Notification::fake();
         [$plan, , $session] = $this->plannedInAConversation();
         [, $run] = $this->factoryStepWithItsRun($plan);
         $runSession = $this->runSession($run, HarnessStatusEnum::AWAITING_PERMISSION);

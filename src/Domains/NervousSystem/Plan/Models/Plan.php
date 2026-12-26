@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Contracts\HandlesAgentMention;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Models\AgentSwarm;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\LedgerConfigurationEnum;
@@ -217,6 +218,32 @@ class Plan extends BaseModel implements HandlesAgentMention
 
         return ! $this->steps()->open()->where('status', '!=', TaskStatusEnum::PENDING->value)->exists()
             && ! $this->hasALiveRun();
+    }
+
+    /**
+     * When the plan last moved forward: a step finished, or the person wrote in the chat it came from. The
+     * limits on agents going back and forth count from here; sending work back is part of that loop, so it
+     * does not count.
+     */
+    public function lastMovedForwardAt(): ?Carbon
+    {
+        $typed = $this->originSession !== null
+            ? AgentConversationMessage::query()
+                ->ofSession($this->originSession)
+                ->typedByAPerson()
+                ->max('created_at')
+            : null;
+
+        return collect([$this->steps()->finished()->max('completed_at'), $typed])
+            ->filter()
+            ->map(static fn (string $at): Carbon => Carbon::parse($at))
+            ->max();
+    }
+
+    /** Where a daily limit on this plan counts from. */
+    public function limitsCountFrom(): Carbon
+    {
+        return collect([now()->subDay(), $this->lastMovedForwardAt()])->filter()->max();
     }
 
     /**
@@ -714,7 +741,7 @@ class Plan extends BaseModel implements HandlesAgentMention
 
         $done = (int) $this->tasks()
             ->where('is_deleted', 0)
-            ->whereIn('status', TaskStatusEnum::completedStatusValues())
+            ->finished()
             ->count();
 
         $pct = intdiv($done * 100, $total);

@@ -40,6 +40,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListNervousSystemPlans
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListProjectsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\MoveNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ResumeAgentMentionsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
@@ -503,6 +504,7 @@ class ProjectManagerAgent extends SystemUserAgent
             new AssignNervousSystemTaskTool(),
             new ReadNervousSystemPlanActivityTool(),
             new CommentOnNervousSystemPlanTool(),
+            new ResumeAgentMentionsTool($agent),
             new AttachFileToNervousSystemPlanTool(),
             new ListNervousSystemPlanFilesTool(),
             new DeleteNervousSystemTaskTool(),

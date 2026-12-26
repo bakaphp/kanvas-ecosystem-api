@@ -62,6 +62,9 @@ class WakeAgentForProjectJob implements ShouldQueue
 
     /** A task the woken agent holds got the result it was waiting on (`ResumeParentTaskJob`). */
     public const string REASON_CHILD_OUTCOME = 'child_outcome';
+
+    /** Agents on the board hit their mention limit, and one was not delivered (`ReportStoppedMentionsAction`). */
+    public const string REASON_MENTIONS_STOPPED = 'mentions_stopped';
     public const string NO_UPDATE_SENTINEL = 'NO_UPDATE';
     private const int WAKE_LOCK_TTL_SECONDS = 600;
 
@@ -140,11 +143,13 @@ class WakeAgentForProjectJob implements ShouldQueue
      * A person is waiting on this wake's reply, so a collision re-queues it instead of dropping it: a
      * direct @mention, the report of a finished plan, whose done alert in the person's conversation
      * is held back for this answer (`Plan::rememberAnswerIsComing()`), or the answer a task was waiting on.
+     * So does a stopped mention: it is reported once, often while the manager's own turn holds the lock.
      */
     private function waitsForTheLock(): bool
     {
         return $this->reason === self::REASON_MENTION
             || $this->reason === self::REASON_CHILD_OUTCOME
+            || $this->reason === self::REASON_MENTIONS_STOPPED
             || $this->reportsOn !== null
             || $this->answersTheAsker();
     }

@@ -22,6 +22,7 @@ use Kanvas\Intelligence\Agents\Models\AgentSwarm;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\NervousSystem\Models\BaseModel;
 use Kanvas\NervousSystem\Plan\Models\Plan;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Enums\ProjectStatusEnum;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Observers\ProjectObserver;
@@ -293,6 +294,17 @@ class Project extends BaseModel implements HandlesAgentMention
             'project_id',
             'id'
         )->where('is_deleted', 0);
+    }
+
+    public function lastMovedForwardAt(): ?Carbon
+    {
+        $finished = Task::query()
+            ->whereIn('plan_id', $this->plans()->select('id'))
+            ->whereNull('parent_task_id')
+            ->finished()
+            ->max('completed_at');
+
+        return $finished !== null ? Carbon::parse($finished) : null;
     }
 
     public function defaultChannel(): BelongsTo
