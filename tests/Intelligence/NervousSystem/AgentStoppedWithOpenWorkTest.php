@@ -6,6 +6,7 @@ namespace Tests\Intelligence\NervousSystem;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -239,6 +240,7 @@ final class AgentStoppedWithOpenWorkTest extends TestCase
     private function fakeJobs(): void
     {
         Bus::fake([ReportStuckPlanJob::class, WakeAgentForProjectJob::class]);
+        Notification::fake();
     }
 
     private function takeTurn(string $turn, Plan $plan, Task $task): void
