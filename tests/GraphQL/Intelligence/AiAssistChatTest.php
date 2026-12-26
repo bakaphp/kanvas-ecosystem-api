@@ -33,6 +33,7 @@ use Tests\Intelligence\Agents\Concerns\SwitchesBroadcaster;
 use Tests\Stubs\Intelligence\CustomerFacingNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeAgentHandler;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
+use Tests\Stubs\Intelligence\LeadSummaryCustomerAgentStub;
 use Tests\Stubs\Intelligence\LeadSummaryInternalAgentStub;
 use Tests\Stubs\Intelligence\LeadSummaryStubProviders;
 use Tests\Stubs\Intelligence\StreamingNeuronAgentStub;
@@ -264,12 +265,43 @@ final class AiAssistChatTest extends TestCase
 
         $this->runQueuedTurn();
 
-        $sent = implode("\n", array_map(
-            fn (NeuronMessage $message): string => (string) $message->getContent(),
-            FakeNeuronProvider::$lastMessages,
-        ));
-        $this->assertSame(1, substr_count($sent, self::QUESTION));
-        $this->assertStringContainsString($earlier->contentText(), $sent, 'The history did load');
+        $this->assertSame(1, substr_count($this->sentToTheModel(), self::QUESTION));
+        $this->assertStringContainsString($earlier->contentText(), $this->sentToTheModel(), 'The history did load');
+    }
+
+    public function testCustomerFacingAgentReadsTheCustomerConversation(): void
+    {
+        Queue::fake();
+        LeadSummaryStubProviders::reset();
+        LeadSummaryStubProviders::$window = 50_000;
+        [$lead, $agent] = $this->openAssist(LeadSummaryCustomerAgentStub::class);
+        $fromCustomer = $this->leadMessage($lead, 'Do you have the blue one?');
+        $fromCustomer->addEntity($lead->people);
+        $this->assertAsked($this->ask($lead, $agent, ['async' => true]));
+
+        $this->runQueuedTurn();
+
+        $this->assertStringContainsString($fromCustomer->contentText(), $this->sentToTheModel());
+        $this->assertSame(1, substr_count($this->sentToTheModel(), self::QUESTION));
+    }
+
+    public function testAnOrdinaryChatStillReadsOnlyItsOwnThread(): void
+    {
+        LeadSummaryStubProviders::reset();
+        LeadSummaryStubProviders::$window = 50_000;
+        [$lead, $agent] = $this->openAssist(LeadSummaryCustomerAgentStub::class);
+        $elsewhere = $this->leadMessage($lead, 'Do you have the blue one?');
+        $elsewhere->addEntity($lead->people);
+
+        $first = $this->ask($lead, $agent, ['session_id' => null, 'message' => 'First turn of this chat']);
+        $this->assertAsked($first);
+        $this->assertAsked($this->ask($lead, $agent, [
+            'session_id' => $first->json('data.aiAgentUserChat.session_id'),
+            'message' => 'Second turn of this chat',
+        ]));
+
+        $this->assertStringContainsString('First turn of this chat', $this->sentToTheModel());
+        $this->assertStringNotContainsString($elsewhere->contentText(), $this->sentToTheModel());
     }
 
     public function testAssistSessionNeverStreams(): void
@@ -357,6 +389,14 @@ final class AiAssistChatTest extends TestCase
     private function messagesOn(Channel $channel): Collection
     {
         return $channel->messages()->orderBy('messages.id')->get();
+    }
+
+    private function sentToTheModel(): string
+    {
+        return implode("\n", array_map(
+            fn (NeuronMessage $message): string => (string) $message->getContent(),
+            FakeNeuronProvider::$lastMessages,
+        ));
     }
 
     private function runQueuedTurn(): void

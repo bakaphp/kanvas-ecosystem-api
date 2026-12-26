@@ -1020,6 +1020,9 @@ rep's own chat with an agent (`ai-assist-{agent}-Users-{user}`) is not one and b
   rep's message, plus the caller's `client_ref`. The job passes it to the kernel as `sourceMessage`,
   which keeps it out of the turn's own history, and `PersistChatTurnToSocialAction` then writes only the
   reply. `sourceChannel` stays unset: it would change the thread, and Stop is keyed on the session.
+- **The history is the record's, not the session's.** `sessionThreadId()` is null here, so a
+  customer-facing agent reads the whole customer conversation; it drops AI Assist rows, and narrowed to
+  the session it would read nothing. The thread id is still the session uuid.
 - **The turn stays on the AI Assist channel**, marks no customer message as answered and pushes no
   notification.
 - **One text reply per question**, as the workflow gives. The feed shows what is saved, so a JSON
