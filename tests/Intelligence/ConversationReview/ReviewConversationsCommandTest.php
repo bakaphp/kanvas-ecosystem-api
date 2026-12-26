@@ -36,6 +36,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\Prompts\AgentPrompt;
+use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -284,6 +285,7 @@ final class ReviewConversationsCommandTest extends TestCase
         $this->assertNull($minutes('IDLE'));
     }
 
+    #[Group('serial')]
     public function testAfterHoursSupportModeAnswersRightAwayUnlessItHolds(): void
     {
         $this->dealer->set('un_responded_salesperson_messages', 20);

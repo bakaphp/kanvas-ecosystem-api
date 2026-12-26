@@ -947,8 +947,9 @@ wrote, and it refuses a lead whose worker died `in_progress` for good. Support m
 ### How the agents did in their conversations
 
 `conversation_review_report` reads the saved `conversation_reviews` rows (`kanvas:intelligence:review-conversations
---save` writes them). No agent class lists it on purpose: assign it per agent from the catalog, and never to a
-customer-facing one. A lead reviewed on several days counts once, by its lowest score.
+--save` writes them). No agent class lists it on purpose: assign it per agent from the catalog. It is
+`RequiresSystemAgent`, so only an internal agent can be given it. A lead reviewed on several days counts
+once, by its lowest score.
 
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 

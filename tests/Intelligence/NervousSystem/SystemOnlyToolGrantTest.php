@@ -10,8 +10,11 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
+use Kanvas\Intelligence\Agents\Neuron\Company\CompanyBrainAgent;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesAgent;
+use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\DispatchHarnessCodingTaskTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\ConversationReviewReportTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\FindTeammateTool;
 use Kanvas\NervousSystem\Capability\Actions\SetAgentToolAction;
 use Kanvas\NervousSystem\Capability\Enums\ToolTypeEnum;
@@ -92,6 +95,18 @@ class SystemOnlyToolGrantTest extends TestCase
             $this->agentWithHandler(SalesAgent::class),
             $this->systemTool(FindTeammateTool::class),
         );
+    }
+
+    /** It names other customers and says what went wrong with them. */
+    public function testOnlyAnInternalAgentMayHoldTheConversationReviewReport(): void
+    {
+        $tool = $this->systemTool(ConversationReviewReportTool::class);
+
+        SetAgentToolAction::assertMayHold($this->agentWithHandler(SalesManagerAgent::class), $tool);
+        SetAgentToolAction::assertMayHold($this->agentWithHandler(CompanyBrainAgent::class), $tool);
+
+        $this->expectException(ValidationException::class);
+        SetAgentToolAction::assertMayHold($this->agentWithHandler(SalesAgent::class), $tool);
     }
 
     private function codingTool(): Tool

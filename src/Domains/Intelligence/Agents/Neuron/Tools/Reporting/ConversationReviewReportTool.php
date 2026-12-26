@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Reporting;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksRecordsToAdmin;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesUpdatedWindow;
@@ -23,10 +24,10 @@ use Throwable;
 
 /**
  * Catalog only: no agent class lists it, so an agent has it when somebody assigns it. It judges our own
- * agents and quotes customers, so it is refused on a customer-facing one.
+ * agents and quotes customers, so only an internal agent may hold it.
  */
 #[AgentTool(name: 'Conversation Review Report', category: 'reporting', readOnly: true)]
-class ConversationReviewReportTool extends Tool
+class ConversationReviewReportTool extends Tool implements RequiresSystemAgent
 {
     use HasKanvasContext;
     use LinksRecordsToAdmin;
