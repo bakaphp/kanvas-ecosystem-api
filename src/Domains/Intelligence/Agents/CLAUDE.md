@@ -1032,13 +1032,13 @@ rep's own chat with an agent (`ai-assist-{agent}-Users-{user}`) is not one and b
   envelope is unwrapped first; no cards are offered, because an older app version shows one as raw JSON;
   and a cut-short turn is not continued, because that follow-up is posted without `from_me`, which the
   apps draw as the customer's message.
-- **No text on the wire.** The Pusher channel is public and its name can be guessed from an id, so
-  `agent.chat.response` carries ids only for these sessions, whoever dispatches it, and the turn never
-  streams.
+- **No text on the public channel.** Its name can be guessed from an id, so `agent.chat.response`
+  carries ids only for these sessions, whoever dispatches it. A live answer goes on a private channel;
+  see "Streaming a turn".
 - **A saved question always ends**: with the reply, or with `agent.chat.failed` / `.cancelled`. That
   includes an agent deactivated in between, which on any other session stays silent.
 
-Coverage: `AiAssistChatTest`, `AgentChatBroadcastChannelTest`.
+Coverage: `AiAssistChatTest`, `AiAssistStreamTest`, `AgentChatBroadcastChannelTest`.
 
 ## Stopping a turn
 
@@ -1062,7 +1062,14 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 channel factory from `AgentChatBroadcastChannel::streamFor()`. The run then calls `chat(stream: true)`
 with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_channel`. Rules:
 
-- **Never on AI Assist.** Asked to stream there, `userChat` queues the turn without it.
+- **AI Assist streams on a private channel, never on `broadcast_channel`.** `streamNameFor()` picks it
+  from the session uuid, inside `streamFor()`, so no caller can choose wrong. `People.aiAssist` names it
+  as `stream_channel` (null when `canStream()` says no). `authorizeAiAssistStream` signs it, and that
+  signature is all that keeps outsiders off: the name is rebuilt from a session of the caller's current
+  company and compared, never trusted; the company is scoped **by id**, because given the model an app
+  key on the request widens it to every company; membership is checked, because the current company is a
+  saved preference that outlives it; and it is signed by the connection the pieces leave on. Every
+  refusal reads the same. Access is checked when the channel opens, not per piece.
 - **Opt-in per request, `userChat` only.** Pusher bills every event to every subscriber, so a client
   that did not ask must not receive them. Channel responders, mentions and the sync path never stream.
 - **A stream that cannot be given is answered as if never asked.** `Agent::streamsReplies()` (an
@@ -1078,7 +1085,7 @@ with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_
 - **How a turn ended is told once**, by `agent.chat.response` / `.failed` / `.cancelled`. The adapter
   sends no `error` frame: a failed turn is usually still answered with the fallback reply, and a
   stopped turn is not a failure.
-- **Tool inputs and outputs never go on the wire.** The channel is public, so the adapter sends a
+- **Tool inputs and outputs never go on the wire**, on the private channel either. The adapter sends a
   tool's name and call id only, and drops argument pieces. Keep it that way until the channel is
   `private-encrypted-*`.
 - **`batchSize: 1`.** A partial batch waits for the next event, so a tool call would appear only after

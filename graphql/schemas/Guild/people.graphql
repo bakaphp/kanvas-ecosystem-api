@@ -20,6 +20,8 @@ type PeopleAiAssist {
     agent: AgentAi!
     session_id: String!
     broadcast_channel: String!
+    "Private channel for the live answer. Null when this agent or server can't write live."
+    stream_channel: String
 }
 
 input PeopleAiStateInput {
@@ -369,6 +371,14 @@ extend type Mutation @guard {
     openPeopleAiAssist(people_id: ID!): PeopleAiAssist
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleAiAssistMutation@open"
+        )
+    """
+    Signs a private AI Assist channel for Pusher. Only for staff of that customer's company.
+    Returns the JSON Pusher's client takes as its authorization, `{"auth": "<key>:<signature>"}`.
+    """
+    authorizeAiAssistStream(channel_name: String!, socket_id: String!): String!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleAiAssistMutation@authorizeStream"
         )
     updatePeople(id: ID!, input: PeopleInput!): People
         @field(

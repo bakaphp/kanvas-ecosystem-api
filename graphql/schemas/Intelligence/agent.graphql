@@ -199,7 +199,8 @@ input UserChatInput {
     `broadcast_channel` as `text`, `reasoning`, `tool-call` and `tool-result` events, each wrapped
     in a `{streamId, sequence, type, data}` envelope; `agent.chat.response` still ends the turn and
     is the reply to keep. When they cannot, the request is answered as if `stream` was not sent.
-    An AI Assist session never streams: the turn is queued without it.
+    On an AI Assist session the pieces arrive on its private `stream_channel` (`People.aiAssist`), never
+    on `broadcast_channel`.
     """
     stream: Boolean
     """
@@ -239,7 +240,7 @@ type UserChatResponse {
     keyed on the AGENT's tenant, which for a global agent is not the caller's company.
     """
     broadcast_channel: String!
-    "True when this turn's pieces will be streamed on `broadcast_channel`; false when only the final reply will arrive."
+    "True when this turn's pieces will be streamed (on `broadcast_channel`; on `stream_channel` for AI Assist); false when only the final reply will arrive."
     streaming: Boolean!
     """
     The question, already saved and announced on its channel. Only a queued turn on an AI Assist

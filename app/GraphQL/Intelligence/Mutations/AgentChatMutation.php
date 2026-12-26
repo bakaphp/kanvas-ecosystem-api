@@ -175,18 +175,11 @@ class AgentChatMutation
         );
 
         // A request for a stream this agent or this server cannot give is answered as if never asked:
-        // queueing it anyway would leave a client with no broadcaster waiting for a reply forever. A sync
-        // queue runs the job inline, so the stream would be over before the client learns the channel.
-        // AI Assist never streams: the pieces would put its text on a public channel. Asked to, it queues.
+        // queueing it anyway would leave a client with no broadcaster waiting for a reply forever.
         $isAiAssist = $session->isAiAssist();
-        $wantsStream = ! empty($input['stream']);
-        $streaming = $wantsStream
-            && ! $isAiAssist
-            && config('queue.default') !== 'sync'
-            && $agent->streamsReplies()
-            && AgentChatBroadcastChannel::streamFor($agent, $session->uuid) !== null;
+        $streaming = ! empty($input['stream']) && AgentChatBroadcastChannel::canStream($agent, $session);
 
-        if ($streaming || ($wantsStream && $isAiAssist) || $this->shouldRunAsync($input, $app)) {
+        if ($streaming || $this->shouldRunAsync($input, $app)) {
             $question = $isAiAssist
                 ? new SaveChatQuestionAction(
                     session: $session,
