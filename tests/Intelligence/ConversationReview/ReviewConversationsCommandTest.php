@@ -7,8 +7,10 @@ namespace Tests\Intelligence\ConversationReview;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -18,11 +20,15 @@ use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Intelligence\ConversationReview\Actions\ReadConversationAction;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\AnswerTimes;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
+use Kanvas\Intelligence\ConversationReview\Enums\ConversationProblemEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ReviewStatusEnum;
 use Kanvas\Intelligence\ConversationReview\Models\ConversationReview;
+use Kanvas\Intelligence\ConversationReview\Services\ConversationRulesService;
 use Kanvas\Intelligence\ConversationReview\Services\LeadConversationReader;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
@@ -187,7 +193,8 @@ final class ReviewConversationsCommandTest extends TestCase
         $day = now()->subDays(10);
         $question = $this->message(['from_me' => false, 'content' => 'Can you call me?'], at: $day);
         $this->message($this->fromAgent('Sure.'), at: $day);
-        $entries = $this->read($day->toDateString(), $day->toDateString())[0]->entries;
+        $dealersDay = $day->copy()->setTimezone('America/New_York')->toDateString();
+        $entries = $this->read($dealersDay, $dealersDay)[0]->entries;
         $later = array_map(fn (int $i): ConversationEntry => new ConversationEntry(
             id: 900000000 + $i,
             at: now(),
@@ -275,6 +282,79 @@ final class ReviewConversationsCommandTest extends TestCase
         $this->assertSame(25, $minutes('SUPPORT'));
         $this->assertNull($minutes('APPROVAL'));
         $this->assertNull($minutes('IDLE'));
+    }
+
+    public function testAfterHoursSupportModeAnswersRightAwayUnlessItHolds(): void
+    {
+        $this->dealer->set('un_responded_salesperson_messages', 20);
+        $this->dealer->set('work_hours', ['opens_at_local' => '09:00', 'closes_at_local' => '18:00']);
+        $this->lead->set('ai_mode', 'SUPPORT');
+        $this->lead->set('lead_ai_mode_is_manual', 1);
+        $night = Carbon::parse('2026-12-21 20:00', 'America/New_York');
+
+        $this->assertSame(5, $this->times()->forReplyAt($night));
+        $this->assertSame(25, $this->times()->forReplyAt($night, personWrote: true));
+
+        $this->dealer->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, 1);
+        $this->assertSame(25, $this->times()->forReplyAt($night));
+
+        $this->kanvasApp->set(ConfigurationEnum::SUPPORT_MODE_DELAYED_RESPONSE->value, 0);
+
+        try {
+            $this->assertSame(5, $this->times()->forReplyAt($night, personWrote: true));
+        } finally {
+            // The rollback does not reach Redis.
+            $this->kanvasApp->del(ConfigurationEnum::SUPPORT_MODE_DELAYED_RESPONSE->value);
+        }
+    }
+
+    public function testALateNightAnswerCountsUnlessAPersonHadWritten(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-21 23:00', 'America/New_York'));
+        $this->dealer->set('un_responded_salesperson_messages', 20);
+        $this->dealer->set('work_hours', ['opens_at_local' => '09:00', 'closes_at_local' => '18:00']);
+        $this->lead->set('ai_mode', 'SUPPORT');
+        $this->lead->set('lead_ai_mode_is_manual', 1);
+        $entry = fn (int $id, int $minutesAgo, MessageSenderTypeEnum $from): ConversationEntry => new ConversationEntry(
+            id: $id,
+            at: now()->subMinutes($minutesAgo),
+            sender: $from,
+            text: "Message {$id}",
+            channel: 'sms',
+        );
+        $late = fn (ConversationEntry ...$entries): bool => array_any(
+            new ConversationRulesService()->findings(new LeadConversation(
+                lead: $this->lead,
+                entries: new Collection($entries),
+                from: now()->startOfDay(),
+                to: now(),
+                answerTimes: $this->times(),
+            )),
+            fn (ConversationFinding $finding): bool => $finding->problem === ConversationProblemEnum::SLOW_ANSWER
+        );
+        $question = $entry(2, 180, MessageSenderTypeEnum::CONTACT);
+        $answer = $entry(3, 160, MessageSenderTypeEnum::AGENT);
+
+        $this->assertTrue($late($question, $answer));
+        $this->assertFalse($late($entry(1, 200, MessageSenderTypeEnum::USER), $question, $answer));
+    }
+
+    public function testACompanyWithNoTimezoneIsOpenWhenTheAgentThinksItIs(): void
+    {
+        $this->dealer->update(['timezone' => null]);
+        $this->dealer->set('work_hours', ['opens_at_local' => '09:00', 'closes_at_local' => '18:00']);
+        $lead = Lead::getById($this->lead->getId(), $this->kanvasApp);
+        $times = AnswerTimes::for($lead);
+
+        foreach (['2026-12-21 12:00', '2026-12-21 20:00'] as $utc) {
+            $at = Carbon::parse($utc, 'UTC');
+            $this->assertSame($lead->company->isWithinWorkingHours($at), $times->isOpenAt($at), $utc);
+        }
+
+        $this->assertSame(
+            ['Time zone: America/New_York', 'Mon 2026-12-21: 09:00 to 18:00'],
+            $times->schedule('2026-12-21', 1)
+        );
     }
 
     public function testAQuestionDueAfterClosingIsNotJudgedWhenTheAgentIsOffByThen(): void

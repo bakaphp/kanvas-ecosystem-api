@@ -19,6 +19,7 @@ use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
+use Throwable;
 
 /**
  * Catalog only: no agent class lists it, so an agent has it when somebody assigns it. It judges our own
@@ -122,6 +123,26 @@ class ConversationReviewReportTool extends Tool
             );
         }
 
+        try {
+            return $this->build($window, $to, $agent_id, $limit);
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->failed('The conversation reviews could not be loaded.', ['status' => 'error']);
+        }
+    }
+
+    /**
+     * @param array{from: Carbon, timezone: string, label: string, ...} $window
+     *
+     * @return array<string, mixed>
+     */
+    private function build(
+        array $window,
+        Carbon $to,
+        ?int $agentId,
+        ?int $limit,
+    ): array {
         // A review keeps the company's own days, not a UTC time.
         $reviews = ConversationReview::query()
             ->fromApp($this->app)
@@ -130,7 +151,7 @@ class ConversationReviewReportTool extends Tool
             ->newestPerConversation()
             ->where('period_to', '>=', $window['from']->copy()->setTimezone($window['timezone'])->toDateString())
             ->where('period_from', '<=', $to->copy()->setTimezone($window['timezone'])->toDateString())
-            ->when($agent_id !== null && $agent_id > 0, fn ($query) => $query->where('agent_id', $agent_id))
+            ->when($agentId !== null && $agentId > 0, fn ($query) => $query->where('agent_id', $agentId))
             ->orderBy('score')
             ->orderByDesc('id')
             ->get();

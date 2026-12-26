@@ -152,6 +152,7 @@ final class ConversationRulesService
     {
         $waiting = null;
         $optedOutOn = null;
+        $personWrote = false;
         $late = [];
 
         foreach ($conversation->messages() as $entry) {
@@ -183,7 +184,7 @@ final class ConversationRulesService
                 continue;
             }
 
-            $limit = $waiting === null ? null : $conversation->answerTimes->forReplyAt($waiting->at);
+            $limit = $waiting === null ? null : $conversation->answerTimes->forReplyAt($waiting->at, $personWrote);
 
             if ($limit !== null
                 && $entry->fromAgent()
@@ -199,6 +200,7 @@ final class ConversationRulesService
                 ];
             }
 
+            $personWrote = $personWrote || ! $entry->fromAgent();
             $waiting = null;
         }
 

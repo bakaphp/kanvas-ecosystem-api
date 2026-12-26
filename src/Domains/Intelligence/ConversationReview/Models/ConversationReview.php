@@ -108,7 +108,7 @@ class ConversationReview extends BaseModel
 
     /**
      * A conversation reviewed again counts by its newest review, unless that one saw less: fewer days, or
-     * the rules alone where the AI had read it.
+     * the rules alone where the AI had read it. Dismissing it does not undo an older one a person confirmed.
      */
     public function scopeNewestPerConversation(Builder $query): Builder
     {
@@ -125,6 +125,11 @@ class ConversationReview extends BaseModel
                     fn (QueryBuilder $read): QueryBuilder => $read
                         ->whereNotNull('newer.model')
                         ->orWhereNull('conversation_reviews.model')
+                )
+                ->where(
+                    fn (QueryBuilder $decided): QueryBuilder => $decided
+                        ->where('newer.status', '!=', ReviewStatusEnum::DISMISSED->value)
+                        ->orWhere('conversation_reviews.status', '!=', ReviewStatusEnum::CONFIRMED->value)
                 )
         );
     }

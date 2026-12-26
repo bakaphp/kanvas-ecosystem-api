@@ -225,7 +225,7 @@ final class ReadConversationAction
     private function facts(): array
     {
         $conversation = $this->conversation;
-        $hours = $conversation->answerTimes->schedule($conversation->from, self::SCHEDULE_DAYS);
+        $hours = $conversation->answerTimes->schedule($conversation->firstDay(), self::SCHEDULE_DAYS);
 
         return array_values(array_filter([
             $this->block('lead_facts', (string) json_encode(

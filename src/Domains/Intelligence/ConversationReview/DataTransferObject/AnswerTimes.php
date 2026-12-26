@@ -7,7 +7,9 @@ namespace Kanvas\Intelligence\ConversationReview\DataTransferObject;
 use Illuminate\Support\Carbon;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Support\BusinessHours;
+use Kanvas\Enums\AppEnums;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 
@@ -22,6 +24,7 @@ final readonly class AnswerTimes
     public function __construct(
         private ?int $replyOpen = self::LIMIT_MINUTES,
         private ?int $replyClosed = self::LIMIT_MINUTES,
+        private ?int $replyClosedAfterPerson = self::LIMIT_MINUTES,
         private ?int $firstOpen = self::LIMIT_MINUTES,
         private ?int $firstClosed = self::LIMIT_MINUTES,
         private ?BusinessHours $hours = null,
@@ -36,18 +39,25 @@ final readonly class AnswerTimes
         $holdsAfterHours = new LeadConfigurationService()->holdsSupportModeAfterHours($lead);
 
         // Support mode waits for a person on purpose, for as long as the company says.
-        $replyWait = (int) ($company->get(ConfigurationEnum::UN_RESPONDED_SALESPERSON_MESSAGES->value)
-            ?? ConfigurationEnum::UN_RESPONDED_SALESPERSON_MESSAGES_DEFAULT);
+        $waitsForPerson = $lead->app->getBool(
+            IntelligenceConfigurationEnum::SUPPORT_MODE_DELAYED_RESPONSE->value,
+            default: true
+        );
+        $replyWait = $waitsForPerson
+            ? (int) ($company->get(ConfigurationEnum::UN_RESPONDED_SALESPERSON_MESSAGES->value)
+                ?? ConfigurationEnum::UN_RESPONDED_SALESPERSON_MESSAGES_DEFAULT)
+            : 0;
         $firstWait = (int) ($company->get(ConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value)
             ?? ConfigurationEnum::MESSAGE_MINUTES_INTERVAL_DEFAULT);
 
         return new self(
             replyOpen: self::minutes($open, $replyWait),
-            // After hours it still waits once a person wrote in the conversation.
-            replyClosed: self::minutes($closed, $replyWait),
+            replyClosed: self::minutes($closed, $holdsAfterHours ? $replyWait : 0),
+            replyClosedAfterPerson: self::minutes($closed, $replyWait),
             firstOpen: self::minutes($open, $firstWait),
             firstClosed: self::minutes($closed, $holdsAfterHours ? $firstWait : 0),
-            hours: new BusinessHours($company),
+            // The same fallback as Companies::isWithinWorkingHours(), which picks the mode the agent answers in.
+            hours: new BusinessHours($company, (string) AppEnums::DEFAULT_TIMEZONE->getValue()),
         );
     }
 
@@ -59,9 +69,16 @@ final readonly class AnswerTimes
         return $this->hours === null || ! $this->hours->hasSchedule() || $this->hours->isOpenAt($at);
     }
 
-    public function forReplyAt(Carbon $at): ?int
+    /**
+     * After hours, support mode waits for a person only where one already wrote, unless the company holds it.
+     */
+    public function forReplyAt(Carbon $at, bool $personWrote = false): ?int
     {
-        return $this->limitAt($at, $this->replyOpen, $this->replyClosed);
+        return $this->limitAt(
+            $at,
+            $this->replyOpen,
+            $personWrote ? $this->replyClosedAfterPerson : $this->replyClosed
+        );
     }
 
     public function forFirstMessageAt(Carbon $at): ?int
@@ -70,17 +87,18 @@ final readonly class AnswerTimes
     }
 
     /**
-     * @return list<string> one line per day, empty when the company set no hours
+     * @param string $firstDay Y-m-d
+     * @return list<string> the time zone and one line per day, empty when the company set no hours
      */
-    public function schedule(Carbon $from, int $days): array
+    public function schedule(string $firstDay, int $days): array
     {
         if ($this->hours === null || ! $this->hours->hasSchedule()) {
             return [];
         }
 
-        $lines = [];
+        $lines = ['Time zone: ' . $this->hours->timezone()];
         for ($i = 0; $i < $days; $i++) {
-            $day = $this->hours->local($from)->startOfDay()->addDays($i);
+            $day = Carbon::parse($firstDay, $this->hours->timezone())->addDays($i);
             $closed = $this->hours->closedAllDayReason($day);
             [$opensAt, $closesAt] = $this->hours->openCloseOn($day);
             $lines[] = $day->format('D Y-m-d') . ': ' . ($closed !== null

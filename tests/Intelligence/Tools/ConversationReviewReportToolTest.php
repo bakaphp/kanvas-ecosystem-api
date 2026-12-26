@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Tools;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Exceptions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -16,6 +17,7 @@ use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ReviewStatusEnum;
 use Kanvas\Intelligence\ConversationReview\Models\ConversationReview;
 use Override;
+use RuntimeException;
 use Tests\TestCase;
 
 final class ConversationReviewReportToolTest extends TestCase
@@ -91,6 +93,32 @@ final class ConversationReviewReportToolTest extends TestCase
 
         $this->assertSame([90], array_column($report['leads_to_check'], 'score'));
         $this->assertSame(1, $report['dismissed_reviews']);
+    }
+
+    public function testDismissingANewerReviewKeepsTheOlderOneAPersonConfirmed(): void
+    {
+        $lead = $this->lead();
+        $this->review($lead, 30, [ConversationProblemEnum::OTHER], ['status' => ReviewStatusEnum::CONFIRMED]);
+        $this->review($lead, 10, [ConversationProblemEnum::OTHER], ['status' => ReviewStatusEnum::DISMISSED]);
+        $unconfirmed = $this->lead();
+        $this->review($unconfirmed, 20, [ConversationProblemEnum::OTHER]);
+        $this->review($unconfirmed, 10, [ConversationProblemEnum::OTHER], ['status' => ReviewStatusEnum::DISMISSED]);
+
+        $this->assertSame([30], array_column($this->report()['leads_to_check'], 'score'));
+    }
+
+    public function testAReportThatCannotBeLoadedSaysSoInsteadOfBreakingTheChat(): void
+    {
+        Exceptions::fake();
+        $this->review($this->lead(), 30, [ConversationProblemEnum::OTHER]);
+        ConversationReview::retrieved(fn () => throw new RuntimeException('The database is gone.'));
+
+        $report = $this->report();
+
+        $this->assertSame('error', $report['status']);
+        $this->assertSame('provider_error', $report['outcome']);
+        $this->assertStringNotContainsString('database is gone', (string) json_encode($report));
+        Exceptions::assertReported(RuntimeException::class);
     }
 
     public function testItKeepsToTheCompanyThePeriodAndTheAgentAskedFor(): void
