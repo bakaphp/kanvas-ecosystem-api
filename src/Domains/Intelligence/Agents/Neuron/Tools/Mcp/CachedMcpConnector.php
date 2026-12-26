@@ -4,16 +4,20 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Mcp;
 
+use Kanvas\Connectors\Mcp\Actions\RequestMcpToolApprovalAction;
 use Kanvas\Connectors\Mcp\Actions\StartMcpAsyncJobAction;
 use Kanvas\Connectors\Mcp\DataTransferObject\McpServerConfig;
 use Kanvas\Connectors\Mcp\Support\McpToolName;
+use Kanvas\Connectors\Mcp\Support\McpToolResult;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Capability\Models\Tool as CapabilityTool;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\Workflow\Models\Integrations;
+use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use NeuronAI\MCP\McpConnector;
+use NeuronAI\MCP\McpException;
 use NeuronAI\Tools\ToolInterface;
 use NeuronAI\Tools\ToolOutput;
 use Override;
@@ -31,6 +35,8 @@ class CachedMcpConnector extends McpConnector
     public const int DEFAULT_MAX_CALLS_PER_TURN = 15;
 
     public const int DEFAULT_MAX_MS_PER_TURN = 60000;
+
+    private const int JSON_RPC_INVALID_PARAMS = -32602;
 
     /** @var array<string, string> public tool name => the name the server published */
     protected array $nameMap = [];
@@ -51,6 +57,9 @@ class CachedMcpConnector extends McpConnector
 
     /** @var list<string> remote tools that start a background job */
     protected array $asyncTools = [];
+
+    /** @var list<string>|null remote names a person approves before each call; null reads the server's list */
+    protected ?array $approvalTools = null;
 
     /** @var array<string, array<string, mixed>> remote tool name => arguments Kanvas fills in */
     protected array $toolArguments = [];
@@ -77,6 +86,7 @@ class CachedMcpConnector extends McpConnector
             'agentId' => $this->agentId,
             'integrationId' => $this->integrationId,
             'asyncTools' => $this->asyncTools,
+            'approvalTools' => $this->approvalTools,
             'toolArguments' => $this->toolArguments,
             'sessionUuid' => $this->sessionUuid,
             'conversationUserId' => $this->conversationUserId,
@@ -96,6 +106,7 @@ class CachedMcpConnector extends McpConnector
         $this->agentId = $data['agentId'] ?? null;
         $this->integrationId = $data['integrationId'] ?? null;
         $this->asyncTools = $data['asyncTools'] ?? [];
+        $this->approvalTools = $data['approvalTools'] ?? null;
         $this->toolArguments = $data['toolArguments'] ?? [];
         $this->sessionUuid = $data['sessionUuid'] ?? null;
         $this->conversationUserId = $data['conversationUserId'] ?? null;
@@ -124,9 +135,15 @@ class CachedMcpConnector extends McpConnector
     /**
      * @param list<string> $asyncTools
      * @param array<string, array<string, mixed>> $toolArguments
+     * @param list<string> $approvalTools
      */
-    public function forIntegration(int $integrationId, array $asyncTools = [], array $toolArguments = []): self
-    {
+    public function forIntegration(
+        int $integrationId,
+        array $asyncTools = [],
+        array $toolArguments = [],
+        array $approvalTools = []
+    ): self {
+        $this->approvalTools = $approvalTools;
         $this->integrationId = $integrationId;
         $this->asyncTools = $asyncTools;
         $this->toolArguments = $toolArguments;
@@ -154,7 +171,30 @@ class CachedMcpConnector extends McpConnector
      */
     public function callRemoteTool(string $remoteName, array $arguments): ToolOutput
     {
-        return parent::invokeTool(['name' => $remoteName], $arguments);
+        return $this->callWithData($remoteName, $arguments);
+    }
+
+    /**
+     * Some servers answer in a sentence and keep the job id and status in `structuredContent`, which Neuron
+     * drops whenever there is text. Only calls Kanvas has to parse get it back: on every call it would bill the
+     * model twice for the same answer.
+     *
+     * @param array<string, mixed> $arguments
+     */
+    private function callWithData(string $remoteName, array $arguments): ToolOutput
+    {
+        $result = (array) ($this->client()->callTool($remoteName, $arguments)['result'] ?? []);
+        $data = $result['structuredContent'] ?? null;
+        $blocks = array_map(
+            $this->contentBlock(...),
+            array_values(array_filter((array) ($result['content'] ?? []), is_array(...))),
+        );
+
+        if (is_array($data) && McpToolResult::json(new ToolOutput($blocks)) === null) {
+            $blocks[] = new TextContent((string) json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        }
+
+        return new ToolOutput($blocks, ($result['isError'] ?? false) === true);
     }
 
     public function callCount(): int
@@ -238,15 +278,87 @@ class CachedMcpConnector extends McpConnector
         $arguments = new McpToolSchema()->decodeArguments((array) ($item['inputSchema'] ?? []), $arguments);
         $arguments = $this->withVendorDefaults($item['name'], $arguments);
 
+        if ($this->needsApproval($item['name'])) {
+            return $this->askForApproval($item['name'], $arguments);
+        }
+
         $startedAt = microtime(true);
 
         try {
-            return $this->handOffIfAsync($item['name'], parent::invokeTool($item, $arguments));
+            return in_array($item['name'], $this->asyncTools, true)
+                ? $this->handOffIfAsync($item['name'], $this->callWithData($item['name'], $arguments))
+                : parent::invokeTool($item, $arguments);
+        } catch (McpException $e) {
+            // Only wrong arguments: nothing ran and the connection is fine, so the model can correct the
+            // call. Anything else still throws, because a failed connection has to mark its grant.
+            if ($e->getCode() !== self::JSON_RPC_INVALID_PARAMS) {
+                throw $e;
+            }
+
+            report($e);
+
+            return ToolOutput::error('The server refused these arguments, so nothing ran. Correct them and call '
+                . 'the tool again: ' . $e->getMessage());
         } finally {
             $this->calls++;
             $this->elapsedMs += (microtime(true) - $startedAt) * 1000;
             $this->emitLedger($item['name'], $publicName);
         }
+    }
+
+    /** A paused run saved without the list still has to respect it. */
+    private function needsApproval(string $remoteName): bool
+    {
+        if ($this->approvalTools === null) {
+            $integration = $this->integrationId !== null ? $this->integration() : null;
+            $this->approvalTools = $integration !== null
+                ? McpServerConfig::fromIntegration($integration)->approvalRequired
+                : [];
+        }
+
+        return in_array($remoteName, $this->approvalTools, true);
+    }
+
+    /**
+     * Never falls through to the call: whatever stops the request from opening also stops the tool.
+     *
+     * @param array<string, mixed> $arguments
+     */
+    private function askForApproval(string $remoteName, array $arguments): ToolOutput
+    {
+        $this->calls++;
+        $agent = $this->agentId !== null ? $this->agent() : null;
+        $integration = $this->integrationId !== null ? $this->integration() : null;
+
+        if ($agent === null || $integration === null || $this->sessionUuid === null) {
+            return ToolOutput::error('Nothing ran: a person has to approve this call, and it can only be asked '
+                . 'from a conversation or a task.');
+        }
+
+        try {
+            $call = new RequestMcpToolApprovalAction(
+                agent: $agent,
+                integration: $integration,
+                remoteToolName: $remoteName,
+                arguments: $arguments,
+                sessionUuid: $this->sessionUuid,
+                usersId: $this->conversationUserId,
+            )->execute();
+        } catch (Throwable $e) {
+            report($e);
+
+            return ToolOutput::error('Nothing ran: a person has to approve this call and the request could not be opened.');
+        }
+
+        return $call->awaitsApproval()
+            ? ToolOutput::text((string) json_encode([
+                'status' => 'waiting_for_approval',
+                'message' => 'Nothing has run yet. A person was asked to approve exactly this call. If they do, '
+                    . 'Kanvas runs it and wakes you here with the result; if not, it wakes you with the reason. '
+                    . 'Do not call it again. If this is for a task, leave its status alone. Finish what does not '
+                    . 'depend on it, then end your turn.',
+            ]))
+            : ToolOutput::error($call->resumeInstruction());
     }
 
     /**
@@ -292,8 +404,8 @@ class CachedMcpConnector extends McpConnector
             'live_url' => $job->live_url,
             'message' => 'This job runs in the background and can take several minutes. Kanvas posts the live '
                 . 'browser link into this conversation as soon as there is one, and will wake you here with '
-                . 'the result when the job ends. Do not call the status tool to check on it. Tell the user '
-                . 'it has started and end your turn.',
+                . 'the result when the job ends. Do not call the status tool to check on it. If this is for a '
+                . 'task, leave its status alone: it is not done yet. Tell the user it has started and end your turn.',
         ], JSON_UNESCAPED_SLASHES));
     }
 

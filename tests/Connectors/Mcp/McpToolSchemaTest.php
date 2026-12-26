@@ -150,6 +150,52 @@ final class McpToolSchemaTest extends TestCase
         );
     }
 
+    public function testAnOptionalFieldKeepsItsRealShape(): void
+    {
+        $properties = $this->declarations()['tavily__tavily_search']['parameters']['properties'];
+
+        $this->assertSame('array', $properties['include_domains']['type']);
+        $this->assertSame('string', $properties['include_domains']['items']['type']);
+        $this->assertSame('Only these domains.', $properties['include_domains']['description']);
+        $this->assertSame('integer', $properties['max_results']['type']);
+        $this->assertSame(['day', 'week'], $properties['time_range']['enum']);
+        $this->assertSame('string', $properties['country_or_codes']['type'], 'Two real shapes have no single type.');
+    }
+
+    /** Higgsfield's `generate_video`: as a string, the model never learned there were fields to fill. */
+    public function testAUnionLedByAnObjectOffersItsFields(): void
+    {
+        $params = $this->declarations()['higgsfield__generate_video']['parameters']['properties']['params'];
+
+        $this->assertSame('object', $params['type']);
+        $this->assertSame(['prompt', 'aspect_ratio', 'medias', 'ref'], array_keys($params['properties']));
+        $this->assertSame('string', $params['properties']['prompt']['type']);
+        $this->assertSame([], $params['required'] ?? [], 'Only what every shape requires is required.');
+
+        $media = $params['properties']['medias']['items'];
+        $this->assertSame(['value', 'role'], $media['required']);
+        $this->assertSame(['video', 'start_image', 'image'], $media['properties']['role']['enum']);
+    }
+
+    public function testAnOptionalObjectTheModelLeftNullIsNotSent(): void
+    {
+        $transport = FakeMcpServer::handshakeThenCalls(['content' => [['type' => 'text', 'text' => 'ok']]]);
+        $connector = new CachedMcpConnector(['transport' => $transport]);
+        $connector->toolsFromDescriptors([$this->tavilySearch()], 'tavily');
+
+        $connector->invokeTool(
+            [...$this->tavilySearch(), 'name' => 'tavily__tavily_search'],
+            ['query' => 'kanvas', 'include_domains' => ['kanvas.dev'], 'options' => null]
+        );
+
+        $call = array_values(array_filter($transport->getSent(), fn (array $m): bool => ($m['method'] ?? '') === 'tools/call'));
+
+        $this->assertSame(
+            ['query' => 'kanvas', 'include_domains' => ['kanvas.dev']],
+            $call[0]['params']['arguments']
+        );
+    }
+
     /**
      * @return array<string, array<string, mixed>>
      */
@@ -162,9 +208,78 @@ final class McpToolSchemaTest extends TestCase
             ...$connector->toolsFromDescriptors([$this->jiraCreateIssue()], 'jira'),
             ...$connector->toolsFromDescriptors([$this->calendarCreateEvent()], 'calendar'),
             ...$connector->toolsFromDescriptors([$this->analyticsRunReport()], 'analytics'),
+            ...$connector->toolsFromDescriptors([$this->tavilySearch()], 'tavily'),
+            ...$connector->toolsFromDescriptors([$this->higgsfieldGenerateVideo()], 'higgsfield'),
         ];
 
         return array_column(new GeminiToolMapper()->map($tools)['functionDeclarations'], null, 'name');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function higgsfieldGenerateVideo(): array
+    {
+        $string = ['type' => 'string'];
+        $reference = ['type' => 'object', 'required' => ['ref'], 'properties' => ['ref' => $string]];
+        $media = static fn (array $role): array => [
+            'type' => 'object',
+            'required' => ['value', 'role'],
+            'properties' => ['value' => $string, 'role' => [...$string, ...$role]],
+        ];
+
+        return [
+            'name' => 'generate_video',
+            'inputSchema' => [
+                'type' => 'object',
+                'required' => ['params'],
+                'properties' => ['params' => ['anyOf' => [
+                    ['anyOf' => [
+                        ['type' => 'object', 'properties' => [
+                            'prompt' => ['anyOf' => [$string, $reference]],
+                            'aspect_ratio' => $string,
+                            'medias' => ['type' => 'array', 'items' => ['oneOf' => [
+                                $media(['const' => 'video']),
+                                $media(['enum' => ['start_image', 'image']]),
+                            ]]],
+                        ]],
+                        $string,
+                    ]],
+                    $reference,
+                ]]],
+            ],
+        ];
+    }
+
+    /**
+     * A Pydantic server's optional fields: each one is a union with null.
+     *
+     * @return array<string, mixed>
+     */
+    private function tavilySearch(): array
+    {
+        $null = ['type' => 'null'];
+
+        return [
+            'name' => 'tavily_search',
+            'inputSchema' => [
+                'type' => 'object',
+                'required' => ['query'],
+                'properties' => [
+                    'query' => ['type' => 'string'],
+                    'include_domains' => [
+                        'anyOf' => [['type' => 'array', 'items' => ['type' => 'string']], $null],
+                        'description' => 'Only these domains.',
+                    ],
+                    'max_results' => ['anyOf' => [['type' => 'integer'], $null]],
+                    'time_range' => ['anyOf' => [['type' => 'string', 'enum' => ['day', 'week']], $null]],
+                    'country_or_codes' => [
+                        'anyOf' => [['type' => 'string'], ['type' => 'array', 'items' => ['type' => 'string']], $null],
+                    ],
+                    'options' => ['anyOf' => [['type' => 'object'], $null]],
+                ],
+            ],
+        ];
     }
 
     /**

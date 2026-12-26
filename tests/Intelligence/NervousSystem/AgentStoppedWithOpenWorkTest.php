@@ -13,10 +13,13 @@ use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Models\AgentConversation;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Capability\Enums\McpAsyncJobStatusEnum;
+use Kanvas\NervousSystem\Capability\Models\McpAsyncJob;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
+use Kanvas\NervousSystem\Plan\Jobs\RunTaskWorkerJob;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
@@ -62,6 +65,44 @@ final class AgentStoppedWithOpenWorkTest extends TestCase
         $this->takeTurn($turn, $plan, $task);
 
         Bus::assertDispatchedTimes(ReportStuckPlanJob::class, 1);
+    }
+
+    /** "The video has started" is not the finished video: the task waits for it, and nobody is told it stopped. */
+    #[DataProvider('taskTurns')]
+    public function testATurnThatStartedABackgroundJobParksItsTask(string $jobClass): void
+    {
+        [$plan, $task] = $this->delegatedWork();
+        $session = Session::firstOrCreateForEntity($task, create: ['agents_id' => $task->agent_id]);
+        $running = new McpAsyncJob();
+        $running->forceFill([
+            'apps_id' => $plan->apps_id,
+            'companies_id' => $plan->companies_id,
+            'agents_id' => $task->agent_id,
+            'integrations_id' => 1,
+            'users_id' => $plan->users_id,
+            'session_uuid' => $session->uuid,
+            'start_tool' => 'generate_video',
+            'external_id' => 'v-1',
+            'status' => McpAsyncJobStatusEnum::RUNNING->value,
+            'expires_at' => now()->addHour(),
+        ])->saveOrFail();
+        $this->fakeJobs();
+
+        new $jobClass($task)->handle();
+
+        $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
+        Bus::assertNotDispatched(ReportStuckPlanJob::class);
+    }
+
+    /**
+     * @return array<string, array{0: class-string}>
+     */
+    public static function taskTurns(): array
+    {
+        return [
+            'board turn' => [WakeAgentForTaskJob::class],
+            'worker' => [RunTaskWorkerJob::class],
+        ];
     }
 
     public function testTheAgentThatAskedGetsTheWorkersOwnWords(): void

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Mcp;
 
 use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\CachedMcpConnector;
+use NeuronAI\MCP\McpException;
 use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\TrackByInputs;
 use Tests\Stubs\Connectors\Mcp\FakeMcpServer;
@@ -66,6 +67,30 @@ final class CachedMcpConnectorTest extends TestCase
         $this->assertInstanceOf(ToolOutput::class, $second);
         $this->assertStringContainsString('budget exhausted', $second->getText());
         $this->assertSame(1, $connector->callCount(), 'The refused call must not reach the vendor.');
+    }
+
+    public function testTheModelReadsWhyItsArgumentsWereRefused(): void
+    {
+        $transport = FakeMcpServer::handshakeThenRefusal(-32602, 'include_domains should be a valid list');
+        $connector = new CachedMcpConnector(['transport' => $transport]);
+        $connector->toolsFromDescriptors(FakeMcpServer::twoTools(), 'jira');
+
+        $answer = $connector->invokeTool(['name' => 'jira__createJiraIssue'], ['summary' => 'hi']);
+
+        $this->assertTrue($answer->isError());
+        $this->assertStringContainsString('include_domains should be a valid list', $answer->getText());
+        $this->assertSame(1, $connector->callCount(), 'A refused call still spends the turn budget.');
+    }
+
+    public function testAnyOtherRefusalStillEndsTheCall(): void
+    {
+        $transport = FakeMcpServer::handshakeThenRefusal(-32603, 'internal error');
+        $connector = new CachedMcpConnector(['transport' => $transport]);
+        $connector->toolsFromDescriptors(FakeMcpServer::twoTools(), 'jira');
+
+        $this->expectException(McpException::class);
+
+        $connector->invokeTool(['name' => 'jira__createJiraIssue'], ['summary' => 'hi']);
     }
 
     /** KANVAS-ECOSYSTEM-64Q: reading eleven different files must not share one per-name budget of ten. */

@@ -44,6 +44,14 @@ final class FakeMcpServer
         return new FakeMcpTransport(...$responses);
     }
 
+    public static function handshakeThenRefusal(int $code, string $message): McpTransportInterface
+    {
+        return new FakeMcpTransport(
+            self::initializeResponse(),
+            ['jsonrpc' => '2.0', 'id' => 2, 'error' => ['code' => $code, 'message' => $message]],
+        );
+    }
+
     /**
      * @return array<string, mixed>
      */

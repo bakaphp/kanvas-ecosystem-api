@@ -16,6 +16,9 @@ use Kanvas\Workflow\Models\Integrations;
  * `id_field` names the job id in the start tool's result AND the status tool's argument, unless the
  * vendor spells them differently (Pomerado answers `id` and `get_job` takes `job_id`): then
  * `status_id_argument` names the argument.
+ *
+ * A field can be a path (`results.0.id`). `start_status_field` is where the start tool's own result keeps the
+ * status, when that is not where the status tool keeps it.
  */
 final readonly class McpAsyncJobConfig
 {
@@ -35,6 +38,7 @@ final readonly class McpAsyncJobConfig
         public int $pollSeconds = self::DEFAULT_POLL_SECONDS,
         public int $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
         public ?string $statusIdArgument = null,
+        public ?string $startStatusField = null,
     ) {
     }
 
@@ -66,6 +70,7 @@ final readonly class McpAsyncJobConfig
             pollSeconds: max(5, (int) ($block['poll_seconds'] ?? self::DEFAULT_POLL_SECONDS)),
             timeoutSeconds: max(60, (int) ($block['timeout_seconds'] ?? self::DEFAULT_TIMEOUT_SECONDS)),
             statusIdArgument: Str::trimmedStringOrNull($block['status_id_argument'] ?? null),
+            startStatusField: Str::trimmedStringOrNull($block['start_status_field'] ?? null),
         );
     }
 
@@ -98,7 +103,7 @@ final readonly class McpAsyncJobConfig
      */
     public function jobIdFrom(array $payload): ?string
     {
-        return $this->scalar($payload[$this->idField] ?? null);
+        return $this->scalar(data_get($payload, $this->idField));
     }
 
     /**
@@ -106,7 +111,15 @@ final readonly class McpAsyncJobConfig
      */
     public function statusFrom(array $payload): ?string
     {
-        return $this->scalar($payload[$this->statusField] ?? null);
+        return $this->scalar(data_get($payload, $this->statusField));
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    public function startStatusFrom(array $payload): ?string
+    {
+        return $this->scalar(data_get($payload, $this->startStatusField ?? $this->statusField));
     }
 
     /**
@@ -118,7 +131,7 @@ final readonly class McpAsyncJobConfig
             return null;
         }
 
-        $url = $this->scalar($payload[$this->liveUrlField] ?? null);
+        $url = $this->scalar(data_get($payload, $this->liveUrlField));
 
         return $url !== null && str_starts_with($url, 'https://') ? $url : null;
     }

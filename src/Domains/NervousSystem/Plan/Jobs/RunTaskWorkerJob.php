@@ -25,6 +25,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\Actions\WaitOnBackgroundJobAction;
 use Kanvas\NervousSystem\Plan\Actions\WaitOnDelegatedWorkAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
@@ -32,7 +33,6 @@ use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
-use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -166,6 +166,10 @@ class RunTaskWorkerJob implements ShouldQueue
             return;
         }
 
+        if (new WaitOnBackgroundJobAction($this->task, $this->workerSession())->execute()) {
+            return;
+        }
+
         // A worker that says it could not do the work must not close its own task. The people-audit
         // task returned "### Task Status Report: Blocked — the health report does not expose that
         // metric" and was still marked done; the orchestrator then reported the count as 0, because a
@@ -201,7 +205,6 @@ class RunTaskWorkerJob implements ShouldQueue
             durationMs: (int) ((microtime(true) - $startedAt) * 1000.0),
         );
 
-        $this->startNextInLine();
         $this->wakeOrchestratorIfUnbatched();
     }
 
@@ -262,28 +265,6 @@ class RunTaskWorkerJob implements ShouldQueue
             $this->task->plan->getId(),
             $untried,
         );
-    }
-
-    /**
-     * A factory task that was assigned while this one ran has been waiting for it (`WakeAgentForTaskJob`);
-     * it starts now that this one is done. Only on done: a blocked task stops the line for the
-     * orchestrator to decide.
-     */
-    private function startNextInLine(): void
-    {
-        $next = $this->task->nextInLine();
-        $agent = $next?->agent;
-
-        if ($next === null || $agent === null) {
-            return;
-        }
-
-        // A Kanvas step after a factory step was held for it (WakeAgentForTaskJob), so it starts here too.
-        if (! $this->task->runsInFactory() && ! CodingChatSettingEnum::runsTaskInFactory($agent, $next->fullText())) {
-            return;
-        }
-
-        WakeAgentForTaskJob::dispatch($next);
     }
 
     /**

@@ -11,6 +11,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesTaskForTool;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Support\MentionHandle;
 use NeuronAI\Tools\PropertyType;
@@ -130,7 +131,23 @@ class AssignNervousSystemTaskTool extends Tool
             // display name ("Format Specialist") becomes "@Format" and reaches nobody.
             'agent_handle' => MentionHandle::forUser($agent->user, $this->app),
             'plan_owner_set' => $adoptedPlan,
+            ...$this->whenItStarts($task),
             ...$this->whereItRuns($agent, $task),
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function whenItStarts(Task $task): array
+    {
+        if ($task->status !== TaskStatusEnum::PENDING->value || ! $task->waitsOnEarlierTasks()) {
+            return [];
+        }
+
+        return [
+            'starts' => 'Not yet: it starts by itself when the earlier steps of its plan are done or skipped. '
+                . 'Do not assign it again. If an earlier step is blocked, fix or skip that one.',
         ];
     }
 
