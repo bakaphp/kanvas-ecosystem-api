@@ -53,15 +53,18 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
 
     public int $uniqueFor = 600;
 
-    /** Not promoted: a job queued before a deploy carries no worker, and needs the default. */
-    public ?Agent $worker = null;
+    /**
+     * What the agent said when its reply is not on the plan's channel. Not promoted: a job queued before a
+     * deploy carries none, and needs the default.
+     */
+    public ?string $reply = null;
 
     public function __construct(
         public readonly Plan $plan,
         public readonly Agent $creator,
-        ?Agent $worker = null,
+        ?string $reply = null,
     ) {
-        $this->worker = $worker;
+        $this->reply = $reply;
         $this->onQueue('nervous-system-project');
     }
 
@@ -70,9 +73,8 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
         return (string) $this->plan->getId();
     }
 
-    public static function schedule(Plan $plan, ?Agent $worker = null): void
+    public static function schedule(Plan $plan, ?Agent $worker, ?string $reply = null): void
     {
-        $worker ??= $plan->agent;
         $creator = $plan->agentAwaitingIt();
 
         // `WakeAgentForPlanJob` already hands a factory agent's blocked tasks to the creator.
@@ -82,16 +84,17 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
             return;
         }
 
-        self::dispatch($plan, $creator, $worker)->delay(now()->addSeconds(self::DELAY_SECONDS));
+        self::dispatch($plan, $creator, $reply)->delay(now()->addSeconds(self::DELAY_SECONDS));
     }
 
     /** An agent can end its turn with a question in a note, which notifies nobody and changes no status. */
-    public static function scheduleIfLeftIdle(Plan $plan, ?Agent $worker = null): void
+    public static function scheduleIfLeftIdle(Plan $plan, Agent $worker, ?string $reply = null): void
     {
-        $plan->refresh();
+        // A copy: the plan can be reassigned mid-turn, and the caller still has to post as the agent that ran.
+        $current = $plan->fresh();
 
-        if ($plan->isIdle()) {
-            self::schedule($plan, $worker);
+        if ($current?->isIdle()) {
+            self::schedule($current, $worker, $reply);
         }
     }
 
@@ -121,6 +124,7 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
                 : $this->idleFact($plan, isLast: $idleReports + 1 === self::MAX_IDLE_REPORTS_PER_DAY),
             wakeAgent: $this->creator,
             aboutPlan: $plan,
+            factSaysWhatToDo: ! $stuck,
         );
 
         // After the dispatch: a wake that never left must not count toward the daily limit.
@@ -150,7 +154,7 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
 
     private function idleFact(Plan $plan, bool $isLast): string
     {
-        $worker = ($this->worker ?? $plan->agent)?->name ?? 'its assignee';
+        $worker = $this->whoHoldsTheWork($plan);
         $note = $this->lastAgentNote($plan);
 
         return sprintf(
@@ -174,8 +178,26 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
         );
     }
 
+    /** Read when the report is sent: the work can change hands after the turn that left it. */
+    private function whoHoldsTheWork(Plan $plan): string
+    {
+        $names = $plan->steps()
+            ->open()
+            ->with('agent')
+            ->get()
+            ->map(fn (Task $step): ?string => ($step->agent ?? $plan->agent)?->name)
+            ->filter()
+            ->unique();
+
+        return $names->isNotEmpty() ? $names->implode(', ') : ($plan->agent?->name ?? 'its assignee');
+    }
+
     private function lastAgentNote(Plan $plan): ?string
     {
+        if ($this->reply !== null) {
+            return Str::trimToNull(Str::limit($this->reply, self::NOTE_CHARS));
+        }
+
         $note = $plan->recentActivityMessages(self::NOTES_LOOKBACK)->first(
             static fn (Message $message): bool => AgentChannelActivity::isAgentAuthored($message)
                 && ! AgentChannelActivity::isCompactionNote($message)

@@ -159,7 +159,7 @@ final class RespondToMentionJob implements ShouldQueue
         )->execute();
 
         if ($subjectEntity instanceof Plan && $this->agent->is($subjectEntity->agent)) {
-            ReportStuckPlanJob::scheduleIfLeftIdle($subjectEntity);
+            ReportStuckPlanJob::scheduleIfLeftIdle($subjectEntity, $this->agent);
         }
 
         // An agent that answers an acknowledgement with an acknowledgement is the loop the budget was

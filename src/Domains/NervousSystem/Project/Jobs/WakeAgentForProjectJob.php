@@ -89,6 +89,12 @@ class WakeAgentForProjectJob implements ShouldQueue
     public int $tries = 6;
     public int $maxExceptions = 3;
 
+    /**
+     * The fact carries its own instruction, so the general "reassign it and say nothing" must not follow it.
+     * Not promoted: a wake queued before a deploy needs the default.
+     */
+    public bool $factSaysWhatToDo = false;
+
     private ?Message $mention = null;
 
     /**
@@ -120,7 +126,9 @@ class WakeAgentForProjectJob implements ShouldQueue
         public readonly ?Plan $reportsOn = null,
         public readonly ?Plan $aboutPlan = null,
         public readonly ?string $blockOutcomeId = null,
+        bool $factSaysWhatToDo = false,
     ) {
+        $this->factSaysWhatToDo = $factSaysWhatToDo;
         $this->onQueue('nervous-system-project');
 
         if ($this->waitsForTheLock()) {
@@ -678,7 +686,7 @@ class WakeAgentForProjectJob implements ShouldQueue
             : '';
 
         // A finish is always news to the person. Anything else is news only when it cannot be put right.
-        $unfinished = $this->reportsOn === null
+        $unfinished = $this->reportsOn === null && ! $this->factSaysWhatToDo
             ? 'If you can fix it by reassigning, do that and reply ' . self::NO_UPDATE_SENTINEL . '. Otherwise tell the '
                 . "person plainly what is stuck and what is needed, including when it needs an admin.\n\n"
             : '';

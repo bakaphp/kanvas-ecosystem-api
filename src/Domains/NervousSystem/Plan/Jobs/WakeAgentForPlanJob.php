@@ -237,7 +237,7 @@ class WakeAgentForPlanJob implements ShouldQueue
             durationMs: $durationMs,
         );
 
-        ReportStuckPlanJob::scheduleIfLeftIdle($this->plan);
+        ReportStuckPlanJob::scheduleIfLeftIdle($this->plan, $agent);
 
         // Silence is a valid answer to a waiting run the agent cannot settle; posting the sentinel would
         // put a bare NO_UPDATE on the board.

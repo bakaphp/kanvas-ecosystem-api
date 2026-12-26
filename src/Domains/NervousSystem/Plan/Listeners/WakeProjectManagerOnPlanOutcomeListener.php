@@ -36,7 +36,7 @@ class WakeProjectManagerOnPlanOutcomeListener
     public function handle(PlanBroadcast $event): void
     {
         if ($this->leftThePlanStuck($event)) {
-            ReportStuckPlanJob::schedule($event->plan);
+            ReportStuckPlanJob::schedule($event->plan, $event->plan->agent);
 
             return;
         }

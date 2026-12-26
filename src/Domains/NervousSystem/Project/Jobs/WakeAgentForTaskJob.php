@@ -132,7 +132,7 @@ class WakeAgentForTaskJob implements ShouldQueue
 
         // Only for its own task: the plan's other pending ones may be with agents still on their turn.
         if ($this->task->refresh()->status === TaskStatusEnum::PENDING->value) {
-            ReportStuckPlanJob::scheduleIfLeftIdle($plan, $agent);
+            ReportStuckPlanJob::scheduleIfLeftIdle($plan, $agent, $response);
         }
 
         $reply = new PostProjectMessageAction(

@@ -23,7 +23,9 @@ use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeWorkerForPlanJob;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Models\UsersAssociatedApps;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionMethod;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 
@@ -78,6 +80,52 @@ final class AgentStoppedWithOpenWorkTest extends TestCase
         );
     }
 
+    /** A task's reply goes to the project's channel, where the plan's activity never shows it. */
+    public function testATaskWorkersReplyReachesTheAgentThatAsked(): void
+    {
+        [, $task] = $this->delegatedWork();
+        $this->fakeJobs();
+
+        new WakeAgentForTaskJob($task)->handle();
+        Bus::dispatched(ReportStuckPlanJob::class)->first()?->handle();
+
+        Bus::assertDispatched(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => str_contains((string) $job->triggerMessage, 'Hola Mundo')
+        );
+    }
+
+    public function testWorkHandedOnBeforeTheReportNamesWhoHoldsItNow(): void
+    {
+        [$plan, $task] = $this->delegatedWork();
+        $next = $this->agentNamed('Next ');
+        $task->agent_id = $next->getId();
+        $task->saveQuietly();
+        $this->fakeJobs();
+
+        $this->report($plan);
+
+        Bus::assertDispatched(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => str_contains((string) $job->triggerMessage, 'worked by ' . $next->name)
+        );
+    }
+
+    /** "Reassign it and reply NO_UPDATE" after "do not send it back again" would leave the person untold. */
+    public function testTheReportsInstructionIsNotContradictedByTheGeneralOne(): void
+    {
+        [$plan] = $this->delegatedWork();
+        $this->fakeJobs();
+
+        $this->report($plan);
+
+        $wake = Bus::dispatched(WakeAgentForProjectJob::class)->first();
+        $prompt = new ReflectionMethod($wake, 'delegatedOutcomeMessage')->invoke($wake, $plan);
+
+        $this->assertStringContainsString('has stopped', $prompt);
+        $this->assertStringNotContainsString('If you can fix it by reassigning', $prompt);
+    }
+
     /** The project manager can own the plan and hand one task to a specialist. */
     public function testATaskWorkersStopNamesTheWorkerNotThePlansOwner(): void
     {
@@ -122,7 +170,7 @@ final class AgentStoppedWithOpenWorkTest extends TestCase
         $delegated->saveQuietly();
         $this->fakeJobs();
 
-        ReportStuckPlanJob::scheduleIfLeftIdle($delegated);
+        ReportStuckPlanJob::scheduleIfLeftIdle($delegated, $delegated->agent);
 
         Bus::assertNotDispatched(ReportStuckPlanJob::class);
     }
@@ -160,7 +208,7 @@ final class AgentStoppedWithOpenWorkTest extends TestCase
         $plan->saveQuietly();
         $this->fakeJobs();
 
-        ReportStuckPlanJob::scheduleIfLeftIdle($plan);
+        ReportStuckPlanJob::scheduleIfLeftIdle($plan, $plan->refresh()->agent);
 
         Bus::assertNotDispatched(ReportStuckPlanJob::class);
     }
@@ -275,7 +323,25 @@ final class AgentStoppedWithOpenWorkTest extends TestCase
 
     private function someoneElse(): Users
     {
-        return Users::query()->where('id', '!=', $this->user()->getId())->where('is_deleted', 0)->firstOrFail();
+        $user = Users::factory()->create();
+
+        UsersAssociatedApps::updateOrCreate(
+            [
+                'users_id' => $user->getId(),
+                'apps_id' => app(Apps::class)->getId(),
+                'companies_id' => 0,
+            ],
+            [
+                'identify_id' => (string) $user->getId(),
+                'displayname' => 'other' . fake()->unique()->lexify('?????'),
+                'password' => $user->password,
+                'email' => $user->email,
+                'user_active' => 1,
+                'status' => 1,
+            ],
+        );
+
+        return $user;
     }
 
     private function user(): Users

@@ -151,7 +151,7 @@ class WakeWorkerForPlanJob implements ShouldQueue
             durationMs: $durationMs,
         );
 
-        ReportStuckPlanJob::scheduleIfLeftIdle($this->plan);
+        ReportStuckPlanJob::scheduleIfLeftIdle($this->plan, $agent);
 
         // Only post the final reply if the worker didn't already comment during the run — otherwise
         // the reply just duplicates the comment it already left on the plan.
