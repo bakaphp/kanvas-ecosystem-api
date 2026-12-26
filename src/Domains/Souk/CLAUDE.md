@@ -30,6 +30,15 @@ cancelled before shipping has no invoice; a partially shipped order has more tha
   A native Kanvas sale goes `CreateInvoiceAction → IssueInvoiceAction`, which posts the JE. Never route
   an imported invoice through the native path (it double-counts revenue).
 
+## Checkout prices and open-amount variants
+
+`createOrderFromCart` sells at the catalog price and ignores the `price` a client sends. The exception is a
+variant the buyer prices (a Paso Rápido top-up, a donation): give it the variant attribute **Open Amount**
+(slug `open-amount`) with the value `1`, and checkout takes the sent price, which must be above zero. Never
+decide this from the request (`order_type`, metadata): that lets a client pick the price of any product.
+Without the attribute such a variant totals 0, and `isPaid()` is true for an order that owes 0, so its first
+payment fails with "Order already paid".
+
 ## B2B company group
 
 Under `USE_B2B_COMPANY_GROUP` an order is created on the app's global company (`B2B_GLOBAL_COMPANY`)
