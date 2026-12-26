@@ -7,7 +7,7 @@ namespace Tests\Intelligence\ConversationReview;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\ConversationReview\DataTransferObject\AnswerTimes;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\AgentAnswerLimits;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
@@ -298,11 +298,11 @@ final class ConversationRulesServiceTest extends TestCase
         $this->assertSame([], $this->findings([$this->customer('Thanks!', now()->subMinutes(200)), $late()]));
         $this->assertSame([], $this->findings(
             [$question(), $late()],
-            answerTimes: new AnswerTimes(replyOpen: null)
+            answerLimits: new AgentAnswerLimits(replyOpen: null)
         ), 'the AI was off then');
         $this->assertSame([], $this->findings(
             [$question(), $late()],
-            answerTimes: new AnswerTimes(replyOpen: 120)
+            answerLimits: new AgentAnswerLimits(replyOpen: 120)
         ), 'support mode waits for a person');
     }
 
@@ -327,7 +327,7 @@ final class ConversationRulesServiceTest extends TestCase
         $this->assertSame([], $this->findings(
             [$first()],
             firstMessageDueFrom: $cameIn,
-            answerTimes: new AnswerTimes(firstOpen: 65)
+            answerLimits: new AgentAnswerLimits(firstOpen: 65)
         ));
     }
 
@@ -371,7 +371,7 @@ final class ConversationRulesServiceTest extends TestCase
         array $entries,
         bool $handedOff = false,
         bool $aiOn = true,
-        AnswerTimes $answerTimes = new AnswerTimes(),
+        AgentAnswerLimits $answerLimits = new AgentAnswerLimits(),
         ?Carbon $firstMessageDueFrom = null,
     ): array {
         return new ConversationRulesService()->findings(new LeadConversation(
@@ -381,7 +381,7 @@ final class ConversationRulesServiceTest extends TestCase
             to: now(),
             handedOff: $handedOff,
             aiOn: $aiOn,
-            answerTimes: $answerTimes,
+            answerLimits: $answerLimits,
             firstMessageDueFrom: $firstMessageDueFrom,
         ));
     }

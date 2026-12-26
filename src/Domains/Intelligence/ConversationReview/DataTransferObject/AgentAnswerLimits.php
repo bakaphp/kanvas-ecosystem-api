@@ -17,7 +17,7 @@ use Kanvas\Intelligence\Services\LeadConfigurationService;
  * How many minutes the agent has to answer on a lead, by the AI mode the lead has now. Null: the answer is
  * not the agent's to give then, or a person approves it first.
  */
-final readonly class AnswerTimes
+final readonly class AgentAnswerLimits
 {
     public const int LIMIT_MINUTES = 5;
 

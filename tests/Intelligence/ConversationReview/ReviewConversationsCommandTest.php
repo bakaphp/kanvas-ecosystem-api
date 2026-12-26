@@ -18,7 +18,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Intelligence\ConversationReview\Actions\ReadConversationAction;
-use Kanvas\Intelligence\ConversationReview\DataTransferObject\AnswerTimes;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\AgentAnswerLimits;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
@@ -275,7 +275,7 @@ final class ReviewConversationsCommandTest extends TestCase
             $this->lead->set('ai_mode', $mode);
             $this->lead->set('lead_ai_mode_is_manual', 1);
 
-            return $this->times()->forReplyAt(now());
+            return $this->limits()->forReplyAt(now());
         };
 
         $this->assertSame(5, $minutes('FULL_ON'));
@@ -292,16 +292,16 @@ final class ReviewConversationsCommandTest extends TestCase
         $this->lead->set('lead_ai_mode_is_manual', 1);
         $night = Carbon::parse('2026-12-21 20:00', 'America/New_York');
 
-        $this->assertSame(5, $this->times()->forReplyAt($night));
-        $this->assertSame(25, $this->times()->forReplyAt($night, personWrote: true));
+        $this->assertSame(5, $this->limits()->forReplyAt($night));
+        $this->assertSame(25, $this->limits()->forReplyAt($night, personWrote: true));
 
         $this->dealer->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, 1);
-        $this->assertSame(25, $this->times()->forReplyAt($night));
+        $this->assertSame(25, $this->limits()->forReplyAt($night));
 
         $this->kanvasApp->set(ConfigurationEnum::SUPPORT_MODE_DELAYED_RESPONSE->value, 0);
 
         try {
-            $this->assertSame(5, $this->times()->forReplyAt($night, personWrote: true));
+            $this->assertSame(5, $this->limits()->forReplyAt($night, personWrote: true));
         } finally {
             // The rollback does not reach Redis.
             $this->kanvasApp->del(ConfigurationEnum::SUPPORT_MODE_DELAYED_RESPONSE->value);
@@ -328,7 +328,7 @@ final class ReviewConversationsCommandTest extends TestCase
                 entries: new Collection($entries),
                 from: now()->startOfDay(),
                 to: now(),
-                answerTimes: $this->times(),
+                answerLimits: $this->limits(),
             )),
             fn (ConversationFinding $finding): bool => $finding->problem === ConversationProblemEnum::SLOW_ANSWER
         );
@@ -344,16 +344,16 @@ final class ReviewConversationsCommandTest extends TestCase
         $this->dealer->update(['timezone' => null]);
         $this->dealer->set('work_hours', ['opens_at_local' => '09:00', 'closes_at_local' => '18:00']);
         $lead = Lead::getById($this->lead->getId(), $this->kanvasApp);
-        $times = AnswerTimes::for($lead);
+        $limits = AgentAnswerLimits::for($lead);
 
         foreach (['2026-12-21 12:00', '2026-12-21 20:00'] as $utc) {
             $at = Carbon::parse($utc, 'UTC');
-            $this->assertSame($lead->company->isWithinWorkingHours($at), $times->isOpenAt($at), $utc);
+            $this->assertSame($lead->company->isWithinWorkingHours($at), $limits->isOpenAt($at), $utc);
         }
 
         $this->assertSame(
             ['Time zone: America/New_York', 'Mon 2026-12-21: 09:00 to 18:00'],
-            $times->schedule('2026-12-21', 1)
+            $limits->schedule('2026-12-21', 1)
         );
     }
 
@@ -363,12 +363,12 @@ final class ReviewConversationsCommandTest extends TestCase
         $hours = new BusinessHours($this->dealer);
         $at = fn (string $time): Carbon => Carbon::parse('2026-12-21 ' . $time, 'America/New_York');
 
-        $offAtNight = new AnswerTimes(replyClosed: null, hours: $hours);
+        $offAtNight = new AgentAnswerLimits(replyClosed: null, hours: $hours);
         $this->assertSame(5, $offAtNight->forReplyAt($at('17:00')));
         $this->assertNull($offAtNight->forReplyAt($at('17:58')));
         $this->assertNull($offAtNight->forReplyAt($at('20:00')));
 
-        $waitsByDay = new AnswerTimes(replyOpen: 15, hours: $hours);
+        $waitsByDay = new AgentAnswerLimits(replyOpen: 15, hours: $hours);
         $this->assertSame(15, $waitsByDay->forReplyAt($at('08:58')));
         $this->assertSame(5, $waitsByDay->forReplyAt($at('20:00')));
     }
@@ -667,9 +667,9 @@ final class ReviewConversationsCommandTest extends TestCase
         ]);
     }
 
-    private function times(): AnswerTimes
+    private function limits(): AgentAnswerLimits
     {
-        return AnswerTimes::for(Lead::getById($this->lead->getId(), $this->kanvasApp));
+        return AgentAnswerLimits::for(Lead::getById($this->lead->getId(), $this->kanvasApp));
     }
 
     /**

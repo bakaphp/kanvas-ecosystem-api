@@ -18,7 +18,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Neuron\Stores\EntityRollupMessageStore;
 use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
-use Kanvas\Intelligence\ConversationReview\DataTransferObject\AnswerTimes;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\AgentAnswerLimits;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ToolRun;
@@ -186,7 +186,7 @@ final class LeadConversationReader
             to: $end,
             handedOff: (bool) $lead->get(ConfigurationEnum::AGENT_HAND_OFF->value),
             aiOn: ! $lead->isAiMuted(),
-            answerTimes: AnswerTimes::for($lead),
+            answerLimits: AgentAnswerLimits::for($lead),
             firstMessageDueFrom: $this->gotFirstMessage($lead) ? $lead->created_at : null,
             notes: $this->notes($messages, $end, $lead->company->getTimezoneOrUtc()),
         );

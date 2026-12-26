@@ -225,7 +225,7 @@ final class ReadConversationAction
     private function facts(): array
     {
         $conversation = $this->conversation;
-        $hours = $conversation->answerTimes->schedule($conversation->firstDay(), self::SCHEDULE_DAYS);
+        $hours = $conversation->answerLimits->schedule($conversation->firstDay(), self::SCHEDULE_DAYS);
 
         return array_values(array_filter([
             $this->block('lead_facts', (string) json_encode(
@@ -268,7 +268,7 @@ final class ReadConversationAction
             '[%d] %s%s %s%s by %s: %s%s',
             $entry->id,
             $at,
-            $this->conversation->answerTimes->isOpenAt($entry->at) ? '' : ' (closed)',
+            $this->conversation->answerLimits->isOpenAt($entry->at) ? '' : ' (closed)',
             $entry->sender->label(),
             $entry->fromAgent() && $entry->agentId !== null ? ' #' . $entry->agentId : '',
             $entry->channel,

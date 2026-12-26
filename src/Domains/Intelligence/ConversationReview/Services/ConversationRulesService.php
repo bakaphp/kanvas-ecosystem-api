@@ -9,7 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
-use Kanvas\Intelligence\ConversationReview\DataTransferObject\AnswerTimes;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\AgentAnswerLimits;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
@@ -169,7 +169,10 @@ final class ConversationRulesService
 
                 // Messages in a row are one question, and the agent waits for the last. A nudge later is not.
                 if ($this->asksForAnswer($entry)
-                    && ($waiting === null || $waiting->at->diffInMinutes($entry->at) <= AnswerTimes::LIMIT_MINUTES)
+                    && (
+                        $waiting === null
+                        || $waiting->at->diffInMinutes($entry->at) <= AgentAnswerLimits::LIMIT_MINUTES
+                    )
                 ) {
                     $waiting = $entry;
                 }
@@ -184,7 +187,7 @@ final class ConversationRulesService
                 continue;
             }
 
-            $limit = $waiting === null ? null : $conversation->answerTimes->forReplyAt($waiting->at, $personWrote);
+            $limit = $waiting === null ? null : $conversation->answerLimits->forReplyAt($waiting->at, $personWrote);
 
             if ($limit !== null
                 && $entry->fromAgent()
@@ -253,7 +256,7 @@ final class ConversationRulesService
     {
         $first = $conversation->messages()->first();
         $cameIn = $conversation->firstMessageDueFrom;
-        $limit = $cameIn === null ? null : $conversation->answerTimes->forFirstMessageAt($cameIn);
+        $limit = $cameIn === null ? null : $conversation->answerLimits->forFirstMessageAt($cameIn);
 
         if ($limit === null || $first?->fromAgent() !== true) {
             return null;
@@ -278,7 +281,7 @@ final class ConversationRulesService
 
     private function openOrClosed(LeadConversation $conversation, Carbon $at): string
     {
-        return $conversation->answerTimes->isOpenAt($at) ? 'in open hours' : 'after hours';
+        return $conversation->answerLimits->isOpenAt($at) ? 'in open hours' : 'after hours';
     }
 
     /**

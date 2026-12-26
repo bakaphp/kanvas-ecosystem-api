@@ -26,7 +26,7 @@ final readonly class LeadConversation
         public Carbon $to,
         public bool $handedOff = false,
         public bool $aiOn = true,
-        public AnswerTimes $answerTimes = new AnswerTimes(),
+        public AgentAnswerLimits $answerLimits = new AgentAnswerLimits(),
         public ?Carbon $firstMessageDueFrom = null,
         public array $notes = [],
     ) {
