@@ -108,9 +108,8 @@ class PersistChatTurnToSocialAction
 
         // AI Assist has a rule that answers whatever a person posts there; this turn is the answer.
         if ($this->question === null) {
-            $isAiAssist
-                ? $channel->addMessageWithoutRules($incoming, $this->user)
-                : $channel->addMessage($incoming, $this->user);
+            $post = fn () => $channel->addMessage($incoming, $this->user);
+            $isAiAssist ? $channel->withoutWorkflows($post) : $post();
         }
 
         $channel->addMessage($reply, $aiUser);

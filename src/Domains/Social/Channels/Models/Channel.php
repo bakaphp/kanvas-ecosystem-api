@@ -129,7 +129,13 @@ class Channel extends BaseModel
         Message $message,
         ?UserInterface $user = null
     ): void {
-        $this->attachAsLastMessage($message, $user);
+        $this->attachMessage($message, $user?->getId());
+
+        // Update last_message_id regardless
+        $this->last_message_id = $message->id;
+        $this->saveOrFail();
+
+        ChannelMessageAttachedEvent::dispatch($this, $message);
 
         $this->fireWorkflow(
             WorkflowEnum::UPDATED->value,
@@ -147,32 +153,6 @@ class Channel extends BaseModel
         if ($message->isBroadcastable()) {
             ChannelMessageCreatedEvent::dispatch($this, $message);
         }
-    }
-
-    /**
-     * Posted like addMessage(), but the channel's `updated` rule does not run: for a message somebody
-     * is already answering, which that rule would answer a second time.
-     */
-    public function addMessageWithoutRules(
-        Message $message,
-        ?UserInterface $user = null
-    ): void {
-        $this->attachAsLastMessage($message, $user);
-
-        if ($message->isBroadcastable()) {
-            ChannelMessageCreatedEvent::dispatch($this, $message);
-        }
-    }
-
-    private function attachAsLastMessage(Message $message, ?UserInterface $user): void
-    {
-        $this->attachMessage($message, $user?->getId());
-
-        // Update last_message_id regardless
-        $this->last_message_id = $message->id;
-        $this->saveOrFail();
-
-        ChannelMessageAttachedEvent::dispatch($this, $message);
     }
 
     /**

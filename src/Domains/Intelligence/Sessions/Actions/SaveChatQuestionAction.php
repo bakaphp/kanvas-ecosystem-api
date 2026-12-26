@@ -56,7 +56,8 @@ class SaveChatQuestionAction
             $question->addEntity($entity);
         }
 
-        $this->session->channel->addMessageWithoutRules($question, $this->user);
+        $channel = $this->session->channel;
+        $channel->withoutWorkflows(fn () => $channel->addMessage($question, $this->user));
 
         return $question;
     }

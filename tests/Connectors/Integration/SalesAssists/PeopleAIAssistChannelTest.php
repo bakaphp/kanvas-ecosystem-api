@@ -124,7 +124,7 @@ class PeopleAIAssistChannelTest extends TestCase
         $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
 
         $question = $this->message('Where do we stand with this lead?', fromHuman: true);
-        $leadChannel->addMessageWithoutRules($question);
+        $leadChannel->withoutWorkflows(fn () => $leadChannel->addMessage($question));
 
         $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
         $this->assertSame([(int) $question->getId()], $this->messageIdsOn($personChannel));
