@@ -10,7 +10,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
-use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 use Throwable;
 
 /**
@@ -33,12 +33,14 @@ class CreatePeopleSocialChannelsAction
                 return;
             }
 
-            // Every channel needs an agent for its session, so without one there is nothing to open.
-            $defaultAgentId = Agent::query()
-                ->conversationDefaultOf($this->people->app, $this->people->company)
-                ->value('id');
+            // Without one the contact channels stay closed; AI Assist has an agent of its own.
+            $defaultAgentId = new CompanySalesAgentLocatorService($this->people->app, $this->people->company)
+                ->conversationAgent()
+                ?->getId();
 
-            if ($defaultAgentId === null) {
+            $opensAiAssist = CreateAIAssistChannelAction::isEnabled($this->people, $this->people->app);
+
+            if ($defaultAgentId === null && ! $opensAiAssist) {
                 return;
             }
 
@@ -47,7 +49,7 @@ class CreatePeopleSocialChannelsAction
             // The lead's channels need a lead; the person's WhatsApp conversation and their AI
             // Assist channel do not.
             if ($lead === null) {
-                foreach ($this->people->contacts as $contact) {
+                foreach ($defaultAgentId !== null ? $this->people->contacts : [] as $contact) {
                     new CreateSocialChannelForContactAction(
                         $contact,
                         $this->people->app,

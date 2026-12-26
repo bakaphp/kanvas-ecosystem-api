@@ -18,7 +18,7 @@ class CreateLeadSocialChannelsAction
         protected readonly Lead $lead,
         protected readonly Apps $app,
         protected readonly array $params,
-        protected readonly int $agentId,
+        protected readonly ?int $agentId,
     ) {
     }
 
@@ -34,7 +34,8 @@ class CreateLeadSocialChannelsAction
             return;
         }
 
-        $contacts = $contacts->sortBy('contacts_types_id');
+        // Every contact channel needs an agent for its session. AI Assist finds its own below.
+        $contacts = $this->agentId !== null ? $contacts->sortBy('contacts_types_id') : [];
 
         foreach ($contacts as $contact) {
             /**

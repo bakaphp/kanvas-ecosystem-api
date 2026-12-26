@@ -11,6 +11,7 @@ use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Sessions\Actions\CreateSessionAction;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session;
@@ -46,24 +47,25 @@ class CreateAIAssistChannelAction
     }
 
     /**
-     * Returns null when AI Assist is off for the company (and app), so callers can `?->execute()`.
-     * Agent precedence: explicit workflow param, then the company's configured agent, then the fallback.
+     * Returns null when AI Assist is off for the company (and app), or no agent can answer on it, so
+     * callers can `?->execute()`. Agent precedence: explicit workflow param, then the company's own
+     * AI Assist agent, then the fallback.
      */
     public static function ifEnabled(
         Lead|People $entity,
         Apps $app,
         array $params,
-        int $fallbackAgentId
+        ?int $fallbackAgentId
     ): ?self {
         if (! self::isEnabled($entity, $app)) {
             return null;
         }
 
-        $agentId = $params['ai_assist_agent_id']
-            ?? $entity->company->get(ConfigurationEnum::AI_ASSIST_AGENT_ID->value)
-            ?? $fallbackAgentId;
+        $agentId = new CompanySalesAgentLocatorService($app, $entity->company)
+            ->aiAssistAgent((int) ($params['ai_assist_agent_id'] ?? 0))
+            ?->getId() ?? $fallbackAgentId;
 
-        return new self($entity, $app, (int) $agentId);
+        return $agentId !== null ? new self($entity, $app, (int) $agentId) : null;
     }
 
     public function execute(): array
