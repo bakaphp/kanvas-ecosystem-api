@@ -153,7 +153,10 @@ final class McpToolSchema
 
                 // Either one taking any value means the merged field does too.
                 if ($known !== [] && $added !== []) {
-                    $properties[$name]['enum'] = array_values(array_unique([...$known, ...$added], SORT_REGULAR));
+                    $properties[$name]['enum'] = [
+                        ...$known,
+                        ...array_filter($added, static fn (mixed $value): bool => ! in_array($value, $known, true)),
+                    ];
                 }
             }
         }

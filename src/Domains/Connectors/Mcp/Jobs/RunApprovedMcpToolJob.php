@@ -53,14 +53,18 @@ class RunApprovedMcpToolJob implements ShouldQueue
         $this->overwriteAppService($this->app);
         $call = $this->call->refresh();
 
-        if (! $call->isRunning() && ! $call->awaitsApproval()) {
+        if ($call->resumed_at !== null) {
             return;
         }
 
-        $call->finish(
-            McpAsyncJobStatusEnum::FAILED,
-            error: 'Kanvas never got the answer (it may still have gone through: check before asking again)',
-        );
+        // Already finished means only the agent was not told: the saved answer is the one it gets.
+        if ($call->isRunning() || $call->awaitsApproval()) {
+            $call->finish(
+                McpAsyncJobStatusEnum::FAILED,
+                error: 'Kanvas never got the answer (it may still have gone through: check before asking again)',
+            );
+        }
+
         ResumeAgentFromMcpAsyncJob::dispatch($this->app, $call);
     }
 }

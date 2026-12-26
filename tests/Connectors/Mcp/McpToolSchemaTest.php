@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Connectors\Mcp;
 
 use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\CachedMcpConnector;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\McpToolSchema;
 use NeuronAI\Providers\Gemini\ToolMapper as GeminiToolMapper;
+use NeuronAI\Tools\ObjectProperty;
 use Tests\Stubs\Connectors\Mcp\FakeMcpServer;
 use Tests\TestCase;
 use Tests\Traits\ValidatesGeminiSchema;
@@ -213,6 +215,22 @@ final class McpToolSchemaTest extends TestCase
         ];
 
         return array_column(new GeminiToolMapper()->map($tools)['functionDeclarations'], null, 'name');
+    }
+
+    public function testCodesThatOnlyLookEqualAsNumbersAreBothOffered(): void
+    {
+        $branch = static fn (string $code): array => [
+            'type' => 'object',
+            'properties' => ['code' => ['type' => 'string', 'const' => $code]],
+        ];
+
+        [$item] = new McpToolSchema()->properties([
+            'type' => 'object',
+            'properties' => ['item' => ['oneOf' => [$branch('01'), $branch('1'), $branch('1')]]],
+        ]);
+
+        $this->assertInstanceOf(ObjectProperty::class, $item);
+        $this->assertSame(['01', '1'], $item->getProperties()[0]->getEnum());
     }
 
     /**

@@ -44,6 +44,11 @@ class RunApprovedMcpToolAction
             return $this->end(McpAsyncJobStatusEnum::FAILED, error: 'the tool is no longer available to you');
         }
 
+        $this->call->emitLedgerEvent('mcp.tool.invoked', payload: [
+            'remote_tool' => $this->call->start_tool,
+            'approved' => true,
+        ]);
+
         try {
             $answer = $connection->connector()->callRemoteTool($this->call->start_tool, $this->arguments);
         } catch (Throwable $e) {

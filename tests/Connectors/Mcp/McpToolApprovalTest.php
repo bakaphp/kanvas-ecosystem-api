@@ -142,6 +142,18 @@ final class McpToolApprovalTest extends McpTestCase
         Queue::assertPushedTimes(ResumeAgentFromMcpAsyncJob::class, 1);
     }
 
+    public function testAnAnswerSavedButNeverDeliveredIsDeliveredNotRunAgain(): void
+    {
+        $this->ask();
+        $call = $this->heldCall();
+        $call->finish(McpAsyncJobStatusEnum::COMPLETED, result: 'Published.');
+
+        new RunApprovedMcpToolJob($this->mcpApp, $call, self::ARGUMENTS)->failed(null);
+
+        $this->assertSame(McpAsyncJobStatusEnum::COMPLETED->value, $this->heldCall()->status);
+        Queue::assertPushedTimes(ResumeAgentFromMcpAsyncJob::class, 1);
+    }
+
     public function testWithThePolicyOffNothingRunsAndNoTaskIsLeftWaiting(): void
     {
         $this->ask();

@@ -42,7 +42,8 @@ class WakeAgentForTaskJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
-    private const int RESTART_DELAY_SECONDS = 5;
+    /** A wake that meets this task's overlap lock is dropped, so one that starts a held task comes after it. */
+    public const int RESTART_DELAY_SECONDS = 5;
 
     public function __construct(
         public readonly Task $task,
@@ -273,7 +274,6 @@ class WakeAgentForTaskJob implements ShouldQueue
 
         // The step ahead ended between the check and the mark, so its end started nobody.
         if (! $this->task->waitsOnEarlierTasks() && $this->task->claimQueued()) {
-            // Later, because this job still holds the task's overlap lock and a wake that meets it is dropped.
             self::dispatch($this->task)->delay(self::RESTART_DELAY_SECONDS);
         }
     }

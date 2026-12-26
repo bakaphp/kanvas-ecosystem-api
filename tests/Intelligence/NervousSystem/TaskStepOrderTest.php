@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\NervousSystem\Plan\Actions\DeleteTaskAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
@@ -60,6 +61,24 @@ final class TaskStepOrderTest extends TestCase
         $this->move($first, $ending);
 
         Bus::assertDispatchedTimes(WakeAgentForTaskJob::class, $starts ? 1 : 0);
+    }
+
+    public function testAStepThatBecameReadyWhileThePlanWasBlockedStartsWhenItReopens(): void
+    {
+        [$first, $second] = $this->steps(0, 1);
+        new WakeAgentForTaskJob($second)->handle();
+        $plan = $first->plan;
+        $plan->status = PlanStatusEnum::BLOCKED->value;
+        $plan->saveQuietly();
+
+        $this->move($first->refresh(), TaskStatusEnum::DONE);
+        Bus::assertNotDispatched(WakeAgentForTaskJob::class);
+
+        $plan->refresh();
+        $plan->status = PlanStatusEnum::ACTIVE->value;
+        $plan->saveOrFail();
+
+        $this->assertStarted($second);
     }
 
     public function testADeletedStepLetsTheNextOneStart(): void

@@ -10,6 +10,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Actions\Chat\WakeAgentInSessionAction;
@@ -66,9 +67,8 @@ class ResumeAgentFromMcpAsyncJob implements ShouldQueue
 
         $task = $this->asyncJob->task();
 
-        if ($task !== null && ! $task->isTerminal()) {
-            $this->resumeTask($task);
-
+        if ($task !== null
+            && DB::connection('intelligence')->transaction(fn (): bool => $this->resumeTask($task))) {
             return;
         }
 
@@ -89,18 +89,29 @@ class ResumeAgentFromMcpAsyncJob implements ShouldQueue
     /**
      * A task is resumed by its worker, which records the outcome on the board; a plain reply would have no
      * channel to land in. It waits for the task to be parked, because until then the turn that started the
-     * job is still running.
+     * job is still running. The worker is queued inside the transaction: if that fails, the task is still
+     * parked and its wake time still stands.
+     *
+     * @return bool false when the task is already closed, so the result goes to its conversation instead
      */
-    private function resumeTask(Task $task): void
+    private function resumeTask(Task $task): bool
     {
+        // Locked, so a person closing the task, or a second job ending, is not overwritten.
+        Task::query()->whereKey($task->getKey())->lockForUpdate()->first();
+        $task->refresh();
+
+        if ($task->isTerminal()) {
+            return false;
+        }
+
         if ($task->status !== TaskStatusEnum::WAITING->value && $this->attempts() < $this->tries) {
             $this->release($this->backoff);
 
-            return;
+            return true;
         }
 
         if (! $this->asyncJob->claimResume()) {
-            return;
+            return true;
         }
 
         $task = new UpdateTaskStatusAction(
@@ -110,5 +121,7 @@ class ResumeAgentFromMcpAsyncJob implements ShouldQueue
         )->execute();
 
         RunTaskWorkerJob::dispatch($task, $this->asyncJob->resumeInstruction());
+
+        return true;
     }
 }

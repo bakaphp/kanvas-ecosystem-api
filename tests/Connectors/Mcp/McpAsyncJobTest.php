@@ -27,6 +27,7 @@ use Kanvas\Workflow\Models\Integrations;
 use NeuronAI\MCP\McpTransportInterface;
 use NeuronAI\Testing\FakeMcpTransport;
 use NeuronAI\Tools\ToolOutput;
+use RuntimeException;
 use Tests\Stubs\Connectors\Mcp\FakeMcpServer;
 
 /**
@@ -426,6 +427,27 @@ final class McpAsyncJobTest extends McpTestCase
             new WaitOnBackgroundJobAction($task, $session)->execute(),
             'The turn ends with a result nobody read, so the task is not done.'
         );
+    }
+
+    public function testAWorkerThatCannotBeQueuedLeavesTheTaskParkedWithItsResult(): void
+    {
+        [$agent, $integration] = $this->asyncServer();
+        [$task, $session] = $this->taskWithSession($agent);
+        $job = $this->runningJob($agent, $integration, $session->uuid);
+        new WaitOnBackgroundJobAction($task, $session)->execute();
+        $job->finish(McpAsyncJobStatusEnum::COMPLETED, result: '{}');
+        Queue::shouldReceive('connection')->andThrow(new RuntimeException('Redis is down'));
+
+        try {
+            new ResumeAgentFromMcpAsyncJob($agent->app, $job)->handle();
+            $this->fail('The failure is not swallowed.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('Redis is down', $e->getMessage());
+        }
+
+        $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
+        $this->assertNotNull($task->wake_at);
+        $this->assertNull($job->refresh()->resumed_at);
     }
 
     public function testATaskThatStartedNoJobIsNotParked(): void

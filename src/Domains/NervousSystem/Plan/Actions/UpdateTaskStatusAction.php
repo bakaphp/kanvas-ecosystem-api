@@ -181,7 +181,7 @@ class UpdateTaskStatusAction
         });
 
         if (in_array($this->newStatus, TaskStatusEnum::completedStatuses(), true)) {
-            new StartHeldTasksAction($task)->execute();
+            new StartHeldTasksAction($task->plan, $task)->execute();
         }
 
         return $task;
