@@ -235,7 +235,11 @@ from widest to narrowest:
   `AgentReceiverJob` passes it. `requestingHuman()` is then null and every tool that checks an admin
   refuses, because the turn's `user` is whoever set the receiver up, not whoever wrote the text. The
   agent still reads, answers and uses its ordinary tools. It is a Neuron handler setting.
-- **Only Company Brain reads the unattended mark today.** It loads approve, hire and grant only when
+- **`send_lead_sms` and `send_lead_email` are limited on an unattended turn** (`UnansweredOutreachService`):
+  the lead's owner is asked whether to stop after 7 and 14 days written with no reply, nothing goes out
+  after day 20, and the same text is never sent twice. A person asking in the chat is not limited, nor
+  is a follow-up plan, which has its own end.
+- **Company Brain reads the unattended mark too.** It loads approve, hire and grant only when
   `personAtKeyboard()` is not null, and filters them out of the finished list so a registry grant
   cannot bring them back. The PM keeps acting on its own wakes as before.
 - **A teammate who wrote in by email can start work, and nothing more.** That turn runs as an AI
