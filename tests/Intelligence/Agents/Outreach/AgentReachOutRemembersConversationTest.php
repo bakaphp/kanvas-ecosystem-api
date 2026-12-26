@@ -12,6 +12,7 @@ use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutOnChannelAction;
@@ -162,9 +163,10 @@ final class AgentReachOutRemembersConversationTest extends TestCase
         $lead = Lead::factory()
             ->withAppAndCompany($this->currentApp()->getId(), $this->currentCompany()->getId())
             ->create();
-        $lead->people->contacts()->create([
+        // Quietly: a saved contact opens its own conversation when the shared company has a sales agent.
+        $lead->people->contacts()->createQuietly([
             'contacts_types_id' => ContactTypeEnum::CELLPHONE->value,
-            'value' => $number,
+            'value' => Contact::cleanPhone($number),
             'weight' => 1,
         ]);
 

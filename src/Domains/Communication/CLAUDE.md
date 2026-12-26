@@ -66,6 +66,11 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   channel) and is answered about the person's newest open lead
   (`AIAssistAgentResponderAction::currentLead()`). What the leads' channels already hold is copied
   each time the person's channel is opened (`copyLeadsHistory()`), never per message.
+- **Which agent a channel is opened under** comes from `CompanySalesAgentLocatorService`. Customer
+  channels: the agent `sales_assist_agent_name` names, `sales_agent_id`, "Sally", then the company's
+  `SalesAgent`. AI Assist: `ai_assist_agent`, the company's `SalesManagerAgent`, then the customer's
+  agent. The type comes last for customers because many companies have Sally on an older one, next to
+  helpers of the new one. The two are independent: AI Assist opens with no sales agent.
 - **A message on a second channel is attached, not posted.** `Channel::attachMessage()` is the one
   way: no rule, no announcement, the last message stays. `Channel::addMessage()`, the lead and
   person conversation services and the AI Assist copy all go through it.

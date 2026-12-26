@@ -8,7 +8,7 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\Enums\CrmLeadSyncSettingEnum;
 use Kanvas\Guild\Customers\Actions\CreateLeadSocialChannelsAction;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 use Throwable;
 
 /**
@@ -39,11 +39,9 @@ class OpenCrmLeadChannelsAction
 
         try {
             $agentId = $this->lead->conversationAgentId()
-                ?? Agent::query()->conversationDefaultOf($this->data->app, $this->data->company)->value('id');
-
-            if ($agentId === null) {
-                return [['code' => 'social_channels_skipped', 'field' => 'agent']];
-            }
+                ?? new CompanySalesAgentLocatorService($this->data->app, $this->data->company)
+                    ->conversationAgent()
+                    ?->getId();
 
             // The contacts were added in this request, after the lead may have loaded its people.
             $this->lead->load('people.contacts');
@@ -52,8 +50,12 @@ class OpenCrmLeadChannelsAction
                 $this->lead,
                 $this->lead->app,
                 [],
-                (int) $agentId
+                $agentId
             )->execute();
+
+            if ($agentId === null) {
+                return [['code' => 'social_channels_skipped', 'field' => 'agent']];
+            }
         } catch (Throwable $exception) {
             report($exception);
 
