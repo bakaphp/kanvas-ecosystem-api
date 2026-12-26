@@ -7,6 +7,8 @@ namespace App\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Queue\Factory as QueueFactory;
 use Illuminate\Queue\RedisQueue;
+use Illuminate\Support\Arr;
+use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -19,7 +21,8 @@ class KanvasStatusCommand extends Command
     protected $signature = 'kanvas:status
         {--backlog=10000 : Pending count above which a queue is flagged as backed up}
         {--redis-memory=85 : Percent of the Redis memory limit above which Redis is flagged as nearly full}
-        {--delay=120 : Seconds the oldest waiting job may sit before the queue is flagged as late}';
+        {--delay=120 : Seconds the oldest waiting job may sit before the queue is flagged as late}
+        {--clear-graph-cache : Empty the GraphQL response cache database to free Redis memory; it refills as records are read}';
 
     protected $description = 'Health snapshot of Kanvas: databases, redis and how full it is, queues, failed jobs — is everything good?';
 
@@ -55,6 +58,8 @@ class KanvasStatusCommand extends Command
         'souk-tax',
     ];
 
+    private const string GRAPH_CACHE_CONNECTION = 'graph-cache';
+
     private const array DATABASE_CONNECTIONS = [
         'mysql',
         'ecosystem',
@@ -77,6 +82,7 @@ class KanvasStatusCommand extends Command
         $healthy = $this->reportDatabases() && $healthy;
         $redisUp = $this->reportRedis();
         $healthy = $redisUp && $healthy;
+        $clearFailed = $redisUp && $this->option('clear-graph-cache') && ! $this->clearGraphCache();
         $redisNearlyFull = $redisUp && $this->reportRedisMemory((int) $this->option('redis-memory'));
 
         $backlogged = $this->reportQueues($queue, (int) $this->option('backlog'));
@@ -84,6 +90,13 @@ class KanvasStatusCommand extends Command
         $this->newLine();
         if (! $healthy) {
             $this->error('  ✗ ISSUES DETECTED — a database or redis connection is down. See above.');
+            $this->newLine();
+
+            return self::FAILURE;
+        }
+
+        if ($clearFailed) {
+            $this->error('  ✗ The GraphQL cache was not cleared. See above.');
             $this->newLine();
 
             return self::FAILURE;
@@ -146,6 +159,53 @@ class KanvasStatusCommand extends Command
 
             return false;
         }
+    }
+
+    /**
+     * FLUSHDB empties the whole database, so it is refused when another connection resolves to the
+     * same one.
+     */
+    private function clearGraphCache(): bool
+    {
+        $databases = $this->redisDatabases();
+        $database = $databases[self::GRAPH_CACHE_CONNECTION] ?? 0;
+        $sharedWith = array_diff(array_keys($databases, $database, true), [self::GRAPH_CACHE_CONNECTION]);
+
+        if ($sharedWith !== []) {
+            $this->line("  <fg=red>Refused</>: DB {$database} is also used by " . implode(', ', $sharedWith) . '.');
+
+            return false;
+        }
+
+        try {
+            $redis = Redis::connection(self::GRAPH_CACHE_CONNECTION);
+            $keys = (int) $redis->dbsize();
+            // ASYNC frees the memory in the background instead of blocking every other Redis client.
+            $cleared = (bool) $redis->flushdb('ASYNC');
+        } catch (Throwable $e) {
+            $this->line('  <fg=red>Could not clear the GraphQL cache</>: ' . $this->shorten($e->getMessage()));
+
+            return false;
+        }
+
+        if ($cleared) {
+            $this->line('  <fg=green>GraphQL cache cleared</>: ' . number_format($keys) . " keys removed from DB {$database}.");
+        }
+
+        return $cleared;
+    }
+
+    /**
+     * Resolved the way RedisManager does it: a database in REDIS_URL overrides the configured one.
+     *
+     * @return array<string, int> connection name => database
+     */
+    private function redisDatabases(): array
+    {
+        return array_map(
+            fn (array|string $connection) => (int) (new ConfigurationUrlParser()->parseConfiguration($connection)['database'] ?? 0),
+            Arr::except(Config::get('database.redis', []), ['client', 'options', 'clusters'])
+        );
     }
 
     /**
