@@ -42,6 +42,8 @@ final class ReadConversationAction
         . "- The first message goes out by text and by email on purpose: the same words on two channels are not a problem.\n"
         . "- One introduction is right: in the agent's first message, or in its first after a person on the team wrote. The "
         . "customer already knows it after that.\n"
+        . '- Before the customer writes, "our team will be in touch" is how a first message closes, not a promise. One '
+        . "that leaves the customer's own question for the team to answer is question_ignored.\n"
         . "- lead_facts is the lead as it is today: a salesperson or a vehicle may have changed since the message.\n"
         . "- Expect the credit application or the trade-in form only when the customer showed interest in it.\n"
         . "- When the vehicle is gone the agent offers another one and hands the lead off without telling the customer.\n"
@@ -86,13 +88,16 @@ final class ReadConversationAction
                     ->required(),
                 'problems' => $schema->array()
                     ->items($schema->object([
-                        'problem' => $schema->string()
-                            ->enum(array_column(ConversationProblemEnum::forAi(), 'value'))
-                            ->required(),
                         'detail' => $schema->string()
                             ->description('One or two plain sentences: what happened.')
                             ->required(),
                         'message_ids' => $schema->array()->items($schema->integer())->required(),
+                        'is_problem' => $schema->boolean()
+                            ->description('false when the detail ends up saying that nothing was wrong.')
+                            ->required(),
+                        'problem' => $schema->string()
+                            ->enum(array_column(ConversationProblemEnum::forAi(), 'value'))
+                            ->required(),
                         'should_have' => $schema->string()
                             ->description('What the agent should have done instead.')
                             ->required(),
@@ -104,8 +109,7 @@ final class ReadConversationAction
                 'lesson' => $schema->string()
                     ->description('One general sentence other conversations can learn from this one: what to repeat '
                         . 'when it went well, what to avoid when it did not. No names, phones, vehicles or other '
-                        . 'customer details. Empty when it teaches nothing.')
-                    ->required(),
+                        . 'customer details. Leave it out when it teaches nothing.'),
             ],
             $app,
         )->promptOn(
@@ -132,7 +136,8 @@ final class ReadConversationAction
     }
 
     /**
-     * A problem with no message of the span behind it is dropped: the model made it up, or it is old.
+     * Dropped: one the model ruled out while explaining it, and one with no message of the span behind it,
+     * which is made up or old.
      *
      * @param array<array-key, mixed> $problems
      * @return list<ConversationFinding>
@@ -144,6 +149,10 @@ final class ReadConversationAction
         $findings = [];
 
         foreach ($problems as $problem) {
+            if (($problem['is_problem'] ?? true) === false) {
+                continue;
+            }
+
             $claimed = array_map(intval(...), (array) ($problem['message_ids'] ?? []));
             $ids = array_values(array_unique(array_intersect($claimed, $known)));
 

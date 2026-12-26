@@ -143,6 +143,31 @@ final class ReviewConversationsCommandTest extends TestCase
         );
     }
 
+    public function testAProblemTheAiRulesOutTakesNoPoints(): void
+    {
+        $reply = $this->message($this->fromAgent('Hi! Our team will be in touch on Saturday.'));
+        StructuredRead::fake([[
+            'verdict' => 'check',
+            'problems' => [
+                [
+                    ...$this->problem('wrong_information', [$reply->getId()], 'No contradiction found.'),
+                    'is_problem' => false,
+                ],
+                [
+                    ...$this->problem('question_ignored', [$reply->getId()], 'Never said if it is available.'),
+                    'is_problem' => true,
+                ],
+            ],
+        ]]);
+
+        $this->runReview(['--ai' => true, '--save' => true]);
+
+        $saved = $this->saved()->sole();
+        $this->assertSame(80, $saved->score);
+        $this->assertSame(['question_ignored'], array_column($saved->findings, 'problem'));
+        $this->assertNull($saved->lesson);
+    }
+
     public function testAMessageIsJudgedByThePromptTheAgentHadThen(): void
     {
         $this->message(['from_me' => false, 'content' => 'Can you call me?']);
