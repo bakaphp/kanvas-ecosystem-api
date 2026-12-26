@@ -267,7 +267,7 @@ class AgentReachOutAction
                 'message_ids_sent' => [],
                 'delay_minutes' => (int) ($this->lead->company->get(
                     CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value
-                ) ?? 60),
+                ) ?? CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL_DEFAULT),
                 'errors' => $errors,
             ];
         }
