@@ -343,6 +343,21 @@ final class McpAsyncJobTest extends McpTestCase
         $this->assertStringContainsString('vendor down', $failed->resumeInstruction());
     }
 
+    /** A video that was ready all along was recorded as done with nothing to show, and could be paid for again. */
+    public function testAJobKanvasLostSightOfIsCheckedOnceAndNeverCalledDone(): void
+    {
+        [$agent, $integration] = $this->asyncServer();
+
+        foreach ([McpAsyncJobStatusEnum::TIMED_OUT, McpAsyncJobStatusEnum::FAILED] as $status) {
+            $job = $this->runningJob($agent, $integration);
+            $job->finish($status);
+
+            $this->assertStringContainsString('check it once', $job->resumeInstruction());
+            $this->assertStringContainsString('this work is not done', $job->resumeInstruction());
+            $this->assertStringContainsString('do not start the same job again', $job->resumeInstruction());
+        }
+    }
+
     /** Higgsfield answers in a sentence, keeps the job in structuredContent, and nests it differently per tool. */
     public function testAJobIsFollowedWhenTheServerAnswersInASentence(): void
     {
