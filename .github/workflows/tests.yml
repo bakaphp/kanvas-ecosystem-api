@@ -27,6 +27,9 @@ jobs:
       DB_CRM_DATABASE: crm
       DB_CRM_USERNAME: root
       DB_CRM_PASSWORD: password
+      DB_CONTENT_DATABASE: crm
+      DB_CONTENT_USERNAME: root
+      DB_CONTENT_PASSWORD: password
       DB_WORKFLOW_DATABASE: workflows
       DB_WORKFLOW_USERNAME: root
       DB_WORKFLOW_PASSWORD: password
