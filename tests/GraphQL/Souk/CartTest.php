@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Souk;
 
 use Baka\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Regions\Models\Regions;
@@ -434,5 +435,71 @@ class CartTest extends TestCase
                 'X-Kanvas-Identifier' => $uuid,
             ],
         )->assertSuccessful();
+    }
+
+    public function testAddingAVariantAlreadyInTheCartRaisesItsQuantity(): void
+    {
+        [$variantId, $headers] = $this->cartWithOneVariant();
+
+        $response = $this->addVariant($variantId, $headers);
+        $item = $this->graphQLData($response, 'addToCart')[0];
+
+        $this->assertEquals($variantId, $item['id']);
+        $this->assertEquals(2, $item['quantity']);
+        $this->assertNotEmpty($item['attributes']['currency']['code']);
+    }
+
+    public function testUpdatingAttributesKeepsTheOnesAlreadyOnTheItem(): void
+    {
+        [$variantId, $headers] = $this->cartWithOneVariant();
+
+        $response = $this->graphQL(
+            '
+            mutation($variant_id: ID!, $quantity: Int!, $attributes: Mixed) {
+                updateCart(variant_id: $variant_id, quantity: $quantity, attributes: $attributes) {
+                    id
+                    attributes
+                }
+            }
+            ',
+            ['variant_id' => $variantId, 'quantity' => 1, 'attributes' => ['size' => 'medium']],
+            [],
+            $headers,
+        );
+        $attributes = $this->graphQLData($response, 'updateCart')[0]['attributes'];
+
+        $this->assertSame('medium', $attributes['size']);
+        $this->assertNotEmpty($attributes['currency']['code']);
+    }
+
+    private function cartWithOneVariant(): array
+    {
+        $testData = $this->createTestVariantWarehouse();
+        $variantId = (string) $testData['variant_id'];
+        $headers = [
+            'X-Kanvas-Location' => $testData['company']->branch->uuid,
+            'X-Kanvas-Identifier' => (string) Str::uuid(),
+        ];
+        $this->graphQLData($this->addVariant($variantId, $headers), 'addToCart');
+
+        return [$variantId, $headers];
+    }
+
+    private function addVariant(string $variantId, array $headers): TestResponse
+    {
+        return $this->graphQL(
+            '
+            mutation($items: [CartItemInput!]!) {
+                addToCart(items: $items) {
+                    id
+                    quantity
+                    attributes
+                }
+            }
+            ',
+            ['items' => [['variant_id' => $variantId, 'quantity' => 1]]],
+            [],
+            $headers,
+        );
     }
 }

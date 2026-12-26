@@ -4,25 +4,17 @@ declare(strict_types=1);
 
 namespace Tests\Souk\Concerns;
 
-use Illuminate\Events\Dispatcher;
-use Illuminate\Session\ArraySessionHandler;
-use Illuminate\Session\Store;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Wearepixel\Cart\Cart;
 
 trait BuildsShippingCart
 {
+    use BuildsInMemoryCart;
+
     protected function shippingCart(array $lines): Cart
     {
-        $key = uniqid('shipping-cart-');
-        $cart = new Cart(
-            new Store($key, new ArraySessionHandler(120)),
-            new Dispatcher(),
-            $key,
-            $key,
-            ['driver' => 'session', 'format_numbers' => false, 'decimals' => 2, 'round_mode' => 'down'],
-        );
+        $cart = $this->inMemoryCart(uniqid('shipping-cart-'));
 
         foreach ($lines as [$variantId, $price, $quantity]) {
             $cart->add($variantId, "Variant {$variantId}", $price, $quantity);
