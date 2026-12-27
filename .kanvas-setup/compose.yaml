@@ -14,9 +14,9 @@ services:
     mem_limit: 1g
     command: --innodb-buffer-pool-size=256M --performance-schema=OFF
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run setup.sh}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
       MYSQL_USER: kanvas
-      MYSQL_PASSWORD: ${DB_PASSWORD:?Run setup.sh}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?}
       MYSQL_DATABASE: kanvas
     volumes:
       - databases:/var/lib/mysql
@@ -28,7 +28,7 @@ services:
     image: redis:7-alpine
     mem_limit: 256m
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run setup.sh}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
     command: sh -c 'exec redis-server --requirepass "$$REDIS_PASSWORD"'
     healthcheck:
       test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
