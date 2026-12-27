@@ -464,17 +464,27 @@ class GitHubRepositoryService
     }
 
     /**
-     * GitHub says this token's account may read the repository but not push to it. False whenever GitHub did not
-     * say so: an app installation token reads as having no permission at all, and pushes fine.
+     * Asks the way a push begins, which writes nothing. The API's `permissions` describe the account, so a token
+     * scoped to other repositories reads there as able to push.
      */
     public function isReadOnly(): bool
     {
         $repo = $this->repo();
-        $permissions = $repo !== null ? ($this->get('/repos/' . $repo)['permissions'] ?? null) : null;
 
-        return is_array($permissions)
-            && ($permissions['pull'] ?? null) === true
-            && ($permissions['push'] ?? null) === false;
+        if ($repo === null) {
+            return false;
+        }
+
+        try {
+            return Http::withBasicAuth('x-access-token', $this->token)
+                ->timeout(20)
+                ->get('https://github.com/' . $repo . '.git/info/refs', ['service' => 'git-receive-pack'])
+                ->forbidden();
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
     }
 
     /**

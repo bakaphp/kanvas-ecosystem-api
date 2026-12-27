@@ -20,7 +20,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\HarnessSessionLock;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingJobTool;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use ReflectionMethod;
 use Tests\Intelligence\Integration\Harness\Concerns\MakesCodingJobs;
 use Tests\TestCase;
@@ -107,26 +107,16 @@ final class JobReportingTest extends TestCase
         $this->assertArrayHasKey('runs_on', new CheckHarnessCodingJobTool($run->agent)($run->task_id));
     }
 
-    /**
-     * @return array<string, array{array<string, bool>|null, bool}>
-     */
-    public static function repositoryPermissions(): array
+    /** GitHub's API calls the account able to push while a token scoped to other repositories is refused. */
+    #[TestWith([403, true])]
+    #[TestWith([200, false])]
+    #[TestWith([500, false])]
+    public function testATokenIsReadOnlyWhenGithubRefusesToBeginAPush(int $status, bool $readOnly): void
     {
-        return [
-            'read only' => [['pull' => true, 'push' => false], true],
-            'may push' => [['pull' => true, 'push' => true], false],
-            'an app token reads as having nothing' => [['pull' => false, 'push' => false], false],
-            'not said' => [null, false],
-        ];
-    }
-
-    /**
-     * @param array<string, bool>|null $permissions
-     */
-    #[DataProvider('repositoryPermissions')]
-    public function testATokenIsReadOnlyOnlyWhenGithubSaysSo(?array $permissions, bool $readOnly): void
-    {
-        Http::fake(['api.github.com/repos/acme/api' => Http::response(array_filter(['permissions' => $permissions]))]);
+        Http::fake([
+            'api.github.com/*' => Http::response(['permissions' => ['pull' => true, 'push' => true]]),
+            'github.com/acme/api.git/info/refs?service=git-receive-pack' => Http::response('', $status),
+        ]);
 
         $this->assertSame($readOnly, new GitHubRepositoryService('token', 'https://github.com/acme/api.git')->isReadOnly());
     }

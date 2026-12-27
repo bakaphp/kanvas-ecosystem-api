@@ -23,10 +23,12 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ContinueAfterModelLimitAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverSessionFilesAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverUnreviewedWorkAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatProgressAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestSessionExtensionAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ReviewBeforePushAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
@@ -191,6 +193,14 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         if ($tick->status === HarnessStatusEnum::IDLE || $tick->status->isTerminal()) {
+            if (new ReviewBeforePushAction($session, $tick)->execute()) {
+                if (! $this->nudge) {
+                    $this->pollAgain($session, $this->attempt + 1);
+                }
+
+                return;
+            }
+
             new FinalizeHarnessSessionAction($session, $tick)->execute();
 
             return;
@@ -216,7 +226,7 @@ class PollHarnessSessionJob implements ShouldQueue
             if ($silence !== null) {
                 if ($session->isChat()) {
                     $this->stopChatTurn($session, 'silence limit');
-                } else {
+                } elseif (! new DeliverUnreviewedWorkAction($session, $silence)->execute()) {
                     $this->fail($session, $silence, HarnessStatusEnum::FAILED);
                 }
 
@@ -339,6 +349,10 @@ class PollHarnessSessionJob implements ShouldQueue
             return;
         }
 
+        if (new DeliverUnreviewedWorkAction($session, 'the job reached its ' . $limit . '.')->execute()) {
+            return;
+        }
+
         $postMortem = new SessionPostMortemService()->describe($session, $tick, $limit);
 
         if (new RequestSessionExtensionAction($session, $limit, $postMortem)->execute() !== null) {
@@ -447,6 +461,13 @@ class PollHarnessSessionJob implements ShouldQueue
         $session->saveOrFail();
 
         if ($this->attempt >= $this->maxAttempts($session, new SessionCostService()->maxActiveMinutesFor($session))) {
+            // The pull request quotes this reason, and the exception can name the machine's address.
+            $delivery = new DeliverUnreviewedWorkAction($session, 'the machine stopped answering.', interrupt: false);
+
+            if ($delivery->execute()) {
+                return;
+            }
+
             $this->fail(
                 $session,
                 'The coding session became unreachable: ' . $e->getMessage(),

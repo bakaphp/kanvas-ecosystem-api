@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 
 use Baka\Support\Str;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Kanvas\Connectors\Github\Client as GitHubClient;
 use Kanvas\Connectors\OpenCode\Actions\ProvisionCodingSessionAction;
 use Kanvas\Connectors\OpenCode\Actions\StopCodingSessionRuntimeAction;
@@ -23,6 +25,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPrompt;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CodingJobAlreadyRunningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\LaunchTaskSessionJob;
@@ -181,8 +184,6 @@ class DispatchHarnessTaskAction
             throw new ValidationException('A coding task needs a description');
         }
 
-        $this->assertCapacity();
-
         $resolver = new CodingModelResolver($this->agent->app, $this->agent);
 
         if ($this->model !== null) {
@@ -192,10 +193,15 @@ class DispatchHarnessTaskAction
         $repository = $this->resolveRepository();
         $this->assertCanPush($repository);
         $attachmentIds = $this->resolveAttachmentIds();
-        $task = $this->retryOf === null
-            ? $this->recordAsTask($brief, $attachmentIds, $origin)
-            : $this->taskToRetry($this->retryOf);
-        $session = $this->newSession($task, $resolver);
+        $session = $this->claim(
+            $brief,
+            $attachmentIds,
+            $origin,
+            $resolver,
+            $repository
+        );
+        /** @var Task $task */
+        $task = $session->task;
 
         if ($this->launchesItsOwnContainer()) {
             // Provisioning here would mean a `git clone` inside the caller's turn.
@@ -220,6 +226,108 @@ class DispatchHarnessTaskAction
     }
 
     /**
+     * Two turns can be on one task at once, since an assignment and a comment each wake its agent. The checks and
+     * the row they look for are one step, or both turns pass them.
+     *
+     * @param list<int> $attachmentIds
+     */
+    private function claim(
+        string $brief,
+        array $attachmentIds,
+        DelegationOrigin $origin,
+        CodingModelResolver $resolver,
+        ?CodingRepository $repository
+    ): AgentTaskSession {
+        $lock = Cache::lock('coding-dispatch:' . $this->agent->app->getId() . ':' . $this->agent->company->getId(), 60);
+
+        return $lock->block(30, function () use (
+            $brief,
+            $attachmentIds,
+            $origin,
+            $resolver,
+            $repository
+        ): AgentTaskSession {
+            $this->assertNotAlreadyRunning($origin, $repository);
+            $this->assertCapacity();
+
+            $task = $this->retryOf === null
+                ? $this->recordAsTask($brief, $attachmentIds, $origin)
+                : $this->taskToRetry($this->retryOf);
+
+            return $this->newSession($task, $resolver)->setRelation('task', $task);
+        });
+    }
+
+    /**
+     * The same task on the same repository, or the same branch, is the same work. A setup job shares its containers
+     * and database with every job of this agent on that repository, so it runs alone.
+     */
+    private function assertNotAlreadyRunning(DelegationOrigin $origin, ?CodingRepository $repository): void
+    {
+        if ($repository === null) {
+            return;
+        }
+
+        $isSetup = $this->setup || $this->retryOf?->isSetup();
+
+        $running = $this->liveJobs()
+            ->where('agent_id', $this->agent->getId())
+            ->whereIn('repo_slug', $this->storedNames($repository))
+            ->when(! $isSetup, fn (Builder $jobs): Builder => $jobs->where(
+                fn (Builder $same): Builder => $same
+                    ->whereHas(
+                        'plan',
+                        fn (Builder $plan): Builder => $plan->where('input->' . AgentTaskSession::SETUP, true)
+                    )
+                    ->when($origin->task, fn (Builder $q, Task $task): Builder => $q->orWhereHas(
+                        'task',
+                        fn (Builder $job): Builder => $job->where('parent_task_id', $task->getId())
+                    ))
+                    ->when(
+                        $this->continues?->branch,
+                        fn (Builder $q, string $branch): Builder => $q->orWhere('branch', $branch)
+                    )
+            ))
+            ->first();
+
+        if ($running !== null) {
+            throw new CodingJobAlreadyRunningException((int) $running->task_id, $repository->slug);
+        }
+    }
+
+    /**
+     * A session keeps the repository as it was asked for: its short name on the allow-list, or `owner/name`.
+     *
+     * @return list<string>
+     */
+    private function storedNames(CodingRepository $repository): array
+    {
+        return array_values(array_unique(array_filter([
+            $this->repoSlug(),
+            $repository->slug,
+            GitHubClient::tryNormalizeRepository($repository->slug),
+            GitHubClient::tryNormalizeRepository($repository->cloneUrl),
+        ])));
+    }
+
+    /**
+     * On the writer: the other job may be from a moment ago. A coding chat is left out: it runs in the factory's
+     * own checkout, which the factory's per-checkout lock already bounds.
+     *
+     * @return Builder<AgentTaskSession>
+     */
+    private function liveJobs(): Builder
+    {
+        return AgentTaskSession::query()
+            ->useWritePdo()
+            ->fromApp($this->agent->app)
+            ->fromCompany($this->agent->company)
+            ->notDeleted()
+            ->live()
+            ->whereNull('chat_session_id');
+    }
+
+    /**
      * A tenant cap counted on the session table rather than on `plan_type`, which is an unindexed free
      * string. Refuses rather than queueing silently: a coding job that starts an hour later, after the
      * repository moved on, is worse than one that never started.
@@ -237,15 +345,7 @@ class DispatchHarnessTaskAction
             return;
         }
 
-        $live = AgentTaskSession::query()
-            ->fromApp($app)
-            ->fromCompany($company)
-            ->notDeleted()
-            ->live()
-            // A coding chat runs in the factory's own checkout, not on a runtime this cap protects, and
-            // the factory's per-checkout lock already bounds it.
-            ->whereNull('chat_session_id')
-            ->count();
+        $live = $this->liveJobs()->count();
 
         if ($live >= $limit) {
             throw new ValidationException(

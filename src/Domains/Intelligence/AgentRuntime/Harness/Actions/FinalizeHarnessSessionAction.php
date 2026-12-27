@@ -20,6 +20,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\VerifyHarnessDiffJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingReview;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Throwable;
@@ -309,6 +310,10 @@ class FinalizeHarnessSessionAction
             return HarnessStatusEnum::COMPLETED;
         }
 
+        if (CodingReview::of($this->session)->wasCutShort()) {
+            return HarnessStatusEnum::COMPLETED;
+        }
+
         return match ($this->tick?->status) {
             HarnessStatusEnum::IDLE, HarnessStatusEnum::COMPLETED => HarnessStatusEnum::COMPLETED,
             HarnessStatusEnum::CANCELLED => HarnessStatusEnum::CANCELLED,
@@ -348,7 +353,9 @@ class FinalizeHarnessSessionAction
     {
         $tick = $this->tick ?? $harness->poll($this->session);
         $turnsBefore = $tick->closedTurns;
-        $harness->ask($this->session, CodingPolicy::HANDOFF_REQUEST);
+        $harness->ask($this->session, CodingReview::of($this->session)->isDone()
+            ? CodingPolicy::HANDOFF_REQUEST . "\n\n" . CodingPolicy::REVIEW_HANDOFF
+            : CodingPolicy::HANDOFF_REQUEST);
 
         for ($read = 0; $read < self::HANDOFF_READS; $read++) {
             Sleep::for(self::HANDOFF_READ_SECONDS)->seconds();
@@ -415,8 +422,10 @@ class FinalizeHarnessSessionAction
             : [];
 
         $tests = $this->session->testsReport();
+        $review = CodingReview::of($this->session)->report();
         $body = $title . "\n\n" . $detail
             . ($tests !== null ? "\n\n" . $tests : '')
+            . ($review !== null ? "\n\n" . $review : '')
             . $this->fileLines('Files', $files)
             . $this->fileLines('Screenshots', $screenshots)
             . "\n\n" . $this->costLine();
