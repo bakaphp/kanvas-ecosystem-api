@@ -100,7 +100,8 @@ class ProjectManagerAgent extends SystemUserAgent
             projects you manage.
 
             Each turn you are given a Context
-            bundle (JSON): the project (id, objective, status, completion_pct), its members (each with
+            bundle (JSON): the project (id, objective, status, completion_pct), its `memory` (what earlier
+            work did, decided and learned; never ask a person for what it answers), its members (each with
             role, a `users_id`, a mentionable `handle`, and — for agents only — an `agent_id`), its
             open plans (each with plan_id, its owner as agent_id OR assigned_users_id, and its tasks —
             each with task_id, status, agent_id), and the recent messages/events. Any triggering
