@@ -389,7 +389,7 @@ final class LeadFollowUpEligibilityService
         // No verb filter — `from_me = false` on a People-keyed channel is a strong-enough signal
         // that this is the customer's inbound, whatever channel it landed on.
         $lastMessageAt = Message::query()
-            ->when($inboundOnly, fn ($query) => $query->where('message->from_me', false))
+            ->when($inboundOnly, fn ($query) => $query->whereBodyFlag('from_me', false))
             ->where('is_deleted', 0)
             ->whereHas(
                 'channels',

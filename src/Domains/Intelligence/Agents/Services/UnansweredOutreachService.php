@@ -144,7 +144,7 @@ final class UnansweredOutreachService
             ->fromCompany($this->lead->company)
             ->notDeleted()
             ->whereHas('channels', fn ($query) => $query->whereIn('channels.id', $channelIds))
-            ->where('message->from_ia', true)
+            ->whereBodyFlag('from_ia', true)
             ->where('is_public', 1)
             ->where('is_locked', 0)
             ->when($this->lastReplyAt, fn ($query) => $query->where('created_at', '>', $this->lastReplyAt))
