@@ -52,14 +52,19 @@ class SyncPeopleAction
         $customer->update($data);
 
         // Read back, never assumed: a mark Elead did not take would later read as a change made there.
-        rescue(function () use ($consent, $marksPushed, $marksThere, $customerId): void {
-            if (! CrmConsentService::holds($marksPushed, $marksThere)) {
-                $stored = $this->fetchCustomer($customerId);
-                $marksThere = CustomerEntity::consentMarks($stored->emails, $stored->phones);
-            }
+        $consent->remember(
+            $marksPushed,
+            CrmConsentService::holds($marksPushed, $marksThere)
+                ? $marksThere
+                : rescue(fn (): array => $this->storedMarks($customerId))
+        );
+    }
 
-            $consent->remember($marksPushed, $marksThere);
-        });
+    private function storedMarks(string $customerId): array
+    {
+        $stored = $this->fetchCustomer($customerId);
+
+        return CustomerEntity::consentMarks($stored->emails, $stored->phones);
     }
 
     protected function settleOptOuts(CrmConsentService $consent, array $data, array $marksThere): array

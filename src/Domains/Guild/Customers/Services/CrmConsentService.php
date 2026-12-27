@@ -115,13 +115,17 @@ final class CrmConsentService
     /**
      * Only what the CRM holds exactly as pushed. Anything else was not taken or changed there meanwhile, and
      * the next sync has to see it.
+     *
+     * With $stored null, when it could not be read back, only our opt-ins count as taken: a later STOP would
+     * otherwise find our own opt-in there, read it as a rep's and be undone.
      */
-    public function remember(array $pushed, array $stored): void
+    public function remember(array $pushed, ?array $stored): void
     {
-        $this->people?->set(
-            $this->customField,
-            $this->withLastRead(array_intersect_assoc($pushed, $stored))
-        );
+        $taken = $stored === null
+            ? array_filter($pushed, fn (bool $closed): bool => ! $closed)
+            : array_intersect_assoc($pushed, $stored);
+
+        $this->people?->set($this->customField, $this->withLastRead($taken));
     }
 
     private function reopenedHere(string $address, bool $isEmail): bool

@@ -415,12 +415,12 @@ class PushPeopleAction
         $updated = $contact->update($this->vinCredential->dealer, $this->vinCredential->user);
 
         // Read back, never assumed: an opt-out VinSolutions did not take would later read as a rep's opt-in.
-        rescue(fn () => $this->consent($people)->remember(
+        $this->consent($people)->remember(
             $marksPushed,
             CrmConsentService::holds($marksPushed, $marksThere)
                 ? $marksThere
-                : $vinContactService->getContactByPeople($people)->consentMarks()
-        ));
+                : rescue(fn (): array => $vinContactService->getContactByPeople($people)->consentMarks())
+        );
 
         return $updated;
     }

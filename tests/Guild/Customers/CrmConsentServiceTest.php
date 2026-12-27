@@ -49,6 +49,29 @@ final class CrmConsentServiceTest extends TestCase
         $this->assertEquals([self::PHONE => false, 'other@example.com' => true], $people->get(self::FIELD));
     }
 
+    public function test_a_stop_after_an_opt_in_that_could_not_be_read_back_stays_closed(): void
+    {
+        $people = $this->seedPeople();
+        $people->set(self::FIELD, [self::PHONE => true]);
+        $this->assertFalse($this->service($people)->settleForPush(self::PHONE, false, closedThere: true));
+
+        $this->service($people)->remember([self::PHONE => false], null);
+        $people->setPhoneOptOut(self::PHONE);
+
+        $this->assertNull($this->service($people)->optOutToPull(self::PHONE, false, closedThere: false));
+        $this->assertTrue($this->service($people)->settleForPush(self::PHONE, false, closedThere: false));
+    }
+
+    public function test_an_opt_out_that_could_not_be_read_back_is_not_remembered(): void
+    {
+        $people = $this->seedPeople();
+        $people->set(self::FIELD, [self::PHONE => false]);
+
+        $this->service($people)->remember([self::PHONE => true], null);
+
+        $this->assertEquals([self::PHONE => false], $people->get(self::FIELD));
+    }
+
     public function test_an_open_address_never_seen_closed_does_not_reopen_a_stop(): void
     {
         $people = $this->seedPeople();
