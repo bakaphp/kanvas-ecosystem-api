@@ -7,7 +7,10 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Reporting;
 use Baka\Support\Str;
 use Illuminate\Support\Number;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Budget\Actions\SetDailyBudgetAction;
+use Kanvas\Intelligence\Agents\Contracts\RequiresPersonPresent;
+use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesPositionAndDepartmentForTool;
@@ -18,8 +21,9 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-/** Not in the tool catalog on purpose: granted to an agent, it could raise the budget that limits it. */
-class SetDailyBudgetTool extends Tool
+/** Needs a person present: on a turn an agent starts, it would be raising the budget that limits it. */
+#[AgentTool(name: 'Set Agent Daily Budget', category: 'reporting')]
+class SetDailyBudgetTool extends Tool implements RequiresPersonPresent, RequiresSystemAgent
 {
     use GuardsAdminForTool;
     use HasKanvasContext;

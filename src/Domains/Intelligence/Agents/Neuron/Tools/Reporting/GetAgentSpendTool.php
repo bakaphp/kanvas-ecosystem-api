@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\TrackByInputs;
+use Throwable;
 
 #[AgentTool(name: 'Get Agent Spend', category: 'reporting', readOnly: true)]
 class GetAgentSpendTool extends Tool
@@ -37,8 +38,16 @@ class GetAgentSpendTool extends Tool
             return $this->tenantContextMissingError('agent spend');
         }
 
+        try {
+            $report = app(DailySpendService::class)->today($this->app, $this->company)->toReport();
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->failed('Today\'s spend could not be read right now.');
+        }
+
         return $this->ok(
-            app(DailySpendService::class)->today($this->app, $this->company)->toReport(),
+            $report,
             guidance: 'Coding jobs on a subscription cost no dollars, so say how many ran. If a model has no price, '
                 . 'say the real cost is higher. A budget only warns: nothing is stopped when it is used up.',
         );

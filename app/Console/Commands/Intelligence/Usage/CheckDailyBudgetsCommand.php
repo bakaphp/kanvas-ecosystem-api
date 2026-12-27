@@ -52,7 +52,8 @@ class CheckDailyBudgetsCommand extends Command
             ->where('name', BudgetSettingEnum::COMPANY_DAILY_BUDGET->value)
             ->pluck('companies_id');
 
-        $withCompanyBudget = Agent::query()
+        // Deleted agents too: a company whose last agent is gone still spent what it spent today.
+        $withCompanyBudget = Agent::withTrashed()
             ->whereIn('companies_id', $companyIds)
             ->distinct()
             ->toBase()

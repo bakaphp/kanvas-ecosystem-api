@@ -25,11 +25,14 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentConversation;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\Company\CompanyBrainAgent;
+use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\GetAgentSpendTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\SetDailyBudgetTool;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\TestWith;
+use ReflectionMethod;
 use Tests\GraphQL\HumanResources\HrTestSetup;
 use Tests\TestCase;
 use Tests\Traits\MakesEmployees;
@@ -115,6 +118,28 @@ final class DailyBudgetTest extends TestCase
 
         $this->assertSame(0.0, $spend->company->spent);
         $this->assertSame(['nobody-priced-this'], $spend->unpricedModels);
+    }
+
+    public function testAnUnpricedModelOfAPaidCodingJobIsNamed(): void
+    {
+        $agent = $this->agent('Omega');
+        $this->codingJob($agent, cost: 0, source: 'company_byok', model: 'nobody-priced-this');
+        $this->codingJob($agent, cost: 0, source: AgentTaskSession::SUBSCRIPTION, model: 'on-the-plan');
+
+        $this->assertSame(['nobody-priced-this'], $this->today()->unpricedModels);
+    }
+
+    public function testSpendStillClimbsPastADeletedDepartment(): void
+    {
+        $marketing = $this->department('Marketing', budget: 8);
+        $video = $this->department('Video', parent: $marketing);
+        $this->turn($this->agent('Sofia', $this->department('Shorts', parent: $video)), dollars: 3);
+        Department::query()->whereKey($video->getId())->update(['is_deleted' => 1]);
+
+        $spend = $this->today();
+
+        $this->assertEqualsWithDelta(3.0, $this->line($spend, 'Marketing')->spent, 0.001);
+        $this->assertNotContains('Video', array_column($spend->departments, 'name'));
     }
 
     public function testAnAppKeyDoesNotAddOtherCompaniesSpend(): void
@@ -255,6 +280,29 @@ final class DailyBudgetTest extends TestCase
         );
     }
 
+    #[TestWith([ProjectManagerAgent::class])]
+    #[TestWith([CompanyBrainAgent::class])]
+    public function testAnAgentCannotChangeABudgetOnATurnNobodyStarted(string $handler): void
+    {
+        $this->company = auth()->user()->getCurrentCompany();
+        $admin = $this->makeAdmin();
+        $agent = $this->agent('Pinny');
+        $agent->type->update(['handler' => $handler]);
+
+        $amountAccepted = function (bool $unattended) use ($handler, $agent, $admin): bool {
+            $instance = new $handler();
+            $instance->setConfiguration(agent: $agent, user: $admin);
+            $instance->setUnattendedTurn($unattended);
+            $tools = new ReflectionMethod($instance, 'tools')->invoke($instance);
+
+            return collect($tools)
+                ->firstOrFail(fn (object $tool): bool => $tool instanceof SetDailyBudgetTool)(amount: 25)['success'];
+        };
+
+        $this->assertFalse($amountAccepted(true));
+        $this->assertTrue($amountAccepted(false));
+    }
+
     private function today(): DailySpend
     {
         return app(DailySpendService::class)->today($this->hrApp(), $this->company);
@@ -346,8 +394,12 @@ final class DailyBudgetTest extends TestCase
         $message->save();
     }
 
-    private function codingJob(Agent $agent, float $cost, string $source): void
-    {
+    private function codingJob(
+        Agent $agent,
+        float $cost,
+        string $source,
+        ?string $model = null
+    ): void {
         AgentTaskSession::create([
             'apps_id' => $agent->apps_id,
             'companies_id' => $agent->companies_id,
@@ -356,6 +408,7 @@ final class DailyBudgetTest extends TestCase
             'harness' => 'opencode',
             'status' => 'completed',
             'credential_source' => $source,
+            'model' => $model,
             'estimated_cost' => $cost,
             'started_at' => Carbon::now(),
         ]);

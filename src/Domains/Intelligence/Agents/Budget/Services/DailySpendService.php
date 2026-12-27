@@ -56,7 +56,7 @@ class DailySpendService
             ->fromApp($app)
             ->fromCompany($company->getId())
             ->where('started_at', '>=', $from)
-            ->get(['id', 'agent_id', 'estimated_cost', 'credential_source']);
+            ->get(['id', 'agent_id', 'model', 'estimated_cost', 'credential_source']);
 
         $spentByAgent = $this->spentByAgent($turns, $jobs);
         $departmentByUser = new EmployeeIdentityResolver()
@@ -82,7 +82,7 @@ class DailySpendService
                 ])
                 ->values()
                 ->all(),
-            unpricedModels: $this->unpricedModels($turns),
+            unpricedModels: $this->unpricedModels($turns, $jobs),
             jobsOnPlan: $jobs->filter(fn (AgentTaskSession $job): bool => $job->usesSubscription())->count(),
         );
     }
@@ -130,10 +130,10 @@ class DailySpendService
         Collection $spentByAgent,
         Collection $departmentOf
     ): array {
-        $departments = Department::query()
+        // Deleted ones too, or spend would stop climbing at a deleted department in the middle.
+        $departments = Department::withTrashed()
             ->fromApp($app)
             ->fromCompany($company->getId())
-            ->notDeleted()
             ->orderBy('name')
             ->get()
             ->keyBy('id');
@@ -151,8 +151,8 @@ class DailySpendService
         }
 
         return $departments
-            ->filter(fn (Department $department): bool => $department->daily_budget !== null
-                || isset($spent[$department->getId()]))
+            ->filter(fn (Department $department): bool => ! $department->is_deleted
+                && ($department->daily_budget !== null || isset($spent[$department->getId()])))
             ->map(fn (Department $department): BudgetLine => new BudgetLine(
                 name: $department->name,
                 spent: $spent[$department->getId()] ?? 0.0,
@@ -165,15 +165,26 @@ class DailySpendService
     }
 
     /**
-     * @param Collection<int, object> $turns
+     * @param Collection<int, object>           $turns
+     * @param Collection<int, AgentTaskSession> $jobs
      *
      * @return list<string>
      */
-    private function unpricedModels(Collection $turns): array
+    private function unpricedModels(Collection $turns, Collection $jobs): array
     {
-        return $turns
-            ->filter(fn (object $turn): bool => (int) $turn->input_tokens + (int) $turn->output_tokens > 0)
-            ->map(fn (object $turn): string => (string) ($turn->model ?? 'model not recorded'))
+        $ofTurns = $turns
+            ->filter(fn (object $turn): bool => (int) $turn->input_tokens
+                + (int) $turn->output_tokens
+                + (int) $turn->cache_read
+                + (int) $turn->cache_write > 0)
+            ->map(fn (object $turn): string => (string) ($turn->model ?? 'model not recorded'));
+        $ofJobs = $jobs
+            ->filter(fn (AgentTaskSession $job): bool => $job->model !== null && ! $job->usesSubscription())
+            ->map(fn (AgentTaskSession $job): string => (string) $job->model);
+
+        return $ofTurns
+            ->toBase()
+            ->concat($ofJobs)
             ->unique()
             ->reject(fn (string $model): bool => $this->calculator->hasPricingFor(
                 ModelPricingCalculator::inferProvider($model),

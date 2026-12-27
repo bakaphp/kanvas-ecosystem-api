@@ -48,6 +48,12 @@ class Department extends BaseModel
     protected $guarded = [];
 
     #[Override]
+    protected function casts(): array
+    {
+        return ['daily_budget' => 'decimal:2'];
+    }
+
+    #[Override]
     public function getTable()
     {
         $databaseName = DB::connection($this->connection)->getDatabaseName();

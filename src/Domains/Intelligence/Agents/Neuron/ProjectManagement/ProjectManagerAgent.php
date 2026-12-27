@@ -524,6 +524,7 @@ class ProjectManagerAgent extends SystemUserAgent
             new ListWorkflowOptionsTool(),
             new ListCompanyWorkflowsTool(),
             new GetAgentSpendTool(),
+            new SetDailyBudgetTool(),
         ]);
 
         // Only a company with a factory has stages to start.
@@ -559,11 +560,6 @@ class ProjectManagerAgent extends SystemUserAgent
                 ->withContext($app, $company, $user)
                 ->forRequestingUser($requestingHuman);
         }
-
-        // The person at the keyboard or nobody: no turn an agent starts may raise its own budget.
-        $core[] = new SetDailyBudgetTool()
-            ->withContext($app, $company, $user)
-            ->forRequestingUser($this->personAtKeyboard());
 
         $core = [...$core, ...$this->followThroughTools($agent)];
 

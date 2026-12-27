@@ -29,8 +29,8 @@ class SetDailyBudgetAction
 
     public function execute(): void
     {
-        if ($this->amount !== null && $this->amount <= 0) {
-            throw new ValidationException('A daily budget has to be more than zero.');
+        if ($this->amount !== null && $this->amount < 0.01) {
+            throw new ValidationException('A daily budget has to be at least one cent.');
         }
 
         $before = $this->department !== null

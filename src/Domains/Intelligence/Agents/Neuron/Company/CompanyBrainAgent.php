@@ -164,7 +164,6 @@ class CompanyBrainAgent extends SystemUserAgent
             new ListRecentActivityTool()->withContext($app, $company, $user),
             new GetMessageUsageReportTool()->withContext($app, $company, $user),
             new GetAgentSpendTool()->withContext($app, $company, $user),
-            // The person at the keyboard or nobody: no turn an agent starts may raise its own budget.
             new SetDailyBudgetTool()->withContext($app, $company, $user)->forRequestingUser($person),
             new ListProjectsTool()->withContext($app, $company, $user),
             new ListAssignedWorkTool()->withContext($app, $company, $user),
