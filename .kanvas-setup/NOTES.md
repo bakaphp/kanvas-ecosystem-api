@@ -1,5 +1,7 @@
 # Docker-only Baka verification
 
+Only ONE Kanvas backend job can run at a time on this setup.
+
 Run from `.kanvas-setup/` with Bash, Git, tar and Docker Compose:
 
 ```sh

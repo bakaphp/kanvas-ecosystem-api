@@ -69,12 +69,17 @@ fi
 mysql_root() {
     "${compose[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N'
 }
+tables=$(mysql_root <<< 'SHOW TABLES FROM kanvas')
+if [[ -n $tables ]] && ! grep -Fxq local_setup_complete <<< "$tables"; then
+    echo "Error: kanvas has tables but no local_setup_complete marker. Recover the database or reset this project's volumes." >&2
+    exit 1
+fi
+
 for db in "${domains[@]}"; do
     printf 'CREATE DATABASE IF NOT EXISTS `%s`; GRANT ALL ON `%s`.* TO '\''kanvas'\''@'\''%%'\'';\n' "$db" "$db"
 done | mysql_root
 
 "${compose[@]}" exec -T php composer install --no-interaction --prefer-dist --no-progress
-tables=$(mysql_root <<< 'SHOW TABLES FROM kanvas')
 if [[ -z $tables ]]; then
     # The Artisan wrapper can return zero even if a nested command failed.
     "${compose[@]}" exec -T php php -d memory_limit=2G artisan kanvas:setup-ecosystem --no-interaction | \

@@ -1,4 +1,7 @@
 ./setup.sh
+./test.sh --testsuite=Baka
+./test.sh --testsuite=Guild
+./test.sh *
 ./test.sh --testsuite=Baka --colors=never
 ./test.sh --testsuite=*
 ./test.sh --filter=*
