@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\Github\Client as GitHubClient;
 use Kanvas\Connectors\OpenCode\Actions\ProvisionCodingSessionAction;
 use Kanvas\Connectors\OpenCode\Actions\StopCodingSessionRuntimeAction;
@@ -146,29 +147,27 @@ class DispatchHarnessTaskAction
     }
 
     /**
-     * Left pending, the task reads as not started and is handed out again. Read again on the writer: the job may
-     * have ended, or someone closed the task, while it was being dispatched. A failure is only reported: the job
-     * is already running, and an error here would tell the agent it never started.
+     * Left pending, the task reads as not started and is handed out again. Someone may have closed it, or the job
+     * may have ended, while it was being dispatched: only the task is locked, since a job that ends locks its own
+     * row and then this one. A failure is only reported: the job is already running, and an error here would tell
+     * the agent it never started.
      */
     private function parkTask(Task $task, Task $job): void
     {
         try {
-            $open = Task::query()
-                ->useWritePdo()
-                ->whereKey([$task->getId(), $job->getId()])
-                ->open()
-                ->get();
-            $current = $open->find($task->getId());
+            DB::connection('intelligence')->transaction(function () use ($task, $job): void {
+                $current = Task::query()->whereKey($task->getId())->open()->lockForUpdate()->first();
 
-            if ($current === null || $open->count() < 2) {
-                return;
-            }
+                if ($current === null || ! Task::query()->useWritePdo()->whereKey($job->getId())->open()->exists()) {
+                    return;
+                }
 
-            new WaitOnDelegatedWorkAction(
-                task: $current,
-                titles: [$job->title],
-                worker: $this->agent,
-            )->execute();
+                new WaitOnDelegatedWorkAction(
+                    task: $current,
+                    titles: [$job->title],
+                    worker: $this->agent,
+                )->execute();
+            });
         } catch (Throwable $e) {
             report($e);
         }

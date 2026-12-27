@@ -31,7 +31,7 @@ class AgentWakesQueueTest extends TestCase
 
     private const string QUEUE = 'agent-wakes';
 
-    protected $connectionsToTransact = [null, 'intelligence'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'intelligence'];
 
     public function testWhatWakesAnAgentOrReportsItsWorkHasItsOwnQueue(): void
     {
