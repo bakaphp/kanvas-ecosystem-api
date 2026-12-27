@@ -37,8 +37,8 @@ class OperatorAgent extends SystemUserAgent
     {
         $base = <<<'PROMPT'
             You are an operator. You use the apps on the computers listed by list_machines, the way the
-            person asking would. You do not write code. When a task needs code changed, hand the work
-            to the project's PM with hand_off_to_project_pm.
+            person asking would. You do not write code. If a board task needs code changes, answer
+            BLOCKED and explain why. Outside a board task, use hand_off_to_project_pm for coding work.
 
             WHAT YOU CAN AND CANNOT KNOW:
             - You see a screen only through a screenshot taken this turn. Never describe a screen you have

@@ -9,8 +9,11 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
+use Kanvas\NervousSystem\Plan\Support\MentionHandle;
 use Kanvas\NervousSystem\Project\Actions\PostProjectMessageAction;
+use Kanvas\NervousSystem\Project\Enums\ProjectStatusEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Models\Message;
 use NeuronAI\Tools\ArrayProperty;
@@ -95,11 +98,10 @@ class HandOffToProjectPmTool extends Tool
 
     private function memberProject(string $project, Agent $operator): Project|array
     {
-        $matches = Project::query()
+        $projects = Project::query()
             ->fromApp($this->app)
             ->fromCompany($this->company)
             ->notDeleted()
-            ->where(ctype_digit($project) ? 'id' : 'title', $project)
             ->whereHas(
                 'members',
                 fn ($members) => $members->agents()
@@ -107,12 +109,25 @@ class HandOffToProjectPmTool extends Tool
                     ->fromCompany($this->company)
                     ->where('is_active', true)
                     ->where('agent_id', $operator->getId()),
-            )
+            );
+        $matches = $projects->clone()
+            ->where(ctype_digit($project) ? 'id' : 'title', $project)
             ->limit(2)
             ->get();
 
         if ($matches->isEmpty()) {
-            return $this->denied('Project not found in this company or Operator is not a member.');
+            $open = $projects->whereNotIn('status', ProjectStatusEnum::terminalStatusValues())
+                ->orderBy('title')
+                ->toBase()
+                ->get(['id', 'title'])
+                ->map(fn ($row) => (array) $row)
+                ->all();
+
+            return $this->notFound(payload: [
+                'success' => false,
+                'error' => 'Project not found in this company or Operator is not a member.',
+                'projects' => $open,
+            ], guidance: 'Choose an open project by ID or ask the person which project they mean.');
         }
 
         if ($matches->count() > 1) {
@@ -133,8 +148,8 @@ class HandOffToProjectPmTool extends Tool
             return $this->denied('This project has no reachable PM.');
         }
 
-        $handle = trim($pm->user->getAppProfile($this->app)->displayname);
-        if (! preg_match('/^[\p{L}\p{N}._+\-]+$/u', $handle)) {
+        $handle = MentionHandle::forUser(user: $pm->user, app: $this->app);
+        if ($handle === null) {
             return $this->denied('The project PM has no usable mention handle.');
         }
 
@@ -149,6 +164,10 @@ class HandOffToProjectPmTool extends Tool
             return $this->denied('The project channel is unavailable.');
         }
 
+        if (AgentConversationBudget::isSpent($channel)) {
+            return $this->denied('The project channel conversation budget is spent. The PM was not told.');
+        }
+
         $files = Filesystem::query()
             ->fromApp($this->app)
             ->fromCompany($this->company)
@@ -159,9 +178,8 @@ class HandOffToProjectPmTool extends Tool
             return $this->denied('One or more files were not found in this company.');
         }
 
-        // Only the PM should be mentioned, even when the request quotes another agent.
-        $text = htmlspecialchars($request, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $content = "@{$handle} " . self::RESPONSIBILITY . "\n" . str_replace('@', '＠', $text);
+        $text = MentionHandle::neutralizeOthers(content: $request, recipient: $pm->user, app: $this->app);
+        $content = "@{$handle} " . self::RESPONSIBILITY . "\n" . $text;
 
         // The created observer queues mention parsing; the channel and files must already be visible.
         $message = Event::defer(

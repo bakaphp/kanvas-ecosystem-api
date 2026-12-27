@@ -12,10 +12,13 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\HandOffToProjectPmTool;
+use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
+use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
 use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
 use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Enums\ProjectMemberRoleEnum;
+use Kanvas\NervousSystem\Project\Enums\ProjectStatusEnum;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Jobs\ProcessMessageMentionsJob;
@@ -80,6 +83,59 @@ class HandOffToProjectPmToolTest extends TestCase
             role: ProjectMemberRoleEnum::CONTRIBUTOR,
             agent: $this->operator,
         )->execute();
+    }
+
+    public function testSpentBudgetPreventsPosting(): void
+    {
+        $this->joinProject();
+        $channel = $this->project->defaultChannel;
+        $before = $channel->messages()->count();
+        for ($i = 0; $i < AgentConversationBudget::MAX_HOPS; $i++) {
+            $this->assertTrue(AgentConversationBudget::spend($channel));
+        }
+
+        $this->assertRefused('PM was not told');
+        $this->assertSame($before, $channel->messages()->count());
+    }
+
+    public function testWorkersCannotHandOffToThePm(): void
+    {
+        $this->assertFalse(WorkerToolPolicy::permits('hand_off_to_project_pm'));
+    }
+
+    public function testMissingProjectListsOnlyOpenProjectsWithActiveMembership(): void
+    {
+        $lookup = fn () => ($this->tool)(project: 'Missing', request: 'Fix checkout.');
+        $this->assertSame([], $lookup()['projects']);
+        $this->joinProject();
+        $result = $lookup();
+        $this->assertFalse($result['success']);
+        $this->assertSame([['id' => $this->project->id, 'title' => $this->project->title]], $result['projects']);
+
+        $this->project->updateQuietly(['status' => ProjectStatusEnum::DONE->value]);
+        $this->assertSame([], $lookup()['projects']);
+        $this->project->updateQuietly(['status' => ProjectStatusEnum::ACTIVE->value]);
+        $this->project->members()
+            ->where('agent_id', $this->operator->id)
+            ->update(['is_active' => false]);
+        $this->assertSame([], $lookup()['projects']);
+        Bus::assertNotDispatched(ProcessMessageMentionsJob::class);
+    }
+
+    public function testRequestPreservesTextAndOnlyMentionsThePm(): void
+    {
+        $this->joinProject();
+        $other = 'agent-' . $this->operator->id;
+        $text = 'Fix "A&B" < 3 in @kanvas/core for dev@example.com with @agent-' . $this->project->agent_id;
+        $result = ($this->tool)(project: $this->project->title, request: "$text @$other @<b>$other</b>");
+        $this->assertTrue($result['success']);
+        $job = Bus::dispatched(ProcessMessageMentionsJob::class)->sole();
+        $this->assertStringEndsWith("$text ＠$other ＠<b>$other</b>", $job->message->contentText());
+        $job->handle();
+
+        $this->assertEquals([$this->project->pmAgent->user_id], $job->message->get('mentions'));
+        Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, 1);
+        Bus::assertNotDispatched(RespondToMentionJob::class);
     }
 
     public function testOneMentionWakesOnlyTheProjectPm(): void
