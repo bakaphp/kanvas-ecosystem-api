@@ -128,8 +128,7 @@ class DispatchHarnessTaskAction
     public function execute(): Task
     {
         // The session is the only record of what this was started from, and its outcome has to resume that.
-        $session = DelegationOrigin::fromSession($this->session);
-        $origin = $session->forTask($this->agent, $this->forTaskId);
+        $origin = DelegationOrigin::fromSession($this->session)->forTask($this->agent, $this->forTaskId);
 
         try {
             $job = $this->dispatch($origin);
@@ -139,9 +138,8 @@ class DispatchHarnessTaskAction
             throw $e;
         }
 
-        // A task's own worker parks it when its turn ends; a plan's turn has no task to park.
-        if ($session->task === null && $origin->task !== null) {
-            $this->parkPlanTask($origin->task, $job);
+        if ($origin->task !== null) {
+            $this->parkTask($origin->task, $job);
         }
 
         return $job;
@@ -152,15 +150,15 @@ class DispatchHarnessTaskAction
      * have ended, or someone closed the task, while it was being dispatched. A failure is only reported: the job
      * is already running, and an error here would tell the agent it never started.
      */
-    private function parkPlanTask(Task $planTask, Task $job): void
+    private function parkTask(Task $task, Task $job): void
     {
         try {
             $open = Task::query()
                 ->useWritePdo()
-                ->whereKey([$planTask->getId(), $job->getId()])
+                ->whereKey([$task->getId(), $job->getId()])
                 ->open()
                 ->get();
-            $current = $open->find($planTask->getId());
+            $current = $open->find($task->getId());
 
             if ($current === null || $open->count() < 2) {
                 return;

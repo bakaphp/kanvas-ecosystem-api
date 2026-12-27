@@ -66,6 +66,7 @@ final class RespondToMentionJob implements ShouldQueue
         public readonly Agent $agent,
         public readonly Message $mentionMessage,
     ) {
+        $this->onQueue('agent-wakes');
     }
 
     public function handle(): void

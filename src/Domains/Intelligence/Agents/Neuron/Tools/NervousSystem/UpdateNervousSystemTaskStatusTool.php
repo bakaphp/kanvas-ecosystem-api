@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesTaskForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -171,6 +172,8 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
             ];
         }
 
+        $wasTerminal = $task->isTerminal();
+
         try {
             $updated = new UpdateTaskStatusAction(
                 task: $task,
@@ -189,6 +192,19 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
             'plan_id' => $updated->plan_id,
             'agent_id' => $updated->agent_id,
             'description_replaced' => $description !== null,
+            ...$newStatus === TaskStatusEnum::PENDING ? ['starts' => $this->whoStartsIt($updated, $wasTerminal)] : [],
         ];
+    }
+
+    private function whoStartsIt(Task $task, bool $wasTerminal): string
+    {
+        $woken = $wasTerminal ? $task->agentWokenByAReset() : null;
+
+        return match (true) {
+            $woken === null => 'Nobody was woken, so nothing is running. Give it to its agent with '
+                . 'assign_nervous_system_task to start it.',
+            $woken->getId() === $task->agent_id => $woken->name . ' is being woken to do it. Do not assign it again.',
+            default => $woken->name . ' owns the plan and is being woken to hand it out. Its own agent was not woken.',
+        };
     }
 }

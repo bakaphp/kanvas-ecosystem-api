@@ -42,6 +42,7 @@ class PostStillWorkingUpdateJob implements ShouldQueue
     public function __construct(
         public readonly Session $session,
     ) {
+        $this->onQueue('agent-wakes');
     }
 
     public function handle(): void

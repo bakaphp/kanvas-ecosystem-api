@@ -45,6 +45,7 @@ class ReportTaskProgressJob implements ShouldQueue
         public readonly TaskProgressEnum $progress,
         public readonly string $line,
     ) {
+        $this->onQueue('agent-wakes');
     }
 
     /**
