@@ -1012,8 +1012,9 @@ busy times without titles: they name other prospects.
 
 `userChat` (queued) and Slack put every inbound message in the thread's inbox
 (`AgentThreadInboxService`, Redis) and call `AnswerThreadInboxAction`. One turn holds the thread; a
-message that finds it held stays in the inbox and the ending turn queues `AnswerThreadInboxJob`, which
-answers all that waited as one prompt. Rules:
+message that finds it held stays in the inbox. The running turn reads it before its next inference
+(`ReadsThreadInboxMiddleware`), so a correction changes the work; what arrives after the last tool round is
+answered as one prompt by the `AnswerThreadInboxJob` the ending turn queues. Rules:
 
 - **A group is one person in one place to reply** (Slack: channel + thread + author; userChat: user +
   lead). Never merge two groups: the turn runs with the author's identity and answers in one place.
@@ -1023,10 +1024,18 @@ answers all that waited as one prompt. Rules:
 - **Turns outside the inbox** (wakes, schedules, continuations, the sync `userChat`) hold only Neuron's
   lease. `yieldsToRunningTurn` makes an inbox turn throw `RunInFlightException` at once instead of
   waiting for 150 s in the worker; the messages go back in order and are tried again.
+- **Only a turn that came from the inbox reads it**, through the `RunningTurnInboxService` its worker holds.
+  Never put "the current group" in Redis: a dead worker leaves it behind, and a wake would take a person's
+  message. Coding chats, container runtimes and laravel/ai agents have no such step; they answer at the end.
+- **A message that joins sits after a tool result**, which Neuron and some providers refuse. It carries the
+  `JOINED_MEDIA` metadata, and what is counted per turn (tool output, tool searches, the history cut) skips it.
+  `KanvasBedrock` merges it into the tool-result message and `MistralMessageMapper` puts an assistant line
+  before it. A new provider needs a case in `MidTurnMessageMappingTest`.
 - **`request_ids` on the reply, failed and cancelled events** lists every `userChat` request the turn
-  covered; it is the only way a client knows which of its messages were answered. Empty = the agent wrote
-  on its own.
-- **A new surface** implements `AnswersThreadInbox`, puts scalars in the inbox and keeps `threadId` equal
+  covered, joined ones included; it is the only way a client knows which of its messages were answered.
+  Empty = the agent wrote on its own.
+- **A new surface** implements `AnswersThreadInbox` (`promptFrom()` turns its scalars into what the model
+  reads, for the opening messages and the joined ones alike), puts scalars in the inbox and keeps `threadId` equal
   to the kernel's (`AgentChatKernel::threadId()`), or the hold is never extended.
 
 Channels that combine before answering (WhatsApp, SMS, email) use the burst layer in
@@ -1034,7 +1043,7 @@ Channels that combine before answering (WhatsApp, SMS, email) use the burst laye
 
 ## Stopping a turn
 
-`aiAgentCancelChat(agent_id, session_id)` sets a Redis flag keyed by the thread
+`aiAgentCancelChat(agent_id, session_id)` sets a Redis flag keyed by the agent and the thread
 (`AgentTurnCancellationService`, prefix `kanvas:agent-turn:cancel:`). `CancelsOnRequestMiddleware`, on
 `ChatNode` and `ToolNode`, reads it before every inference and every tool call and throws
 `AgentTurnCancelledException`; a request already at the provider and a tool already running finish
@@ -1042,8 +1051,10 @@ first, so a stop never leaves a write half done. `RunNeuronChatAction` treats th
 not a fault: no fallback prose, no `logTurn`, no `report()`; it calls `discardTurn()` on the handler
 (the message row leaves the model's window, the durable run is abandoned) and rethrows.
 `AnswerUserChatMessagesAction` broadcasts `agent.chat.cancelled`; the sync `userChat` fails with a
-validation error. The flag is cleared in `finally` on every exit, so a stop that lands after the
-reply cannot cancel the resend. The key is the thread, and userChat threads by session uuid, which
+validation error. The flag names the hold of the turn that was running, so a stop that lands as the reply
+goes out does nothing to the next message. With no hold (a queued turn, a wake, the sync chat) it stops
+whichever turn checks next, until the person sends another message. A stopped turn does not read its inbox:
+what waits is answered next. The key uses the thread, and userChat threads by session uuid, which
 is why the mutation takes a session: a channel turn (threaded by the entity) is out of its reach.
 Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 

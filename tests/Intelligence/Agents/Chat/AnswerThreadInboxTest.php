@@ -11,6 +11,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Actions\Chat\AnswerThreadInboxAction;
 use Kanvas\Intelligence\Agents\Jobs\AnswerThreadInboxJob;
 use Kanvas\Intelligence\Agents\Services\AgentThreadInboxService;
+use Kanvas\Intelligence\Agents\Services\RunningTurnInboxService;
 use NeuronAI\Exceptions\RunInFlightException;
 use NeuronAI\Workflow\WorkflowStatus;
 use RuntimeException;
@@ -34,6 +35,29 @@ final class AnswerThreadInboxTest extends TestCase
         $this->inbox = new AgentThreadInboxService(Str::uuid()->toString(), self::AGENT_ID);
         RecordingThreadInboxHandler::$turns = [];
         RecordingThreadInboxHandler::$during = null;
+        RecordingThreadInboxHandler::$cannotRead = false;
+    }
+
+    public function testAMessageTheRunningTurnCannotReadWaitsForTheNextOne(): void
+    {
+        $this->push('do the first thing');
+        RecordingThreadInboxHandler::$during = function (bool $yields, RunningTurnInboxService $inbox): void {
+            $this->push('use the other logo');
+            RecordingThreadInboxHandler::$cannotRead = true;
+            $inbox->takeWaiting();
+        };
+
+        try {
+            $this->answer();
+            $this->fail('The failed read must end the turn');
+        } catch (RuntimeException $e) {
+            $this->assertSame('The database is away', $e->getMessage());
+        }
+
+        RecordingThreadInboxHandler::$during = null;
+        $this->runQueuedJob();
+
+        $this->assertSame([['do the first thing'], ['use the other logo']], RecordingThreadInboxHandler::$turns);
     }
 
     public function testMessagesSentDuringATurnAreAnsweredTogetherByTheNextOne(): void

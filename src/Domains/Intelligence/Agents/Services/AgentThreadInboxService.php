@@ -57,12 +57,26 @@ final readonly class AgentThreadInboxService
      */
     public function takeNext(): array
     {
+        $oldest = Redis::connection()->lindex($this->key('inbox'), 0);
+
+        return is_string($oldest)
+            ? $this->take(json_decode($oldest, true, flags: JSON_THROW_ON_ERROR)['group'])
+            : [];
+    }
+
+    /**
+     * Everything one group has waiting. Only the holder may take.
+     *
+     * @return list<array{id: string, group: string, queued_at: int, message: array<string, mixed>}>
+     */
+    public function take(string $group): array
+    {
         $taken = [];
 
         foreach (Redis::connection()->lrange($this->key('inbox'), 0, -1) as $raw) {
             $entry = json_decode((string) $raw, true, flags: JSON_THROW_ON_ERROR);
 
-            if ($taken !== [] && $entry['group'] !== $taken[0]['group']) {
+            if ($entry['group'] !== $group) {
                 continue;
             }
 
@@ -106,6 +120,14 @@ final readonly class AgentThreadInboxService
             : new RedisLock($redis, $this->key('hold'), self::HOLD_SECONDS);
 
         return $lock->acquire() ? $lock : null;
+    }
+
+    /** Names the turn that holds the thread, null when none does. */
+    public function holder(): ?string
+    {
+        $owner = Redis::connection()->get($this->key('hold'));
+
+        return is_string($owner) ? $owner : null;
     }
 
     /** A no-op when nothing holds the thread: a turn that did not come from the inbox has no hold. */

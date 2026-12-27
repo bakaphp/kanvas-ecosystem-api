@@ -8,12 +8,14 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Contracts\AnswersThreadInbox;
+use Kanvas\Intelligence\Agents\DataTransferObject\InboundPrompt;
 use Kanvas\Intelligence\Agents\Events\AgentChatCancelledEvent;
 use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
 use Kanvas\Intelligence\Agents\Jobs\ContinueAgentTurnJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\RunningTurnInboxService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Exceptions\RunInFlightException;
@@ -26,10 +28,14 @@ use Throwable;
 final class AnswerUserChatMessagesAction implements AnswersThreadInbox
 {
     #[Override]
-    public function answer(Apps $app, array $messages, bool $yieldsToRunningTurn): array
-    {
+    public function answer(
+        Apps $app,
+        array $messages,
+        bool $yieldsToRunningTurn,
+        RunningTurnInboxService $inbox
+    ): array {
         $first = $messages[0];
-        $requestIds = array_values(array_filter(array_column($messages, 'request_id')));
+        $prompt = $this->promptFrom($app, $messages);
         /** @var Session $session */
         $session = Session::getById((int) $first['session_id'], $app);
         $agent = Agent::getByIdWithGlobalFallback(
@@ -42,19 +48,20 @@ final class AnswerUserChatMessagesAction implements AnswersThreadInbox
             $kernel = new AgentChatKernel(
                 agent: $agent,
                 session: $session,
-                message: implode("\n\n", array_filter(array_column($messages, 'message'), 'strlen')),
+                message: $prompt->text,
                 user: Users::getById((int) $first['user_id']),
-                images: self::merged($messages, 'images'),
-                attachments: self::attachments($app, self::merged($messages, 'attachment_ids')),
+                images: $prompt->images,
+                attachments: $prompt->attachments,
                 currentLead: $first['lead_id'] !== null
                     ? Lead::getByIdFromCompanyApp((int) $first['lead_id'], $agent->company, $app)
                     : null,
-                documents: self::merged($messages, 'documents'),
+                documents: $prompt->documents,
                 // Only userChat queues these, and its reply lands in the admin chat.
                 rendersArtifacts: true,
                 streams: in_array(true, array_column($messages, 'streams'), true),
                 yieldsToRunningTurn: $yieldsToRunningTurn,
-                requestIds: $requestIds,
+                requestIds: $prompt->requestIds,
+                inbox: $inbox,
             );
             $reply = $kernel->execute();
         } catch (AgentReplySkippedException) {
@@ -62,7 +69,7 @@ final class AnswerUserChatMessagesAction implements AnswersThreadInbox
             // never answers. report() would be a no-op here anyway, but the event would not.
             return [];
         } catch (AgentTurnCancelledException) {
-            AgentChatCancelledEvent::dispatch($agent, $session->uuid, $requestIds);
+            AgentChatCancelledEvent::dispatch($agent, $session->uuid, $inbox->answered($prompt)->requestIds);
 
             return [];
         } catch (Throwable $e) {
@@ -72,7 +79,7 @@ final class AnswerUserChatMessagesAction implements AnswersThreadInbox
 
             report($e);
 
-            AgentChatFailedEvent::dispatch($agent, $session->uuid, $requestIds);
+            AgentChatFailedEvent::dispatch($agent, $session->uuid, $inbox->answered($prompt)->requestIds);
 
             return [];
         }
@@ -84,12 +91,19 @@ final class AnswerUserChatMessagesAction implements AnswersThreadInbox
         return ['response' => $reply];
     }
 
-    /**
-     * @param list<array<string, mixed>> $messages
-     */
-    private static function merged(array $messages, string $key): array
+    #[Override]
+    public function promptFrom(Apps $app, array $messages): InboundPrompt
     {
-        return array_values(array_unique(array_merge(...array_column($messages, $key))));
+        return InboundPrompt::merge(...array_map(
+            static fn (array $message): InboundPrompt => new InboundPrompt(
+                text: $message['message'],
+                images: $message['images'],
+                documents: $message['documents'],
+                attachments: self::attachments($app, $message['attachment_ids']),
+                requestIds: array_values(array_filter([$message['request_id']])),
+            ),
+            $messages
+        ));
     }
 
     /**

@@ -43,8 +43,8 @@ class CancelledTurnToolRowsTest extends TestCase
         $agentRecord = $this->makeAgentFor($user);
         $thread = 'cancel-' . Str::uuid();
 
-        $tool = new CallbackTool('search_leads', 'Find leads.', function () use ($thread): string {
-            AgentTurnCancellationService::request($thread);
+        $tool = new CallbackTool('search_leads', 'Find leads.', function () use ($thread, $agentRecord): string {
+            new AgentTurnCancellationService($thread, $agentRecord->getId())->request();
 
             return 'found 3';
         });

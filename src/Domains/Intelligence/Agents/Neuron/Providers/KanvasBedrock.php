@@ -54,6 +54,8 @@ class KanvasBedrock extends BedrockRuntime
         $payload = parent::createPayLoad($messages);
 
         if (! self::isClaude($this->model)) {
+            $payload['messages'] = self::alternating($payload['messages']);
+
             return $payload;
         }
 
@@ -78,9 +80,33 @@ class KanvasBedrock extends BedrockRuntime
             $payload['messages'][$last]['content'][] = self::CACHE_POINT;
         }
 
-        $payload['messages'] = $this->keepNewestCachePoints($payload['messages'], $slots);
+        $payload['messages'] = self::alternating($this->keepNewestCachePoints($payload['messages'], $slots));
 
         return $payload;
+    }
+
+    /**
+     * Converse refuses two messages of the same role in a row, which is what a message that joins a turn
+     * after a tool result makes. Last, because everything above pairs the payload with its messages by index.
+     *
+     * @param array<int, array<string, mixed>> $messages
+     * @return list<array<string, mixed>>
+     */
+    private static function alternating(array $messages): array
+    {
+        $merged = [];
+
+        foreach ($messages as $message) {
+            $last = array_key_last($merged);
+
+            if ($last !== null && $merged[$last]['role'] === $message['role']) {
+                array_push($merged[$last]['content'], ...$message['content']);
+            } else {
+                $merged[] = $message;
+            }
+        }
+
+        return $merged;
     }
 
     /**

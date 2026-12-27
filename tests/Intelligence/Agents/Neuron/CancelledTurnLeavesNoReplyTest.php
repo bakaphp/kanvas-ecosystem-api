@@ -36,7 +36,7 @@ class CancelledTurnLeavesNoReplyTest extends TestCase
         $provider = new CapturingNeuronProvider();
         $handler->capturedProvider = $provider;
 
-        AgentTurnCancellationService::request($thread);
+        new AgentTurnCancellationService($thread, $agentRecord->getId())->request();
 
         $action = new RunNeuronChatAction(
             agent: $agentRecord,
@@ -55,7 +55,10 @@ class CancelledTurnLeavesNoReplyTest extends TestCase
         }
 
         $this->assertSame([], $provider->messages, 'No inference ran');
-        $this->assertFalse(AgentTurnCancellationService::isRequested($thread), 'The stop is consumed, so the resend runs');
+        $this->assertFalse(
+            new AgentTurnCancellationService($thread, $agentRecord->getId())->isRequested(),
+            'The stop is consumed, so the resend runs'
+        );
     }
 
     public function testATurnThatGivesWayLeavesTheStopForTheRunningOne(): void
@@ -68,7 +71,7 @@ class CancelledTurnLeavesNoReplyTest extends TestCase
         $handler->setConfiguration(agent: $agentRecord, user: $user);
         $handler->setThreadId($thread);
 
-        AgentTurnCancellationService::request($thread);
+        new AgentTurnCancellationService($thread, $agentRecord->getId())->request();
 
         $action = new RunNeuronChatAction(
             agent: $agentRecord,
@@ -84,9 +87,9 @@ class CancelledTurnLeavesNoReplyTest extends TestCase
             $action->execute();
             $this->fail('A busy thread is handed back to the caller');
         } catch (RunInFlightException) {
-            $this->assertTrue(AgentTurnCancellationService::isRequested($thread));
+            $this->assertTrue(new AgentTurnCancellationService($thread, $agentRecord->getId())->isRequested());
         } finally {
-            AgentTurnCancellationService::clear($thread);
+            new AgentTurnCancellationService($thread, $agentRecord->getId())->clear();
         }
     }
 }
