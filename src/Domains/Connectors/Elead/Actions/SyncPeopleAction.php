@@ -7,8 +7,8 @@ namespace Kanvas\Connectors\Elead\Actions;
 use Kanvas\Connectors\Elead\DataTransferObject\Customer;
 use Kanvas\Connectors\Elead\Entities\Customer as CustomerEntity;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
-use Kanvas\Connectors\Elead\Services\ConsentSyncService;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 use Throwable;
 
 class SyncPeopleAction
@@ -42,26 +42,49 @@ class SyncPeopleAction
 
     private function updateCustomer(CustomerEntity $customer, array $data): void
     {
-        $consent = new ConsentSyncService($this->people);
         $customerId = (string) $customer->id;
-        // Taken before the update, which overwrites them with its response.
-        $emails = $customer->emails;
-        $phones = $customer->phones;
+        $consent = new CrmConsentService($this->people, CustomFieldEnum::CONSENT_LAST_READ->value);
+        $marksThere = CustomerEntity::consentMarks($customer->emails, $customer->phones);
 
-        $data = $consent->settle($data, $emails, $phones);
+        $data = $this->settleOptOuts($consent, $data, $marksThere);
+        $marksPushed = CustomerEntity::consentMarks($data['emails'], $data['phones']);
+
         $customer->update($data);
 
-        if ($consent->holds($data, $emails, $phones)) {
-            $this->rememberConsent($consent->confirmed($data, $emails, $phones));
+        // Read back, never assumed: a mark Elead did not take would later read as a change made there.
+        rescue(function () use ($consent, $marksPushed, $marksThere, $customerId): void {
+            if (! CrmConsentService::holds($marksPushed, $marksThere)) {
+                $stored = $this->fetchCustomer($customerId);
+                $marksThere = CustomerEntity::consentMarks($stored->emails, $stored->phones);
+            }
 
-            return;
+            $consent->remember($marksPushed, $marksThere);
+        });
+    }
+
+    protected function settleOptOuts(CrmConsentService $consent, array $data, array $marksThere): array
+    {
+        foreach ($data['emails'] as $key => $email) {
+            if (isset($email['doNotEmail'])) {
+                $data['emails'][$key]['doNotEmail'] = $consent->settleForPush(
+                    $email['address'],
+                    true,
+                    CrmConsentService::markFor($marksThere, $email['address'], true)
+                );
+            }
         }
 
-        // Read back, never assumed: a mark Elead did not take would later read as a change made there.
-        rescue(function () use ($consent, $data, $customerId): void {
-            $stored = $this->fetchCustomer($customerId);
-            $this->rememberConsent($consent->confirmed($data, $stored->emails, $stored->phones));
-        });
+        foreach ($data['phones'] as $key => $phone) {
+            if (isset($phone['doNotText'])) {
+                $data['phones'][$key]['doNotText'] = $consent->settleForPush(
+                    $phone['number'],
+                    false,
+                    CrmConsentService::markFor($marksThere, $phone['number'], false)
+                );
+            }
+        }
+
+        return $data;
     }
 
     /**
@@ -75,10 +98,5 @@ class SyncPeopleAction
             $customerId,
             fresh: true
         );
-    }
-
-    private function rememberConsent(array $marks): void
-    {
-        $this->people->set(CustomFieldEnum::CONSENT_LAST_SEEN->value, $marks);
     }
 }

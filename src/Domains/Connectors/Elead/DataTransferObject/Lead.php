@@ -8,7 +8,6 @@ use Baka\Users\Contracts\UserInterface;
 use Kanvas\Connectors\Elead\Entities\Customer;
 use Kanvas\Connectors\Elead\Entities\Lead as LeadEntity;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
-use Kanvas\Connectors\Elead\Services\ConsentSyncService;
 use Kanvas\Guild\Customers\DataTransferObject\People;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Leads\DataTransferObject\Lead as DataTransferObjectLead;
@@ -72,7 +71,7 @@ class Lead extends DataTransferObjectLead
     {
         $firstname = $customer->isBusiness ? $customer->businessName : $customer->firstName;
         $country = Countries::getByCode('US');
-        $consent = ConsentSyncService::forCustomer((string) $customer->id, $customer->company);
+        $consent = Customer::consent((string) $customer->id, $customer->company);
 
         return People::from([
             'app' => $customer->app,
@@ -124,7 +123,9 @@ class Lead extends DataTransferObjectLead
             'branch' => $customer->company->defaultBranch,
             'custom_fields' => [
                 CustomFieldEnum::CUSTOMER_ID->value => $customer->id,
-                CustomFieldEnum::CONSENT_LAST_SEEN->value => $consent->seen($customer->emails, $customer->phones),
+                CustomFieldEnum::CONSENT_LAST_READ->value => $consent->withLastRead(
+                    Customer::consentMarks($customer->emails, $customer->phones)
+                ),
             ],
         ]);
     }

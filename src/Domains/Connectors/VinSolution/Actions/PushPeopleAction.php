@@ -12,7 +12,6 @@ use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\ClientCredential;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
-use Kanvas\Connectors\VinSolution\Services\ConsentSyncService;
 use Kanvas\Connectors\VinSolution\Services\ContactService;
 use Kanvas\Connectors\VinSolution\Support\Address;
 use Kanvas\Connectors\VinSolution\Support\Phone;
@@ -21,6 +20,7 @@ use Kanvas\Guild\Customers\Models\Address as PeopleAddress;
 use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 
 class PushPeopleAction
 {
@@ -315,41 +315,28 @@ class PushPeopleAction
      */
     protected function applyOptOuts(Contact $contact, People $people): void
     {
-        $consent = new ConsentSyncService($people);
+        $consent = $this->consent($people);
 
         foreach ($people->getAllPhones() as $phone) {
             $number = (string) $phone->value;
+            $closedThere = $contact->isClosedToTexts($number);
 
-            if ($consent->textsReopenedHere($contact, $number)) {
-                $contact->optInToTexts($number);
-
+            // Calls and texts are one opt-out here, so the number stays closed here until both are open there.
+            if ($contact->isDoNotCall() && $consent->reopenedThere($number, false, $closedThere)) {
                 continue;
             }
 
-            if (! $phone->isOptedOut()) {
-                // Opted out there since our last read. Closed here too, or it would later read as reopened here.
-                if ($contact->hasOptedOutOfTexts($number)) {
-                    $phone->opOut();
-                }
-
-                continue;
-            }
-
-            if (! $consent->textsReopenedInCrm($contact, $number)) {
+            if ($consent->settleForPush($number, false, $closedThere)) {
                 $contact->optOutOfTexts($number);
-
-                continue;
-            }
-
-            if (! $contact->isDoNotCall()) {
-                $people->optInAddress($number, CustomerContact::PHONE_TYPES);
+            } elseif ($closedThere) {
+                $contact->optInToTexts($number);
             }
         }
 
-        if ($consent->emailReopenedInCrm($contact)) {
-            // Only the emails it lists: the flag says nothing about one it does not have.
+        // Only the emails it lists: the flag says nothing about one it does not have.
+        if (($contact->information['DoNotEmail'] ?? null) === false) {
             foreach ($contact->information['Emails'] ?? [] as $email) {
-                $people->optInAddress((string) ($email['EmailAddress'] ?? ''), CustomerContact::EMAIL_TYPES);
+                $consent->settleForPush((string) ($email['EmailAddress'] ?? ''), true, closedThere: false);
             }
         }
 
@@ -405,9 +392,9 @@ class PushPeopleAction
         $contact->emails = $emails;
         $contact->phones = $phone;
 
-        $seenBefore = new ConsentSyncService($people)->seen($contact);
+        $marksThere = $contact->consentMarks();
         $this->applyOptOuts($contact, $people);
-        $consentPushed = new ConsentSyncService($people)->seen($contact) !== $seenBefore;
+        $marksPushed = $contact->consentMarks();
 
         if (! empty($address)) {
             $contact->addresses = $this->alignAddressIds($address, $contact->addresses);
@@ -428,22 +415,18 @@ class PushPeopleAction
         $updated = $contact->update($this->vinCredential->dealer, $this->vinCredential->user);
 
         // Read back, never assumed: an opt-out VinSolutions did not take would later read as a rep's opt-in.
-        $consentPushed
-            ? rescue(fn () => $this->rememberConsent(
-                $people,
-                $contact,
-                $vinContactService->getContactByPeople($people)
-            ))
-            : $this->rememberConsent($people, $contact, $contact);
+        rescue(fn () => $this->consent($people)->remember(
+            $marksPushed,
+            CrmConsentService::holds($marksPushed, $marksThere)
+                ? $marksThere
+                : $vinContactService->getContactByPeople($people)->consentMarks()
+        ));
 
         return $updated;
     }
 
-    private function rememberConsent(People $people, Contact $pushed, Contact $stored): void
+    private function consent(People $people): CrmConsentService
     {
-        $people->set(
-            CustomFieldEnum::CONSENT_LAST_SEEN->value,
-            new ConsentSyncService($people)->confirmed($pushed, $stored)
-        );
+        return new CrmConsentService($people, CustomFieldEnum::CONSENT_LAST_READ->value);
     }
 }

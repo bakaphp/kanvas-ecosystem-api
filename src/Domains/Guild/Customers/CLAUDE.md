@@ -133,9 +133,10 @@ a DMS-pushed `doNotEmail` — and reopen channels they never asked to reopen.
 
 **A CRM pull sends `is_opt_out` as null, never 0, when the CRM flags nothing.** Null keeps what is stored;
 a 0 overwrites it and reopens an address the customer stopped here. Null also carries the opt-out to a new
-row when the CRM returns the address under another type (`ManagesPeopleContacts::optOutFor()`). The one
-exception is VinSolutions: a rep's own opt-in there sends 0, and only when the last status we read was an
-opt-out (`Connectors\VinSolution\Services\ConsentSyncService`).
+row when the CRM returns the address under another type (`ManagesPeopleContacts::optOutFor()`). A CRM
+that syncs opt-outs both ways (VinSolutions, Elead) goes through `Services/CrmConsentService`, the one place
+that sends a 0: a rep's own opt-in there, and only when the last value read was an opt-out. A connector only
+translates its format into closed, open or null (the CRM does not say); never compare the two sides by hand.
 
 **The acknowledgement goes to the address that stopped.** Left to pick, the send takes the best contact
 still open, which is one they did not stop. Pass the sender to `SendOptOutConfirmationAction`;

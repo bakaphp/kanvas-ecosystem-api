@@ -11,7 +11,6 @@ use Kanvas\Connectors\VinSolution\DataTransferObject\People as VinPeople;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact as VinContact;
-use Kanvas\Connectors\VinSolution\Services\ConsentSyncService;
 use Kanvas\Guild\Customers\Actions\Communication\ProcessInboundConsentAction;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleAction;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
@@ -19,6 +18,7 @@ use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Tests\TestCase;
 
@@ -278,6 +278,23 @@ final class PeopleOptOutSyncTest extends TestCase
         }
     }
 
+    public function test_a_contact_without_the_do_not_email_flag_reopens_nothing(): void
+    {
+        $people = $this->seedPeople();
+        $this->pull($people, doNotCall: false, doNotEmail: true);
+        $contact = $this->vinContact(false, []);
+        unset($contact->information['DoNotEmail']);
+
+        new UpdatePeopleAction($people, VinPeople::fromContact(
+            $contact,
+            app(Apps::class),
+            static::$cachedUser->getCurrentCompany(),
+            static::$cachedUser
+        ))->execute();
+
+        $this->assertTrue(ConsentGuard::isDestinationOptedOut($people, self::EMAIL, true));
+    }
+
     public function test_clearing_do_not_email_leaves_an_email_the_crm_does_not_have_closed(): void
     {
         $people = $this->seedPeople();
@@ -298,25 +315,12 @@ final class PeopleOptOutSyncTest extends TestCase
         foreach (['first push', 'second push'] as $push) {
             $contact = $this->vinContact(false, $this->texts('OptOut'));
             $this->applyOptOuts($contact, $people);
-            $people->set(
-                CustomFieldEnum::CONSENT_LAST_SEEN->value,
-                new ConsentSyncService($people)->confirmed($contact, $contact)
-            );
+            new CrmConsentService($people, CustomFieldEnum::CONSENT_LAST_READ->value)
+                ->remember($contact->consentMarks(), $contact->consentMarks());
 
             $this->assertTrue($contact->hasOptedOutOfTexts(self::PHONE), $push);
             $this->assertTrue(ConsentGuard::isDestinationOptedOut($people, self::PHONE, false), $push);
         }
-    }
-
-    public function test_only_what_the_crm_took_is_remembered(): void
-    {
-        $people = $this->stoppedAndSynced();
-        $consent = new ConsentSyncService($people);
-        $pushed = $this->vinContact(false, $this->texts('OptOut'));
-        $changedMeanwhile = $this->vinContact(false, $this->texts('OptIn'));
-
-        $this->assertSame('OptOut', $consent->confirmed($pushed, $changedMeanwhile)[self::PHONE]);
-        $this->assertSame('OptIn', $consent->confirmed($changedMeanwhile, $changedMeanwhile)[self::PHONE]);
     }
 
     /**

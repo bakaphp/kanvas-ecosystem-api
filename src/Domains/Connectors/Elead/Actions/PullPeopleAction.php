@@ -9,7 +9,6 @@ use Baka\Users\Contracts\UserInterface;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Elead\Entities\Customer;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
-use Kanvas\Connectors\Elead\Services\ConsentSyncService;
 use Kanvas\Guild\Customers\Actions\SyncPeopleByThirdPartyCustomFieldAction;
 use Kanvas\Guild\Customers\DataTransferObject\People as DataTransferObjectPeople;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
@@ -78,12 +77,11 @@ class PullPeopleAction
                     continue;
                 }
 
-                $consent = ConsentSyncService::forCustomer((string) $customer['id'], $this->company);
+                $consent = Customer::consent((string) $customer['id'], $this->company);
                 $customFields = [
                     CustomFieldEnum::CUSTOMER_ID->value => $customer['id'],
-                    CustomFieldEnum::CONSENT_LAST_SEEN->value => $consent->seen(
-                        $customer['emails'] ?? [],
-                        $customer['phones'] ?? []
+                    CustomFieldEnum::CONSENT_LAST_READ->value => $consent->withLastRead(
+                        Customer::consentMarks($customer['emails'] ?? [], $customer['phones'] ?? [])
                     ),
                     //CustomFieldEnum::PERSON_ID->value => $personId,
                 ];

@@ -12,6 +12,7 @@ use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\ContactNotFoundException;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 
 class Contact
 {
@@ -177,6 +178,38 @@ class Contact
         return $this->textStatus($number) === SmsSubscriberStatusEnum::OPTED_OUT->value;
     }
 
+    /**
+     * Null while nobody was asked (`Pending`).
+     */
+    public function isClosedToTexts(string $number): ?bool
+    {
+        return match ($this->textStatus($number)) {
+            SmsSubscriberStatusEnum::OPTED_OUT->value => true,
+            SmsSubscriberStatusEnum::OPTED_IN->value => false,
+            default => null,
+        };
+    }
+
+    /**
+     * An opt-in under a "do not call" keeps the number closed here, so it is left out and still counts as
+     * new once the "do not call" is lifted.
+     */
+    public function consentMarks(): array
+    {
+        $entries = [];
+
+        foreach ($this->information['Emails'] ?? [] as $email) {
+            $entries[] = [(string) ($email['EmailAddress'] ?? ''), true, $this->information['DoNotEmail'] ?? null];
+        }
+
+        foreach (array_keys($this->textStatuses()) as $number) {
+            $closed = $this->isClosedToTexts((string) $number);
+            $entries[] = [(string) $number, false, $this->isDoNotCall() ? ($closed ?: null) : $closed];
+        }
+
+        return CrmConsentService::marks($entries);
+    }
+
     public function isDoNotCall(): bool
     {
         return (bool) ($this->information['DoNotCall'] ?? false);
@@ -331,7 +364,7 @@ class Contact
         ));
     }
 
-    public static function normalizePhone(string $number): string
+    private static function normalizePhone(string $number): string
     {
         return CustomerContact::normalizeValue($number, ContactTypeEnum::CELLPHONE->value);
     }

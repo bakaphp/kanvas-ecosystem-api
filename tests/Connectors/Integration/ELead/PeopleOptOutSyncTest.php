@@ -6,17 +6,18 @@ namespace Tests\Connectors\Integration\ELead;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\Elead\Actions\SyncPeopleAction;
 use Kanvas\Connectors\Elead\DataTransferObject\Customer as CustomerData;
 use Kanvas\Connectors\Elead\DataTransferObject\Lead as LeadData;
 use Kanvas\Connectors\Elead\Entities\Customer;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
-use Kanvas\Connectors\Elead\Services\ConsentSyncService;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleAction;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -118,31 +119,24 @@ final class PeopleOptOutSyncTest extends TestCase
         $this->pull($people, closed: null);
 
         $this->assertTrue(ConsentGuard::isDestinationOptedOut($people, self::PHONE, false));
-        $this->assertTrue($people->get(CustomFieldEnum::CONSENT_LAST_SEEN->value)[self::PHONE]);
-    }
-
-    public function test_only_what_the_crm_took_is_remembered(): void
-    {
-        $people = $this->stoppedAndSynced();
-        $consent = new ConsentSyncService($people);
-        $pushed = ['emails' => $this->emails(true), 'phones' => $this->phones(true)];
-
-        $this->assertFalse($consent->holds($pushed, $this->emails(false), $this->phones(false)));
-        $this->assertTrue($consent->confirmed($pushed, $this->emails(false), $this->phones(false))[self::PHONE]);
+        $this->assertTrue($people->get(CustomFieldEnum::CONSENT_LAST_READ->value)[self::PHONE]);
     }
 
     private function push(People $people, bool $closed): array
     {
-        $consent = new ConsentSyncService($people);
-        $payload = $consent->settle(
+        $consent = new CrmConsentService($people, CustomFieldEnum::CONSENT_LAST_READ->value);
+        $payload = new class ($people) extends SyncPeopleAction {
+            public function settle(CrmConsentService $consent, array $data, array $marksThere): array
+            {
+                return $this->settleOptOuts($consent, $data, $marksThere);
+            }
+        }->settle(
+            $consent,
             CustomerData::fromPeople($people)->toArray(),
-            $this->emails($closed),
-            $this->phones($closed)
+            Customer::consentMarks($this->emails($closed), $this->phones($closed))
         );
-        $people->set(
-            CustomFieldEnum::CONSENT_LAST_SEEN->value,
-            $consent->confirmed($payload, $payload['emails'], $payload['phones'])
-        );
+        $marks = Customer::consentMarks($payload['emails'], $payload['phones']);
+        $consent->remember($marks, $marks);
 
         return $payload;
     }
