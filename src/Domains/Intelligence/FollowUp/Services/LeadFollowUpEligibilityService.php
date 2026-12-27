@@ -386,10 +386,13 @@ final class LeadFollowUpEligibilityService
             return null;
         }
 
-        // No verb filter — `from_me = false` on a People-keyed channel is a strong-enough signal
-        // that this is the customer's inbound, whatever channel it landed on.
+        // No verb filter: `from_me = false` on a public message is the customer, whatever channel it landed
+        // on. A private one is the result of a tool the agent ran (EntityRollupMessageStore).
         $lastMessageAt = Message::query()
-            ->when($inboundOnly, fn ($query) => $query->whereBodyFlag('from_me', false))
+            ->when(
+                $inboundOnly,
+                fn ($query) => $query->whereBodyFlag('from_me', false)->where('is_public', 1)
+            )
             ->where('is_deleted', 0)
             ->whereHas(
                 'channels',
