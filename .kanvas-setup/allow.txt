@@ -1,0 +1,2 @@
+./setup.sh
+./test.sh --testsuite=Baka --colors=never
