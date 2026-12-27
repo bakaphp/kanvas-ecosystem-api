@@ -119,11 +119,13 @@ final class AgentOwnedMachineTest extends TestCase
             $handler->setConfiguration($agent, user: $this->context()[2]);
 
             $this->assertNotContains('run_on_machine', $this->toolNames($handler));
+            $this->assertNotContains('attach_machine_file', $this->toolNames($handler));
             $this->assertStringNotContainsString('YOUR OWN COMPUTER:', $handler->instructions());
 
             $this->machine($agent);
 
             $this->assertContains('run_on_machine', $this->toolNames($handler));
+            $this->assertContains('attach_machine_file', $this->toolNames($handler));
             $this->assertStringContainsString('YOUR OWN COMPUTER:', $handler->instructions());
         }
     }

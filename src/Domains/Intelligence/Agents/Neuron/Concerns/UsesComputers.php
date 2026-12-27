@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Concerns;
 
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\AttachMachineFileTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerClickTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerKeysTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScreenshotTool;
@@ -37,7 +38,9 @@ trait UsesComputers
             new ComputerTypeTool($agent, $person),
             new ComputerKeysTool($agent, $person),
             new ComputerScrollTool($agent, $person),
-            ...(AgentMachine::ownedBy($agent) !== null ? [new RunOnMachineTool($agent)] : []),
+            ...(AgentMachine::ownedBy($agent) !== null
+                ? [new RunOnMachineTool($agent), new AttachMachineFileTool($agent)]
+                : []),
         ];
     }
 
@@ -58,7 +61,8 @@ trait UsesComputers
               again. Save the ones worth keeping, and look in your tools folder before writing a new one.
             - A refusal is an answer: never use a script to get around one. Merging, deploying to production, opening
               accounts, spending money and writing to customers or in public stay a person's.
-            - Report only what a script printed.
+            - Report only what a script printed. Nobody else can open your disk: hand a finished file over with
+              attach_machine_file.
             PROMPT;
     }
 
