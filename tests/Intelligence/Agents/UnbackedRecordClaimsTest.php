@@ -238,7 +238,7 @@ class UnbackedRecordClaimsTest extends TestCase
                     return parent::chat($messages, $stream);
                 }
 
-                AgentTurnCancellationService::request($this->getThreadId());
+                new AgentTurnCancellationService($this->getThreadId(), $this->agent->getId())->request();
 
                 throw new RunInFlightException(
                     workflowId: $this->getThreadId(),
@@ -253,7 +253,9 @@ class UnbackedRecordClaimsTest extends TestCase
         $reply = $this->runTurn($handler, 'create the invoice', yieldsToRunningTurn: true);
 
         $this->assertStringContainsString('23026', $reply);
-        $this->assertFalse(AgentTurnCancellationService::isRequested($handler->getThreadId()));
+        $this->assertFalse(
+            new AgentTurnCancellationService($handler->getThreadId(), $this->fabricatingAgent->getId())->isRequested()
+        );
     }
 
     private function fabricatingHandler(

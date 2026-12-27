@@ -300,16 +300,22 @@ trait HasKanvasAgentBehavior
     }
 
     /**
-     * A cancelled turn leaves the person's message in the transcript but out of the model's window, so
+     * A cancelled turn leaves the person's messages in the transcript but out of the model's window, so
      * the resend is the only copy the agent answers; the durable run is abandoned so the thread takes it.
      */
-    public function discardTurn(Message $message): void
+    public function discardTurn(Message ...$messages): void
     {
         $threadId = $this->getThreadId();
         $store = $this->resolveMessageStore();
 
         if ($threadId !== null && $store instanceof KanvasMessageStore) {
-            $store->archiveMessages($threadId, [KanvasMessageStore::bareId($message->getId())]);
+            $store->archiveMessages(
+                $threadId,
+                array_map(
+                    static fn (Message $message): string => KanvasMessageStore::bareId($message->getId()),
+                    $messages
+                )
+            );
         }
 
         if (! $this->durableRunsActive()) {
@@ -822,7 +828,7 @@ trait HasKanvasAgentBehavior
     #[Override]
     protected function middleware(): array
     {
-        $cancel = new CancelsOnRequestMiddleware();
+        $cancel = new CancelsOnRequestMiddleware($this->agent?->getId() ?? 0);
         $middleware = [
             ToolNode::class => [new BoundToolResultsMiddleware(), $cancel],
             ChatNode::class => [$cancel],

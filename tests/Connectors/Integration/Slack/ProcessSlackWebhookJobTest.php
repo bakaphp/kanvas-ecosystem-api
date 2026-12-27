@@ -38,6 +38,7 @@ use Tests\Stubs\Intelligence\BusyThreadNeuronAgentStub;
 use Tests\Stubs\Intelligence\EmptyReplyNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
+use Tests\Stubs\Intelligence\WorkingNeuronAgentStub;
 use Tests\TestCase;
 use Tests\Traits\MakesEmployees;
 
@@ -213,6 +214,32 @@ final class ProcessSlackWebhookJobTest extends TestCase
         $this->assertSame(1, substr_count(json_encode(FakeNeuronProvider::$lastMessages), 'Only from May'));
         $this->assertCount(3, $this->messagesOn(self::DM_CHANNEL));
         $this->assertSlackReplyWasPosted();
+    }
+
+    public function testAMessageSentWhileTheToolsRunJoinsTheRunningTurn(): void
+    {
+        $this->fakeSlackApi();
+        $this->agent->type->update(['handler' => WorkingNeuronAgentStub::class]);
+        $dm = ['channel' => self::DM_CHANNEL, 'channel_type' => 'im'];
+        WorkingNeuronAgentStub::reset(fn () => $this->dispatch(
+            $this->messageEvent([...$dm, 'text' => 'Only from May', 'ts' => '1700000002.000100'])
+        ));
+
+        $result = $this->dispatch($this->messageEvent([...$dm, 'text' => 'Find my leads', 'ts' => '1700000001.000100']));
+
+        $this->assertSame('Review done', $result['response']);
+        $this->assertSame(1, WorkingNeuronAgentStub::$toolRuns);
+        $this->assertStringContainsString(
+            'Only from May',
+            array_last(WorkingNeuronAgentStub::$scripted->secondCallMessages)->getContent()
+        );
+        $this->assertTrue(
+            new AgentThreadInboxService(
+                AgentChatKernel::entityThreadId($this->user),
+                $this->agent->getId()
+            )->isEmpty()
+        );
+        WorkingNeuronAgentStub::reset();
     }
 
     /** A wake holds the thread: the person must not read that something went wrong, only wait. */

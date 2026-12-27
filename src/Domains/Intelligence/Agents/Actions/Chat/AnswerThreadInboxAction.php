@@ -9,12 +9,13 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Contracts\AnswersThreadInbox;
 use Kanvas\Intelligence\Agents\Jobs\AnswerThreadInboxJob;
 use Kanvas\Intelligence\Agents\Services\AgentThreadInboxService;
+use Kanvas\Intelligence\Agents\Services\RunningTurnInboxService;
 use NeuronAI\Exceptions\RunInFlightException;
 
 /**
  * Answers what waits on a thread, one turn at a time: a message that finds the thread busy stays in the
- * inbox, and the turn that is running queues the next one as it ends. One turn per job, so a chatty
- * person never pins a worker and a deploy never waits for a whole line of turns.
+ * inbox, where the running turn reads it between steps, or queues the next turn for it as it ends. One
+ * turn per job, so a chatty person never pins a worker and a deploy never waits for a whole line of turns.
  */
 class AnswerThreadInboxAction
 {
@@ -65,10 +66,18 @@ class AnswerThreadInboxAction
 
             $yields = time() - $entries[0]['queued_at'] < self::MAX_WAIT_SECONDS;
 
-            return new $this->handlerClass()->answer(
+            $surface = new $this->handlerClass();
+
+            return $surface->answer(
                 $this->app,
                 array_column($entries, 'message'),
-                $yields
+                $yields,
+                new RunningTurnInboxService(
+                    $this->app,
+                    $this->inbox,
+                    $entries[0]['group'],
+                    $surface
+                )
             );
         } catch (RunInFlightException $e) {
             if (! $yields) {

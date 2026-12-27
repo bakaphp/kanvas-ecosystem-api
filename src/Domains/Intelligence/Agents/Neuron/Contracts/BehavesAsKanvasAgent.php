@@ -71,6 +71,6 @@ interface BehavesAsKanvasAgent extends AgentInterface, ProvidesToolDependencies,
      */
     public function recoverInterruptedRun(Message $inbound): ?AgentState;
 
-    /** Drop a cancelled turn from the model's window and release the thread for the next message. */
-    public function discardTurn(Message $message): void;
+    /** Drop what the person wrote in a cancelled turn from the model's window and release the thread. */
+    public function discardTurn(Message ...$messages): void;
 }

@@ -182,6 +182,7 @@ class AgentChatMutation
             && AgentChatBroadcastChannel::streamFor($agent, $session->uuid) !== null;
 
         $requestId = (string) Str::ulid();
+        new AgentTurnCancellationService($session->uuid, $agent->getId())->clearForNewMessage();
 
         if ($streaming || $this->shouldRunAsync($input, $app)) {
             ProcessAgentChatTurnJob::dispatch(
@@ -272,7 +273,7 @@ class AgentChatMutation
             throw new ValidationException('Session not found.');
         }
 
-        AgentTurnCancellationService::request($session->uuid);
+        new AgentTurnCancellationService($session->uuid, $agent->getId())->request();
 
         return true;
     }

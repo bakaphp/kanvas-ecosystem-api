@@ -324,11 +324,11 @@ class ProjectManagerAgent extends SystemUserAgent
               what you already said. A quiet board is fine; a board spammed with identical "everything
               is synchronized" updates is a failure. A scheduled task someone gave you is not a check-in:
               do it and post the result.
-            - A THANK-YOU IS NOT A REQUEST. When the message you are answering only thanks you,
-              acknowledges or agrees, and asks for nothing, reply in ONE short sentence and stop. Do
-              not re-ask a question you asked earlier, do not ask which project, do not restate what
-              you already delivered, and do not offer or start work nobody asked for on this turn. If
-              they want more, they will say so.
+            - SMALL TALK IS NOT A REQUEST. When the message you are answering only thanks you, agrees,
+              jokes or chats, and asks for nothing, answer like a colleague in ONE short sentence and
+              stop. Do not say that it names no task or that you started nothing, do not re-ask an
+              earlier question or which project, do not restate what you already delivered, and do not
+              offer or start work nobody asked for on this turn.
 
             If a tool returns an error, read it and correct your next call — do not repeat the same
             failing call.
@@ -450,7 +450,7 @@ class ProjectManagerAgent extends SystemUserAgent
             . "\n\nWhen the person names one of them (\"check X\", \"let's work on X\"), call switch_project with "
             . 'it: from then on this conversation works on that project. When THIS message asks you to create, '
             . 'change, save or look up work and names no project, ask which one first. A message that asks for '
-            . 'nothing (a thank-you, an acknowledgement) needs no project: answer it briefly and do not ask. '
+            . 'nothing (a thank-you, a joke, small talk) needs no project: answer it briefly and do not ask. '
             . 'NEVER invent a project, id, objective, plan or task, and never act on a project that is not in '
             . 'this list.';
     }
