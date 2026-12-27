@@ -102,6 +102,18 @@ class UnansweredOutreachTest extends TestCase
         $this->assertSame('success', $this->text($lead, 'Something new')['status']);
     }
 
+    public function testAPlainTextMessageInTheConversationDoesNotBreakTheCount(): void
+    {
+        $lead = $this->leadWrittenToOn(20);
+        $lastSent = Message::getById($this->text($lead, 'Asked by a person', unattended: false)['message_id']);
+        $plainText = $lastSent->replicate(['uuid', 'slug']);
+        $plainText->saveOrFail();
+        new LeadChannelService()->recordOnLeadAndPerson($plainText, $lead);
+        Message::query()->whereKey($plainText->getId())->toBase()->update(['message' => 'An old message, not JSON']);
+
+        $this->assertStringContainsString('never replied', $this->text($lead, 'One more try')['message']);
+    }
+
     public function testAReplyStartsTheCountAgain(): void
     {
         $lead = $this->leadWrittenToOn(20);

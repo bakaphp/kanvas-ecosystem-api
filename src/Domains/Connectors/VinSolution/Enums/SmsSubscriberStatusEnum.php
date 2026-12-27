@@ -10,5 +10,6 @@ namespace Kanvas\Connectors\VinSolution\Enums;
  */
 enum SmsSubscriberStatusEnum: string
 {
+    case OPTED_IN = 'OptIn';
     case OPTED_OUT = 'OptOut';
 }

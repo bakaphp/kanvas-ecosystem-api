@@ -12,6 +12,7 @@ use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\ContactNotFoundException;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 
 class Contact
 {
@@ -142,18 +143,89 @@ class Contact
         return new self($data);
     }
 
-    public function hasOptedOutOfTexts(string $number): bool
+    /**
+     * One number can have more than one entry: a single opt-out among them closes it.
+     *
+     * @return array<int|string, string> status by normalized number
+     */
+    public function textStatuses(): array
     {
-        foreach ($this->smsPreferenceKeys($number) as $key) {
-            if ($this->isSmsOptedOut($key)) {
-                return true;
+        $statuses = [];
+
+        foreach ($this->smsPreferences as $preference) {
+            $number = self::normalizePhone((string) ($preference['PhoneNumber'] ?? ''));
+            $status = $preference['SubscriberStatus'] ?? null;
+
+            if ($number === '' || $status === null) {
+                continue;
+            }
+
+            if (($statuses[$number] ?? null) !== SmsSubscriberStatusEnum::OPTED_OUT->value) {
+                $statuses[$number] = $status;
             }
         }
 
-        return false;
+        return $statuses;
+    }
+
+    public function textStatus(string $number): ?string
+    {
+        return $this->textStatuses()[self::normalizePhone($number)] ?? null;
+    }
+
+    public function hasOptedOutOfTexts(string $number): bool
+    {
+        return $this->textStatus($number) === SmsSubscriberStatusEnum::OPTED_OUT->value;
+    }
+
+    /**
+     * Null while nobody was asked (`Pending`).
+     */
+    public function isClosedToTexts(string $number): ?bool
+    {
+        return match ($this->textStatus($number)) {
+            SmsSubscriberStatusEnum::OPTED_OUT->value => true,
+            SmsSubscriberStatusEnum::OPTED_IN->value => false,
+            default => null,
+        };
+    }
+
+    /**
+     * An opt-in under a "do not call" keeps the number closed here, so it is left out and still counts as
+     * new once the "do not call" is lifted.
+     */
+    public function consentMarks(): array
+    {
+        $entries = [];
+
+        foreach ($this->information['Emails'] ?? [] as $email) {
+            $entries[] = [(string) ($email['EmailAddress'] ?? ''), true, $this->information['DoNotEmail'] ?? null];
+        }
+
+        foreach (array_keys($this->textStatuses()) as $number) {
+            $closed = $this->isClosedToTexts((string) $number);
+            $entries[] = [(string) $number, false, $this->isDoNotCall() ? ($closed ?: null) : $closed];
+        }
+
+        return CrmConsentService::marks($entries);
+    }
+
+    public function isDoNotCall(): bool
+    {
+        return (bool) ($this->information['DoNotCall'] ?? false);
     }
 
     public function optOutOfTexts(string $number): void
+    {
+        $this->setTextStatus($number, SmsSubscriberStatusEnum::OPTED_OUT);
+    }
+
+    public function optInToTexts(string $number): void
+    {
+        $this->setTextStatus($number, SmsSubscriberStatusEnum::OPTED_IN);
+    }
+
+    private function setTextStatus(string $number, SmsSubscriberStatusEnum $status): void
     {
         $keys = $this->smsPreferenceKeys($number);
 
@@ -166,11 +238,11 @@ class Contact
         }
 
         foreach ($keys as $key) {
-            if ($this->isSmsOptedOut($key)) {
+            if (($this->smsPreferences[$key]['SubscriberStatus'] ?? null) === $status->value) {
                 continue;
             }
 
-            $this->smsPreferences[$key]['SubscriberStatus'] = SmsSubscriberStatusEnum::OPTED_OUT->value;
+            $this->smsPreferences[$key]['SubscriberStatus'] = $status->value;
             $this->smsPreferencesChanged = true;
         }
     }
@@ -274,11 +346,6 @@ class Contact
         }
 
         return $changed;
-    }
-
-    private function isSmsOptedOut(int $key): bool
-    {
-        return ($this->smsPreferences[$key]['SubscriberStatus'] ?? null) === SmsSubscriberStatusEnum::OPTED_OUT->value;
     }
 
     /**
