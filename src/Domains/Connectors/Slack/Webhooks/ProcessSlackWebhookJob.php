@@ -150,9 +150,8 @@ class ProcessSlackWebhookJob extends SlackWebhookJob
     private function answerInTurn(Channel $channel, Message $message, Agent $agent): ?array
     {
         $session = $this->resolveSession($channel, $message, $agent);
-        $entity = $session->entity();
         $inbox = new AgentThreadInboxService(
-            $entity !== null ? AgentChatKernel::entityThreadId($entity) : $session->uuid,
+            AgentChatKernel::threadIdFor($session, $session->entity()),
             $agent->getId()
         );
 

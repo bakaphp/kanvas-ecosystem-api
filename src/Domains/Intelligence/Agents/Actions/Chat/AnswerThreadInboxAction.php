@@ -49,6 +49,7 @@ class AnswerThreadInboxAction
         }
 
         $entries = [];
+        $yields = false;
         $retryIn = 0;
 
         try {
@@ -64,23 +65,21 @@ class AnswerThreadInboxAction
 
             $yields = time() - $entries[0]['queued_at'] < self::MAX_WAIT_SECONDS;
 
-            try {
-                return new $this->handlerClass()->answer(
-                    $this->app,
-                    array_column($entries, 'message'),
-                    $yields
-                );
-            } catch (RunInFlightException $e) {
-                if (! $yields) {
-                    throw $e;
-                }
-
-                // A wake or a scheduled turn runs on the thread without holding the inbox.
-                $this->inbox->putBack($entries);
-                $retryIn = self::BUSY_RETRY_SECONDS;
-
-                return null;
+            return new $this->handlerClass()->answer(
+                $this->app,
+                array_column($entries, 'message'),
+                $yields
+            );
+        } catch (RunInFlightException $e) {
+            if (! $yields) {
+                throw $e;
             }
+
+            // A wake or a scheduled turn runs on the thread without holding the inbox.
+            $this->inbox->putBack($entries);
+            $retryIn = self::BUSY_RETRY_SECONDS;
+
+            return null;
         } finally {
             $hold->release();
 

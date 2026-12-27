@@ -93,6 +93,9 @@ final readonly class AgentThreadInboxService
     }
 
     /**
+     * Not Cache::lock(): the hold is extended by middleware that never sees the lock object, so it has to
+     * live on a key this class can reach.
+     *
      * @return Lock|null released by the caller when its turn ends; null while another turn holds the thread
      */
     public function hold(): ?Lock

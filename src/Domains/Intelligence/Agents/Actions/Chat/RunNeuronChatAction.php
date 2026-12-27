@@ -95,8 +95,6 @@ class RunNeuronChatAction
 
     private bool $endedOnFallback = false;
 
-    private bool $yielded = false;
-
     private AgentTurnTimingService $timing;
 
     /** @var list<string> */
@@ -161,11 +159,17 @@ class RunNeuronChatAction
             $this->handler->subscribe(ObservabilityEvent::class, $this->timing);
         }
 
+        $gaveWay = false;
+
         try {
             return $this->runTurn($sessionId, $selfRecords, $allowStructuredText, $budget);
+        } catch (RunInFlightException $e) {
+            $gaveWay = $this->yieldsToRunningTurn;
+
+            throw $e;
         } finally {
             // A stop on the thread is meant for the run this turn gave way to.
-            if ($threadId !== null && ! $this->yielded) {
+            if ($threadId !== null && ! $gaveWay) {
                 AgentTurnCancellationService::clear($threadId);
             }
 
@@ -436,8 +440,6 @@ class RunNeuronChatAction
                 return $this->recoverOrStart($userMessage);
             } catch (RunInFlightException $e) {
                 if ($this->yieldsToRunningTurn) {
-                    $this->yielded = true;
-
                     throw $e;
                 }
 

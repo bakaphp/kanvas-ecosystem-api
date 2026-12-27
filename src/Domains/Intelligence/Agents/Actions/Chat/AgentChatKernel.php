@@ -361,11 +361,14 @@ class AgentChatKernel
      */
     protected function threadId(?Model $entity): string
     {
-        if ($this->sourceChannel !== null && $entity !== null) {
-            return self::entityThreadId($entity);
-        }
+        return self::threadIdFor($this->session, $this->sourceChannel !== null ? $entity : null);
+    }
 
-        return $this->session?->uuid ?? Str::uuid()->toString();
+    public static function threadIdFor(?Session $session, ?Model $entity): string
+    {
+        return $entity !== null
+            ? self::entityThreadId($entity)
+            : $session?->uuid ?? Str::uuid()->toString();
     }
 
     public static function entityThreadId(Model $entity): string
