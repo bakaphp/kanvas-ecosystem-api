@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CodingJobAlreadyRunningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\ApprovedCodingPlan;
@@ -15,6 +16,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsInternalDispatchFailure;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsRunningJob;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\SplitsReferenceSlugs;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
@@ -32,6 +34,7 @@ use Throwable;
 class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
 {
     use ReportsInternalDispatchFailure;
+    use ReportsRunningJob;
     use ReportsToolOutcome;
     use SplitsReferenceSlugs;
     // Distinct briefs are distinct work; without this every dispatch in a turn shares one budget.
@@ -209,6 +212,8 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
 
         try {
             $record = $approved?->build($dispatch) ?? $dispatch();
+        } catch (CodingJobAlreadyRunningException $e) {
+            return $this->alreadyRunning($e);
         } catch (HarnessTransportException $e) {
             // A ValidationException by type, but an unreachable runtime is nothing the model can act on.
             return $this->internalFailure($e);

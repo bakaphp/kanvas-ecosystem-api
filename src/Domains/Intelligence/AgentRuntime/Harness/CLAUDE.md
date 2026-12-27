@@ -157,6 +157,10 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   ignores all of it. The agent document tells a job on such a repository to run `setup.sh` first and
   `test.sh` before finishing; the handoff carries `tests` and the result shows "🧪 Tests passed" or
   "❌ Tests failing" (P3).
+- **One piece of work, one job.** An assignment and a comment each wake the agent, so two turns can be on one task
+  at once. `DispatchHarnessTaskAction::claim()` checks and records under one lock and refuses a second live job for
+  the same task and repository or the same branch; a setup job runs alone on its repository. The tools answer
+  `noop` with the running job's id, never a failure, or the agent blocks a task that is being worked.
 - **Limits: the poller owns them, nothing else may.** Time is counted in *active* poll ticks (parked on
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there

@@ -7,11 +7,13 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CodingJobAlreadyRunningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsInternalDispatchFailure;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsRunningJob;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Users\Models\Users;
@@ -29,6 +31,7 @@ use Throwable;
 class SetUpHarnessCodingRepositoryTool extends Tool implements RequiresSystemAgent
 {
     use ReportsInternalDispatchFailure;
+    use ReportsRunningJob;
     use ReportsToolOutcome;
 
     protected string $name = 'set_up_coding_repository';
@@ -84,6 +87,8 @@ class SetUpHarnessCodingRepositoryTool extends Tool implements RequiresSystemAge
                 session: $this->session,
                 setup: true,
             )->execute();
+        } catch (CodingJobAlreadyRunningException $e) {
+            return $this->alreadyRunning($e);
         } catch (HarnessTransportException $e) {
             return $this->internalFailure($e);
         } catch (ValidationException $e) {
