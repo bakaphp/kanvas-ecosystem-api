@@ -327,6 +327,11 @@ class PushPeopleAction
             }
 
             if (! $phone->isOptedOut()) {
+                // Opted out there since our last read. Closed here too, or it would later read as reopened here.
+                if ($contact->hasOptedOutOfTexts($number)) {
+                    $phone->opOut();
+                }
+
                 continue;
             }
 
@@ -424,17 +429,21 @@ class PushPeopleAction
 
         // Read back, never assumed: an opt-out VinSolutions did not take would later read as a rep's opt-in.
         $consentPushed
-            ? rescue(fn () => $this->rememberConsent($people, $vinContactService->getContactByPeople($people)))
-            : $this->rememberConsent($people, $contact);
+            ? rescue(fn () => $this->rememberConsent(
+                $people,
+                $contact,
+                $vinContactService->getContactByPeople($people)
+            ))
+            : $this->rememberConsent($people, $contact, $contact);
 
         return $updated;
     }
 
-    private function rememberConsent(People $people, Contact $contact): void
+    private function rememberConsent(People $people, Contact $pushed, Contact $stored): void
     {
         $people->set(
             CustomFieldEnum::CONSENT_LAST_SEEN->value,
-            new ConsentSyncService($people)->seen($contact)
+            new ConsentSyncService($people)->confirmed($pushed, $stored)
         );
     }
 }

@@ -72,6 +72,15 @@ final class ConsentSyncService
         return $email + $texts + $this->lastSeen;
     }
 
+    /**
+     * Only what VinSolutions holds exactly as we pushed it. Anything else changed there meanwhile, and the
+     * next sync has to see that change.
+     */
+    public function confirmed(Contact $pushed, Contact $stored): array
+    {
+        return array_intersect_assoc($this->seen($stored), $this->seen($pushed)) + $this->lastSeen;
+    }
+
     private function lastTextStatus(string $number): ?string
     {
         return $this->lastSeen[Contact::normalizePhone($number)] ?? null;

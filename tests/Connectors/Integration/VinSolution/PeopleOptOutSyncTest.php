@@ -11,6 +11,7 @@ use Kanvas\Connectors\VinSolution\DataTransferObject\People as VinPeople;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact as VinContact;
+use Kanvas\Connectors\VinSolution\Services\ConsentSyncService;
 use Kanvas\Guild\Customers\Actions\Communication\ProcessInboundConsentAction;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleAction;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
@@ -288,6 +289,34 @@ final class PeopleOptOutSyncTest extends TestCase
 
         $this->assertFalse(ConsentGuard::isDestinationOptedOut($people, self::EMAIL, true));
         $this->assertTrue(ConsentGuard::isDestinationOptedOut($people, 'second@example.com', true));
+    }
+
+    public function test_an_opt_out_set_in_the_crm_survives_pushes_that_run_before_a_pull(): void
+    {
+        $people = $this->seedPeople();
+
+        foreach (['first push', 'second push'] as $push) {
+            $contact = $this->vinContact(false, $this->texts('OptOut'));
+            $this->applyOptOuts($contact, $people);
+            $people->set(
+                CustomFieldEnum::CONSENT_LAST_SEEN->value,
+                new ConsentSyncService($people)->confirmed($contact, $contact)
+            );
+
+            $this->assertTrue($contact->hasOptedOutOfTexts(self::PHONE), $push);
+            $this->assertTrue(ConsentGuard::isDestinationOptedOut($people, self::PHONE, false), $push);
+        }
+    }
+
+    public function test_only_what_the_crm_took_is_remembered(): void
+    {
+        $people = $this->stoppedAndSynced();
+        $consent = new ConsentSyncService($people);
+        $pushed = $this->vinContact(false, $this->texts('OptOut'));
+        $changedMeanwhile = $this->vinContact(false, $this->texts('OptIn'));
+
+        $this->assertSame('OptOut', $consent->confirmed($pushed, $changedMeanwhile)[self::PHONE]);
+        $this->assertSame('OptIn', $consent->confirmed($changedMeanwhile, $changedMeanwhile)[self::PHONE]);
     }
 
     /**
