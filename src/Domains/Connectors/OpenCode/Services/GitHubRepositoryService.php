@@ -142,7 +142,7 @@ class GitHubRepositoryService
 
         $result = [
             'notice' => self::WARNING,
-            'state' => (string) ($pr['merged_at'] ?? null) !== '' && $pr['merged_at'] !== null
+            'state' => (string) ($pr['merged_at'] ?? '') !== ''
                 ? 'merged'
                 : (string) ($pr['state'] ?? 'unknown'),
             'checks' => (string) ($checks['state'] ?? 'unknown'),
@@ -168,6 +168,7 @@ class GitHubRepositoryService
                 $size = strlen(json_encode($item, JSON_THROW_ON_ERROR)) + 1;
                 if ($size > $remaining) {
                     $result['omitted_items']++;
+
                     continue;
                 }
                 $remaining -= $size;
@@ -205,7 +206,7 @@ class GitHubRepositoryService
         $reviews = str_ends_with($path, '/reviews');
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
             $rows = $this->get($path . '?per_page=100&page=' . $page);
-            if ($rows === null) {
+            if ($rows === null || ! array_is_list($rows)) {
                 $warnings[] = "Could not read $path page $page; feedback may be incomplete.";
 
                 return;
@@ -245,7 +246,7 @@ class GitHubRepositoryService
                       id isResolved isOutdated
                       comments(first: 100) {
                         pageInfo { hasNextPage endCursor }
-                        nodes { databaseId fullDatabaseId author { login } body path }
+                        nodes { databaseId fullDatabaseId }
                       }
                     }
                   }
@@ -259,7 +260,7 @@ class GitHubRepositoryService
                 ... on PullRequestReviewThread {
                   comments(first: 100, after: $after) {
                     pageInfo { hasNextPage endCursor }
-                    nodes { databaseId fullDatabaseId author { login } body path }
+                    nodes { databaseId fullDatabaseId }
                   }
                 }
               }
@@ -280,13 +281,14 @@ class GitHubRepositoryService
                 $warnings,
                 $thread['comments'] ?? []
             );
+            $status = [
+                'resolved' => $thread['isResolved'] ?? null,
+                'outdated' => $thread['isOutdated'] ?? null,
+            ];
             foreach ($comments as $comment) {
                 $id = $comment['fullDatabaseId'] ?? $comment['databaseId'] ?? null;
                 if ($id !== null) {
-                    $flags[$id] = [
-                        'resolved' => $thread['isResolved'] ?? null,
-                        'outdated' => $thread['isOutdated'] ?? null,
-                    ];
+                    $flags[$id] = $status;
                 }
             }
         }

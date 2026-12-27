@@ -21,14 +21,7 @@ use Override;
 use Throwable;
 
 /**
- * Reads what happened to a job's pull request after it left: the review, and whether CI passed.
- *
- * The missing half of the loop. Kanvas knows what the agent did and nothing about what anyone thought
- * of it, so the agent could only ever report "pushed" — a teammate that hands in work and never looks
- * at the comments.
- *
- * Reports the checks alongside the comments deliberately. Given only the comments, an agent will
- * cheerfully address the feedback on a branch whose tests are red and call it done.
+ * Include CI alongside review feedback so the agent cannot mistake addressed comments for passing checks.
  */
 #[AgentTool(name: 'Read Coding Pull Request Feedback', category: 'coding', readOnly: true)]
 class ReadHarnessPullRequestFeedbackTool extends Tool implements RequiresSystemAgent

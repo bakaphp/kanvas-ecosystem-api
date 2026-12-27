@@ -44,7 +44,7 @@ class PullRequestFeedbackTest extends TestCase
             self::LINES . '1' => Http::response($this->lines(1, 5)),
             'api.github.com/graphql' => Http::sequence()
                 ->push($this->threads([$this->thread(3), $resolved, $this->thread(2, outdated: true)]))
-                ->push(['data' => ['node' => ['comments' => ['nodes' => [['databaseId' => 5]]]]]]),
+                ->push(['data' => ['node' => ['comments' => ['nodes' => [['fullDatabaseId' => '5']]]]]]),
         ]);
 
         $comments = array_column($result['comments'], null, 'body');
@@ -100,12 +100,27 @@ class PullRequestFeedbackTest extends TestCase
         Http::assertSentCount(6);
     }
 
+    public function testInvalidReviewPageDoesNotInventFeedbackOrHideComments(): void
+    {
+        $result = $this->feedback([
+            self::REVIEWS . '1' => Http::response(['message' => 'Unexpected response']),
+            self::CHAT . '1' => Http::response([['body' => 'Still available']]),
+        ]);
+
+        $this->assertSame([], $result['reviews']);
+        $this->assertSame('Still available', $result['comments'][0]['body']);
+        $this->assertStringContainsString('feedback may be incomplete', $result['notice']);
+    }
+
     public function testBodyLimitsAreReportedAndOpenFeedbackComesFirst(): void
     {
         $body = str_repeat('x', 5000);
         $result = $this->feedback([
             self::LINES . '1' => Http::response([['id' => 1, 'body' => $body], ['id' => 2, 'body' => $body]]),
-            'api.github.com/graphql' => Http::response($this->threads([$this->thread(1, true), $this->thread(2)])),
+            'api.github.com/graphql' => Http::response($this->threads([
+                $this->thread(1, resolved: true),
+                $this->thread(2),
+            ])),
         ]);
 
         $this->assertSame(4000, mb_strlen($result['comments'][0]['body']));
