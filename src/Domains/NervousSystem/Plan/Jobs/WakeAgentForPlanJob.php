@@ -23,6 +23,7 @@ use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Actions\VerifyPlanAction;
 use Kanvas\NervousSystem\Plan\DataTransferObject\ContinuationDecision;
 use Kanvas\NervousSystem\Plan\Enums\ContinuationDecisionEnum;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Support\PlanLoopSettings;
@@ -118,6 +119,7 @@ class WakeAgentForPlanJob implements ShouldQueue
         public readonly string $reason,
         public readonly ?string $userMessage = null,
     ) {
+        $this->onQueue('agent-wakes');
     }
 
     /**
@@ -147,6 +149,15 @@ class WakeAgentForPlanJob implements ShouldQueue
         $owner = $this->plan->user ?? $agent?->user;
 
         if ($agent === null || $owner === null) {
+            return;
+        }
+
+        if ($this->isALateReset()) {
+            $this->plan->emitLedgerEvent(
+                'plan.agent.wake_skipped',
+                payload: ['agent_id' => $agent->getId(), 'reason' => $this->reason],
+            );
+
             return;
         }
 
@@ -257,6 +268,19 @@ class WakeAgentForPlanJob implements ShouldQueue
                 ],
             );
         }
+    }
+
+    /**
+     * The task that was sent back is already being worked, or done: "run it again" would start it twice.
+     * On the writer, since the reset may be from a moment ago.
+     */
+    private function isALateReset(): bool
+    {
+        return $this->reason === self::REASON_TASK_REOPENED
+            && ! $this->plan->tasks()
+                ->useWritePdo()
+                ->where('status', TaskStatusEnum::PENDING->value)
+                ->exists();
     }
 
     /**

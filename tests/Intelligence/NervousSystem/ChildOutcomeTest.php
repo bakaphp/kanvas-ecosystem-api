@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Str;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\RecordChildOutcomeAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
@@ -19,6 +20,8 @@ use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Models\TaskChildOutcome;
+use Kanvas\Users\Models\Users;
+use Override;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
@@ -225,6 +228,34 @@ class ChildOutcomeTest extends TestCase
             fn (WakeAgentForPlanJob $job): bool => $job->reason === WakeAgentForPlanJob::REASON_TASK_COMPLETED
                 && $job->plan->getId() === $plan->getId(),
         );
+    }
+
+    public function test_a_job_that_ends_during_the_turn_is_read_before_the_task_closes(): void
+    {
+        Bus::fake();
+        $task = $this->makeTask($this->makePlan([], $this->makeAgent()));
+        $child = $this->makeChild($task);
+
+        $worker = new class ($task) extends RunTaskWorkerJob {
+            public ?Task $child = null;
+
+            #[Override]
+            protected function ask(
+                Agent $agent,
+                Users $owner,
+                string $message,
+                bool $fallbackOnFailure = true
+            ): string {
+                new UpdateTaskStatusAction(task: $this->child, newStatus: TaskStatusEnum::DONE)->execute();
+
+                return 'The job is running in the background.';
+            }
+        };
+        $worker->child = $child;
+        $worker->handle();
+
+        $this->assertSame(TaskStatusEnum::IN_PROGRESS->value, $task->refresh()->status);
+        Bus::assertDispatchedTimes(ResumeParentTaskJob::class, 1);
     }
 
     public function test_a_wait_held_by_a_running_child_is_not_overdue(): void

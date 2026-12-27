@@ -114,6 +114,7 @@ class RunTaskWorkerJob implements ShouldQueue
         }
 
         $startedAt = microtime(true);
+        $lastOutcomeId = $this->lastChildOutcomeId();
 
         try {
             $response = $inTheFactory
@@ -166,6 +167,12 @@ class RunTaskWorkerJob implements ShouldQueue
             return;
         }
 
+        // A job that ended while this turn was still answering: its outcome already queued the turn that reads it,
+        // and closing the task now would leave that result unread.
+        if ($this->lastChildOutcomeId() > $lastOutcomeId) {
+            return;
+        }
+
         if (new WaitOnBackgroundJobAction($this->task, $this->workerSession())->execute()) {
             return;
         }
@@ -206,6 +213,11 @@ class RunTaskWorkerJob implements ShouldQueue
         );
 
         $this->wakeOrchestratorIfUnbatched();
+    }
+
+    private function lastChildOutcomeId(): int
+    {
+        return (int) $this->task->childOutcomes()->useWritePdo()->max('id');
     }
 
     private function workInKanvas(Agent $agent, Users $owner): string
@@ -408,9 +420,9 @@ class RunTaskWorkerJob implements ShouldQueue
             . "You are resuming the ONE task you were working; its brief is above in this thread.\n\n"
             . "What just happened: %s\n\n"
             . 'Finish the task from here. If the delegated work completes it, report the result — what was '
-            . 'delivered and where (branch, pull request, file). If it did not, say what is still missing. '
-            . 'IF YOU CANNOT FINISH, START YOUR ANSWER WITH THE WORD BLOCKED, then say exactly what stopped you. '
-            . 'Do not start the same delegated work again.',
+            . 'delivered and where (branch, pull request, file). If something is still missing, do it now: with your '
+            . 'own tools, or by continuing that same job once. Never start the same work as a new job. '
+            . 'ONLY IF YOU CANNOT FINISH, START YOUR ANSWER WITH THE WORD BLOCKED, then say exactly what stopped you.',
             $this->task->getId(),
             $this->task->plan->getId(),
             $this->resumeFact,

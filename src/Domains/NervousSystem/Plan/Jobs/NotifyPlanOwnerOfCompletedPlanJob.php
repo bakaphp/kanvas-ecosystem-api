@@ -54,6 +54,7 @@ class NotifyPlanOwnerOfCompletedPlanJob implements ShouldQueue
     public function __construct(
         public readonly Plan $plan,
     ) {
+        $this->onQueue('agent-wakes');
     }
 
     public function handle(): void

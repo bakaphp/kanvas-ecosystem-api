@@ -44,9 +44,9 @@ class ProcessSlackWebhookJob extends SlackWebhookJob
     {
         parent::__construct($webhookRequest);
 
-        if (! $this->isAddressed((array) ($this->webhookRequest->payload['event'] ?? []))) {
-            $this->onQueue('slack-ingest');
-        }
+        $isAddressed = $this->isAddressed((array) ($this->webhookRequest->payload['event'] ?? []));
+
+        $this->onQueue($isAddressed ? 'agent-chat' : 'slack-ingest');
     }
 
     #[Override]

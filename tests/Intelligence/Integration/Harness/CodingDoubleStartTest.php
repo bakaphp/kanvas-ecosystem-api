@@ -20,6 +20,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\GetNervousSystemTaskTo
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\CreateAgentRunPlanAction;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesHarnessAgents;
@@ -89,6 +90,14 @@ class CodingDoubleStartTest extends TestCase
         }
 
         $this->assertSame(1, $this->jobs());
+    }
+
+    public function testATaskWaitsWhileTheJobItStartedRuns(): void
+    {
+        $task = $this->task();
+        $this->start($task);
+
+        $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
     }
 
     public function testOneTaskMayWorkInTwoRepositoriesAtOnce(): void

@@ -317,7 +317,10 @@ final class GithubPullRequestWebhookTest extends TestCase
             'status' => 'pending',
         ]);
 
-        return new ProcessGithubPullRequestWebhookJob($call)->execute();
+        $job = new ProcessGithubPullRequestWebhookJob($call);
+        $this->assertSame('agent-wakes', $job->queue);
+
+        return $job->execute();
     }
 
     private function request(string $body, string $signature, string $event = 'pull_request_review'): Request

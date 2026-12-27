@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Listeners;
 
-use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Enums\AgentProviderEnum;
 use Kanvas\Intelligence\Agents\Models\AgentDeployment;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
@@ -15,9 +14,6 @@ use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 
 class WakeAgentOnPlanChangeListener
 {
-    /** @var list<string> */
-    private const array TERMINAL_TASK_STATUSES = ['done', 'blocked', 'skipped'];
-
     public function handle(PlanBroadcast $event): void
     {
         // A factory agent ignores plan wakes (WakeAgentForPlanJob), so a reset task of its would sit
@@ -106,7 +102,7 @@ class WakeAgentOnPlanChangeListener
     {
         $task = $event->task;
 
-        if ($task === null || ! in_array($task->status, self::TERMINAL_TASK_STATUSES, true)) {
+        if ($task === null || ! $task->isTerminal()) {
             return false;
         }
 
@@ -139,19 +135,20 @@ class WakeAgentOnPlanChangeListener
      */
     protected function shouldWakeOnTaskReactivated(PlanBroadcast $event): bool
     {
-        $task = $event->task;
+        return $this->wasSentBack($event)
+            && (bool) ($event->plan->agent?->is_active ?? false);
+    }
 
-        if ($task === null || $task->status !== TaskStatusEnum::PENDING->value) {
-            return false;
-        }
-
-        // Only a genuine reset. A task created pending, or re-saved while already pending, is not a
-        // request to run anything.
-        if (! in_array((string) $event->previousStatus, self::TERMINAL_TASK_STATUSES, true)) {
-            return false;
-        }
-
-        return (bool) ($event->plan->agent?->is_active ?? false);
+    /**
+     * Only a genuine reset: a task created pending, or re-saved while already pending, is not a request to
+     * run anything.
+     *
+     * @phpstan-assert-if-true !null $event->task
+     */
+    private function wasSentBack(PlanBroadcast $event): bool
+    {
+        return $event->task?->status === TaskStatusEnum::PENDING->value
+            && in_array((string) $event->previousStatus, TaskStatusEnum::terminalStatusValues(), true);
     }
 
     /**
@@ -159,22 +156,10 @@ class WakeAgentOnPlanChangeListener
      */
     private function reopensAFactoryTask(PlanBroadcast $event): bool
     {
-        if ($event->fromSync || $event->changeType !== PlanChangeTypeEnum::TASK_STATUS_CHANGED) {
-            return false;
-        }
-
-        $task = $event->task;
-        $agent = $task?->agent;
-        $owner = $event->plan->agent;
-
-        // The task runs on the Mac, or the plan belongs to a factory agent: either way the plan wake below
-        // reaches an agent that ignores it.
-        return $task !== null
-            && $agent !== null
-            && $task->status === TaskStatusEnum::PENDING->value
-            && in_array((string) $event->previousStatus, self::TERMINAL_TASK_STATUSES, true)
-            && (CodingChatSettingEnum::runsTaskInFactory($agent, $task->fullText())
-                || ($owner !== null && CodingChatSettingEnum::isEnabledFor($owner)));
+        return ! $event->fromSync
+            && $event->changeType === PlanChangeTypeEnum::TASK_STATUS_CHANGED
+            && $this->wasSentBack($event)
+            && $event->task->rerunsInFactory();
     }
 
     /**

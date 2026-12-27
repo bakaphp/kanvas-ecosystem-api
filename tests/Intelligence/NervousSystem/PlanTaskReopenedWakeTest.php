@@ -6,11 +6,17 @@ namespace Tests\Intelligence\NervousSystem;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTaskStatusTool;
+use Kanvas\NervousSystem\Ledger\Enums\LedgerConfigurationEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
 
@@ -137,6 +143,89 @@ class PlanTaskReopenedWakeTest extends TestCase
         Bus::assertNotDispatched(WakeAgentForPlanJob::class);
     }
 
+    /** The wake can sit in line until the task was handed out another way. */
+    public function test_a_late_reset_wake_does_not_start_the_work_twice(): void
+    {
+        [$plan] = $this->planWithTask(TaskStatusEnum::WAITING);
+
+        new WakeAgentForPlanJob($plan, WakeAgentForPlanJob::REASON_TASK_REOPENED)->handle();
+
+        $this->assertSame(0, (int) $plan->refresh()->wake_count);
+        $this->assertDatabaseHas(
+            'nervous_system_events',
+            [
+                'source_entity_type' => Plan::class,
+                'source_entity_id' => $plan->getId(),
+                'event_type' => 'plan.agent.wake_skipped',
+            ],
+            'intelligence',
+        );
+    }
+
+    public function test_whoever_sends_a_task_back_is_told_who_starts_it(): void
+    {
+        $owner = $this->makeAgent();
+        $worker = $this->makeAgent();
+
+        $own = $this->sendBack($this->makePlan(agent: $owner), $owner);
+        $handedOut = $this->sendBack($this->makePlan(agent: $owner), $worker);
+        $unowned = $this->sendBack($this->makePlan(['agent_id' => null], $owner), $worker);
+
+        $this->assertStringContainsString($owner->name . ' is being woken to do it', $own);
+        $this->assertStringContainsString($owner->name . ' owns the plan', $handedOut);
+        $this->assertStringContainsString('Nobody was woken', $unowned);
+    }
+
+    public function test_nobody_is_named_when_the_wake_would_do_nothing(): void
+    {
+        $factory = $this->makeAgent();
+        $factory->set(CodingChatSettingEnum::MODE->value, '1');
+        $plan = $this->makePlan(agent: $factory);
+
+        $unassigned = $this->makeTask($plan, TaskStatusEnum::BLOCKED);
+        $withoutProject = $this->makeTask($plan, TaskStatusEnum::BLOCKED);
+        $withoutProject->agent_id = $factory->getId();
+
+        $this->assertNull($unassigned->agentWokenByAReset());
+        $this->assertNull($withoutProject->agentWokenByAReset());
+    }
+
+    /** The setting is app-wide: a test running beside this one would see it off. */
+    #[Group('serial')]
+    public function test_nobody_is_named_when_the_app_does_not_announce_plan_changes(): void
+    {
+        $task = $this->makeTask($this->makePlan(agent: $this->makeAgent()), TaskStatusEnum::BLOCKED);
+        $this->assertNotNull($task->agentWokenByAReset());
+
+        $task->plan->app->set(LedgerConfigurationEnum::BROADCAST_PLAN_EVENTS->value, '0');
+
+        try {
+            $this->assertNull($task->agentWokenByAReset());
+        } finally {
+            $task->plan->app->del(LedgerConfigurationEnum::BROADCAST_PLAN_EVENTS->value);
+        }
+    }
+
+    private function sendBack(Plan $plan, Agent $assignee): string
+    {
+        Bus::fake([WakeAgentForPlanJob::class]);
+        $task = $this->makeTask($plan, TaskStatusEnum::BLOCKED);
+        $task->agent_id = $assignee->getId();
+        $task->saveQuietly();
+
+        $result = new UpdateNervousSystemTaskStatusTool()->withContext(
+            app(Apps::class),
+            static::$cachedUser->getCurrentCompany(),
+            static::$cachedUser,
+        )(task_id: $task->getId(), status: 'pending');
+
+        $plan->agent_id === null
+            ? Bus::assertNotDispatched(WakeAgentForPlanJob::class)
+            : Bus::assertDispatched(WakeAgentForPlanJob::class);
+
+        return (string) ($result['starts'] ?? '');
+    }
+
     /**
      * @return array{0: Plan, 1: Task}
      */
@@ -147,8 +236,12 @@ class PlanTaskReopenedWakeTest extends TestCase
         return [$plan, $this->makeTask($plan, $status)];
     }
 
-    private function moveTask(Plan $plan, Task $task, TaskStatusEnum $to, TaskStatusEnum $from): void
-    {
+    private function moveTask(
+        Plan $plan,
+        Task $task,
+        TaskStatusEnum $to,
+        TaskStatusEnum $from
+    ): void {
         $task->status = $to->value;
         $task->saveQuietly();
 

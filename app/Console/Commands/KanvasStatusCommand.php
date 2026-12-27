@@ -45,6 +45,7 @@ class KanvasStatusCommand extends Command
         'coding-stream',
         'agent-chat',
         'agent-task-worker',
+        'agent-wakes',
         'nervous-system-project',
         'scheduled-actions',
         'slack-ingest',
