@@ -16,6 +16,7 @@ use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
 
@@ -189,6 +190,8 @@ class PlanTaskReopenedWakeTest extends TestCase
         $this->assertNull($withoutProject->agentWokenByAReset());
     }
 
+    /** The setting is app-wide: a test running beside this one would see it off. */
+    #[Group('serial')]
     public function test_nobody_is_named_when_the_app_does_not_announce_plan_changes(): void
     {
         $task = $this->makeTask($this->makePlan(agent: $this->makeAgent()), TaskStatusEnum::BLOCKED);
