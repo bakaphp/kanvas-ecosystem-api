@@ -43,8 +43,12 @@ final class PullRequestDescription
      */
     private static function review(AgentTaskSession $session, array $handoff): string
     {
-        return self::plain((string) CodingReview::of($session)->report())
-            . "\n\n" . self::bullets($handoff['review'] ?? null);
+        $report = CodingReview::of($session)->report();
+
+        // What the handoff says of a review counts only when one ran.
+        return $report !== null
+            ? self::plain($report) . "\n\n" . self::bullets($handoff['review'] ?? null)
+            : '';
     }
 
     /**

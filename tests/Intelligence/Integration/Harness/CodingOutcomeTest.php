@@ -13,13 +13,10 @@ use Kanvas\Approvals\Actions\ExpireApprovalRequestsAction;
 use Kanvas\Approvals\Actions\RejectAction;
 use Kanvas\Approvals\Actions\RequestApprovalAction;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
-use Kanvas\Approvals\Enums\ApprovalTriggerEnum;
-use Kanvas\Approvals\Models\ApprovalPolicy;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecordCodingOutcomeAction;
-use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestPushApprovalAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Approvals\CodingPushApprovalHandler;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\CodingOutcome;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
@@ -254,24 +251,9 @@ class CodingOutcomeTest extends TestCase
 
     private function awaitPush(Task $child, AgentTaskSession $session): ApprovalRequest
     {
-        $policy = ApprovalPolicy::create([
-            'apps_id' => app(Apps::class)->getId(),
-            'companies_id' => $child->companies_id,
-            'system_modules_id' => $child->approvalSystemModuleId(),
-            'approval_type' => RequestPushApprovalAction::APPROVAL_TYPE,
-            'handler' => CodingPushApprovalHandler::class,
-            'steps' => [[
-                'step' => 1,
-                'resolver' => 'explicit_users',
-                'config' => ['users_id' => [static::$cachedUser->getId()]],
-                'required_approvals' => 1,
-            ]],
-            'trigger' => ApprovalTriggerEnum::MANUAL,
-        ]);
-
         $request = new RequestApprovalAction(
             entity: $child,
-            policy: $policy,
+            policy: $this->requirePushApproval($child),
             origin: ApprovalOriginEnum::SYSTEM,
         )->execute()->refresh();
 

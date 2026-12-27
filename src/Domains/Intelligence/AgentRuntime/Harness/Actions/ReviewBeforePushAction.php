@@ -8,6 +8,7 @@ use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingReview;
@@ -71,18 +72,19 @@ class ReviewBeforePushAction
             return false;
         }
 
-        // Cancelled while it was being asked: there was no turn to interrupt yet.
-        if ($this->session->endedElsewhere()) {
+        // The finished turn is accounted for: left in view, it would read as the review's own end.
+        $this->session->turn_offset = $this->tick->closedTurns;
+
+        try {
+            $this->session->startTurn((string) $this->session->external_session_id);
+        } catch (SessionEndedException) {
+            // Cancelled while it was being asked: there was no turn to interrupt yet.
             $harness->stop($this->session);
 
             return true;
         }
 
         $review->start();
-        // The finished turn is accounted for: left in view, it would read as the review's own end.
-        $this->session->turn_offset = $this->tick->closedTurns;
-        $this->session->status = HarnessStatusEnum::RUNNING->value;
-        $this->session->saveOrFail();
         $this->postToPlan(
             $this->session,
             '🔍 The work is written. Reviewing it before the push.',
