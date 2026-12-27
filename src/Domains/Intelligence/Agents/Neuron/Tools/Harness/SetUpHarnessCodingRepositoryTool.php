@@ -132,7 +132,9 @@ class SetUpHarnessCodingRepositoryTool extends Tool implements RequiresSystemAge
                  when they fail;
                - `.kanvas-setup/NOTES.md`: what you learned, what is slow, what to watch out for;
                - `.kanvas-setup/allow.txt`: the extra shell command patterns jobs here need, one per line
-                 (for example `vendor/bin/phpunit *`).
+                 (for example `vendor/bin/phpunit *`);
+               - `.kanvas-setup/review.md`, only when the repository documents its own review: how a job reviews
+                 its change before it is pushed.
             6. Change nothing else in the repository.
             BRIEF . ($notes !== null && trim($notes) !== '' ? "\n\nFrom the person: " . trim($notes) : ''));
     }

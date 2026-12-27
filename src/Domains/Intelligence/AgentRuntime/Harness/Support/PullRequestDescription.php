@@ -31,10 +31,20 @@ final class PullRequestDescription
                 self::section('Still to do', self::bullets($handoff['remaining'] ?? null)),
             ];
 
+        $sections[] = self::section('Review', self::review($session, $handoff ?? []));
         $sections[] = "---\n_Opened by Kanvas for coding job #" . $session->task_id
             . '. Written by an agent: review before merging._';
 
         return implode("\n\n", array_filter($sections));
+    }
+
+    /**
+     * @param array<string, mixed> $handoff
+     */
+    private static function review(AgentTaskSession $session, array $handoff): string
+    {
+        return self::plain((string) CodingReview::of($session)->report())
+            . "\n\n" . self::bullets($handoff['review'] ?? null);
     }
 
     /**

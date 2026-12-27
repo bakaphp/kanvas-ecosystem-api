@@ -38,7 +38,8 @@ class ReadNervousSystemPlanActivityTool extends Tool
     protected ?string $description = 'Read the full record of ONE plan: every comment its workers posted, the '
         . 'result each finished task produced, and the coding jobs working on it. '
         . 'Use it whenever someone asks what a plan or its tasks actually produced — a file, '
-        . 'a link, a count, a summary — or when you need detail your context bundle only shows in outline. The bundle is capped and truncated; '
+        . 'a link, a count, a summary — or when you need detail your context bundle only shows in '
+        . 'outline. The bundle is capped and truncated; '
         . 'this is not. Check here before telling anyone that something was not produced or that '
         . 'you cannot find it — the answer is usually recorded on the task.';
 

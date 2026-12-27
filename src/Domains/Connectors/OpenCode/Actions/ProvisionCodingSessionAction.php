@@ -26,6 +26,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentCodingRepositorySecret;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingReview;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretFiles;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
@@ -120,6 +121,11 @@ class ProvisionCodingSessionAction
             $this->session->markLaunchStage(LaunchStageEnum::PREPARING_WORKTREE);
             $workspace = $this->prepareWorkspace($client, $workspaceRoot, $runtime->worktreeRoot);
             $recipe = $this->recipe($client, $workspaceRoot);
+
+            if ($recipe->review !== null) {
+                CodingReview::of($this->session)->remember($recipe->review);
+            }
+
             $this->writeRuntimeConfig(
                 client: $client,
                 workspace: $workspace,

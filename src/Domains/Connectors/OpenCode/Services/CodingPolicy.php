@@ -33,6 +33,17 @@ class CodingPolicy
         - Run the repository's own tests and linters for the code you touched, when they exist.
         POLICY;
 
+    /** Sent with the repository's own review (`CodingRecipe::$review`) once the work is written. */
+    public const string REVIEW_REQUEST = <<<'REVIEW'
+        Your change is written. Before Kanvas pushes it, review it the way this repository asks, below. Look only at
+        your own change, fix what you find, and run the tests it touches again if you changed anything. Then end
+        your turn: the push follows.
+        REVIEW;
+
+    /** Added to the handoff request of a job that was reviewed. */
+    public const string REVIEW_HANDOFF = 'Also add "review": ["what the review found and you fixed"] to the object, '
+        . 'an empty array when it found nothing.';
+
     /**
      * Asked once at the end of a session and stored OUTSIDE the container, so the learning survives the
      * container, its volume, and the task itself.

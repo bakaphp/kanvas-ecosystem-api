@@ -27,6 +27,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionActio
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatProgressAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestSessionExtensionAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ReviewBeforePushAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
@@ -34,6 +35,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingReview;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\HarnessSessionLock;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 use Throwable;
@@ -191,6 +193,14 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         if ($tick->status === HarnessStatusEnum::IDLE || $tick->status->isTerminal()) {
+            if (new ReviewBeforePushAction($session, $tick)->execute()) {
+                if (! $this->nudge) {
+                    $this->pollAgain($session, $this->attempt + 1);
+                }
+
+                return;
+            }
+
             new FinalizeHarnessSessionAction($session, $tick)->execute();
 
             return;
@@ -216,7 +226,7 @@ class PollHarnessSessionJob implements ShouldQueue
             if ($silence !== null) {
                 if ($session->isChat()) {
                     $this->stopChatTurn($session, 'silence limit');
-                } else {
+                } elseif (! $this->pushUnreviewed($session, $silence)) {
                     $this->fail($session, $silence, HarnessStatusEnum::FAILED);
                 }
 
@@ -339,6 +349,10 @@ class PollHarnessSessionJob implements ShouldQueue
             return;
         }
 
+        if ($this->pushUnreviewed($session, 'the job reached its ' . $limit . '.')) {
+            return;
+        }
+
         $postMortem = new SessionPostMortemService()->describe($session, $tick, $limit);
 
         if (new RequestSessionExtensionAction($session, $limit, $postMortem)->execute() !== null) {
@@ -348,6 +362,24 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         $this->fail($session, $postMortem['text'], HarnessStatusEnum::CANCELLED);
+    }
+
+    /**
+     * Only the review ran out: the work itself was finished, so it is delivered, marked as not reviewed.
+     */
+    private function pushUnreviewed(AgentTaskSession $session, string $reason): bool
+    {
+        $review = CodingReview::of($session);
+
+        if (! $review->isRunning()) {
+            return false;
+        }
+
+        HarnessFactory::interrupt($session);
+        $review->cutShort($reason);
+        new FinalizeHarnessSessionAction($session)->execute();
+
+        return true;
     }
 
     /**

@@ -157,6 +157,11 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   ignores all of it. The agent document tells a job on such a repository to run `setup.sh` first and
   `test.sh` before finishing; the handoff carries `tests` and the result shows "🧪 Tests passed" or
   "❌ Tests failing" (P3).
+- **A repository's review runs before every push** (`.kanvas-setup/review.md`, read from the base branch like the
+  allow-list). When the work is written, `ReviewBeforePushAction` sends it as one more turn of the same job, once,
+  and moves `turn_offset` past the finished turn. The work was done before the review began, so a review that fails
+  or runs out (time, cost, silence) never loses it: it is pushed and the pull request says "Review not completed"
+  (`CodingReview`). Not for plan, run-only or attended jobs, nor an empty diff.
 - **One piece of work, one job.** An assignment and a comment each wake the agent, so two turns can be on one task
   at once. `DispatchHarnessTaskAction::claim()` checks and records under one lock and refuses a second live job for
   the same task and repository or the same branch; a setup job runs alone on its repository. The tools answer
