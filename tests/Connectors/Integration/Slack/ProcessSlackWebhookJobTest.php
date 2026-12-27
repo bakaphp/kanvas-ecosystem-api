@@ -655,8 +655,8 @@ final class ProcessSlackWebhookJobTest extends TestCase
         $dm = $this->webhookCall($this->messageEvent(['channel' => self::DM_CHANNEL, 'channel_type' => 'im']));
 
         $this->assertSame('slack-ingest', new ProcessSlackWebhookJob($chatter)->queue);
-        $this->assertNull(new ProcessSlackWebhookJob($tag)->queue);
-        $this->assertNull(new ProcessSlackWebhookJob($dm)->queue);
+        $this->assertSame('agent-chat', new ProcessSlackWebhookJob($tag)->queue);
+        $this->assertSame('agent-chat', new ProcessSlackWebhookJob($dm)->queue);
     }
 
     public function testAnEditIsStoredAsItsOwnTaggedRowWithoutAReply(): void

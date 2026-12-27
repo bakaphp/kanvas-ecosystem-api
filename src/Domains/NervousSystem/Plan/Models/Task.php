@@ -239,6 +239,34 @@ class Task extends BaseModel
         return $this->agent !== null && CodingChatSettingEnum::runsTaskInFactory($this->agent, $this->fullText());
     }
 
+    /** Sent back, it starts with its own agent: the plan's agent ignores a wake about factory work. */
+    public function rerunsInFactory(): bool
+    {
+        $owner = $this->plan?->agent;
+
+        return $this->agent !== null
+            && ($this->runsInFactory() || ($owner !== null && CodingChatSettingEnum::isEnabledFor($owner)));
+    }
+
+    /** Who is woken when this task goes from finished or blocked back to pending; null when nobody is. */
+    public function agentWokenByAReset(): ?Agent
+    {
+        $plan = $this->plan;
+
+        if ($plan === null || ! $plan->broadcastsChanges()) {
+            return null;
+        }
+
+        // `WakeAgentForTaskJob` does nothing without a project.
+        if ($this->rerunsInFactory()) {
+            return $plan->project_id !== null && $this->agent->is_active ? $this->agent : null;
+        }
+
+        $owner = $plan->agent;
+
+        return $owner?->is_active && ! CodingChatSettingEnum::isEnabledFor($owner) ? $owner : null;
+    }
+
     /**
      * The next step's tasks that were handed to their agents too early and may start now that this one is
      * done. Factory work starts even if it was never held.

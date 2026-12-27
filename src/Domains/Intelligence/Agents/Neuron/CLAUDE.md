@@ -462,8 +462,8 @@ OOM kill) leaves it where the last step stopped and the thread refuses every ret
 `DEAD_LEASE_RECOVERY_SECONDS` (300), the wait runs on until it does. `recoverInterruptedRun()` is tried
 inside that same loop, because the engine refuses to continue a dead run by id while its lease is fresh
 with the very same exception: the resend of the killed message is then continued from its last step
-instead of restarted, and a different message supersedes the dead run. The deploy side of the same fix is `stop_grace_period: 300s` on `agent-chat-queue` and
-`nervous-system-project-queue` in all three compose files: `queue:work` finishes the running job on
+instead of restarted, and a different message supersedes the dead run. The deploy side of the same fix is `stop_grace_period: 300s` on `agent-chat-queue`,
+`agent-wakes-queue` and `nervous-system-project-queue` in all three compose files: `queue:work` finishes the running job on
 SIGTERM, but Docker's default 10 s grace killed it first. Do not shorten the lease instead; a provider
 call with retries can run past 600 s, and a lease shorter than one step revives runs that are merely slow.
 
