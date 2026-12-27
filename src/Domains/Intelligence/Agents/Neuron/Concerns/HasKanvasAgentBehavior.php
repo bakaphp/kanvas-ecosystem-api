@@ -23,6 +23,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\CancelsOnRequestMiddleware;
+use Kanvas\Intelligence\Agents\Neuron\Middleware\HoldsThreadInboxMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\KanvasToolSearchMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\PendingInboundHistoryMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Nodes\BoundedToolNode;
@@ -826,6 +827,12 @@ trait HasKanvasAgentBehavior
             ToolNode::class => [new BoundToolResultsMiddleware(), $cancel],
             ChatNode::class => [$cancel],
         ];
+
+        if ($this->agent !== null) {
+            $hold = new HoldsThreadInboxMiddleware($this->agent->getId());
+            $middleware[ToolNode::class][] = $hold;
+            $middleware[ChatNode::class][] = $hold;
+        }
 
         if ($this->summarizesHistory()) {
             $middleware[ChatNode::class][] = $this->summarization();

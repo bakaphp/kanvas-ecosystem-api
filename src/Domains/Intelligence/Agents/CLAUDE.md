@@ -1008,6 +1008,30 @@ An appointment is on the calendar of the user its date rows carry, and it follow
 changed without model events is caught at the next move. `get_user_availability` returns the owner's
 busy times without titles: they name other prospects.
 
+## One turn per thread, and messages sent meanwhile
+
+`userChat` (queued) and Slack put every inbound message in the thread's inbox
+(`AgentThreadInboxService`, Redis) and call `AnswerThreadInboxAction`. One turn holds the thread; a
+message that finds it held stays in the inbox and the ending turn queues `AnswerThreadInboxJob`, which
+answers all that waited as one prompt. Rules:
+
+- **A group is one person in one place to reply** (Slack: channel + thread + author; userChat: user +
+  lead). Never merge two groups: the turn runs with the author's identity and answers in one place.
+- **One turn per job.** Looping over the inbox inside a job would pin a worker and outlive a deploy.
+- **The hold lasts 600 s past the last step** (`HoldsThreadInboxMiddleware` extends it), like Neuron's run
+  lease. A held thread always has one delayed check queued, so a dead worker loses no waiting message.
+- **Turns outside the inbox** (wakes, schedules, continuations, the sync `userChat`) hold only Neuron's
+  lease. `yieldsToRunningTurn` makes an inbox turn throw `RunInFlightException` at once instead of
+  waiting for 150 s in the worker; the messages go back in order and are tried again.
+- **`request_ids` on the reply, failed and cancelled events** lists every `userChat` request the turn
+  covered; it is the only way a client knows which of its messages were answered. Empty = the agent wrote
+  on its own.
+- **A new surface** implements `AnswersThreadInbox`, puts scalars in the inbox and keeps `threadId` equal
+  to the kernel's (`AgentChatKernel::threadId()`), or the hold is never extended.
+
+Channels that combine before answering (WhatsApp, SMS, email) use the burst layer in
+`src/Domains/Connectors/CLAUDE.md`, not this.
+
 ## Stopping a turn
 
 `aiAgentCancelChat(agent_id, session_id)` sets a Redis flag keyed by the thread
@@ -1017,7 +1041,7 @@ busy times without titles: they name other prospects.
 first, so a stop never leaves a write half done. `RunNeuronChatAction` treats the exception as a stop,
 not a fault: no fallback prose, no `logTurn`, no `report()`; it calls `discardTurn()` on the handler
 (the message row leaves the model's window, the durable run is abandoned) and rethrows.
-`ProcessAgentChatTurnJob` broadcasts `agent.chat.cancelled`; the sync `userChat` fails with a
+`AnswerUserChatMessagesAction` broadcasts `agent.chat.cancelled`; the sync `userChat` fails with a
 validation error. The flag is cleared in `finally` on every exit, so a stop that lands after the
 reply cannot cancel the resend. The key is the thread, and userChat threads by session uuid, which
 is why the mutation takes a session: a channel turn (threaded by the entity) is out of its reach.
@@ -1026,7 +1050,7 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 ## Streaming a turn
 
 `userChat` with `stream: true` queues the turn whatever `async` says and answers `streaming: true`;
-`ProcessAgentChatTurnJob` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
+`AnswerUserChatMessagesAction` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
 channel factory from `AgentChatBroadcastChannel::streamFor()`. The run then calls `chat(stream: true)`
 with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_channel`. Rules:
 

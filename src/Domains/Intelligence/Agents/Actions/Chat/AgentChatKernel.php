@@ -51,6 +51,8 @@ class AgentChatKernel
      * @param list<Filesystem> $attachments Freshly uploaded files to attach to the persisted user Message.
      * @param list<int> $burstMessageIds Social messages represented in the combined inbound prompt.
      * @param Plan|null $answersAskerOf The plan whose asker the caller posts this turn's reply to.
+     * @param bool $yieldsToRunningTurn Throw RunInFlightException at once on a busy thread; the caller runs it later.
+     * @param list<string> $requestIds The userChat requests this turn answers, echoed on its broadcast.
      */
     public function __construct(
         protected readonly Agent $agent,
@@ -74,6 +76,8 @@ class AgentChatKernel
         protected readonly bool $streams = false,
         protected readonly bool $outsideContent = false,
         protected readonly ?Plan $answersAskerOf = null,
+        protected readonly bool $yieldsToRunningTurn = false,
+        protected readonly array $requestIds = [],
     ) {
     }
 
@@ -342,6 +346,7 @@ class AgentChatKernel
             streamTo: $this->streams && $this->session !== null
                 ? AgentChatBroadcastChannel::streamFor($this->agent, $this->session->uuid)
                 : null,
+            yieldsToRunningTurn: $this->yieldsToRunningTurn,
         );
 
         return $this->neuronRun->execute();
@@ -356,11 +361,14 @@ class AgentChatKernel
      */
     protected function threadId(?Model $entity): string
     {
-        if ($this->sourceChannel !== null && $entity !== null) {
-            return self::entityThreadId($entity);
-        }
+        return self::threadIdFor($this->session, $this->sourceChannel !== null ? $entity : null);
+    }
 
-        return $this->session?->uuid ?? Str::uuid()->toString();
+    public static function threadIdFor(?Session $session, ?Model $entity): string
+    {
+        return $entity !== null
+            ? self::entityThreadId($entity)
+            : $session?->uuid ?? Str::uuid()->toString();
     }
 
     public static function entityThreadId(Model $entity): string
@@ -403,6 +411,7 @@ class AgentChatKernel
                 $this->message,
                 $response,
                 $this->persistedReply,
+                $this->requestIds,
             );
 
             // The `agentChatResponse` Lighthouse subscription duplicated the event above onto the

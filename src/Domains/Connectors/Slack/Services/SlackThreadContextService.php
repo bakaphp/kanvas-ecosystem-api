@@ -24,7 +24,10 @@ class SlackThreadContextService
     ) {
     }
 
-    public function render(Channel $channel, Message $inbound): ?string
+    /**
+     * @param list<int> $answeredIds the other messages of this turn, already in its prompt
+     */
+    public function render(Channel $channel, Message $inbound, array $answeredIds = []): ?string
     {
         $root = $this->root($channel, $inbound);
 
@@ -36,7 +39,7 @@ class SlackThreadContextService
         // ones the mention is about.
         $messages = Message::query()
             ->where(fn ($query) => $query->whereKey($root->getId())->orWhere('parent_id', $root->getId()))
-            ->whereKeyNot($inbound->getId())
+            ->whereKeyNot([$inbound->getId(), ...$answeredIds])
             ->where('is_deleted', 0)
             ->orderByDesc('created_at')
             ->orderByDesc('id')

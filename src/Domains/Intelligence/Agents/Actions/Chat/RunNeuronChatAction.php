@@ -123,6 +123,7 @@ class RunNeuronChatAction
          * the persisted reply and its broadcast stay the record.
          */
         protected readonly ?Closure $streamTo = null,
+        protected readonly bool $yieldsToRunningTurn = false,
     ) {
     }
 
@@ -158,10 +159,17 @@ class RunNeuronChatAction
             $this->handler->subscribe(ObservabilityEvent::class, $this->timing);
         }
 
+        $gaveWay = false;
+
         try {
             return $this->runTurn($sessionId, $selfRecords, $allowStructuredText, $budget);
+        } catch (RunInFlightException $e) {
+            $gaveWay = $this->yieldsToRunningTurn;
+
+            throw $e;
         } finally {
-            if ($threadId !== null) {
+            // A stop on the thread is meant for the run this turn gave way to.
+            if ($threadId !== null && ! $gaveWay) {
                 AgentTurnCancellationService::clear($threadId);
             }
 
@@ -256,6 +264,11 @@ class RunNeuronChatAction
 
             throw $e;
         } catch (Throwable $e) {
+            // Not a failed turn: the caller keeps the message and runs it once the thread is free.
+            if ($this->yieldsToRunningTurn && $e instanceof RunInFlightException) {
+                throw $e;
+            }
+
             $fallback = $this->humanizedFallback($e);
 
             // Logged on both paths: report() only captures Issues, and a rethrown failure is reported
@@ -426,6 +439,10 @@ class RunNeuronChatAction
             try {
                 return $this->recoverOrStart($userMessage);
             } catch (RunInFlightException $e) {
+                if ($this->yieldsToRunningTurn) {
+                    throw $e;
+                }
+
                 $limit = $this->leaseEndsWithin($e, self::DEAD_LEASE_RECOVERY_SECONDS)
                     ? self::THREAD_BUSY_WAIT_SECONDS + self::DEAD_LEASE_RECOVERY_SECONDS
                     : self::THREAD_BUSY_WAIT_SECONDS;
