@@ -19,8 +19,8 @@ trait ReportsRunningJob
         return $this->noop(
             ['job_id' => $e->jobId, 'message' => $e->getMessage()],
             guidance: 'No second job was started. If job ' . $e->jobId . ' is this same work, it reports back on its '
-                . 'own: do not start it again and do not block the task. If yours is different work, start it once '
-                . 'that job ends.'
+                . 'own: do not start it again and do not block the task. If yours is different work, nothing starts it '
+                . 'later: report your task blocked by that job.'
         );
     }
 }

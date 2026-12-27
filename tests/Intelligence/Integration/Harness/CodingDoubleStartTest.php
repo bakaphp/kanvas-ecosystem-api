@@ -9,12 +9,15 @@ use Illuminate\Support\Facades\Queue;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RetryHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CodingJobAlreadyRunningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\DispatchHarnessCodingTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetUpHarnessCodingRepositoryTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\GetNervousSystemTaskTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\CreateAgentRunPlanAction;
 use Kanvas\NervousSystem\Plan\Models\Task;
@@ -163,6 +166,87 @@ class CodingDoubleStartTest extends TestCase
             $this->assertSame($job->getId(), $result['job_id']);
             $this->assertArrayNotHasKey('error', $result);
         }
+    }
+
+    public function testTheSameRepositoryNamedTwoWaysIsStillOneJob(): void
+    {
+        $this->agent->set(AgentCustomFieldEnum::ALLOWED_REPOS->value, json_encode([
+            ['slug' => 'api', 'url' => 'https://github.com/' . self::REPO . '.git'],
+        ]));
+        $task = $this->task();
+        $this->start($task, 'api');
+
+        $this->expectException(CodingJobAlreadyRunningException::class);
+        $this->start($task);
+    }
+
+    public function testARetryWaitsItsTurnBehindASetup(): void
+    {
+        $failed = $this->end($this->start($this->task()));
+        $this->start(setup: true);
+
+        $this->expectException(CodingJobAlreadyRunningException::class);
+        new RetryHarnessSessionAction($failed)->execute();
+    }
+
+    public function testARetryRunsWhenNothingIsInItsWay(): void
+    {
+        $failed = $this->end($this->start($this->task()));
+
+        $retry = new RetryHarnessSessionAction($failed)->execute();
+
+        $this->assertSame($failed->getId(), $retry->retry_of_session_id);
+        $this->assertTrue($retry->isLive());
+    }
+
+    public function testWhoeverFollowsTheTaskSeesItsRunningJob(): void
+    {
+        $task = $this->task();
+        $this->end($this->start($task));
+        $running = $this->start($task);
+        $session = AgentTaskSession::query()->forTask($running->getId())->firstOrFail();
+        $session->status = HarnessStatusEnum::RUNNING->value;
+        $session->started_at = now()->subMinutes(6);
+        $session->last_message_at = now()->subMinutes(2)->getTimestampMs();
+        $session->saveOrFail();
+
+        $onTask = $this->read(new GetNervousSystemTaskTool(), $task->getId())['coding_jobs'];
+        $onPlan = $this->read(new ReadNervousSystemPlanActivityTool(), $task->plan_id)['tasks'][0]['coding_jobs'];
+
+        $this->assertSame($onTask, $onPlan);
+        $this->assertCount(1, $onTask, 'The finished job is not news while another one runs.');
+        $this->assertSame($running->getId(), $onTask[0]['job_id']);
+        $this->assertSame('running', $onTask[0]['status']);
+        $this->assertSame(6, $onTask[0]['elapsed_minutes']);
+        $this->assertSame(2, $onTask[0]['minutes_since_agent_activity']);
+        $this->assertSame(self::REPO, $onTask[0]['repository']);
+    }
+
+    public function testTheLastJobStaysVisibleOnceItEnded(): void
+    {
+        $task = $this->task();
+        $this->assertSame([], $this->read(new GetNervousSystemTaskTool(), $task->getId())['coding_jobs']);
+
+        $session = $this->end($this->start($task));
+        $session->status = HarnessStatusEnum::FAILED->value;
+        $session->error_message = 'The machine went away.';
+        $session->saveOrFail();
+
+        [$job] = $this->read(new GetNervousSystemTaskTool(), $task->getId())['coding_jobs'];
+
+        $this->assertSame('failed', $job['status']);
+        $this->assertSame('The machine went away.', $job['error']);
+        $this->assertArrayNotHasKey('minutes_since_agent_activity', $job);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function read(GetNervousSystemTaskTool|ReadNervousSystemPlanActivityTool $tool, int $id): array
+    {
+        [$app, $company, $user] = $this->context();
+
+        return $tool->withContext($app, $company, $user)($id);
     }
 
     private function start(

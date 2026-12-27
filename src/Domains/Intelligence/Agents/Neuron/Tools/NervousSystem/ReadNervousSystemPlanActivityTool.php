@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\DescribesCodingJobs;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesPlanForTool;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -27,16 +28,17 @@ use Override;
 #[AgentTool(name: 'Read Plan Activity', category: 'nervous_system')]
 class ReadNervousSystemPlanActivityTool extends Tool
 {
+    use DescribesCodingJobs;
     use HasKanvasContext;
     use ResolvesPlanForTool;
     use TrackByInputs;
 
     protected string $name = 'read_plan_activity';
 
-    protected ?string $description = 'Read the full record of ONE plan: every comment its workers posted and the '
-        . 'result each finished task produced. Use it whenever someone asks what a plan or its '
-        . 'tasks actually produced — a file, a link, a count, a summary — or when you need '
-        . 'detail your context bundle only shows in outline. The bundle is capped and truncated; '
+    protected ?string $description = 'Read the full record of ONE plan: every comment its workers posted, the '
+        . 'result each finished task produced, and the coding jobs working on it. '
+        . 'Use it whenever someone asks what a plan or its tasks actually produced — a file, '
+        . 'a link, a count, a summary — or when you need detail your context bundle only shows in outline. The bundle is capped and truncated; '
         . 'this is not. Check here before telling anyone that something was not produced or that '
         . 'you cannot find it — the answer is usually recorded on the task.';
 
@@ -98,13 +100,16 @@ class ReadNervousSystemPlanActivityTool extends Tool
      */
     private function tasks(Plan $plan): array
     {
-        return $plan->tasks()
+        $tasks = $plan->tasks()
             ->where('is_deleted', 0)
             ->orderBy('sequence')
             ->orderBy('id')
             ->get()
-            ->toBase()
-            ->map(function (Task $task): array {
+            ->toBase();
+        $codingJobs = $this->codingJobs($tasks);
+
+        return $tasks
+            ->map(function (Task $task) use ($codingJobs): array {
                 return array_filter(
                     [
                         'task_id' => $task->getId(),
@@ -112,6 +117,7 @@ class ReadNervousSystemPlanActivityTool extends Tool
                         'status' => $task->status,
                         'blocked_reason' => $task->blocked_reason,
                         'result' => $task->workerSummaryExcerpt(self::RESULT_CHAR_CAP),
+                        'coding_jobs' => $codingJobs[$task->getId()] ?? null,
                     ],
                     static fn (mixed $value): bool => $value !== null && $value !== '',
                 );

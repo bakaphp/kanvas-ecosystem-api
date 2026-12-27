@@ -161,6 +161,9 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   at once. `DispatchHarnessTaskAction::claim()` checks and records under one lock and refuses a second live job for
   the same task and repository or the same branch; a setup job runs alone on its repository. The tools answer
   `noop` with the running job's id, never a failure, or the agent blocks a task that is being worked.
+- **Whoever follows a task sees its jobs.** `check_self_hosted_coding_job` is the coding agent's own; a PM reads
+  `coding_jobs` on `get_nervous_system_task` / `read_plan_activity` (`DescribesCodingJobs`). Activity there is the
+  agent's last message, not the heartbeat, which stays fresh while a step hangs.
 - **Limits: the poller owns them, nothing else may.** Time is counted in *active* poll ticks (parked on
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there

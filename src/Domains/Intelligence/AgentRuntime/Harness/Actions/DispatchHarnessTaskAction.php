@@ -197,7 +197,8 @@ class DispatchHarnessTaskAction
             $brief,
             $attachmentIds,
             $origin,
-            $resolver
+            $resolver,
+            $repository
         );
         /** @var Task $task */
         $task = $session->task;
@@ -234,12 +235,19 @@ class DispatchHarnessTaskAction
         string $brief,
         array $attachmentIds,
         DelegationOrigin $origin,
-        CodingModelResolver $resolver
+        CodingModelResolver $resolver,
+        ?CodingRepository $repository
     ): AgentTaskSession {
         $lock = Cache::lock('coding-dispatch:' . $this->agent->app->getId() . ':' . $this->agent->company->getId(), 60);
 
-        return $lock->block(30, function () use ($brief, $attachmentIds, $origin, $resolver): AgentTaskSession {
-            $this->assertNotAlreadyRunning($origin);
+        return $lock->block(30, function () use (
+            $brief,
+            $attachmentIds,
+            $origin,
+            $resolver,
+            $repository
+        ): AgentTaskSession {
+            $this->assertNotAlreadyRunning($origin, $repository);
             $this->assertCapacity();
 
             $task = $this->retryOf === null
@@ -254,18 +262,18 @@ class DispatchHarnessTaskAction
      * The same task on the same repository, or the same branch, is the same work. A setup job shares its containers
      * and database with every job of this agent on that repository, so it runs alone.
      */
-    private function assertNotAlreadyRunning(DelegationOrigin $origin): void
+    private function assertNotAlreadyRunning(DelegationOrigin $origin, ?CodingRepository $repository): void
     {
-        $repository = $this->repoSlug();
-
-        if ($repository === null || $this->retryOf !== null) {
+        if ($repository === null) {
             return;
         }
 
+        $isSetup = $this->setup || $this->retryOf?->isSetup();
+
         $running = $this->liveJobs()
             ->where('agent_id', $this->agent->getId())
-            ->where('repo_slug', $repository)
-            ->when(! $this->setup, fn (Builder $jobs): Builder => $jobs->where(
+            ->whereIn('repo_slug', $this->storedNames($repository))
+            ->when(! $isSetup, fn (Builder $jobs): Builder => $jobs->where(
                 fn (Builder $same): Builder => $same
                     ->whereHas(
                         'plan',
@@ -283,8 +291,23 @@ class DispatchHarnessTaskAction
             ->first();
 
         if ($running !== null) {
-            throw new CodingJobAlreadyRunningException((int) $running->task_id, $repository);
+            throw new CodingJobAlreadyRunningException((int) $running->task_id, $repository->slug);
         }
+    }
+
+    /**
+     * A session keeps the repository as it was asked for: its short name on the allow-list, or `owner/name`.
+     *
+     * @return list<string>
+     */
+    private function storedNames(CodingRepository $repository): array
+    {
+        return array_values(array_unique(array_filter([
+            $this->repoSlug(),
+            $repository->slug,
+            GitHubClient::tryNormalizeRepository($repository->slug),
+            GitHubClient::tryNormalizeRepository($repository->cloneUrl),
+        ])));
     }
 
     /**

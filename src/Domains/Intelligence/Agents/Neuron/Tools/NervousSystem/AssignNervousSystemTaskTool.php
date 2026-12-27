@@ -141,8 +141,15 @@ class AssignNervousSystemTaskTool extends Tool
      */
     private function whenItStarts(Task $task): array
     {
-        if ($task->status !== TaskStatusEnum::PENDING->value || ! $task->waitsOnEarlierTasks()) {
+        if ($task->status !== TaskStatusEnum::PENDING->value) {
             return [];
+        }
+
+        if (! $task->waitsOnEarlierTasks()) {
+            return [
+                'starts' => 'Its agent is being woken now. get_nervous_system_task shows whether it started and how it '
+                    . 'is going.',
+            ];
         }
 
         return [
