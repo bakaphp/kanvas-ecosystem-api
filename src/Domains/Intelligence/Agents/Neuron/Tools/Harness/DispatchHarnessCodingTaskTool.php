@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
+use Baka\Support\Str;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
@@ -133,6 +134,13 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
                     . 'this job is for. That task then waits for the job and you are told when it ends.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'model',
+                type: PropertyType::STRING,
+                description: 'Only when the person named a model for this one job, for example "gpt-6.2-sol". A model '
+                    . 'you are not set up with is refused, with the ones you can use.',
+                required: false,
+            ),
         ];
     }
 
@@ -147,7 +155,8 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
         ?bool $expects_changes = null,
         ?bool $plan_only = null,
         ?int $approved_plan_of = null,
-        ?int $for_task = null
+        ?int $for_task = null,
+        ?string $model = null
     ): array {
         // A model fills an optional id it has no value for with 0.
         $forTask = $for_task ?: null;
@@ -195,6 +204,7 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
             expectsChanges: $expectsChanges,
             planOnly: $planOnly,
             forTaskId: $forTask,
+            model: Str::trimToNull($model),
         )->execute();
 
         try {

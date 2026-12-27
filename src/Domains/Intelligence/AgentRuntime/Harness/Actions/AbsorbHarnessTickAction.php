@@ -42,7 +42,10 @@ class AbsorbHarnessTickAction
         $this->session->output_tokens = $usage->outputTokens;
         $this->session->cache_read_tokens = $usage->cacheReadTokens;
         $this->session->cache_write_tokens = $usage->cacheWriteTokens;
-        $this->session->estimated_cost = (string) new SessionCostService()->costFor($this->session, $usage);
+        $this->session->estimated_cost = (string) new SessionCostService()->costFor(
+            $this->session,
+            $this->tick->billedUsage ?? $usage
+        );
         $this->session->status = $this->tick->status->value;
         $this->session->last_cursor = $this->tick->cursor ?? $this->session->last_cursor;
         $this->session->last_message_at = $this->tick->lastMessageAt ?? $this->session->last_message_at;

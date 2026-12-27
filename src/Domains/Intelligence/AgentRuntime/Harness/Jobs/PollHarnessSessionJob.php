@@ -20,6 +20,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ChaseWaitingRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ContinueAfterModelLimitAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverSessionFilesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
@@ -28,6 +29,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunActi
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestSessionExtensionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
@@ -156,6 +158,13 @@ class PollHarnessSessionJob implements ShouldQueue
             return;
         }
 
+        // Before the tick is absorbed: that would close the session, and this job is not over.
+        if (ContinueAfterModelLimitAction::appliesTo($session, $tick)) {
+            $this->continueAfterLimit($session, $tick);
+
+            return;
+        }
+
         new AbsorbHarnessTickAction($session, $tick)->execute();
         RunningTurnStatus::remember($session, $tick);
 
@@ -234,6 +243,28 @@ class PollHarnessSessionJob implements ShouldQueue
             $this->attempt + 1,
             PostCodingChatProgressAction::secondsToNextMinute($session, $tick)
         );
+    }
+
+    /**
+     * Time spent waiting for the plan to reset is not work, so it does not count toward the time limit.
+     */
+    private function continueAfterLimit(AgentTaskSession $session, HarnessTick $tick): void
+    {
+        try {
+            $continued = new ContinueAfterModelLimitAction($session, $tick)->execute();
+        } catch (SessionEndedException) {
+            return;
+        } catch (Throwable $e) {
+            if (! $this->nudge) {
+                $this->handleUnreachable($session->refresh(), $e);
+            }
+
+            return;
+        }
+
+        if (! $this->nudge) {
+            $this->pollAgain($session, $this->attempt + ($continued ? 1 : 0));
+        }
     }
 
     /**

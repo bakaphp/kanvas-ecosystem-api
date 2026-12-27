@@ -84,6 +84,9 @@ class AgentTaskSession extends BaseModel
     /** The plan-input key marking a repository setup job (`set_up_coding_repository`). */
     public const string SETUP = 'setup';
 
+    /** `credential_source` of a job that runs on a plan signed in on the machine, not on an API key. */
+    public const string SUBSCRIPTION = 'subscription';
+
     /** The line a factory task run ends its final reply with; without it a stopped turn is not a finish. */
     public const string RUN_FINISHED_MARKER = 'TASK COMPLETE';
 
@@ -151,6 +154,11 @@ class AgentTaskSession extends BaseModel
     public function isChat(): bool
     {
         return $this->chat_session_id !== null;
+    }
+
+    public function usesSubscription(): bool
+    {
+        return $this->credential_source === self::SUBSCRIPTION;
     }
 
     /**

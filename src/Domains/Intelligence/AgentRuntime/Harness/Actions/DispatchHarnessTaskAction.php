@@ -117,6 +117,8 @@ class DispatchHarnessTaskAction
         private readonly bool $setup = false,
         /** The plan's task this job is for, when it is started from a plan with several (`DelegationOrigin`). */
         private readonly ?int $forTaskId = null,
+        /** One of the agent's own models, for this job only (`CodingModelResolver::selectableModels()`). */
+        private readonly ?string $model = null,
     ) {
     }
 
@@ -181,13 +183,19 @@ class DispatchHarnessTaskAction
 
         $this->assertCapacity();
 
+        $resolver = new CodingModelResolver($this->agent->app, $this->agent);
+
+        if ($this->model !== null) {
+            $resolver->assertSelectable($this->model);
+        }
+
         $repository = $this->resolveRepository();
         $this->assertCanPush($repository);
         $attachmentIds = $this->resolveAttachmentIds();
         $task = $this->retryOf === null
             ? $this->recordAsTask($brief, $attachmentIds, $origin)
             : $this->taskToRetry($this->retryOf);
-        $session = $this->newSession($task);
+        $session = $this->newSession($task, $resolver);
 
         if ($this->launchesItsOwnContainer()) {
             // Provisioning here would mean a `git clone` inside the caller's turn.
@@ -316,7 +324,7 @@ class DispatchHarnessTaskAction
         return $this->planOnly ? $brief . self::PLAN_REQUEST : $brief;
     }
 
-    private function newSession(Task $task): AgentTaskSession
+    private function newSession(Task $task, CodingModelResolver $resolver): AgentTaskSession
     {
         $app = $this->agent->app;
         $company = $this->agent->company;
@@ -333,16 +341,19 @@ class DispatchHarnessTaskAction
         $session->status = HarnessStatusEnum::STARTING->value;
         $session->expects_changes = $this->expectsChanges && ! $this->planOnly;
         $session->attended_session_id = $this->attended ? $this->session?->getId() : null;
-        $resolver = new CodingModelResolver($app, $this->agent);
-        $session->provider = $resolver->provider();
-        $session->model = $resolver->model();
+        $model = $resolver->startingModel($this->model ?? $this->retryOf?->model);
+        $session->provider = $model?->provider;
+        $session->model = $model?->id;
 
         if ($this->retryOf !== null) {
             $session->retry_of_session_id = $this->retryOf->getId();
             $session->attended_session_id = $this->retryOf->attended_session_id;
+
             // The same model unless the tenant named a fallback: an empty run is more often the prompt
             // or the runtime than the model, and a second session already costs a full run.
-            $session->model = $resolver->fallbackModel() ?? $this->retryOf->model ?? $session->model;
+            if (! $resolver->usesSubscription()) {
+                $session->model = $resolver->fallbackModel() ?? $this->retryOf->model ?? $session->model;
+            }
         }
 
         if ($this->continues !== null) {
@@ -350,9 +361,11 @@ class DispatchHarnessTaskAction
             $session->pull_request_url = $this->continues->pull_request_url;
             $session->continues_session_id = $this->continues->getId();
         }
-        $session->credential_source = $company->get(ConfigurationEnum::PROVIDER_API_KEY->value) !== null
-            ? 'company_byok'
-            : 'kanvas_managed';
+        $session->credential_source = match (true) {
+            $resolver->usesSubscription() => AgentTaskSession::SUBSCRIPTION,
+            $company->get(ConfigurationEnum::PROVIDER_API_KEY->value) !== null => 'company_byok',
+            default => 'kanvas_managed',
+        };
         // Stamped here, not in the provisioner: a row that dies before provisioning would otherwise
         // carry NULL timestamps, and the sweeper's `heartbeat_at < ?` can never match a NULL — so it
         // would hold one of the tenant's concurrency slots for good.

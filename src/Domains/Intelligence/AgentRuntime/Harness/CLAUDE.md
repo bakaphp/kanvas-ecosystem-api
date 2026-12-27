@@ -46,7 +46,8 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
 - **The runtime substitutes models silently.** With provider wiring wrong, opencode answers from its
   own hosted model, reports `cost: 0`, and logs nothing the API can see. `PollHarnessSessionJob`
   compares `message.model.id` against the pinned model every tick and kills the session on a mismatch.
-  That check is a tenant-data-egress control, not a nicety.
+  That check is a tenant-data-egress control, not a nicety. A subscription job changes model on purpose, so
+  there only the current turn is compared.
 - **Failures are only sometimes visible, and not where you expect.** A provider fault (402 out of
   credits, 401, 429) closes the turn with `{outcome: "failed"}`. On 2.2.0 the structured error —
   `{type: "provider.auth", message, status: 401}` — is on that idle **and** on the assistant message it
@@ -522,6 +523,22 @@ one to a local command the task names (VinSolutions: a script on the Mac that st
 user), and the agent reports only that command's output; with no such command it reports the capture
 and stops.
 
+## Coding on a ChatGPT plan
+
+`kanvas-agent coding login --agent <id>` signs the agent in, in its own `worktrees/.home`; Kanvas never holds the
+login. `CodingModelResolver` is the only place that knows the rest:
+
+- **The plan runs on opencode's own `openai` provider, never declared in `opencode.json`.** Declaring it replaces
+  the block that carries the login. The paid backup is a second provider (`api-backup`) with its own variable:
+  opencode would read `OPENAI_API_KEY` as another way to pay for the same models.
+- **Only a plan limit changes the model** (`provider.quota`, `provider.chatgpt-limit`).
+  `ContinueAfterModelLimitAction` runs before the tick is absorbed and continues the same runtime session: the
+  next plan model, then the paid one, else it waits without using the job's time limit. A login that does not
+  work fails the job with the command to run and never falls to the key.
+- **A used-up model is remembered until its reset** (`CodingModelLimits`), so new jobs start on one that answers
+  and return to the main one by themselves.
+- **Plan usage costs $0**: `HarnessTick::$billedUsage` is what the paid provider spent, and the only part priced.
+
 ## A job can be cancelled while a worker holds it
 
 Starting takes seconds to minutes and finishing up to a minute, and the worker doing either holds a copy of the
@@ -717,6 +734,9 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `CODING_MACHINE_ID` | no | Tenant-scoped. Without it provisioning takes any active machine for the company — fine with one, arbitrary with several. |
 | `CODING_GIT_TOKEN` | **yes** | The only agent field you must set. Per agent, and it **is** the permission boundary — the agent's reach is exactly this token's reach, with no allow-list behind it. Unset, git falls back to the machine's own access, so a private clone and every push fail. |
 | `CODING_MODEL` | no | Overrides the app model for this agent. |
+| `CODING_ACCOUNT` | no | `chatgpt`: the agent codes on the ChatGPT plan signed in on its machine, no API key. See "Coding on a ChatGPT plan". |
+| `CODING_BACKUP_MODELS` | no | With `CODING_ACCOUNT`: comma-separated plan models, tried in order when `CODING_MODEL` reaches its limit. |
+| `CODING_PAID_BACKUP_MODEL` | no | With `CODING_ACCOUNT`: the model paid with the API key once the whole plan is used up. Unset, the job waits for the plan to reset. |
 | `CODING_PROVIDER_ID` | no | The agent's own provider (e.g. a frontend agent on OpenRouter). **All-or-nothing**: once set, the app's base URL, npm and env var are ignored and the agent must carry its own key — the app's key is never sent to another provider. Resolved in `CodingModelResolver` only. |
 | `CODING_PROVIDER_BASE_URL` / `_NPM` / `_ENV_VAR` | with `CODING_PROVIDER_ID` | The agent's transport. Base URL is required on the compatible npm (the default). Changing the env var rebuilds the container. |
 | `CODING_PROVIDER_API_KEY` / `CODING_PROVIDER_KEY_NAME` | no | Agent's own key instead of the app's. Rotating it changes `kanvas.keyfp` and forces a container rebuild. Required with `CODING_PROVIDER_ID`. |

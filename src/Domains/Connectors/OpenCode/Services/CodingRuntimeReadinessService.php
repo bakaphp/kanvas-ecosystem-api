@@ -184,13 +184,16 @@ class CodingRuntimeReadinessService
     private function appChecks(AppInterface $app, ?Agent $agent, ?CompanyInterface $company): array
     {
         $checks = [];
-        $ownProvider = $agent !== null && new CodingModelResolver($app, $agent)->hasOwnProvider();
+        $resolver = new CodingModelResolver($app, $agent);
+        $ownProvider = $resolver->hasOwnProvider();
 
         $checks[] = $this->settingOf($app, ConfigurationEnum::IMAGE) === null
             ? $this->runSetup($app, ConfigurationEnum::IMAGE)
             : CodingSetupCheck::pass(ConfigurationEnum::IMAGE->value, 'app');
 
-        if ($ownProvider) {
+        if ($resolver->usesSubscription()) {
+            $checks[] = CodingSetupCheck::pass(AgentCustomFieldEnum::ACCOUNT->value, 'agent');
+        } elseif ($ownProvider) {
             $checks[] = CodingSetupCheck::pass(AgentCustomFieldEnum::PROVIDER_ID->value, 'agent');
         } else {
             $checks[] = $this->settingOf($app, ConfigurationEnum::PROVIDER_ID) === null
@@ -199,14 +202,43 @@ class CodingRuntimeReadinessService
         }
 
         $checks[] = $this->modelCheck($app, $agent);
-        $checks[] = $this->keyCheck(
-            $app,
-            $agent,
-            $company,
-            $ownProvider
-        );
-        $checks = [
-            ...$checks,
+
+        // A plan with no paid backup never talks to a provider with a key.
+        if (! $resolver->usesSubscription() || $resolver->paidBackupModel() !== null) {
+            $checks = [...$checks, ...$this->keyChecks(
+                $app,
+                $agent,
+                $company,
+                $ownProvider
+            )];
+        }
+
+        $root = ConfigurationEnum::WORKSPACE_ROOT;
+        $checks[] = $this->settingOf($app, $root) === null
+            ? CodingSetupCheck::usingDefault($root->value, 'app', CodingWorkspaceService::DEFAULT_ROOT)
+            : CodingSetupCheck::pass($root->value, 'app');
+
+        return $checks;
+    }
+
+    /**
+     * The key and how it reaches its provider.
+     *
+     * @return list<CodingSetupCheck>
+     */
+    private function keyChecks(
+        AppInterface $app,
+        ?Agent $agent,
+        ?CompanyInterface $company,
+        bool $ownProvider
+    ): array {
+        return [
+            $this->keyCheck(
+                $app,
+                $agent,
+                $company,
+                $ownProvider
+            ),
             ...($ownProvider
                 ? $this->transportChecks(
                     'agent',
@@ -227,13 +259,6 @@ class CodingRuntimeReadinessService
                     fn (ConfigurationEnum $setting): ?string => $this->settingOf($app, $setting),
                 )),
         ];
-
-        $root = ConfigurationEnum::WORKSPACE_ROOT;
-        $checks[] = $this->settingOf($app, $root) === null
-            ? CodingSetupCheck::usingDefault($root->value, 'app', CodingWorkspaceService::DEFAULT_ROOT)
-            : CodingSetupCheck::pass($root->value, 'app');
-
-        return $checks;
     }
 
     /** The agent's own model overrides the app's, so a missing app model is not fatal when it has one. */
