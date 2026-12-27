@@ -727,6 +727,17 @@ class Plan extends BaseModel implements HandlesAgentMention
         $this->broadcastChange(PlanChangeTypeEnum::UPDATED, previousStatus: $previousStatus, fromSync: $fromSync);
     }
 
+    /**
+     * Default is ON. Only an explicitly stored falsy value (false / 0 / "0" / "") turns it off, and with it
+     * every wake a change on the board causes.
+     */
+    public function broadcastsChanges(): bool
+    {
+        $value = $this->app->get(LedgerConfigurationEnum::BROADCAST_PLAN_EVENTS->value);
+
+        return $value === null || (bool) $value;
+    }
+
     public function broadcastChange(
         PlanChangeTypeEnum $changeType,
         ?Task $task = null,
@@ -734,11 +745,7 @@ class Plan extends BaseModel implements HandlesAgentMention
         bool $fromSync = false,
     ): void {
         try {
-            $value = $this->app->get(LedgerConfigurationEnum::BROADCAST_PLAN_EVENTS->value);
-
-            // Default is ON. Only suppress when the app explicitly stores a falsy value
-            // (false / 0 / "0" / ""). null / missing → broadcast.
-            if ($value !== null && ! (bool) $value) {
+            if (! $this->broadcastsChanges()) {
                 return;
             }
 

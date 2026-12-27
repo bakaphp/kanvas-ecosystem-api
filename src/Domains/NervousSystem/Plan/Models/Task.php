@@ -251,9 +251,20 @@ class Task extends BaseModel
     /** Who is woken when this task goes from finished or blocked back to pending; null when nobody is. */
     public function agentWokenByAReset(): ?Agent
     {
-        $agent = $this->rerunsInFactory() ? $this->agent : $this->plan?->agent;
+        $plan = $this->plan;
 
-        return $agent?->is_active ? $agent : null;
+        if ($plan === null || ! $plan->broadcastsChanges()) {
+            return null;
+        }
+
+        // `WakeAgentForTaskJob` does nothing without a project.
+        if ($this->rerunsInFactory()) {
+            return $plan->project_id !== null && $this->agent->is_active ? $this->agent : null;
+        }
+
+        $owner = $plan->agent;
+
+        return $owner?->is_active && ! CodingChatSettingEnum::isEnabledFor($owner) ? $owner : null;
     }
 
     /**

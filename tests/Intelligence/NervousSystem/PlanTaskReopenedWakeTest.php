@@ -7,8 +7,10 @@ namespace Tests\Intelligence\NervousSystem;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTaskStatusTool;
+use Kanvas\NervousSystem\Ledger\Enums\LedgerConfigurationEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
@@ -171,6 +173,34 @@ class PlanTaskReopenedWakeTest extends TestCase
         $this->assertStringContainsString($owner->name . ' is being woken to do it', $own);
         $this->assertStringContainsString($owner->name . ' owns the plan', $handedOut);
         $this->assertStringContainsString('Nobody was woken', $unowned);
+    }
+
+    public function test_nobody_is_named_when_the_wake_would_do_nothing(): void
+    {
+        $factory = $this->makeAgent();
+        $factory->set(CodingChatSettingEnum::MODE->value, '1');
+        $plan = $this->makePlan(agent: $factory);
+
+        $unassigned = $this->makeTask($plan, TaskStatusEnum::BLOCKED);
+        $withoutProject = $this->makeTask($plan, TaskStatusEnum::BLOCKED);
+        $withoutProject->agent_id = $factory->getId();
+
+        $this->assertNull($unassigned->agentWokenByAReset());
+        $this->assertNull($withoutProject->agentWokenByAReset());
+    }
+
+    public function test_nobody_is_named_when_the_app_does_not_announce_plan_changes(): void
+    {
+        $task = $this->makeTask($this->makePlan(agent: $this->makeAgent()), TaskStatusEnum::BLOCKED);
+        $this->assertNotNull($task->agentWokenByAReset());
+
+        $task->plan->app->set(LedgerConfigurationEnum::BROADCAST_PLAN_EVENTS->value, '0');
+
+        try {
+            $this->assertNull($task->agentWokenByAReset());
+        } finally {
+            $task->plan->app->del(LedgerConfigurationEnum::BROADCAST_PLAN_EVENTS->value);
+        }
     }
 
     private function sendBack(Plan $plan, Agent $assignee): string

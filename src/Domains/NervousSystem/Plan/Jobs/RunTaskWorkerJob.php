@@ -114,6 +114,7 @@ class RunTaskWorkerJob implements ShouldQueue
         }
 
         $startedAt = microtime(true);
+        $lastOutcomeId = $this->lastChildOutcomeId();
 
         try {
             $response = $inTheFactory
@@ -166,6 +167,12 @@ class RunTaskWorkerJob implements ShouldQueue
             return;
         }
 
+        // A job that ended while this turn was still answering: its outcome already queued the turn that reads it,
+        // and closing the task now would leave that result unread.
+        if ($this->lastChildOutcomeId() > $lastOutcomeId) {
+            return;
+        }
+
         if (new WaitOnBackgroundJobAction($this->task, $this->workerSession())->execute()) {
             return;
         }
@@ -206,6 +213,11 @@ class RunTaskWorkerJob implements ShouldQueue
         );
 
         $this->wakeOrchestratorIfUnbatched();
+    }
+
+    private function lastChildOutcomeId(): int
+    {
+        return (int) $this->task->childOutcomes()->useWritePdo()->max('id');
     }
 
     private function workInKanvas(Agent $agent, Users $owner): string
