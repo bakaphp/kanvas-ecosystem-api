@@ -11,6 +11,7 @@ enum CustomFieldEnum: string
     case COMPANY = 'ELEADS_SUBSCRIPTION_ID';
     case USER = 'ELEADS_SOLUTION_USER';
     case CUSTOMER_ID = 'ELEAD_CUSTOMER_ID'; // api uuid
+    case CONSENT_LAST_SEEN = 'ELEAD_CONSENT_LAST_SEEN'; // on the person: do not text/email per address, as last read
     case PERSON_ID = 'ELEAD_PERSON_ID'; //popup id
     case OPPORTUNITY_ID = 'ELEAD_OPPORTUNITY_ID'; //api uui
     case OPPORTUNITY_POPUP_UUID = 'ELEAD_OPPORTUNITY_POPUP_UUID';
