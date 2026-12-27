@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\HandOffToProjectPmTool;
@@ -24,6 +25,7 @@ use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Jobs\ProcessMessageMentionsJob;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Models\UsersAssociatedApps;
+use RuntimeException;
 use Tests\TestCase;
 use Tests\Traits\MakesFilesystemRows;
 
@@ -32,7 +34,7 @@ class HandOffToProjectPmToolTest extends TestCase
     use DatabaseTransactions;
     use MakesFilesystemRows;
 
-    protected array $connectionsToTransact = ['mysql', 'intelligence', 'social', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social', 'workflow'];
 
     private Project $project;
     private Agent $operator;
@@ -158,18 +160,67 @@ class HandOffToProjectPmToolTest extends TestCase
         Bus::assertNotDispatched(RespondToMentionJob::class);
     }
 
-    public function testFilesAreAttachedToTheProjectChannelMessage(): void
+    public function testSameNamedFilesAreBothAttachedToTheProjectChannelMessage(): void
     {
         $this->joinProject();
-        $file = $this->makeFilesystemRowForCurrentCompany('checkout.png');
-        $result = ($this->tool)(
-            project: (string) $this->project->id,
-            request: 'Fix the error shown.',
-            filesystem_ids: [$file->id],
-        );
+        $first = $this->makeFilesystemRowForCurrentCompany('image.png');
+        $second = $this->makeFilesystemRowForCurrentCompany('image.png');
+        $ids = [$first->id, $second->id];
+        $result = ($this->tool)(project: (string) $this->project->id, request: 'Fix the error.', filesystem_ids: $ids);
         $this->assertArrayNotHasKey('error', $result);
         $message = $this->project->defaultChannel->messages()->find($result['message_id']);
-        $this->assertEquals([$file->id], $message->files->pluck('id')->all());
+        $this->assertEqualsCanonicalizing($ids, $message->files->pluck('id')->all());
+    }
+
+    public function testSecondAttachmentFailureRollsBackMessageAndLinks(): void
+    {
+        $this->joinProject();
+        $channel = $this->project->defaultChannel;
+        $before = $channel->messages()->count();
+        $ids = [
+            $this->makeFilesystemRowForCurrentCompany('first.png')->id,
+            $this->makeFilesystemRowForCurrentCompany('second.png')->id,
+        ];
+        $attempts = 0;
+        FilesystemEntities::creating(static function () use (&$attempts): void {
+            if (++$attempts === 2) {
+                throw new RuntimeException('Second attachment failed.');
+            }
+        });
+
+        $result = ($this->tool)(project: $this->project->title, request: 'Compare images.', filesystem_ids: $ids);
+        $this->assertSame(2, $attempts);
+        $this->assertFalse($result['success']);
+        $this->assertSame($before, $channel->messages()->count());
+        $this->assertFalse(FilesystemEntities::whereIn('filesystem_id', $ids)->exists());
+        Bus::assertNotDispatched(ProcessMessageMentionsJob::class);
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
+    }
+
+    public function testOversizedWakeIsRefusedBeforePosting(): void
+    {
+        $this->joinProject();
+        $channel = $this->project->defaultChannel;
+        $before = $channel->messages()->count();
+        $this->assertRefused('4000', str_repeat('界', 1900));
+        $this->assertSame($before, $channel->messages()->count());
+    }
+
+    public function testRequestJustUnderWakeLimitArrivesUnchanged(): void
+    {
+        $this->joinProject();
+        ($this->tool)(project: $this->project->title, request: 'x');
+        Bus::dispatched(ProcessMessageMentionsJob::class)->sole()->handle();
+        $probe = Bus::dispatched(WakeAgentForProjectJob::class)->sole()->triggerMessage;
+        $prefix = substr($probe, 0, -1);
+        Bus::fake();
+
+        $request = str_repeat('x', 3999 - mb_strwidth($prefix) - 4) . 'tail';
+        $result = ($this->tool)(project: $this->project->title, request: $request);
+        $this->assertTrue($result['success']);
+        Bus::dispatched(ProcessMessageMentionsJob::class)->sole()->handle();
+        $wake = Bus::dispatched(WakeAgentForProjectJob::class)->sole();
+        $this->assertSame($prefix . $request, $wake->triggerMessage);
     }
 
     public function testNonMemberIsRefused(): void
@@ -191,9 +242,9 @@ class HandOffToProjectPmToolTest extends TestCase
         $this->assertRefused('no reachable PM');
     }
 
-    private function assertRefused(string $reason): void
+    private function assertRefused(string $reason, string $request = 'Fix checkout.'): void
     {
-        $result = ($this->tool)(project: (string) $this->project->id, request: 'Fix checkout.');
+        $result = ($this->tool)(project: (string) $this->project->id, request: $request);
         $this->assertFalse($result['success']);
         $this->assertStringContainsString($reason, $result['error']);
         Bus::assertNotDispatched(ProcessMessageMentionsJob::class);

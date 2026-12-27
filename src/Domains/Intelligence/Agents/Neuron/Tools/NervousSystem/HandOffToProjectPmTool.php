@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
@@ -15,6 +16,7 @@ use Kanvas\NervousSystem\Plan\Support\MentionHandle;
 use Kanvas\NervousSystem\Project\Actions\PostProjectMessageAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectStatusEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
+use Kanvas\NervousSystem\Project\Services\ProjectMentionTriggerService;
 use Kanvas\Social\Messages\Models\Message;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
@@ -32,6 +34,7 @@ class HandOffToProjectPmTool extends Tool
     use TrackByInputs;
 
     private const string RESPONSIBILITY = 'The PM checks the board for the same work, then creates the task and assigns it.';
+    private const int MENTION_LIMIT = 4000;
 
     protected string $name = 'hand_off_to_project_pm';
 
@@ -180,25 +183,44 @@ class HandOffToProjectPmTool extends Tool
 
         $text = MentionHandle::neutralizeOthers(content: $request, recipient: $pm->user, app: $this->app);
         $content = "@{$handle} " . self::RESPONSIBILITY . "\n" . $text;
+        $author = $this->contextAgent()->user ?? $target->user;
+        $draft = new Message()->setRelations(['user' => $author, 'app' => $this->app, 'company' => $this->company]);
+        $draft->message = ['content' => $content, 'from_ia' => true];
+        // Message::contentText() reads the original JSON, even for an unsaved draft.
+        $draft->syncOriginal();
+        $trigger = new ProjectMentionTriggerService()->buildTrigger($draft);
+        // WakeAgentForProjectJob uses Str::limit, which counts wide characters twice.
+        if (mb_strwidth($trigger, 'UTF-8') > self::MENTION_LIMIT) {
+            return $this->invalidArgs(
+                'The PM wake exceeds the ' . self::MENTION_LIMIT . '-character limit including prefixes. '
+                . 'Shorten or split the request.',
+            );
+        }
+
+        $post = new PostProjectMessageAction(
+            project: $target,
+            verb: 'note',
+            content: $content,
+            author: $author,
+            fromIa: true,
+            channel: $channel,
+        );
+        $publish = static function () use ($post, $files): Message {
+            $message = $post->execute();
+            foreach ($files as $file) {
+                $message->addFile(files: $file, fieldName: 'attachment_' . $file->getId());
+            }
+
+            return $message;
+        };
 
         // The created observer queues mention parsing; the channel and files must already be visible.
         $message = Event::defer(
-            function () use ($target, $channel, $content, $files): Message {
-                $message = new PostProjectMessageAction(
-                    project: $target,
-                    verb: 'note',
-                    content: $content,
-                    author: $this->contextAgent()->user,
-                    fromIa: true,
-                    channel: $channel,
-                )->execute();
-
-                foreach ($files as $file) {
-                    $message->addFile($file, $file->name);
-                }
-
-                return $message;
-            },
+            $files->isEmpty()
+                ? $publish
+                : static fn () => DB::connection('social')->transaction(
+                    static fn () => DB::connection('ecosystem')->transaction($publish),
+                ),
             ['eloquent.created: ' . Message::class],
         );
 
