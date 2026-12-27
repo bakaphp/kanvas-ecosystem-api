@@ -23,9 +23,16 @@ trait DescribesCodingJobs
     private function codingJobs(Collection $tasks): array
     {
         $ids = $tasks->pluck('id')->all();
-        $parents = Task::query()->whereIn('parent_task_id', $ids)->notDeleted()->pluck('parent_task_id', 'id');
+        $parents = Task::query()
+            ->fromApp($this->app)
+            ->fromCompany($this->company)
+            ->whereIn('parent_task_id', $ids)
+            ->notDeleted()
+            ->pluck('parent_task_id', 'id');
 
         return AgentTaskSession::query()
+            ->fromApp($this->app)
+            ->fromCompany($this->company)
             ->whereIn('task_id', [...$ids, ...$parents->keys()])
             ->notDeleted()
             ->latest('id')
@@ -49,6 +56,8 @@ trait DescribesCodingJobs
     private function describeCodingJob(AgentTaskSession $job): array
     {
         $live = $job->isLive();
+        // A launch that failed has no end time, and its duration would keep growing.
+        $hasDuration = $live || $job->completed_at !== null;
 
         return array_filter(
             [
@@ -57,7 +66,7 @@ trait DescribesCodingJobs
                 'launch_stage' => $live ? $job->launchStage()?->label() : null,
                 'waiting_on_a_human' => $job->harnessStatus()->isWaitingOnAHuman() ?: null,
                 'started_at' => $job->started_at?->toIso8601String(),
-                'elapsed_minutes' => intdiv($job->elapsedSeconds(), 60),
+                'elapsed_minutes' => $hasDuration ? intdiv($job->elapsedSeconds(), 60) : null,
                 'minutes_since_agent_activity' => $live ? $job->minutesSinceLastMessage() : null,
                 'repository' => $job->repo_slug,
                 'branch' => $job->branch,

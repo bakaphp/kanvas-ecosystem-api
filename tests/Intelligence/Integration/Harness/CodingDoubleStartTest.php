@@ -201,6 +201,7 @@ class CodingDoubleStartTest extends TestCase
 
     public function testWhoeverFollowsTheTaskSeesItsRunningJob(): void
     {
+        $this->freezeTime();
         $task = $this->task();
         $this->end($this->start($task));
         $running = $this->start($task);
@@ -237,6 +238,7 @@ class CodingDoubleStartTest extends TestCase
         $this->assertSame('failed', $job['status']);
         $this->assertSame('The machine went away.', $job['error']);
         $this->assertArrayNotHasKey('minutes_since_agent_activity', $job);
+        $this->assertArrayNotHasKey('elapsed_minutes', $job, 'Nothing recorded when it ended.');
     }
 
     /**
