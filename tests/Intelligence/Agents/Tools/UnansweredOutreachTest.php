@@ -114,6 +114,24 @@ class UnansweredOutreachTest extends TestCase
         $this->assertStringContainsString('never replied', $this->text($lead, 'One more try')['message']);
     }
 
+    public function testTheAgentsOwnToolResultIsNotAReply(): void
+    {
+        $lead = $this->leadWrittenToOn(20);
+        $lastSent = Message::getById($this->text($lead, 'Asked by a person', unattended: false)['message_id']);
+        $toolResult = $lastSent->replicate(['uuid', 'slug']);
+        $toolResult->message = [
+            'content' => '',
+            'from_me' => false,
+            'from_ia' => false,
+            'tool_results' => [['name' => 'send_lead_sms', 'result' => 'sent']],
+        ];
+        $toolResult->is_public = 0;
+        $toolResult->saveOrFail();
+        new LeadChannelService()->recordOnLeadAndPerson($toolResult, $lead);
+
+        $this->assertStringContainsString('never replied', $this->text($lead, 'One more try')['message']);
+    }
+
     public function testAReplyStartsTheCountAgain(): void
     {
         $lead = $this->leadWrittenToOn(20);
