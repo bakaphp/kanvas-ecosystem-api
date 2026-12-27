@@ -50,6 +50,8 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SwitchProjectTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateAgentInstructionsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemProjectTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\GetAgentSpendTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\SetDailyBudgetTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Social\ReadChannelWindowTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Social\ReadThreadTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Social\SearchChannelMessagesTool;
@@ -521,6 +523,7 @@ class ProjectManagerAgent extends SystemUserAgent
             new UpdateAgentInstructionsTool($agent),
             new ListWorkflowOptionsTool(),
             new ListCompanyWorkflowsTool(),
+            new GetAgentSpendTool(),
         ]);
 
         // Only a company with a factory has stages to start.
@@ -556,6 +559,11 @@ class ProjectManagerAgent extends SystemUserAgent
                 ->withContext($app, $company, $user)
                 ->forRequestingUser($requestingHuman);
         }
+
+        // The person at the keyboard or nobody: no turn an agent starts may raise its own budget.
+        $core[] = new SetDailyBudgetTool()
+            ->withContext($app, $company, $user)
+            ->forRequestingUser($this->personAtKeyboard());
 
         $core = [...$core, ...$this->followThroughTools($agent)];
 

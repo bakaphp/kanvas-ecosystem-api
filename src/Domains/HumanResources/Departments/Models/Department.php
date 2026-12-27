@@ -33,6 +33,7 @@ use Override;
  * @property string|null $code
  * @property string|null $outcome_line
  * @property string|null $description
+ * @property string|null $daily_budget
  */
 class Department extends BaseModel
 {

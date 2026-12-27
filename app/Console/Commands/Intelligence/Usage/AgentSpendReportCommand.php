@@ -12,8 +12,7 @@ use Illuminate\Support\Number;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Agents\Enums\AgentProviderEnum;
-use Kanvas\Intelligence\Agents\Helpers\ConversationUsageSqlHelper;
-use Kanvas\Intelligence\Agents\Services\ModelPricingCalculator;
+use Kanvas\Intelligence\Agents\Services\InProcessUsageService;
 
 /**
  * Ecosystem-wide token/cost report across every agent runtime, for humans.
@@ -98,41 +97,18 @@ class AgentSpendReportCommand extends Command
      */
     private function inProcessUsage(Carbon $since, Carbon $until, ?int $appId): array
     {
-        $query = DB::connection('intelligence')
-            ->table('agent_conversation_messages as m')
-            ->join('agent_conversations as c', 'c.id', '=', 'm.conversation_id')
-            ->leftJoin('agents as a', 'a.id', '=', 'c.agent_id')
-            ->where('m.created_at', '>=', $since->copy()->startOfDay())
-            ->where('m.created_at', '<', $until->copy()->startOfDay()->addDay())
-            ->groupBy('c.apps_id', 'c.agent_id', 'a.name', 'a.companies_id', 'c.companies_id', 'model')
-            ->selectRaw('c.apps_id, c.agent_id, a.name as agent_name, COALESCE(a.companies_id, c.companies_id) as companies_id')
-            ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(m.`usage`, '$.model')) as model")
-            ->selectRaw('COUNT(*) as turns')
-            ->selectRaw('COUNT(DISTINCT c.id) as sessions')
-            ->selectRaw(ConversationUsageSqlHelper::inputTokens() . ' as input_tokens')
-            ->selectRaw(ConversationUsageSqlHelper::outputTokens() . ' as output_tokens')
-            ->selectRaw(ConversationUsageSqlHelper::cacheReadTokens() . ' as cache_read')
-            ->selectRaw(ConversationUsageSqlHelper::cacheWriteTokens() . ' as cache_write');
-
-        if ($appId !== null) {
-            $query->where('c.apps_id', $appId);
-        }
-
-        $calculator = app(ModelPricingCalculator::class);
-
-        return $query->get()->map(fn (object $row): array => $this->normalize(
-            row: $row,
-            runtime: 'in-process',
-            cost: $row->model !== null ? $calculator->costFor(
-                ModelPricingCalculator::inferProvider((string) $row->model),
-                (string) $row->model,
-                (int) $row->input_tokens,
-                (int) $row->output_tokens,
-                (int) $row->cache_read,
-                (int) $row->cache_write,
-                $until,
-            ) : 0.0,
-        ))->all();
+        return app(InProcessUsageService::class)
+            ->between(
+                from: $since->copy()->startOfDay(),
+                before: $until->copy()->startOfDay()->addDay(),
+                appId: $appId,
+            )
+            ->map(fn (object $row): array => $this->normalize(
+                row: $row,
+                runtime: 'in-process',
+                cost: $row->cost,
+            ))
+            ->all();
     }
 
     /**

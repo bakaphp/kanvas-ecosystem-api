@@ -22,6 +22,7 @@ class Department extends Data
         public readonly ?string $description = null,
         public readonly ?DepartmentModel $parent = null,
         public readonly ?int $companiesBranchesId = null,
+        public readonly ?float $dailyBudget = null,
     ) {
     }
 }
