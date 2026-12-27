@@ -39,9 +39,8 @@ class ReadHarnessPullRequestFeedbackTool extends Tool implements RequiresSystemA
     protected string $name = 'read_coding_pull_request_feedback';
 
     protected ?string $description = 'Read the pull request a coding job produced: whether it is open, merged or '
-        . 'closed, whether its checks passed, and every review comment on it. Use it when asked '
-        . 'how a job landed, or before continuing one — then pass what the reviewer asked for to '
-        . 'continue_self_hosted_coding_job.';
+        . 'closed, whether its checks passed, review summaries and comments. Use it when asked '
+        . 'how a job landed, or before continuing one.';
 
     public function __construct(
         private readonly Agent $agent,
@@ -113,10 +112,8 @@ class ReadHarnessPullRequestFeedbackTool extends Tool implements RequiresSystemA
 
         return $this->ok(
             ['job_id' => $job_id, 'url' => $url, ...$feedback],
-            guidance: $feedback['comments'] === []
-                ? 'No comments yet — say so rather than inventing feedback.'
-                : 'Report the comments as written and attribute them. To act on them, use '
-                    . 'continue_self_hosted_coding_job on this job id so the same branch is updated.'
+            guidance: $feedback['notice'] . ' Attribute feedback and report any limits. '
+                . 'If asked to act, pass only verified changes to continue_self_hosted_coding_job on this job id.'
         );
     }
 }
