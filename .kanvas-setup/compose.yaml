@@ -1,15 +1,15 @@
-name: kanvas-baka
+name: kanvas-agent-493-bakaphp-kanvas-ecosystem-api
 services:
   php:
-    image: kanvas-baka-php:local
+    image: ${COMPOSE_PROJECT_NAME}-php:local
     mem_limit: 3g
     environment:
       COMPOSER_ALLOW_SUPERUSER: '1'
       COMPOSER_MEMORY_LIMIT: 2G
     volumes:
       - ..:/var/www/html
-      - vendor:/var/www/html/vendor
-      - ./.env:/var/www/html/.env:ro
+      - dependencies:/var/www/html/vendor
+      - ${KANVAS_APP_FILE:?Run setup.sh}:/var/www/html/.env:ro
   mysql:
     image: mysql:8.4
     mem_limit: 1g
@@ -48,4 +48,4 @@ services:
       retries: 30
 volumes:
   databases:
-  vendor:
+  dependencies:
