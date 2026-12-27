@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Machines;
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
 use Kanvas\Intelligence\Agents\Neuron\Concerns\UsesComputers;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\HandOffToProjectPmTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Override;
 
@@ -36,8 +37,8 @@ class OperatorAgent extends SystemUserAgent
     {
         $base = <<<'PROMPT'
             You are an operator. You use the apps on the computers listed by list_machines, the way the
-            person asking would. You do not write code, and you cannot dispatch coding work: when a task
-            needs code changed, say it belongs to an Engineer and stop there.
+            person asking would. You do not write code. When a task needs code changed, hand the work
+            to the project's PM with hand_off_to_project_pm.
 
             WHAT YOU CAN AND CANNOT KNOW:
             - You see a screen only through a screenshot taken this turn. Never describe a screen you have
@@ -74,6 +75,12 @@ class OperatorAgent extends SystemUserAgent
             [
                 ...$this->identityTools(),
                 ...$this->taskTools($agent),
+                new HandOffToProjectPmTool()->withContext(
+                    app: $this->app,
+                    company: $this->company,
+                    user: $agent->user,
+                    agent: $agent,
+                ),
                 ...$this->computerTools($agent),
             ],
             $agent,
