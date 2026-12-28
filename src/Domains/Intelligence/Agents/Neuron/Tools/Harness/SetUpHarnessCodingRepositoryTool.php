@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
+use Baka\Support\Str;
+use Kanvas\Connectors\OpenCode\Concerns\ResolvesCodingRepositoryForTool;
+use Kanvas\Connectors\OpenCode\DataTransferObject\ResolvedCodingRepository;
 use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
@@ -33,14 +36,15 @@ class SetUpHarnessCodingRepositoryTool extends Tool implements RequiresSystemAge
     use ReportsInternalDispatchFailure;
     use ReportsRunningJob;
     use ReportsToolOutcome;
+    use ResolvesCodingRepositoryForTool;
 
     protected string $name = 'set_up_coding_repository';
 
     protected ?string $description = 'Get a repository running on the coding machine the way a new developer would: '
         . 'install its dependencies, start the services it needs (database, cache), and run one test suite '
         . 'until it passes. The result is a pull request adding `.kanvas-setup/` (setup.sh, test.sh, NOTES.md, '
-        . 'allow.txt) that every later job on the repository uses. Use it once per repository, before real '
-        . 'work on a project that needs services, or when a job reports the setup is broken. Secret files '
+        . 'allow.txt) that every later job on the repository uses. Once per repository, not once per agent or '
+        . 'machine: when `.kanvas-setup/` is already there, start the work itself and its job runs it. Secret files '
         . '(the .env) are set by an admin, never by you.';
 
     public function __construct(
@@ -70,18 +74,40 @@ class SetUpHarnessCodingRepositoryTool extends Tool implements RequiresSystemAge
                     . 'it needs, a known problem.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'broken',
+                type: PropertyType::STRING,
+                description: 'Only for a repository that already has `.kanvas-setup/`: what a job reported is broken '
+                    . 'in it, so it gets repaired.',
+                required: false,
+            ),
         ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(string $repository, ?string $notes = null): array
+    public function __invoke(string $repository, ?string $notes = null, ?string $broken = null): array
     {
+        $broken = Str::trimToNull($broken);
+
+        if ($broken === null && $this->hasRecipe($repository)) {
+            return $this->noop(
+                ['message' => $repository . ' is already set up: its base branch has `.kanvas-setup/`.'],
+                guidance: 'No setup job was started. Start the work now with dispatch_self_hosted_coding_task; its '
+                    . 'job runs `.kanvas-setup/setup.sh` by itself, on any machine.'
+            );
+        }
+
         try {
             $record = new DispatchHarnessTaskAction(
                 agent: $this->agent,
-                task: self::brief($this->agent->getId(), $repository, $notes),
+                task: self::brief(
+                    $this->agent->getId(),
+                    $repository,
+                    $notes,
+                    $broken
+                ),
                 repoSlug: $repository,
                 requestedBy: $this->requestedBy,
                 session: $this->session,
@@ -107,9 +133,31 @@ class SetUpHarnessCodingRepositoryTool extends Tool implements RequiresSystemAge
         );
     }
 
-    public static function brief(int $agentId, string $repository, ?string $notes): string
+    /**
+     * Without an answer from GitHub (no token, another host) the setup goes ahead, as for a new repository.
+     */
+    private function hasRecipe(string $repository): bool
     {
+        $resolved = $this->resolveCodingRepository($this->agent, $repository);
+
+        return $resolved instanceof ResolvedCodingRepository
+            && $resolved->github->readFile(
+                CodingRecipe::DIRECTORY . '/setup.sh',
+                $resolved->repository->baseBranch
+            ) !== null;
+    }
+
+    public static function brief(
+        int $agentId,
+        string $repository,
+        ?string $notes,
+        ?string $broken = null
+    ): string {
         $project = CodingRecipe::composeProject($agentId, $repository);
+        $repair = $broken === null
+            ? ''
+            : "\n\nThe repository already has `.kanvas-setup/`. Repair it instead of starting over. What is broken: "
+                . $broken;
 
         return trim(<<<BRIEF
             Set this repository up so it runs on this machine and its tests pass, the way a new developer would
@@ -135,7 +183,10 @@ class SetUpHarnessCodingRepositoryTool extends Tool implements RequiresSystemAge
                  (for example `vendor/bin/phpunit *`);
                - `.kanvas-setup/review.md`, only when the repository documents its own review: how a job reviews
                  its change before it is pushed.
+               Other agents run these files too, each with its own containers and database: never write `{$project}`
+               or the id {$agentId} into them. Read the id from the checkout's path
+               (`.../agents/<agent id>/worktrees/<job>`), and keep generated files under `\$HOME`.
             6. Change nothing else in the repository.
-            BRIEF . ($notes !== null && trim($notes) !== '' ? "\n\nFrom the person: " . trim($notes) : ''));
+            BRIEF . $repair . ($notes !== null && trim($notes) !== '' ? "\n\nFrom the person: " . trim($notes) : ''));
     }
 }

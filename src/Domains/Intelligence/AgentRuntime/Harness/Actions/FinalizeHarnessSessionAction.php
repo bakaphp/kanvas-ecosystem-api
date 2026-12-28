@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
+use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\AgentHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\CodingOutcome;
@@ -133,11 +134,24 @@ class FinalizeHarnessSessionAction
     private function failEmptyRun(): HarnessStatusEnum
     {
         $this->session->error_message = $this->refusedCommandsReason()
+            ?? $this->testsCouldNotRunReason()
             ?? 'The agent reported its work as done, but no file in the '
                 . 'workspace changed. Nothing was committed or pushed. This is usually the model answering '
                 . 'in prose instead of calling its editing tools — re-run it, and say only what to change.';
 
         return HarnessStatusEnum::FAILED;
+    }
+
+    private function testsCouldNotRunReason(): ?string
+    {
+        if (! $this->session->testsCouldNotRun()) {
+            return null;
+        }
+
+        return 'No file in the workspace changed, so nothing was committed or pushed. The job could not run the '
+            . 'project\'s tests on its machine, so it had nothing to check a change with. Fix that first (the machine, '
+            . 'or the project\'s `' . CodingRecipe::DIRECTORY . '/`), then start the job again: the brief was not '
+            . 'the problem.';
     }
 
     private function refusedCommandsReason(): ?string
@@ -203,8 +217,10 @@ class FinalizeHarnessSessionAction
             return false;
         }
 
-        // The same command would be refused again, unless some of what it wanted was allowed all along.
-        if ($this->refusedCommands() !== [] && $this->runnableCommands() === []) {
+        // The next try has the same machine and permissions, unless some of what was refused was allowed all along.
+        $sameObstacle = $this->refusedCommands() !== [] || $this->session->testsCouldNotRun();
+
+        if ($sameObstacle && $this->runnableCommands() === []) {
             return false;
         }
 

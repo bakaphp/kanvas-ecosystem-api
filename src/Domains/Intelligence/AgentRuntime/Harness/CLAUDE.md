@@ -146,7 +146,9 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   brief has the agent get the project running under the compose project `kanvas-agent-<agent>-<repo>` with no
   fixed host ports, run one suite green, and commit `setup.sh`, `test.sh`, `NOTES.md`, `allow.txt` as its
   change. The recipe is read from the MIRROR's base branch at provisioning, never from the checkout, so a job's
-  own edits never change its allow-list: the list changes only through a merged pull request. **The
+  own edits never change its allow-list: the list changes only through a merged pull request. One recipe serves
+  every agent: it reads the agent id from the checkout's path and never holds one, and `set_up_coding_repository`
+  refuses a repository that has a recipe unless told what is broken in it. **The
   allow-list is a guardrail for an honest agent, not a sandbox**: `test.sh`, `setup.sh` and allowed
   interpreters (php, node, npm) run code the job itself wrote. The boundary is the machine and the
   agent's git token. A setup job,

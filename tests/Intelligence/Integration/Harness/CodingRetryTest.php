@@ -87,6 +87,21 @@ class CodingRetryTest extends TestCase
         );
     }
 
+    public function test_a_run_whose_tests_could_not_start_is_not_retried_and_says_so(): void
+    {
+        [, $child, $session] = $this->delegatedCodingJob(branch: null, attributes: [
+            'handoff' => '{"tests":{"passed":null,"summary":"PHPUnit could not start"}}',
+        ]);
+
+        new FinalizeHarnessSessionAction($session, $this->completedTick(), diff: new HarnessDiff())->execute();
+
+        $this->assertFalse(AgentTaskSession::query()->where('retry_of_session_id', $session->getId())->exists());
+        $this->assertSame(TaskStatusEnum::BLOCKED->value, $child->refresh()->status);
+        $reason = (string) $session->refresh()->error_message;
+        $this->assertStringContainsString('could not run the project\'s tests', $reason);
+        $this->assertStringNotContainsString('prose', $reason);
+    }
+
     public function test_a_retry_that_is_empty_again_blocks_the_task_and_resumes_the_parent(): void
     {
         [$parent, $child, $first] = $this->delegatedCodingJob(HarnessStatusEnum::FAILED, branch: null);
@@ -148,6 +163,26 @@ class CodingRetryTest extends TestCase
     }
 
     /** The diff could not be read when the run ended, so it is judged later, with no tick to read. */
+    public function test_tests_refused_only_for_sharing_a_line_still_get_a_retry(): void
+    {
+        [, $child, $session] = $this->delegatedCodingJob(branch: null, attributes: [
+            'handoff' => '{"tests":{"passed":null,"summary":"The command was refused"}}',
+        ]);
+
+        new FinalizeHarnessSessionAction(
+            $session,
+            new HarnessTick(
+                HarnessStatusEnum::COMPLETED,
+                new HarnessUsage(),
+                refusedCommands: ['sw_vers'],
+                runnableCommands: ['vendor/bin/phpunit']
+            ),
+            diff: new HarnessDiff(),
+        )->execute();
+
+        $this->assertSame(2, AgentTaskSession::query()->forTask($child->getId())->count());
+    }
+
     public function test_a_refused_command_is_still_known_when_the_diff_is_read_later(): void
     {
         [, $child, $session] = $this->delegatedCodingJob(branch: null);

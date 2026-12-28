@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Integration\Harness;
 
+use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Process;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
@@ -108,6 +111,32 @@ final class CodingRepositoryRecipeTest extends TestCase
         $this->assertStringContainsString('Do not publish fixed host ports', $brief);
         $this->assertStringContainsString('.kanvas-setup/allow.txt', $brief);
         $this->assertStringEndsWith('From the person: Start with the Unit suite.', $brief);
+        $this->assertStringContainsString('or the id 7 into them', $brief);
+        $this->assertStringNotContainsString('already has `.kanvas-setup/`', $brief);
+    }
+
+    public function testKanvasOwnRecipeRunsForWhicheverAgentHasTheCheckout(): void
+    {
+        $base = sys_get_temp_dir() . '/' . uniqid('recipe-', true);
+
+        try {
+            foreach ([493, 1202] as $agentId) {
+                $setup = $base . '/agents/' . $agentId . '/worktrees/job/.kanvas-setup';
+                File::ensureDirectoryExists($setup);
+                File::copy(base_path('.kanvas-setup/project.sh'), $setup . '/project.sh');
+
+                $this->assertSame(
+                    CodingRecipe::composeProject($agentId, 'bakaphp/kanvas-ecosystem-api') . "|/home/x/.kanvas/agents/$agentId",
+                    $this->sourceProject($setup)->throw()->output(),
+                );
+            }
+
+            File::ensureDirectoryExists($base . '/elsewhere/.kanvas-setup');
+            File::copy(base_path('.kanvas-setup/project.sh'), $base . '/elsewhere/.kanvas-setup/project.sh');
+            $this->assertTrue($this->sourceProject($base . '/elsewhere/.kanvas-setup')->failed());
+        } finally {
+            File::deleteDirectory($base);
+        }
     }
 
     public function testASetupJobIsMarkedOnItsPlan(): void
@@ -134,6 +163,15 @@ final class CodingRepositoryRecipeTest extends TestCase
 
         $run->handoff = '{"done":["x"]}';
         $this->assertNull($run->testsReport());
+    }
+
+    private function sourceProject(string $directory): ProcessResult
+    {
+        return Process::path($directory)->env(['HOME' => '/home/x'])->run([
+            'bash',
+            '-c',
+            'source ./project.sh && printf "%s|%s" "$COMPOSE_PROJECT_NAME" "$(dirname "$KANVAS_ENV_FILE")"',
+        ]);
     }
 
     /**
