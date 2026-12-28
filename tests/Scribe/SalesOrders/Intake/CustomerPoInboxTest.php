@@ -716,6 +716,41 @@ class CustomerPoInboxTest extends TestCase
         );
     }
 
+    public function testPosWithNoNumberAreToldApartWhateverOrderTheyAreReadIn(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $known = ['customer_name' => $this->customer->name, 'line_items' => [['upc' => $black->barcode, 'qty' => 3]]];
+        $unknown = ['customer_name' => 'Nobody Known', 'line_items' => [['upc' => $black->barcode, 'qty' => 9]]];
+        $file = $this->file('pdf');
+
+        $this->receive([...$known, 'other_purchase_orders' => [$unknown]], $file);
+        $again = $this->receive([...$unknown, 'other_purchase_orders' => [$known]], $file);
+
+        $this->assertSame(
+            [CustomerPoIntakeResult::NEEDS_ATTENTION, CustomerPoIntakeResult::DUPLICATE],
+            array_column($again->all(), 'outcome')
+        );
+        $this->assertSame(1, SalesOrder::query()->where('companies_id', $this->seller->getId())->count());
+    }
+
+    public function testAClientNamedForAPoTheFileDoesNotHoldGoesToNoPo(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+
+        $result = $this->receive(
+            $this->twoPos($black->barcode)->extracted,
+            $this->file('pdf'),
+            $this->customer,
+            '999'
+        );
+
+        $this->assertSame(CustomerPoIntakeResult::NEEDS_ATTENTION, $result->outcome);
+        $this->assertStringContainsString('no PO 999', implode(' ', $result->problems));
+        $this->assertSame([], $this->standingPoNumbers());
+    }
+
     public function testOnePoRegisteredTwiceDoesNotCountAsTwoPosOfTheFile(): void
     {
         $black = $this->variant('4511338002490');

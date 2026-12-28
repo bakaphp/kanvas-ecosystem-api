@@ -52,12 +52,19 @@ final readonly class CustomerPoSubmission
      */
     public function clientFor(ParsedCustomerPo $po, array $file, array $unmade): ?Organization
     {
-        $hasNamedNumber = fn (ParsedCustomerPo $each): bool => $this->clientPoNumber !== null
-            && $each->poNumber === $this->clientPoNumber;
+        // With one PO there is nobody else the client could be for, however its number was typed.
+        if (count($file) === 1) {
+            return $this->client;
+        }
 
-        if (array_any($file, $hasNamedNumber)) {
+        if ($this->clientPoNumber !== null) {
+            $named = array_filter(
+                $unmade,
+                fn (ParsedCustomerPo $each): bool => $each->poNumber === $this->clientPoNumber
+            );
+
             // Two unmade POs under one number are two customers: a number cannot say which one is meant.
-            return $hasNamedNumber($po) && count(array_filter($unmade, $hasNamedNumber)) === 1 ? $this->client : null;
+            return count($named) === 1 && $po->poNumber === $this->clientPoNumber ? $this->client : null;
         }
 
         $buyers = array_filter(array_map(static fn (ParsedCustomerPo $each): string => $each->buyerKey(), $unmade));

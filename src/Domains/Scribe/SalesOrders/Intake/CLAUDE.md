@@ -84,7 +84,7 @@ Each one is its own sales order (`ParsedCustomerPo::$others`, `CustomerPoIntakeR
 - Each PO is judged and received on its own: one that fails or cannot be read leaves the others registered.
 - A client named by a person is for every PO still to be made. When those print different customers it needs the
   PO number too (`submit_customer_po`'s `po_number`), and with a number it is that PO's only. A number two
-  unmade POs share names neither.
+  unmade POs share names neither, and a number the file does not hold registers nothing.
 
 The inbox log links one order (a new one first) and keeps the rest in `inbound_metadata.other_sales_orders`, so
 the owner gets one mail per PO. While any PO of the file made no order, the file waits.
@@ -362,7 +362,8 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice. A file of several POs records how many it held (`orders_in_file`): with fewer standing
   it is read again, and the orders already made are found before any client is picked, by the number and customer
-  the file printed (`po_in_file`).
+  the file printed (`po_in_file`), or with no number by what it asks
+  for, so a second reading in another order still knows each one.
 
 ## Setup: opt-in, never part of the accounting setup
 

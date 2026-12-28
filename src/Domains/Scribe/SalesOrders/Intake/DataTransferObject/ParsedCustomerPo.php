@@ -46,16 +46,42 @@ final readonly class ParsedCustomerPo
     }
 
     /**
-     * Told apart by what the file says, never by who it was filed under; one with no number, by its place.
+     * One key per PO, whatever order they are read in: by number and customer, or with no number by what it asks.
+     *
+     * @param list<self> $file
+     * @return list<string>
      */
-    public function keyInFile(int $position): string
+    public static function keysInFile(array $file): array
     {
-        return $this->poNumber === null ? "#{$position}" : Str::lowerTrim("{$this->poNumber}|{$this->buyerKey()}");
+        $seen = [];
+
+        return array_map(static function (self $po) use (&$seen): string {
+            $key = $po->poNumber === null
+                ? '#' . $po->contentHash()
+                : Str::lowerTrim("{$po->poNumber}|{$po->buyerKey()}");
+            $seen[$key] = ($seen[$key] ?? 0) + 1;
+
+            return $seen[$key] === 1 ? $key : "{$key}|{$seen[$key]}";
+        }, $file);
     }
 
     public function buyerKey(): string
     {
         return Str::lowerTrim((string) ($this->buyerEmail ?? $this->buyerName));
+    }
+
+    private function contentHash(): string
+    {
+        $asked = array_map(
+            static fn (ParsedCustomerPoLine $line): string => Str::lowerTrim(
+                ($line->upc ?? $line->sku ?? $line->customerCode ?? $line->description) . '|' . $line->quantity
+            ),
+            $this->lines
+        );
+        sort($asked);
+        $shipTo = Str::lowerTrim((string) ($this->shipTo['zip'] ?? ''));
+
+        return sha1((string) json_encode([$this->buyerKey(), $shipTo, $asked]));
     }
 
     public function asUnreadable(string $reason): self

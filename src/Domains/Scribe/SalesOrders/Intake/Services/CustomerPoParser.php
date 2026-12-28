@@ -200,9 +200,8 @@ class CustomerPoParser
             $order[$field] = $this->cleanText($order[$field] ?? null) ?? $page[$field] ?? null;
         }
 
-        if (array_filter((array) ($order['ship_to'] ?? []), $this->cleanText(...)) === []) {
-            $order['ship_to'] = $page['ship_to'] ?? [];
-        }
+        $order['ship_to'] = array_filter((array) ($order['ship_to'] ?? []), $this->cleanText(...))
+            + array_filter((array) ($page['ship_to'] ?? []), $this->cleanText(...));
 
         $order['line_items'] = [...(array) ($order['line_items'] ?? []), ...(array) ($page['line_items'] ?? [])];
 
@@ -1254,7 +1253,7 @@ class CustomerPoParser
             );
             $numberCell = $poColumn === null ? null : $this->cleanText($row[$poColumn]);
 
-            // Read before the row is filtered: a row with only the number heads a block. A total is no number.
+            // A row with only a number heads a block, so it is read before the filters; a note or total is not one.
             if ($numberCell !== null && preg_match('/^(?!.*total).*\d/i', $numberCell) === 1) {
                 $poNumber = $numberCell;
             }
@@ -1278,6 +1277,9 @@ class CustomerPoParser
             if ($identified === [] && $quantityText === null) {
                 continue;
             }
+
+            // An item row's PO number counts whatever it looks like.
+            $poNumber = $numberCell ?? $poNumber;
 
             $lines[] = new ParsedCustomerPoLine(
                 position: count($lines) + 1,

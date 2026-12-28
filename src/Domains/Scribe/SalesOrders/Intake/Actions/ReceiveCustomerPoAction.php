@@ -106,17 +106,30 @@ class ReceiveCustomerPoAction
         }
 
         $orders = [$parsed, ...$parsed->others];
-        $unmade = $this->unmade($orders, $hash);
+        $number = $this->submission->clientPoNumber;
+        $numbers = array_filter(array_column($orders, 'poNumber'));
+
+        if (count($orders) > 1 && $number !== null && ! in_array($number, $numbers, true)) {
+            $held = implode(', ', $numbers) ?: 'none';
+
+            return CustomerPoIntakeResult::needsAttention(
+                ["The file has no PO {$number}. Its PO numbers are: {$held}."],
+                $parsed,
+            );
+        }
+
+        $keys = ParsedCustomerPo::keysInFile($orders);
+        $unmade = $this->unmade($orders, $keys, $hash);
 
         $results = array_map(
-            fn (ParsedCustomerPo $po, int $position): CustomerPoIntakeResult => $this->receiveOne(
+            fn (ParsedCustomerPo $po, string $key): CustomerPoIntakeResult => $this->receiveOne(
                 $po,
                 $this->submission->clientFor($po, $orders, $unmade),
                 $hash,
-                ['orders_in_file' => count($orders), 'po_in_file' => $po->keyInFile($position)]
+                ['orders_in_file' => count($orders), 'po_in_file' => $key]
             ),
             $orders,
-            array_keys($orders)
+            $keys
         );
 
         return $results[0]->withOthers(array_slice($results, 1));
@@ -129,9 +142,10 @@ class ReceiveCustomerPoAction
 
     /**
      * @param list<ParsedCustomerPo> $orders
+     * @param list<string> $keys
      * @return list<ParsedCustomerPo>
      */
-    private function unmade(array $orders, ?string $hash): array
+    private function unmade(array $orders, array $keys, ?string $hash): array
     {
         $made = $hash === null ? [] : self::standingWithHash($this->submission->seller, $hash)
             ->map(self::poInFile(...))
@@ -139,8 +153,8 @@ class ReceiveCustomerPoAction
 
         return array_values(array_filter(
             $orders,
-            static fn (ParsedCustomerPo $po, int $position): bool => ! in_array($po->keyInFile($position), $made, true),
-            ARRAY_FILTER_USE_BOTH
+            static fn (int $position): bool => ! in_array($keys[$position], $made, true),
+            ARRAY_FILTER_USE_KEY
         ));
     }
 

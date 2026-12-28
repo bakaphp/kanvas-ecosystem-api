@@ -670,6 +670,35 @@ CSV));
         $this->assertStringContainsString('repeats products', implode(' ', $po->warnings));
     }
 
+    public function testAPoNumberOfLettersOnlyStillSplitsTheOrders(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\nALPHA,4511338002490,4\nBETA,4511338008225,6",
+        ));
+
+        $this->assertSame('ALPHA', $po->poNumber);
+        $this->assertSame('BETA', $po->others[0]->poNumber);
+    }
+
+    public function testEachMissingPartOfTheShippingAddressComesFromALaterPage(): void
+    {
+        $line = [['upc' => '4511338002490', 'qty' => 1]];
+
+        $po = $this->parser()->parseExtraction([
+            'po_number' => '100',
+            'ship_to' => ['name' => 'Harbor Art', 'city' => ''],
+            'line_items' => $line,
+            'other_purchase_orders' => [
+                ['po_number' => '100', 'ship_to' => ['name' => 'Other', 'city' => 'Reno'], 'line_items' => $line],
+            ],
+        ]);
+
+        $this->assertSame('Harbor Art', $po->shipTo['name']);
+        $this->assertSame('Reno', $po->shipTo['city']);
+    }
+
     public function testASlideDeckNeverReachesTheDocumentReader(): void
     {
         CustomerPoDocumentAgent::fake(fn () => $this->fail('A deck is not a PO format: nothing for the model to read.'));
