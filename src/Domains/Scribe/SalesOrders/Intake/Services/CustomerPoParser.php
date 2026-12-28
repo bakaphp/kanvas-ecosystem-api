@@ -169,10 +169,7 @@ class CustomerPoParser
             );
 
             if ($same !== null) {
-                $orders[$same]['line_items'] = [
-                    ...(array) ($orders[$same]['line_items'] ?? []),
-                    ...(array) ($other['line_items'] ?? []),
-                ];
+                $orders[$same] = $this->continuedBy($orders[$same], $other);
 
                 continue;
             }
@@ -188,6 +185,28 @@ class CustomerPoParser
         }
 
         return $orders;
+    }
+
+    /**
+     * A later page may carry what the first did not; nothing already read is replaced.
+     *
+     * @param array<string, mixed> $order
+     * @param array<string, mixed> $page
+     * @return array<string, mixed>
+     */
+    private function continuedBy(array $order, array $page): array
+    {
+        foreach (['customer_name', 'customer_email', 'issue_date', 'notes'] as $field) {
+            $order[$field] = $this->cleanText($order[$field] ?? null) ?? $page[$field] ?? null;
+        }
+
+        if (array_filter((array) ($order['ship_to'] ?? []), $this->cleanText(...)) === []) {
+            $order['ship_to'] = $page['ship_to'] ?? [];
+        }
+
+        $order['line_items'] = [...(array) ($order['line_items'] ?? []), ...(array) ($page['line_items'] ?? [])];
+
+        return $order;
     }
 
     /**
@@ -386,7 +405,7 @@ class CustomerPoParser
         }
 
         $lines = $this->linesFromRows($rows, $mapping, array_map('strval', $skipPatterns));
-        $problem = $this->unreadableReason($lines);
+        $problem = $this->unreadableTableReason($lines);
 
         if ($problem !== null) {
             return ParsedCustomerPo::fromHeader(
@@ -499,34 +518,60 @@ class CustomerPoParser
     }
 
     /**
-     * A table with a PO number column holds one order per number; lines above the first number go with it.
+     * A table is unreadable only when every PO in it is; each is judged again once they are split.
+     *
+     * @param list<ParsedCustomerPoLine> $lines
+     */
+    private function unreadableTableReason(array $lines): ?string
+    {
+        $reasons = array_map($this->unreadableReason(...), array_values($this->byPoNumber($lines)));
+
+        return in_array(null, $reasons, true) ? null : $this->unreadableReason($lines);
+    }
+
+    /**
+     * Lines above the first PO number go with it.
+     *
+     * @param list<ParsedCustomerPoLine> $lines
+     * @return array<string, list<ParsedCustomerPoLine>>
+     */
+    private function byPoNumber(array $lines): array
+    {
+        $first = array_find($lines, static fn (ParsedCustomerPoLine $line): bool => $line->poNumber !== null)
+            ?->poNumber;
+        $orders = [];
+
+        foreach ($lines as $line) {
+            $orders[$line->poNumber ?? $first ?? ''][] = $line;
+        }
+
+        return $orders;
+    }
+
+    /**
+     * A table with a PO number column holds one order per number.
      */
     private function splitByPoNumber(ParsedCustomerPo $po): ParsedCustomerPo
     {
-        $orders = [];
-        $unnumbered = [];
-
-        foreach ($po->lines as $line) {
-            if ($line->poNumber === null) {
-                $unnumbered[] = $line;
-            } else {
-                $orders[$line->poNumber][] = $line;
-            }
+        if (! array_any($po->lines, static fn (ParsedCustomerPoLine $line): bool => $line->poNumber !== null)) {
+            return $po;
         }
 
+        $orders = $this->byPoNumber($po->lines);
         $split = [];
 
         foreach ($orders as $number => $lines) {
-            $lines = $split === [] ? [...$unnumbered, ...$lines] : $lines;
-            $split[] = $po->forPoNumber((string) $number, array_map(
+            $order = $po->forPoNumber((string) $number, array_map(
                 static fn (ParsedCustomerPoLine $line, int $index): ParsedCustomerPoLine
                     => $line->atPosition($index + 1),
                 $lines,
                 array_keys($lines)
             ));
+            $problem = count($orders) > 1 ? $this->unreadableReason($lines) : null;
+            $split[] = $problem === null ? $order : $order->asUnreadable($problem);
         }
 
-        return $split === [] ? $po : $split[0]->withOthers(array_slice($split, 1));
+        return $split[0]->withOthers(array_slice($split, 1));
     }
 
     /**
@@ -607,7 +652,7 @@ class CustomerPoParser
         array $skipPatterns
     ): array {
         $all = $records;
-        $read = [$records];
+        $read = [[null, $records]];
         $first = $this->linesFromRows($records, $mapping, $skipPatterns);
         $items = $this->itemsIn($first);
         $numbers = array_filter(array_column($first, 'poNumber'));
@@ -635,7 +680,14 @@ class CustomerPoParser
             $more = $this->underColumns($more, $mapping);
             $lines = $this->linesFromRows($more, $mapping, $skipPatterns, $carried);
 
-            if ($lines === [] || in_array($more, $read, true)) {
+            // Identical rows with no number of their own are another PO's when another number is above them.
+            $numbered = array_any(
+                $this->linesFromRows($more, $mapping, $skipPatterns),
+                static fn (ParsedCustomerPoLine $line): bool => $line->poNumber !== null
+            );
+            $seen = [$numbered ? null : $carried, $more];
+
+            if ($lines === [] || in_array($seen, $read, true)) {
                 continue;
             }
 
@@ -664,7 +716,7 @@ class CustomerPoParser
 
             array_push($numbers, ...array_values($ownNumbers));
             $carried = $lines[array_key_last($lines)]->poNumber;
-            $read[] = $more;
+            $read[] = $seen;
             array_push($all, ...$more);
             array_push($items, ...$moreItems);
         }
@@ -1199,6 +1251,17 @@ class CustomerPoParser
         $lines = [];
 
         foreach ($rows as $row) {
+            $poColumn = array_find(
+                array_keys($row),
+                static fn (int|string $name): bool => preg_match(self::PO_NUMBER_COLUMN, (string) $name) === 1
+            );
+            $numberCell = $poColumn === null ? null : $this->cleanText($row[$poColumn]);
+
+            // Read before the row is filtered: a row with only the number heads a block. A total is no number.
+            if ($numberCell !== null && preg_match('/^(?!.*total).*\d/i', $numberCell) === 1) {
+                $poNumber = $numberCell;
+            }
+
             $value = fn (string $field): ?string => isset($mapping[$field])
                 ? $this->cleanText(FilesystemRowMapper::resolveText($mapping[$field], $row))
                 : null;
@@ -1218,12 +1281,6 @@ class CustomerPoParser
             if ($identified === [] && $quantityText === null) {
                 continue;
             }
-
-            $poColumn = array_find(
-                array_keys($row),
-                static fn (int|string $name): bool => preg_match(self::PO_NUMBER_COLUMN, (string) $name) === 1
-            );
-            $poNumber = ($poColumn === null ? null : $this->cleanText($row[$poColumn])) ?? $poNumber;
 
             $lines[] = new ParsedCustomerPoLine(
                 position: count($lines) + 1,

@@ -80,6 +80,13 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 required: false,
             ),
             new ToolProperty(
+                name: 'po_number',
+                type: PropertyType::STRING,
+                description: 'With customer_organization_id, for a file whose POs are of different customers: '
+                    . 'the PO number that client is for.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'notes',
                 type: PropertyType::STRING,
                 description: 'Instructions from the email body, word for word (backorders, delivery, rep notes).',
@@ -112,6 +119,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         ?string $notes = null,
         ?string $sender_email = null,
         ?string $column_map = null,
+        ?string $po_number = null,
     ): array {
         if (! $this->hasTenantContext() || $this->contextUser() === null) {
             return $this->tenantContextMissingError('submit a customer PO');
@@ -161,6 +169,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 sourceReference: $message_id !== null ? (string) $message_id : null,
                 columnMap: is_array($columnMap) ? $columnMap : null,
                 notify: $this->contextUser(),
+                clientPoNumber: Str::trimToNull($po_number),
             )));
         }
 
@@ -265,6 +274,14 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
     private function describe(CustomerPoIntakeResult $result): array
     {
         $salesOrder = $result->salesOrder;
+
+        if ($result->failed) {
+            return $this->failed(
+                implode(' ', $result->problems),
+                ['po_number' => $result->parsed?->poNumber],
+                'No sales order was created for this PO. Tell the person why.'
+            );
+        }
 
         if ($salesOrder === null) {
             return $this->noop(

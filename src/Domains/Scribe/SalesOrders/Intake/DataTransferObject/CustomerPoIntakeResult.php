@@ -28,6 +28,7 @@ final readonly class CustomerPoIntakeResult
         public ?ParsedCustomerPo $parsed = null,
         public array $problems = [],
         public array $others = [],
+        public bool $failed = false,
     ) {
     }
 
@@ -56,12 +57,17 @@ final readonly class CustomerPoIntakeResult
     {
         $named = $parsed?->poNumber === null ? 'The PO' : "PO {$parsed->poNumber}";
 
-        return self::needsAttention([
-            $e instanceof ValidationException
-                ? "{$named} could not be turned into a sales order: {$e->getMessage()}"
-                : "{$named} could not be turned into a sales order because of an error on our side. "
-                    . 'It has been reported. Send it again to try again.',
-        ], $parsed);
+        $problem = $e instanceof ValidationException
+            ? "{$named} could not be turned into a sales order: {$e->getMessage()}"
+            : "{$named} could not be turned into a sales order because of an error on our side. "
+                . 'It has been reported. Send it again to try again.';
+
+        return new self(
+            outcome: self::NEEDS_ATTENTION,
+            parsed: $parsed,
+            problems: [$problem],
+            failed: true
+        );
     }
 
     /** @param list<self> $others */

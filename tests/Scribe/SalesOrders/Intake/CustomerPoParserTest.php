@@ -579,6 +579,68 @@ CSV));
         $this->assertSame([], $po->others[0]->warnings, 'Another PO\'s sheet is not a continuation.');
     }
 
+    public function testAHeaderPrintedOnALaterPageOfAPoIsKept(): void
+    {
+        $line = [['upc' => '4511338002490', 'qty' => 1]];
+
+        $po = $this->parser()->parseExtraction([
+            'po_number' => '100',
+            'line_items' => $line,
+            'other_purchase_orders' => [
+                ['po_number' => '100', 'customer_name' => 'Harbor Art', 'ship_to' => ['city' => 'Reno'], 'line_items' => $line],
+            ],
+        ]);
+
+        $this->assertSame('Harbor Art', $po->buyerName);
+        $this->assertSame('Reno', $po->shipTo['city']);
+        $this->assertCount(2, $po->lines);
+        $this->assertSame([], $po->others);
+    }
+
+    public function testARowWithOnlyAPoNumberHeadsItsBlockAndATotalDoesNot(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4\n101,,\n,4511338008225,6\nTotal 10,,\n,4511338002483,2",
+        ));
+
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([6.0, 2.0], array_column($po->others[0]->lines, 'quantity'));
+        $this->assertCount(1, $po->others);
+    }
+
+    public function testAPoThatCannotBeReadDoesNotStopTheOtherPosOfTheTable(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,\n101,4511338008225,6",
+        ));
+
+        $this->assertFalse($po->isParsed());
+        $this->assertSame('100', $po->poNumber);
+        $this->assertTrue($po->others[0]->isParsed(), implode(' ', $po->others[0]->warnings));
+        $this->assertSame([6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testTheSameBlankPoRowUnderAnotherPoNumberIsNotACopy(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            "PO#,UPC,Qty\n,4511338008225,6",
+            "PO#,UPC,Qty\n101,4511338002483,1",
+            "PO#,UPC,Qty\n,4511338008225,6",
+        ));
+
+        $this->assertSame([4.0, 6.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([1.0, 6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
     public function testASlideDeckNeverReachesTheDocumentReader(): void
     {
         CustomerPoDocumentAgent::fake(fn () => $this->fail('A deck is not a PO format: nothing for the model to read.'));

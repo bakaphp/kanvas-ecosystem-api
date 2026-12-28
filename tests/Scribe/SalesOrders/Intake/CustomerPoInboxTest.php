@@ -582,6 +582,11 @@ class CustomerPoInboxTest extends TestCase
 
         $this->assertSame(PdfIngestStatusEnum::IGNORED_DUPLICATE, $sentAgain->status);
         $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
+        $this->assertSame(
+            [CustomerPoIntakeResult::DUPLICATE],
+            array_column($sentAgain->inbound_metadata['other_sales_orders'], 'outcome')
+        );
+        Notification::assertSentToTimes($this->user, CustomerPoIntakeNotification::class, 4);
 
         $second = SalesOrder::query()
             ->where('companies_id', $this->seller->getId())
@@ -639,6 +644,85 @@ class CustomerPoInboxTest extends TestCase
             'The client named for the waiting PO never registers the first one again.'
         );
         $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
+    }
+
+    public function testTheFirstPoFailingDoesNotStopTheSecond(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $po = $this->twoPos($black->barcode);
+        $extracted = $po->extracted;
+        $extracted['line_items'] = [['description' => 'NOT IN THE CATALOG', 'qty' => 1, 'unit_price' => -1]];
+
+        $result = $this->receive($extracted, $this->file('pdf'));
+
+        $this->assertSame(
+            [CustomerPoIntakeResult::NEEDS_ATTENTION, CustomerPoIntakeResult::CREATED],
+            array_column($result->all(), 'outcome')
+        );
+        $this->assertTrue($result->failed);
+        $this->assertSame(['5101'], $this->standingPoNumbers());
+    }
+
+    public function testANamedClientOfAFileOfTwoCustomersIsOnlyTheNamedPos(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $po = $this->twoPos($black->barcode, 'Nobody Known');
+        $extracted = [...$po->extracted, 'customer_name' => 'Somebody Unknown'];
+        $file = $this->file('pdf');
+
+        $unnamed = $this->receive($extracted, $file, $this->customer);
+
+        $this->assertSame([], $this->standingPoNumbers(), 'One client is never guessed for two customers.');
+        $this->assertStringContainsString('name the PO number', implode(' ', $unnamed->problems));
+
+        $this->receive(
+            $extracted,
+            $file,
+            $this->customer,
+            '5101'
+        );
+
+        $this->assertSame(['5101'], $this->standingPoNumbers());
+    }
+
+    public function testOnePoRegisteredTwiceDoesNotCountAsTwoPosOfTheFile(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $lines = [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]];
+        $hash = hash('sha256', uniqid());
+
+        foreach (['5100', '5101'] as $number) {
+            $made = $this->receive(['po_number' => $number, 'line_items' => $lines], $this->file('pdf'), $this->customer);
+            $made->salesOrder->set(ReceiveCustomerPoAction::CONTENT_HASH_FIELD, $hash);
+            $made->salesOrder->set(ReceiveCustomerPoAction::INTAKE_FIELD, ['orders_in_file' => 2, 'po_in_file' => 'same']);
+        }
+
+        $this->assertTrue(ReceiveCustomerPoAction::lacksOrders($this->seller, $hash));
+    }
+
+    /**
+     * @param array<string, mixed> $extracted
+     */
+    private function receive(
+        array $extracted,
+        Filesystem $file,
+        ?Organization $client = null,
+        ?string $clientPoNumber = null
+    ): CustomerPoIntakeResult {
+        return new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'chat',
+            file: $file,
+            client: $client,
+            extracted: $extracted,
+            contentHash: hash('sha256', $file->name),
+            clientPoNumber: $clientPoNumber,
+        ))->execute();
     }
 
     private function twoPos(string $barcode, ?string $secondCustomer = null): PdfClassificationResult

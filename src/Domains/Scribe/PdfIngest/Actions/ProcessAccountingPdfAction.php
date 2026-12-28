@@ -32,6 +32,7 @@ use Kanvas\Scribe\PdfIngest\Services\InboxAgentHandOffService;
 use Kanvas\Scribe\PdfIngest\Services\RemotePdfContentHasherService;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoIntakeResult;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoIntakeNotifier;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\Setup\Services\AccountingSetupStateService;
@@ -139,6 +140,11 @@ class ProcessAccountingPdfAction
             $log->linked_entity_id = $priorWithSameHash->linked_entity_id;
             $log->rejected_reason = $this->duplicateReason($priorWithSameHash);
             $log->processed_at = Carbon::now();
+
+            if ($this->input->customerPoInbox) {
+                $this->keepOtherOrders($log, $contentHash);
+            }
+
             $log->save();
 
             return $log->refresh();
@@ -248,6 +254,28 @@ class ProcessAccountingPdfAction
             ->where('message_id', $this->input->messageId)
             ->where('filesystem_id', (int) $this->input->pdf->getKey())
             ->first();
+    }
+
+    /**
+     * The further orders of a file of several POs, so the owner hears of each one again.
+     */
+    private function keepOtherOrders(PdfIngestLog $log, string $hash): void
+    {
+        $others = ReceiveCustomerPoAction::standingWithHash($this->input->company, $hash)
+            ->reject(static fn (SalesOrder $order): bool => $order->getId() === (int) $log->linked_entity_id)
+            ->map(static fn (SalesOrder $order): array => [
+                'sales_order_id' => $order->getId(),
+                'outcome' => CustomerPoIntakeResult::DUPLICATE,
+            ])
+            ->values()
+            ->all();
+
+        if ($others !== []) {
+            $log->inbound_metadata = [
+                ...(array) $log->inbound_metadata,
+                RouteCustomerPoAction::OTHER_ORDERS => $others,
+            ];
+        }
     }
 
     /**

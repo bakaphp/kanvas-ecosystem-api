@@ -105,33 +105,69 @@ class ReceiveCustomerPoAction
             return CustomerPoIntakeResult::needsAttention(['There is no PO file or text to read.']);
         }
 
-        $ordersInFile = 1 + count($parsed->others);
-        $place = static fn (ParsedCustomerPo $po, int $position): array => [
-            'orders_in_file' => $ordersInFile,
-            'po_in_file' => $po->keyInFile($position),
-        ];
+        $orders = [$parsed, ...$parsed->others];
+        $unmade = $this->unmade($orders, $hash);
 
-        return $this->receiveOrder($parsed, $hash, $place($parsed, 0))->withOthers(array_map(
-            fn (ParsedCustomerPo $other, int $index): CustomerPoIntakeResult => $this->receiveFurther(
-                $other,
+        $results = array_map(
+            fn (ParsedCustomerPo $po, int $position): CustomerPoIntakeResult => $this->receiveOne(
+                $po,
+                $this->submission->clientFor($po, $orders, $unmade),
                 $hash,
-                $place($other, $index + 1)
+                ['orders_in_file' => count($orders), 'po_in_file' => $po->keyInFile($position)]
             ),
-            $parsed->others,
-            array_keys($parsed->others)
+            $orders,
+            array_keys($orders)
+        );
+
+        return $results[0]->withOthers(array_slice($results, 1));
+    }
+
+    private static function poInFile(SalesOrder $order): ?string
+    {
+        return $order->intakeRecord()['po_in_file'] ?? null;
+    }
+
+    /**
+     * @param list<ParsedCustomerPo> $orders
+     * @return list<ParsedCustomerPo>
+     */
+    private function unmade(array $orders, ?string $hash): array
+    {
+        $made = $hash === null ? [] : self::standingWithHash($this->submission->seller, $hash)
+            ->map(self::poInFile(...))
+            ->all();
+
+        return array_values(array_filter(
+            $orders,
+            static fn (ParsedCustomerPo $po, int $position): bool => ! in_array($po->keyInFile($position), $made, true),
+            ARRAY_FILTER_USE_BOTH
         ));
     }
 
     /**
-     * The orders already made from the file stand, so a further PO that fails is an answer, not a failed file.
+     * One PO of several that fails is an answer, so the others are still received.
      *
      * @param array{orders_in_file: int, po_in_file: string} $place
      */
-    private function receiveFurther(ParsedCustomerPo $parsed, ?string $hash, array $place): CustomerPoIntakeResult
-    {
+    private function receiveOne(
+        ParsedCustomerPo $parsed,
+        ?Organization $named,
+        ?string $hash,
+        array $place
+    ): CustomerPoIntakeResult {
         try {
-            return $this->receiveOrder($parsed, $hash, $place);
+            return $this->receiveOrder(
+                $parsed,
+                $named,
+                $hash,
+                $place
+            );
         } catch (Throwable $e) {
+            // A file of one PO fails as a whole, for the caller to report or retry.
+            if ($place['orders_in_file'] === 1) {
+                throw $e;
+            }
+
             report($e);
 
             return CustomerPoIntakeResult::failed($e, $parsed);
@@ -141,14 +177,17 @@ class ReceiveCustomerPoAction
     /**
      * @param array{orders_in_file: int, po_in_file: string} $place
      */
-    private function receiveOrder(ParsedCustomerPo $parsed, ?string $hash, array $place): CustomerPoIntakeResult
-    {
+    private function receiveOrder(
+        ParsedCustomerPo $parsed,
+        ?Organization $named,
+        ?string $hash,
+        array $place
+    ): CustomerPoIntakeResult {
         // Before any client is picked: a client named for one PO of the file is not the others' client.
         $made = $hash === null
             ? null
             : self::standingWithHash($this->submission->seller, $hash)->first(
-                static fn (SalesOrder $order): bool => ($order->intakeRecord()['po_in_file'] ?? null)
-                    === $place['po_in_file']
+                static fn (SalesOrder $order): bool => self::poInFile($order) === $place['po_in_file']
             );
 
         if ($made !== null) {
@@ -162,18 +201,23 @@ class ReceiveCustomerPoAction
         $app = $this->submission->app;
         $seller = $this->submission->seller;
         $resolver = new CustomerPoClientResolver($app, $seller);
-        $customer = $this->submission->client ?? $resolver->resolve($parsed, $this->submission->senderEmail);
+        $customer = $named ?? $resolver->resolve($parsed, $this->submission->senderEmail);
 
         if ($customer === null) {
-            $named = $parsed->buyerName ?? 'no name on the PO';
+            $printed = $parsed->buyerName ?? 'no name on the PO';
             $which = $place['orders_in_file'] > 1 && $parsed->poNumber !== null
                 ? "PO {$parsed->poNumber}"
                 : 'this PO';
             $similar = $resolver->similarNames($parsed);
             $suggestion = $similar === [] ? '' : ' Similar customers: ' . implode(', ', $similar) . '.';
 
+            $oneByOne = $this->submission->client === null
+                ? ''
+                : ' The file holds several POs, so name the PO number along with its client.';
+
             return CustomerPoIntakeResult::needsAttention(
-                ["Could not tell which client {$which} is from ({$named}).{$suggestion} Which client is it?"],
+                ["Could not tell which client {$which} is from ({$printed}).{$suggestion} "
+                    . "Which client is it?{$oneByOne}"],
                 $parsed,
             );
         }
@@ -406,13 +450,19 @@ class ReceiveCustomerPoAction
      */
     private static function holdsEveryOrder(Collection $standing): bool
     {
-        return $standing->count() >= (int) ($standing->first()?->intakeRecord()['orders_in_file'] ?? 0);
+        // Two receipts at once can register one PO twice, which is still one PO of the file.
+        $held = $standing
+            ->map(static fn (SalesOrder $order): string|int => self::poInFile($order) ?? $order->getId())
+            ->unique()
+            ->count();
+
+        return $held >= (int) ($standing->first()?->intakeRecord()['orders_in_file'] ?? 0);
     }
 
     /**
      * @return Collection<int, SalesOrder>
      */
-    private static function standingWithHash(Companies $seller, string $hash): Collection
+    public static function standingWithHash(Companies $seller, string $hash): Collection
     {
         /** @var Collection<int, SalesOrder> $salesOrders */
         $salesOrders = SalesOrder::getByCustomFieldBuilderTransactionSafe(self::CONTENT_HASH_FIELD, $hash, $seller)

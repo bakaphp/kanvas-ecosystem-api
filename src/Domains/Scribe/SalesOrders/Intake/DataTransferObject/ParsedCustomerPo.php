@@ -50,9 +50,22 @@ final readonly class ParsedCustomerPo
      */
     public function keyInFile(int $position): string
     {
-        return $this->poNumber === null
-            ? "#{$position}"
-            : Str::lowerTrim("{$this->poNumber}|" . ($this->buyerEmail ?? $this->buyerName));
+        return $this->poNumber === null ? "#{$position}" : Str::lowerTrim("{$this->poNumber}|{$this->buyerKey()}");
+    }
+
+    public function buyerKey(): string
+    {
+        return Str::lowerTrim((string) ($this->buyerEmail ?? $this->buyerName));
+    }
+
+    public function asUnreadable(string $reason): self
+    {
+        return new self(...[
+            ...get_object_vars($this),
+            'status' => CustomerPoParseStatusEnum::UNREADABLE,
+            'warnings' => [$reason],
+            'needsReadingCheck' => false,
+        ]);
     }
 
     /** @param list<ParsedCustomerPoLine> $lines */
