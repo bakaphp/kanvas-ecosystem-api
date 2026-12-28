@@ -656,6 +656,20 @@ CSV));
         $this->assertStringContainsString('Sheet "Sheet4" repeats products', implode(' ', $po->warnings));
     }
 
+    public function testTheFirstSheetRepeatedUnderAnotherPoIsNotDroppedSilently(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $first = "PO#,UPC,Qty\n,4511338008225,2\n100,4511338002490,1";
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            $first,
+            "PO#,UPC,Qty\n101,4511338002483,1",
+            $first,
+        ));
+
+        $this->assertStringContainsString('Sheet "Sheet3" repeats products', implode(' ', $po->warnings));
+    }
+
     public function testAnUnreadablePoKeepsTheDoubtsOfTheFile(): void
     {
         $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
@@ -680,6 +694,20 @@ CSV));
 
         $this->assertSame('ALPHA', $po->poNumber);
         $this->assertSame('BETA', $po->others[0]->poNumber);
+    }
+
+    public function testARowWithOnlyAPoNumberOfLettersHeadsItsBlockAndANoteDoesNot(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\nALPHA,,\n,4511338002490,4\nThank you for your order,,\nBETA,,\n,4511338008225,6",
+        ));
+
+        $this->assertSame('ALPHA', $po->poNumber);
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('BETA', $po->others[0]->poNumber);
+        $this->assertCount(1, $po->others);
     }
 
     public function testEachMissingPartOfTheShippingAddressComesFromALaterPage(): void

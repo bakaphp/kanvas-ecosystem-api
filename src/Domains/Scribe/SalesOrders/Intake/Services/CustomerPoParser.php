@@ -651,10 +651,10 @@ class CustomerPoParser
         array $skipPatterns
     ): array {
         $all = $records;
-        $read = [];
         $first = $this->linesFromRows($records, $mapping, $skipPatterns);
         $items = $this->itemsIn($first);
         $numbers = array_filter(array_column($first, 'poNumber'));
+        $read = [$this->sheetKey($first, array_values($numbers)[0] ?? null, $records)];
         $carried = ($first[array_key_last($first)] ?? null)?->poNumber;
         $warnings = [];
         $doubts = [];
@@ -679,11 +679,9 @@ class CustomerPoParser
             $more = $this->underColumns($more, $mapping);
             $lines = $this->linesFromRows($more, $mapping, $skipPatterns, $carried);
 
-            // Rows with no number above them go to the PO before, so the same rows elsewhere may be another PO's.
-            $own = $this->linesFromRows($more, $mapping, $skipPatterns);
-            $seen = [($own[0] ?? null)?->poNumber === null ? $carried : null, $more];
+            $seen = $this->sheetKey($this->linesFromRows($more, $mapping, $skipPatterns), $carried, $more);
 
-            if ($lines === [] || $more === $records || in_array($seen, $read, true)) {
+            if ($lines === [] || in_array($seen, $read, true)) {
                 continue;
             }
 
@@ -718,6 +716,18 @@ class CustomerPoParser
         }
 
         return [$all, $warnings, $doubts];
+    }
+
+    /**
+     * Rows with no number above them belong to another PO, so the same rows under two owners are not a copy.
+     *
+     * @param list<ParsedCustomerPoLine> $own the sheet's lines, read with no PO number carried in
+     * @param list<array<string, mixed>> $rows
+     * @return array{0: ?string, 1: list<array<string, mixed>>}
+     */
+    private function sheetKey(array $own, ?string $owner, array $rows): array
+    {
+        return [($own[0] ?? null)?->poNumber === null ? $owner : null, $rows];
     }
 
     /**
@@ -1232,6 +1242,21 @@ class CustomerPoParser
     }
 
     /**
+     * A number with a digit, or one word alone on its row; a note or a total is neither.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function headsAPoBlock(string $cell, array $row): bool
+    {
+        if (stripos($cell, 'total') !== false) {
+            return false;
+        }
+
+        return preg_match('/\d/', $cell) === 1
+            || (preg_match('/^[^\s:]+$/', $cell) === 1 && count(array_filter($row, $this->cleanText(...))) === 1);
+    }
+
+    /**
      * @param list<array<string, string>> $rows
      * @param array<string, string> $mapping
      * @param list<string> $skipPatterns
@@ -1253,8 +1278,8 @@ class CustomerPoParser
             );
             $numberCell = $poColumn === null ? null : $this->cleanText($row[$poColumn]);
 
-            // A row with only a number heads a block, so it is read before the filters; a note or total is not one.
-            if ($numberCell !== null && preg_match('/^(?!.*total).*\d/i', $numberCell) === 1) {
+            // Read before the filters: such a row may head a block.
+            if ($numberCell !== null && $this->headsAPoBlock($numberCell, $row)) {
                 $poNumber = $numberCell;
             }
 
