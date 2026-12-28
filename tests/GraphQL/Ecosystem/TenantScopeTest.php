@@ -43,6 +43,7 @@ use Kanvas\Souk\Affiliates\Models\AffiliateProgram;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderProvider;
 use Kanvas\Souk\Orders\Models\OrderTransitionHistory;
+use Kanvas\Souk\Orders\Models\OrderTypes;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Templates\Models\Templates;
 use Kanvas\Users\Models\Users;
@@ -510,6 +511,54 @@ final class TenantScopeTest extends TestCase
         Order::withoutSyncingToSearch(
             fn () => $this->graphQL($update, ['id' => $order->getId()])->assertGraphQLErrorFree()
         );
+    }
+
+    public function testATechnicianOnlyTakesOrReportsProgressOnTheRoadsideOrderTheyWork(): void
+    {
+        $order = $this->draftOrder();
+        $status = $order->status;
+        $technician = $this->customer(RolesEnums::ADMIN);
+        $other = $this->customer(RolesEnums::ADMIN);
+        $send = fn (Users $user, array $case) => Order::withoutSyncingToSearch(
+            fn () => $this->as($user)->graphQL(
+                'mutation ($id: ID!, $metadata: Mixed) {
+                    updateOrder(id: $id, input: { status: "completed", metadata: $metadata }) { message }
+                }',
+                ['id' => $order->getId(), 'metadata' => ['assistance_case' => $case]]
+            )
+        );
+        $setCase = fn (array $case) => $order->updateQuietly(['metadata' => ['assistance_case' => $case]]);
+        $offered = ['notified_mechanic_ids' => [$technician->getId(), (string) $other->getId()]];
+        $takeIt = ['assign_mechanic_id' => $technician->getId()];
+
+        $setCase($offered);
+        $this->assertRefused($send($technician, $takeIt));
+
+        $orderType = OrderTypes::withoutSyncingToSearch(fn () => OrderTypes::firstOrCreate(
+            ['apps_id' => $order->apps_id, 'name' => 'roadside_assistance'],
+            ['companies_id' => 0]
+        ));
+        $order->updateQuietly(['order_types_id' => $orderType->getId()]);
+
+        $this->assertRefused($send($other, $takeIt));
+        $this->assertRefused($send($technician, ['mechanic' => ['user_id' => $technician->getId()]]));
+        $send($technician, [...$takeIt, 'mechanic' => ['user_id' => $technician->getId()]])->assertGraphQLErrorFree();
+        $this->assertEquals([...$offered, ...$takeIt], $order->refresh()->metadata['assistance_case']);
+
+        $setCase([...$offered, 'mechanic' => ['user_id' => $technician->getId()]]);
+        $this->assertRefused($send($other, ['complete_order' => true]));
+        $send($technician, [
+            'complete_order' => true,
+            'notified_mechanic_ids' => [],
+            'mechanic' => ['user_id' => $other->getId(), 'location' => ['lat' => 1, 'lng' => 2]],
+        ])->assertGraphQLErrorFree();
+
+        $this->assertEquals([
+            ...$offered,
+            'complete_order' => true,
+            'mechanic' => ['user_id' => $technician->getId(), 'location' => ['lat' => 1, 'lng' => 2]],
+        ], $order->refresh()->metadata['assistance_case']);
+        $this->assertSame($status, $order->status);
     }
 
     public function testOrdersAreReadByTheirCompanyTheirBuyerAndTheirProvider(): void

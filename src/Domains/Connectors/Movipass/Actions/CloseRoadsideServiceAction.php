@@ -37,10 +37,12 @@ class CloseRoadsideServiceAction
 
     public function execute(): Order
     {
+        $this->assertAssignedTo($this->assistanceCaseFrom($this->order), $this->technician);
+
+        new RefreshRoadsideAdditionalChargesAction($this->order)->execute();
+
         $assistanceCase = $this->assistanceCaseFrom($this->order);
         $reason = Str::trimToNull($this->reason);
-
-        $this->assertAssignedTo($assistanceCase, $this->technician);
 
         if (! $this->resolved && $reason === null) {
             throw new ValidationException('A reason is required to close the service as not resolved');

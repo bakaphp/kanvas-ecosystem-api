@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Movipass\Actions;
 
+use Baka\Support\Str;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Kanvas\Connectors\Movipass\Concerns\InteractsWithAssistanceCase;
+use Kanvas\Connectors\Movipass\Enums\OrderTypeEnum;
 use Kanvas\Connectors\Movipass\Enums\RoadsideAdditionalChargeStatusEnum;
 use Kanvas\Connectors\Movipass\Enums\RoadsideCaseStateEnum;
 use Kanvas\Connectors\Movipass\Events\RefreshActiveAssistanceEvent;
@@ -39,7 +43,11 @@ class RefreshRoadsideAdditionalChargesAction
     public function execute(): array
     {
         $assistanceCase = $this->assistanceCaseFrom($this->order);
-        $charges = is_array($assistanceCase['additional_charges'] ?? null) ? $assistanceCase['additional_charges'] : [];
+        $chargeOrders = $this->chargeOrders();
+        $charges = $this->withMissingCharges(
+            is_array($assistanceCase['additional_charges'] ?? null) ? $assistanceCase['additional_charges'] : [],
+            $chargeOrders
+        );
 
         if ($charges === []) {
             return [];
@@ -53,11 +61,7 @@ class RefreshRoadsideAdditionalChargesAction
         foreach ($charges as $index => $charge) {
             $current = RoadsideAdditionalChargeStatusEnum::tryFrom((string) ($charge['status'] ?? ''));
 
-            $chargeOrder = Order::query()
-                ->whereKey((int) ($charge['order_id'] ?? 0))
-                ->where('parent_id', $this->order->getId())
-                ->first();
-
+            $chargeOrder = $chargeOrders->get((int) ($charge['order_id'] ?? 0));
             $resolved = $this->resolveStatus($chargeOrder, $caseClosed);
 
             if ($resolved === $current) {
@@ -112,6 +116,44 @@ class RefreshRoadsideAdditionalChargesAction
         }
 
         return $approved;
+    }
+
+    /**
+     * @return Collection<int, Order>
+     */
+    private function chargeOrders(): Collection
+    {
+        return Order::query()
+            ->where('parent_id', $this->order->getId())
+            ->notDeleted()
+            ->whereHas(
+                'orderType',
+                fn (Builder $query) => $query->where('name', OrderTypeEnum::ROADSIDE_ADDITIONAL_CHARGE->value)
+            )
+            ->get()
+            ->keyBy('id');
+    }
+
+    /**
+     * A client can drop a charge from the copy or point it at another order, which would let the case
+     * close without collecting it. Its status is left out so this run resolves it.
+     */
+    private function withMissingCharges(array $charges, Collection $chargeOrders): array
+    {
+        $listedIds = array_map('intval', array_column($charges, 'order_id'));
+
+        foreach ($chargeOrders->except($listedIds) as $chargeOrder) {
+            $charges[] = [
+                'id' => (string) Str::uuid(),
+                'concept' => $chargeOrder->metadata['data']['roadside_additional_charge']['concept'] ?? null,
+                'total' => (float) $chargeOrder->total_gross_amount,
+                'order_id' => $chargeOrder->getId(),
+                'order_uuid' => $chargeOrder->uuid,
+                'registered_at' => $chargeOrder->created_at?->toISOString(),
+            ];
+        }
+
+        return $charges;
     }
 
     private function resolveStatus(?Order $chargeOrder, bool $caseClosed): RoadsideAdditionalChargeStatusEnum

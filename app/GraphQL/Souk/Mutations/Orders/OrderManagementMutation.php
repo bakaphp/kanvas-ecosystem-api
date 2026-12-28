@@ -9,7 +9,9 @@ use Baka\Support\IPInfo;
 use Illuminate\Auth\Access\AuthorizationException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
+use Kanvas\Connectors\Movipass\Actions\UpdateCaseAsTechnicianAction;
 use Kanvas\Enums\AppEnums;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Actions\CreatePeopleFromUserAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
@@ -169,7 +171,21 @@ class OrderManagementMutation
             throw new ValidationException('User is not authorized to update this order');
         }
 
-        $order = Order::getReadableById($orderId, $user, $app);
+        try {
+            $order = Order::getReadableById($orderId, $user, $app);
+        } catch (ModelNotFoundException $e) {
+            $workedOrder = new UpdateCaseAsTechnicianAction(
+                $orderId,
+                $user,
+                $app,
+                is_array($orderData['metadata'] ?? null) ? $orderData['metadata'] : []
+            )->execute();
+
+            return [
+                'order' => $workedOrder ?? throw $e,
+                'message' => 'Order updated successfully',
+            ];
+        }
 
         if ($order->isFulfilled() && ! $app->get('ALLOW_USERS_UPDATE_ORDERS') && ! $user->isAdmin()) {
             throw new ValidationException('Order is already fulfilled');
