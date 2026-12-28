@@ -7,20 +7,30 @@ namespace App\Console\Commands\Connectors\Movipass;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Movipass\Actions\Corrections\FindOverwrittenVehiclesAction;
 use Kanvas\Connectors\Movipass\Enums\OverwrittenVehicleVerdictEnum;
 use Kanvas\Connectors\Movipass\Support\OverwrittenVehicle;
 use Kanvas\Inventory\Attributes\Models\Attributes;
-use Kanvas\Inventory\Products\Actions\AddAttributeAction;
 use Kanvas\Inventory\Products\Actions\RemoveAttributeAction;
 use Kanvas\Inventory\Products\Models\Products;
+use Kanvas\Inventory\Products\Models\ProductsAttributes;
 use Kanvas\Inventory\Variants\Models\Variants;
 
 class RepairOverwrittenVehicleTagsCommand extends Command
 {
     use KanvasJobsTrait;
+
+    private const array TAG_DATA_SLUGS = [
+        'tag-balance',
+        'tag-balance-fetched-at',
+        'tag-account',
+        'last-recharge-date',
+        'last-recharge-amount',
+        'last-order-id',
+    ];
 
     private const array COLUMNS = [
         'product_id',
@@ -38,9 +48,9 @@ class RepairOverwrittenVehicleTagsCommand extends Command
     protected $signature = 'kanvas-movipass:repair-overwritten-vehicle-tags
                             {app_id}
                             {company_id}
-                            {--apply : Restore or clear the TAG of the wrong vehicles (nothing is written without it)}';
+                            {--apply : Clear the TAG and balance data of the wrong vehicles (dry run without it)}';
 
-    protected $description = 'List vehicles overwritten by another user and restore or clear their TAG';
+    protected $description = 'List vehicles overwritten by another user and clear their TAG';
 
     public function handle(): int
     {
@@ -67,32 +77,19 @@ class RepairOverwrittenVehicleTagsCommand extends Command
         ));
         $this->line('Report: ' . $this->writeCsv($vehicles));
 
-        $toRestore = $this->withVerdict($vehicles, OverwrittenVehicleVerdictEnum::RESTORE);
-        $toClear = $this->withVerdict($vehicles, OverwrittenVehicleVerdictEnum::CLEAR);
-
         if (! $this->option('apply')) {
-            $this->info(sprintf(
-                '%d TAGs would be restored from the owner\'s orders and %d cleared. Run again with --apply.',
-                $toRestore->count(),
-                $toClear->count()
-            ));
+            $this->info($wrong->count() . ' vehicles would lose the TAG and its balance data. Run again with --apply.');
 
             return self::SUCCESS;
         }
 
-        $restored = $toRestore->filter(
-            fn (OverwrittenVehicle $vehicle): bool => $this->restoreTag($vehicle, $app, $company)
-        );
+        $slugs = array_values(array_filter([$vehicles->first()?->tagSlug, ...self::TAG_DATA_SLUGS]));
 
-        foreach ($toClear as $vehicle) {
-            new RemoveAttributeAction(
-                Products::getByIdFromCompanyApp($vehicle->productId, $company, $app),
-                Attributes::getById($vehicle->tagAttributeId, $app),
-            )->execute();
-            $this->giveVariantBack($vehicle, $app, $company);
+        foreach ($wrong as $vehicle) {
+            $this->clearTag($vehicle, $slugs, $app, $company);
         }
 
-        $this->info(sprintf('%d TAGs restored, %d cleared.', $restored->count(), $toClear->count()));
+        $this->info($wrong->count() . ' vehicles cleared; their owners enter the TAG again.');
 
         return self::SUCCESS;
     }
@@ -109,33 +106,26 @@ class RepairOverwrittenVehicleTagsCommand extends Command
         return $vehicles->filter(fn (OverwrittenVehicle $vehicle): bool => $vehicle->verdict() === $verdict);
     }
 
-    private function restoreTag(OverwrittenVehicle $vehicle, Apps $app, Companies $company): bool
-    {
-        $attribute = $vehicle->tagAttributeId !== null
-            ? Attributes::getById($vehicle->tagAttributeId, $app)
-            : Attributes::query()
-                ->where('slug', $vehicle->tagSlug)
-                ->where('apps_id', $app->getId())
-                ->whereIn('companies_id', [$company->getId(), 0])
-                ->notDeleted()
-                ->orderByDesc('companies_id')
-                ->first();
-
-        if ($attribute === null) {
-            $this->warn(sprintf(
-                'No %s attribute for product %d, TAG not restored.',
-                $vehicle->tagSlug,
-                $vehicle->productId
-            ));
-
-            return false;
-        }
-
+    private function clearTag(
+        OverwrittenVehicle $vehicle,
+        array $slugs,
+        Apps $app,
+        Companies $company
+    ): void {
         $product = Products::getByIdFromCompanyApp($vehicle->productId, $company, $app);
-        new AddAttributeAction($product, $attribute, $vehicle->ownerTag)->execute();
-        $this->giveVariantBack($vehicle, $app, $company);
 
-        return true;
+        DB::connection('inventory')->transaction(function () use ($product, $slugs, $vehicle, $app, $company): void {
+            $linkedAttributes = Attributes::query()
+                ->whereIn('id', ProductsAttributes::where('products_id', $product->getId())->pluck('attributes_id'))
+                ->whereIn('slug', $slugs)
+                ->get();
+
+            foreach ($linkedAttributes as $attribute) {
+                new RemoveAttributeAction($product, $attribute)->execute();
+            }
+
+            $this->giveVariantBack($vehicle, $app, $company);
+        });
     }
 
     private function giveVariantBack(OverwrittenVehicle $vehicle, Apps $app, Companies $company): void

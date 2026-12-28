@@ -34,19 +34,17 @@ final readonly class OverwrittenVehicle
         if ($this->ownerTag !== null) {
             return $this->currentTag === $this->ownerTag
                 ? OverwrittenVehicleVerdictEnum::OK
-                : OverwrittenVehicleVerdictEnum::RESTORE;
+                : OverwrittenVehicleVerdictEnum::WRONG;
         }
 
         return str_ends_with($this->slug, '_') && $this->tagAttributeId !== null
-            ? OverwrittenVehicleVerdictEnum::CLEAR
+            ? OverwrittenVehicleVerdictEnum::WRONG
             : OverwrittenVehicleVerdictEnum::OK;
     }
 
     public function isWrong(): bool
     {
-        $verdict = $this->verdict();
-
-        return $verdict === OverwrittenVehicleVerdictEnum::RESTORE || $verdict === OverwrittenVehicleVerdictEnum::CLEAR;
+        return $this->verdict() === OverwrittenVehicleVerdictEnum::WRONG;
     }
 
     public function rechargedOtherTag(): bool
