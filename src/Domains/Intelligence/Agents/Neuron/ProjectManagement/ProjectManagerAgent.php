@@ -59,6 +59,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\CreateEmailRouteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\ListCompanyWorkflowsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\ListWorkflowOptionsTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
+use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Project\Services\ProjectContextService;
 use Kanvas\NervousSystem\Project\Support\ConversationProject;
@@ -399,13 +400,13 @@ class ProjectManagerAgent extends SystemUserAgent
     }
 
     /**
-     * A wake runs the PM on a session whose entity IS the project it was woken for, so that project
+     * A wake runs the PM on a session whose entity is the project, or a plan of it, so that project
      * wins — an agent that PMs several projects would otherwise ground on an arbitrary row and
      * contradict the very context it was woken with.
      */
     private function wakeProject(Agent $agent): ?Project
     {
-        $entity = $this->entity;
+        $entity = $this->entity instanceof Plan ? $this->entity->project : $this->entity;
 
         return $entity instanceof Project && ! $entity->is_deleted && $entity->agent_id === $agent->getId()
             ? $entity

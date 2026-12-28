@@ -45,7 +45,9 @@ use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\NervousSystem\Capability\Services\AgentSkillService;
+use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Project\Services\ProjectMemoryService;
 use Kanvas\NervousSystem\Scheduling\Services\ScheduledActionTimezoneResolver;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Agent\AgentResources;
@@ -1016,7 +1018,28 @@ trait HasKanvasAgentBehavior
     {
         return "\n\nHOW WORK IS DONE HERE — this applies to you like every other agent:\n"
             . implode("\n", array_map(fn (string $line): string => '- ' . $line, self::platformContext()))
-            . $this->waitingOnPersonBlock();
+            . $this->waitingOnPersonBlock()
+            . $this->planProjectMemory();
+    }
+
+    /**
+     * For whoever owns a plan. In the instructions and not in the wake message, because every wake of a plan
+     * joins one thread and would leave another copy there. The project's PM already has it in its bundle.
+     */
+    protected function planProjectMemory(): string
+    {
+        $project = $this->entity instanceof Plan ? $this->entity->project : null;
+
+        if ($project === null
+            || $project->agent_id === $this->agent?->getId()
+            || $this instanceof ConversesWithCustomer
+        ) {
+            return '';
+        }
+
+        $memory = new ProjectMemoryService()->promptBlock($project);
+
+        return $memory !== '' ? "\n\n" . $memory : '';
     }
 
     /** The waiting-tasks lines as a prompt block, for the agents that write their own `instructions()`. */

@@ -6,6 +6,11 @@ namespace Tests\Intelligence\NervousSystem;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
+use Kanvas\Intelligence\Agents\Neuron\Machines\OperatorAgent;
+use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
+use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
@@ -233,6 +238,36 @@ final class ProjectMemoryTest extends TestCase
         );
         $this->assertStringContainsString('The form posts to the receiver.', $brief($project));
         $this->assertStringNotContainsString('ALREADY KNOWS', $brief($this->makeProject('Another')));
+    }
+
+    public function testAPlansOwnerAndADirectCodingAgentStartFromTheMemory(): void
+    {
+        $project = $this->makeProject('Landing page');
+        $this->closedPlan($project, 'Research', 'Research result.');
+        StructuredAnonymousAgent::fake([$this->answer('The form posts to the receiver.')]);
+        new UpdateProjectMemoryAction($project)->execute();
+        $plan = $this->planUnderProject($project, 'Build');
+
+        $instructions = function (string $handler, Agent $agent) use ($plan): string {
+            $instance = new $handler();
+            $instance->setConfiguration(agent: $agent, entity: $plan, user: auth()->user());
+
+            return $instance->instructions();
+        };
+        $coding = new ReflectionMethod(RunTaskWorkerJob::class, 'factoryBrief')
+            ->invoke(new RunTaskWorkerJob($plan->tasks()->firstOrFail()));
+
+        $this->assertStringContainsString('The form posts to the receiver.', $coding);
+        $owner = $this->makeAgent();
+        foreach ([SystemUserAgent::class, SelfHostedProgrammingAgent::class, OperatorAgent::class] as $handler) {
+            $this->assertSame(1, substr_count($instructions($handler, $owner), 'The form posts to the receiver.'));
+        }
+
+        $project->forceFill(['agent_id' => $owner->getId()])->saveQuietly();
+        $plan->unsetRelation('project');
+        $forThePm = $instructions(ProjectManagerAgent::class, $owner);
+        $this->assertSame(1, substr_count($forThePm, 'The form posts to the receiver.'));
+        $this->assertStringContainsString('CURRENT PROJECT', $forThePm);
     }
 
     private function closedPlan(
