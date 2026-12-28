@@ -42,6 +42,7 @@ use Kanvas\Inventory\Models\BaseModel;
 use Kanvas\Inventory\Products\Actions\AddAttributeAction;
 use Kanvas\Inventory\Products\Actions\ImportProductFromFilesystemAction;
 use Kanvas\Inventory\Products\Builders\ProductSortAttributeBuilder;
+use Kanvas\Inventory\Products\Enums\ConfigurationEnum as ProductConfigurationEnum;
 use Kanvas\Inventory\Products\Factories\ProductFactory;
 use Kanvas\Inventory\Products\Observers\ProductsObserver;
 use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes;
@@ -988,6 +989,15 @@ class Products extends BaseModel implements EntityIntegrationInterface, EntityIm
         }
 
         return $searchQuery;
+    }
+
+    public function isWritableBy(UserInterface $user): bool
+    {
+        if ((int) $this->users_id === $user->getId() || $user->isAdmin()) {
+            return true;
+        }
+
+        return ! $this->company?->get(ProductConfigurationEnum::OWNER_ONLY_WRITES->value);
     }
 
     public function isPublished(): bool

@@ -16,7 +16,12 @@ class ProductMediaMutation
     public function attachFileToProduct(mixed $root, array $request): Products
     {
         $app = app(Apps::class);
-        $product = ProductsRepository::getById((int) $request['id'], auth()->user()->getCurrentCompany(), $app);
+        $product = ProductsRepository::getByIdForWrite(
+            id: (int) $request['id'],
+            company: auth()->user()->getCurrentCompany(),
+            user: auth()->user(),
+            app: $app
+        );
 
         return $this->uploadFileToEntity(
             model: $product,

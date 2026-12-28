@@ -422,7 +422,47 @@ Queries come from the impression log, so the set scores what shoppers actually a
 
 ---
 
-## 9. Gotchas
+## 9. Owner-only product writes (`products_owner_only_writes`)
+
+In most companies every member may change every product of the company: corporate fleets and shared
+catalogs depend on it. A company that groups **unrelated** users (MoviPass's company for personal
+accounts, where each vehicle belongs to one person) must not work that way, so it turns on the
+company setting `products_owner_only_writes` (`Products/Enums/ConfigurationEnum::OWNER_ONLY_WRITES`).
+
+- **The rule** is `Products::isWritableBy($user)`. True when the user owns the product (`users_id`)
+  or `isAdmin()` (app owner, Admins, Owner). Otherwise true only when the company has the setting
+  off. So every non-admin role (`Users` included) is limited to its own products when it is on.
+- **Writes load through the guarded getters**: `ProductsRepository::getByIdForWrite()` and
+  `VariantsRepository::getByIdForWrite()` (a variant follows its product's owner). Every product and
+  variant write mutation uses them: update, delete, attributes, warehouses, categories, channels,
+  translations, media. Reads stay on `getById()`. A new write mutation must use the `ForWrite`
+  getter, or the setting does not cover it.
+- **`CreateProductAction` never takes over another user's product.** It upserts by
+  `(slug, apps_id, companies_id)`, so a client that sends a slug another user's product already has
+  (an old mobile app building `Brand_Year_` with an empty plate and no user id) used to overwrite
+  that product's name and attributes and move its variant to the caller. With the setting on, the
+  caller gets a product of their own instead: the slug and any SKU held by another user's variant
+  take a `-{userId}` suffix (`Kia_2023_` -> `Kia_2023_-1234`). The slug stays unique per company
+  (`SlugTrait::getBySlug()` relies on it), the first owner's product is untouched, the second user
+  is not blocked, and a retry with the same slug finds the caller's own product again.
+  `CreateVariantsAction` checks the product the same way, and `UpdateVariantsAction` checks both the
+  variant's current product and the target one: `VariantService::createVariantsFromArray()` finds an
+  existing variant by SKU across the whole company, so a nested `variants` input on the caller's own
+  product could otherwise rewrite another owner's variant.
+- **An admin upsert keeps the owner.** `ProductsObserver::updating()` reverts any `users_id` change,
+  so an admin reusing a product by slug edits it without taking it over.
+- **Turn it on with `$company->set(...)`** (tinker or the settings UI), never an `INSERT`:
+  company settings are read through Redis, which would keep serving the old value.
+
+```php
+Companies::getById($companyId)->set('products_owner_only_writes', 1);
+```
+
+Tests: `tests/Inventory/Integration/OwnerOnlyProductWritesTest.php`.
+
+---
+
+## 10. Gotchas
 
 - **`SCOUT_DRIVER=null`** in an env makes search a no-op unless a tenant sets an
   engine — expect SQL fallbacks to run there.
