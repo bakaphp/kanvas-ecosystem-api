@@ -28,6 +28,8 @@ use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
 use Kanvas\Guild\Pipelines\Models\PipelineStage;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\CRM\SalesAgent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpTypeEnum;
 use Kanvas\Intelligence\FollowUp\Models\FollowUp;
@@ -51,6 +53,7 @@ use Kanvas\Workflow\Rules\Models\Rule;
 use Kanvas\Workflow\Rules\Models\RuleType;
 use Kanvas\Workflow\Services\WorkflowActionCatalog;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Spatie\LaravelData\DataCollection;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
@@ -144,6 +147,62 @@ final class SetupCompanyDefaultsTest extends TestCase
         $this->assertNotContains(DefaultAgentEnum::SALLY->value, $created['agents']);
         $this->assertSame($own->getId(), $this->companyAgent(DefaultAgentEnum::SALLY)->getId());
         $this->assertSame([], $this->setupDefaults()['agents'], 'a second pass copies nothing');
+    }
+
+    #[TestWith([ConversationAgentEnum::NAME_SETTING], 'by name')]
+    #[TestWith([ConversationAgentEnum::SETTING], 'by id')]
+    public function testChosenAgentNeedsNoSallyTemplate(ConversationAgentEnum $setting): void
+    {
+        $templates = $this->globalAgentTemplates();
+        $templates[DefaultAgentEnum::SALLY->value]->forceFill(['is_deleted' => 1])->saveOrFail();
+        $agent = $this->salesAgent();
+        $value = $setting === ConversationAgentEnum::NAME_SETTING ? $agent->name : $agent->getId();
+        $this->company->set($setting->value, $value);
+
+        $created = $this->setupDefaults();
+
+        $this->assertCount(3, $created['agents']);
+        $this->assertNull($this->companyAgent(DefaultAgentEnum::SALLY));
+    }
+
+    public function testChosenAgentByNameTakesPriorityOverIdAndSallyTemplate(): void
+    {
+        $this->globalAgentTemplates();
+        $agent = $this->salesAgent();
+        $this->company->set(ConversationAgentEnum::NAME_SETTING->value, $agent->name);
+        $this->company->set(ConversationAgentEnum::SETTING->value, $this->salesAgent(name: 'Alex')->getId());
+
+        $this->setupDefaults();
+
+        $this->assertNull($this->companyAgent(DefaultAgentEnum::SALLY));
+        $this->assertTrue($agent->is(DefaultAgentEnum::SALLY->of($this->currentApp(), $this->company)));
+    }
+
+    public function testUnmatchedChosenAgentFallsBackToSallyRatherThanAgentType(): void
+    {
+        $this->globalAgentTemplates();
+        $type = AgentType::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->create(['handler' => SalesAgent::class]);
+        $this->salesAgent()->forceFill(['agent_type_id' => $type->getId()])->saveOrFail();
+        $this->company->set(ConversationAgentEnum::NAME_SETTING->value, 'Missing');
+
+        $this->assertContains(DefaultAgentEnum::SALLY->value, $this->setupDefaults()['agents']);
+        $this->assertNotNull($this->companyAgent(DefaultAgentEnum::SALLY));
+    }
+
+    public function testSettingsUseTheChosenAgentAndItsUser(): void
+    {
+        $agent = $this->salesAgent();
+        $this->company->set(ConversationAgentEnum::NAME_SETTING->value, $agent->name);
+
+        new SetupCompanySettingsAction(app: $this->currentApp(), company: $this->company)->execute();
+
+        $this->assertSame($agent->getId(), (int) $this->company->get(ConversationAgentEnum::SETTING->value));
+        $this->assertSame(
+            (int) $agent->user_id,
+            (int) $this->company->get(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value)
+        );
     }
 
     public function testAMissingGlobalAgentBlocksSetupBeforeAnythingIsCopied(): void
@@ -617,6 +676,14 @@ final class SetupCompanyDefaultsTest extends TestCase
             ->whereIn('companies_id', [0, $company->getId()])
             ->whereIn('name', array_column(DefaultAgentEnum::cases(), 'value'))
             ->update(['is_deleted' => 1]);
+    }
+
+    private function salesAgent(string $name = 'Morgan'): Agent
+    {
+        return Agent::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->company->getId())
+            ->create(['name' => $name]);
     }
 
     private function companyAgent(DefaultAgentEnum $default): ?Agent
