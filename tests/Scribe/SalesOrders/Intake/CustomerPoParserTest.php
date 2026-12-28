@@ -502,6 +502,83 @@ CSV));
         $this->assertFalse($po->lines[1]->readable, 'A line with no quantity is never given one.');
     }
 
+    public function testEachPoOfAPdfKeepsItsOwnLines(): void
+    {
+        $po = $this->parser()->parseExtraction([
+            'customer_name' => 'Harbor Art',
+            'po_number' => '100',
+            'ship_to' => ['city' => 'Monroe'],
+            'line_items' => [['upc' => '4511338002490', 'qty' => 4]],
+            'other_purchase_orders' => [
+                ['po_number' => '101', 'ship_to' => ['city' => 'Reno'], 'line_items' => [['upc' => '4511338002490', 'qty' => 1]]],
+                ['po_number' => '100', 'line_items' => [['upc' => '4511338002490', 'qty' => 2]]],
+            ],
+        ]);
+
+        $this->assertSame('100', $po->poNumber);
+        $this->assertSame([4.0, 2.0], array_column($po->lines, 'quantity'), 'Pages of one PO number are one PO.');
+        $this->assertCount(1, $po->others);
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame('Harbor Art', $po->others[0]->buyerName);
+        $this->assertSame('Reno', $po->others[0]->shipTo['city']);
+        $this->assertSame([1.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testAPoOfAPdfWithAnotherBuyerOrNoNumberStaysApart(): void
+    {
+        $line = [['upc' => '4511338002490', 'qty' => 1]];
+
+        $po = $this->parser()->parseExtraction([
+            'customer_name' => 'Harbor Art',
+            'po_number' => '100',
+            'line_items' => $line,
+            'other_purchase_orders' => [
+                ['po_number' => '100', 'customer_name' => 'Corner Shop', 'line_items' => $line],
+                ['po_number' => '101', 'customer_email' => 'buyer@cornershop.test', 'line_items' => $line],
+                ['po_number' => '', 'ship_to' => ['city' => 'Reno'], 'line_items' => $line],
+                ['po_number' => '', 'line_items' => []],
+            ],
+        ]);
+
+        $this->assertCount(1, $po->lines, 'The same number from another customer is another PO.');
+        $this->assertCount(3, $po->others, 'An entry with no number and no lines is nothing.');
+        $this->assertSame('Corner Shop', $po->others[0]->buyerName);
+        $this->assertSame('buyer@cornershop.test', $po->others[1]->buyerEmail);
+        $this->assertNull($po->others[1]->buyerName, 'Another buyer never gets the first one\'s name.');
+        $this->assertNull($po->others[2]->poNumber);
+        $this->assertSame('Reno', $po->others[2]->shipTo['city']);
+    }
+
+    public function testASheetRepeatingAPoWithBlankPoCellsIsNotReadAgain(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4\n,4511338008225,6",
+            "PO#,UPC,Qty\n,4511338008225,6",
+        ));
+
+        $this->assertSame([4.0, 6.0], array_column($po->lines, 'quantity'));
+        $this->assertStringContainsString('repeats products', implode(' ', $po->warnings));
+    }
+
+    public function testATableWithAPoNumberColumnIsOneOrderPerNumber(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4\n,4511338008225,6",
+            "PO#,UPC,Qty\n101,4511338002490,1",
+        ));
+
+        $this->assertSame('100', $po->poNumber);
+        $this->assertSame([4.0, 6.0], array_column($po->lines, 'quantity'), 'A blank cell belongs to the PO above.');
+        $this->assertCount(1, $po->others);
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([1], array_column($po->others[0]->lines, 'position'));
+        $this->assertSame([], $po->others[0]->warnings, 'Another PO\'s sheet is not a continuation.');
+    }
+
     public function testASlideDeckNeverReachesTheDocumentReader(): void
     {
         CustomerPoDocumentAgent::fake(fn () => $this->fail('A deck is not a PO format: nothing for the model to read.'));

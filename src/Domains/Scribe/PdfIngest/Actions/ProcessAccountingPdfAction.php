@@ -31,6 +31,7 @@ use Kanvas\Scribe\PdfIngest\Notifications\InboxUnreadDocumentNotification;
 use Kanvas\Scribe\PdfIngest\Services\InboxAgentHandOffService;
 use Kanvas\Scribe\PdfIngest\Services\RemotePdfContentHasherService;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoIntakeNotifier;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\Setup\Services\AccountingSetupStateService;
@@ -121,7 +122,10 @@ class ProcessAccountingPdfAction
         // processed this exact PDF (regardless of how it arrived), short-circuit and link the new
         // log row to the pre-existing entity.
         $contentHash = $this->resolveHasher()->hash($this->input->pdf);
-        $priorWithSameHash = $this->findPriorWithSameHash($contentHash);
+        $priorWithSameHash = $this->input->customerPoInbox
+            && ReceiveCustomerPoAction::lacksOrders($this->input->company, $contentHash)
+                ? null
+                : $this->findPriorWithSameHash($contentHash);
 
         $log = $this->createPendingLog();
         $log->content_sha256 = $contentHash;

@@ -6,7 +6,9 @@ namespace Kanvas\Scribe\SalesOrders\Intake\Actions;
 
 use Baka\Support\DateHelper;
 use Baka\Support\Str;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -36,6 +38,8 @@ use Throwable;
  * confirmation gate is what stands between the PO and the client's order. Nothing reaches the client or the ERP
  * here: confirming the sales order does that (CreateClientOrderFromSalesOrderAction).
  *
+ * A file holding several purchase orders makes one sales order each.
+ *
  * Once the PO is read and the client known, the sales order is always made, unmatched lines included: they are
  * open differences a person settles. What cannot be read, or whose client is unknown, comes back as
  * needs-attention with the reason, for the caller to flag.
@@ -56,7 +60,12 @@ class ReceiveCustomerPoAction
         $hash = $this->contentHash();
         $result = $this->receive($hash);
 
-        if ($result->salesOrder !== null) {
+        $waits = array_any(
+            $result->all(),
+            static fn (CustomerPoIntakeResult $each): bool => $each->outcome === CustomerPoIntakeResult::NEEDS_ATTENTION
+        );
+
+        if ($result->salesOrder !== null && ! $waits) {
             $this->settleWaiting($result->salesOrder, $hash);
         }
 
@@ -83,16 +92,67 @@ class ReceiveCustomerPoAction
 
     private function receive(?string $hash): CustomerPoIntakeResult
     {
-        $received = $hash !== null ? $this->receivedWithHash($hash) : null;
+        $received = $hash !== null ? $this->receivedWithHash($hash) : [];
 
-        if ($received !== null) {
-            return CustomerPoIntakeResult::duplicate($received);
+        if ($received !== []) {
+            return CustomerPoIntakeResult::duplicate($received[0])
+                ->withOthers(array_map(CustomerPoIntakeResult::duplicate(...), array_slice($received, 1)));
         }
 
         $parsed = $this->parse();
 
         if ($parsed === null) {
             return CustomerPoIntakeResult::needsAttention(['There is no PO file or text to read.']);
+        }
+
+        $ordersInFile = 1 + count($parsed->others);
+        $place = static fn (ParsedCustomerPo $po, int $position): array => [
+            'orders_in_file' => $ordersInFile,
+            'po_in_file' => $po->keyInFile($position),
+        ];
+
+        return $this->receiveOrder($parsed, $hash, $place($parsed, 0))->withOthers(array_map(
+            fn (ParsedCustomerPo $other, int $index): CustomerPoIntakeResult => $this->receiveFurther(
+                $other,
+                $hash,
+                $place($other, $index + 1)
+            ),
+            $parsed->others,
+            array_keys($parsed->others)
+        ));
+    }
+
+    /**
+     * The orders already made from the file stand, so a further PO that fails is an answer, not a failed file.
+     *
+     * @param array{orders_in_file: int, po_in_file: string} $place
+     */
+    private function receiveFurther(ParsedCustomerPo $parsed, ?string $hash, array $place): CustomerPoIntakeResult
+    {
+        try {
+            return $this->receiveOrder($parsed, $hash, $place);
+        } catch (Throwable $e) {
+            report($e);
+
+            return CustomerPoIntakeResult::failed($e, $parsed);
+        }
+    }
+
+    /**
+     * @param array{orders_in_file: int, po_in_file: string} $place
+     */
+    private function receiveOrder(ParsedCustomerPo $parsed, ?string $hash, array $place): CustomerPoIntakeResult
+    {
+        // Before any client is picked: a client named for one PO of the file is not the others' client.
+        $made = $hash === null
+            ? null
+            : self::standingWithHash($this->submission->seller, $hash)->first(
+                static fn (SalesOrder $order): bool => ($order->intakeRecord()['po_in_file'] ?? null)
+                    === $place['po_in_file']
+            );
+
+        if ($made !== null) {
+            return CustomerPoIntakeResult::duplicate($made, $parsed);
         }
 
         if (! $parsed->isParsed() && ! $parsed->needsReadingCheck) {
@@ -106,11 +166,14 @@ class ReceiveCustomerPoAction
 
         if ($customer === null) {
             $named = $parsed->buyerName ?? 'no name on the PO';
+            $which = $place['orders_in_file'] > 1 && $parsed->poNumber !== null
+                ? "PO {$parsed->poNumber}"
+                : 'this PO';
             $similar = $resolver->similarNames($parsed);
             $suggestion = $similar === [] ? '' : ' Similar customers: ' . implode(', ', $similar) . '.';
 
             return CustomerPoIntakeResult::needsAttention(
-                ["Could not tell which client this PO is from ({$named}).{$suggestion} Which client is it?"],
+                ["Could not tell which client {$which} is from ({$named}).{$suggestion} Which client is it?"],
                 $parsed,
             );
         }
@@ -154,7 +217,8 @@ class ReceiveCustomerPoAction
             $salesOrder,
             $parsed,
             $lines,
-            $hash
+            $hash,
+            $place
         );
 
         return CustomerPoIntakeResult::created($salesOrder, $parsed);
@@ -164,12 +228,14 @@ class ReceiveCustomerPoAction
      * What the review, the client order and a later notice need to know about how the PO came in, and the file.
      *
      * @param list<MatchedCustomerPoLine> $lines
+     * @param array{orders_in_file: int, po_in_file: string} $place
      */
     private function fileIntake(
         SalesOrder $salesOrder,
         ParsedCustomerPo $parsed,
         array $lines,
-        ?string $hash
+        ?string $hash,
+        array $place
     ): void {
         $salesOrder->set(self::INTAKE_FIELD, [
             'source' => $this->submission->source,
@@ -180,6 +246,7 @@ class ReceiveCustomerPoAction
             'warnings' => $parsed->warnings,
             'ship_to' => $parsed->shipTo,
             'po_number_from_system' => $parsed->poNumber === null,
+            ...$place,
             'notify_users_id' => ($this->submission->notify ?? $this->submission->submittedBy)->getId(),
             'unreadable_lines' => array_values(array_map(
                 fn (MatchedCustomerPoLine $line): array => $line->toMatch(),
@@ -314,21 +381,45 @@ class ReceiveCustomerPoAction
     }
 
     /**
+     * A file of several POs with one of its orders rejected is read again, and only that one is made.
+     */
+    public static function lacksOrders(Companies $seller, string $hash): bool
+    {
+        return ! self::holdsEveryOrder(self::standingWithHash($seller, $hash));
+    }
+
+    /**
      * Once an order is cancelled and the PO received again, two orders carry the file's hash: the answer is the
      * one that still stands, never whichever comes first.
+     *
+     * @return list<SalesOrder>
      */
-    private function receivedWithHash(string $hash): ?SalesOrder
+    private function receivedWithHash(string $hash): array
     {
-        /** @var SalesOrder|null $salesOrder */
-        $salesOrder = SalesOrder::getByCustomFieldBuilderTransactionSafe(
-            self::CONTENT_HASH_FIELD,
-            $hash,
-            $this->submission->seller
-        )
-            ->standing()
-            ->first();
+        $standing = self::standingWithHash($this->submission->seller, $hash);
 
-        return $salesOrder;
+        return self::holdsEveryOrder($standing) ? array_values($standing->all()) : [];
+    }
+
+    /**
+     * @param Collection<int, SalesOrder> $standing
+     */
+    private static function holdsEveryOrder(Collection $standing): bool
+    {
+        return $standing->count() >= (int) ($standing->first()?->intakeRecord()['orders_in_file'] ?? 0);
+    }
+
+    /**
+     * @return Collection<int, SalesOrder>
+     */
+    private static function standingWithHash(Companies $seller, string $hash): Collection
+    {
+        /** @var Collection<int, SalesOrder> $salesOrders */
+        $salesOrders = SalesOrder::getByCustomFieldBuilderTransactionSafe(self::CONTENT_HASH_FIELD, $hash, $seller)
+            ->standing()
+            ->get();
+
+        return $salesOrders;
     }
 
     private function notes(ParsedCustomerPo $parsed): ?string

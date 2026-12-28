@@ -148,7 +148,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         $results = [];
 
         foreach ($files === [] ? [null] : $files as $file) {
-            $results[] = $this->submit(new CustomerPoSubmission(
+            array_push($results, ...$this->submit(new CustomerPoSubmission(
                 app: $this->app,
                 seller: $this->company,
                 submittedBy: $this->contextUser(),
@@ -161,7 +161,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 sourceReference: $message_id !== null ? (string) $message_id : null,
                 columnMap: is_array($columnMap) ? $columnMap : null,
                 notify: $this->contextUser(),
-            ));
+            )));
         }
 
         return count($results) === 1 ? $results[0] : $this->together($results);
@@ -181,7 +181,12 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
             return $this->denied('None of the PO files became a sales order.', ['pos' => $results]);
         }
 
-        $names = implode(', ', array_column($unmade, 'file'));
+        $names = implode(', ', array_unique(array_map(
+            static fn (array $result): string => trim(
+                ($result['file'] ?? '') . (isset($result['po_number']) ? " PO {$result['po_number']}" : '')
+            ),
+            $unmade
+        )));
 
         return $this->ok(
             ['pos' => $results],
@@ -192,7 +197,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
     /**
      * A PO the sales order refuses is an answer for the person, and must not lose the other files of the email.
      *
-     * @return array<string, mixed>
+     * @return list<array<string, mixed>> one per PO the file holds
      */
     private function submit(CustomerPoSubmission $submission): array
     {
@@ -202,13 +207,16 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         ];
 
         try {
-            return [...$source, ...$this->describe(new ReceiveCustomerPoAction($submission)->execute())];
+            return array_map(
+                fn (CustomerPoIntakeResult $result): array => [...$source, ...$this->describe($result)],
+                new ReceiveCustomerPoAction($submission)->execute()->all()
+            );
         } catch (ValidationException $e) {
-            return $this->denied(
+            return [$this->denied(
                 $e->getMessage(),
                 $source,
                 'No sales order was created. Tell the person what the PO needs.'
-            );
+            )];
         }
     }
 

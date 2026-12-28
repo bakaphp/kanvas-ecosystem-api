@@ -89,6 +89,7 @@ class CustomerPoParser
     private const string CELL_PATTERN = '/ *"(?:[^"\t]++|"")*+" *(?=[\t,;|]|$)'
         . '|(?<![^,;|]) *"(?:[^"]++|"")*+" *(?=[,;|]|$)|[^\t,;|]+/';
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
+    private const string PO_NUMBER_COLUMN = '/^\s*(?:p\.? ?o\.?|purchase order) ?(?:#|no\.?|num\.?|number)\s*$/i';
 
     public function __construct(
         private readonly Apps $app,
@@ -135,6 +136,79 @@ class CustomerPoParser
      */
     public function parseExtraction(array $extracted, string $format = 'pdf'): ParsedCustomerPo
     {
+        $orders = $this->ordersIn($extracted);
+        $first = $this->extractedOrder($orders[0], $format);
+
+        return $first->withOthers(array_map(
+            fn (array $order): ParsedCustomerPo => $this->extractedOrder($order, $format),
+            array_slice($orders, 1)
+        ));
+    }
+
+    /**
+     * Pages of one PO reported apart are put back together by their PO number.
+     *
+     * @param array<string, mixed> $extracted
+     * @return non-empty-list<array<string, mixed>>
+     */
+    private function ordersIn(array $extracted): array
+    {
+        $orders = [$extracted];
+
+        foreach (array_filter((array) ($extracted['other_purchase_orders'] ?? []), is_array(...)) as $other) {
+            $number = $this->cleanText($other['po_number'] ?? null);
+
+            if ($number === null && (array) ($other['line_items'] ?? []) === []) {
+                continue;
+            }
+
+            $same = $number === null ? null : array_find_key(
+                $orders,
+                fn (array $order): bool => $this->cleanText($order['po_number'] ?? null) === $number
+                    && ! $this->namesAnotherBuyer($other, $order)
+            );
+
+            if ($same !== null) {
+                $orders[$same]['line_items'] = [
+                    ...(array) ($orders[$same]['line_items'] ?? []),
+                    ...(array) ($other['line_items'] ?? []),
+                ];
+
+                continue;
+            }
+
+            $named = $this->cleanText($other['customer_name'] ?? null)
+                ?? $this->cleanText($other['customer_email'] ?? null);
+            $customer = $named === null ? $extracted : $other;
+            $orders[] = [
+                ...$other,
+                'customer_name' => $customer['customer_name'] ?? null,
+                'customer_email' => $customer['customer_email'] ?? null,
+            ];
+        }
+
+        return $orders;
+    }
+
+    /**
+     * @param array<string, mixed> $other
+     * @param array<string, mixed> $order
+     */
+    private function namesAnotherBuyer(array $other, array $order): bool
+    {
+        return array_any(['customer_name', 'customer_email'], function (string $field) use ($other, $order): bool {
+            $theirs = $this->cleanText($other[$field] ?? null);
+            $ours = $this->cleanText($order[$field] ?? null);
+
+            return $theirs !== null && $ours !== null && Str::lowerTrim($theirs) !== Str::lowerTrim($ours);
+        });
+    }
+
+    /**
+     * @param array<string, mixed> $extracted
+     */
+    private function extractedOrder(array $extracted, string $format): ParsedCustomerPo
+    {
         $lines = [];
 
         foreach ((array) ($extracted['line_items'] ?? []) as $line) {
@@ -179,14 +253,16 @@ class CustomerPoParser
             // An exact copy of a sheet is read once here too, or the reading could order its lines twice.
             $rows = array_merge(...array_intersect_key($copies, array_unique(array_map(serialize(...), $copies))));
 
-            return $columnMap === null && $rows !== [] && $this->columnsFailed($po)
-                ? $this->readWholeTable(
-                    $this->sheetText($rows),
-                    $po,
-                    $notes,
-                    cut: array_any($sheets, static fn (array $sheet): bool => $sheet['partial'])
-                )
-                : $this->withDoubts($po, $doubts);
+            return $this->splitByPoNumber(
+                $columnMap === null && $rows !== [] && $this->columnsFailed($po)
+                    ? $this->readWholeTable(
+                        $this->sheetText($rows),
+                        $po,
+                        $notes,
+                        cut: array_any($sheets, static fn (array $sheet): bool => $sheet['partial'])
+                    )
+                    : $this->withDoubts($po, $doubts)
+            );
         }
 
         if (in_array($format, self::DELIMITED_FORMATS, true)) {
@@ -202,13 +278,15 @@ class CustomerPoParser
                     $columnMap,
                 );
 
-                return $columnMap === null && $this->columnsFailed($byColumns)
-                    ? $this->readWholeTable(
-                        $this->joinQuotedLines($this->extractor->extractFrom($bytes, $format)),
-                        $byColumns,
-                        $notes
-                    )
-                    : $byColumns;
+                return $this->splitByPoNumber(
+                    $columnMap === null && $this->columnsFailed($byColumns)
+                        ? $this->readWholeTable(
+                            $this->joinQuotedLines($this->extractor->extractFrom($bytes, $format)),
+                            $byColumns,
+                            $notes
+                        )
+                        : $byColumns
+                );
             }
         }
 
@@ -421,6 +499,37 @@ class CustomerPoParser
     }
 
     /**
+     * A table with a PO number column holds one order per number; lines above the first number go with it.
+     */
+    private function splitByPoNumber(ParsedCustomerPo $po): ParsedCustomerPo
+    {
+        $orders = [];
+        $unnumbered = [];
+
+        foreach ($po->lines as $line) {
+            if ($line->poNumber === null) {
+                $unnumbered[] = $line;
+            } else {
+                $orders[$line->poNumber][] = $line;
+            }
+        }
+
+        $split = [];
+
+        foreach ($orders as $number => $lines) {
+            $lines = $split === [] ? [...$unnumbered, ...$lines] : $lines;
+            $split[] = $po->forPoNumber((string) $number, array_map(
+                static fn (ParsedCustomerPoLine $line, int $index): ParsedCustomerPoLine
+                    => $line->atPosition($index + 1),
+                $lines,
+                array_keys($lines)
+            ));
+        }
+
+        return $split === [] ? $po : $split[0]->withOthers(array_slice($split, 1));
+    }
+
+    /**
      * A PO the columns read well is still made into an order, for a person to compare with the file.
      *
      * @param list<string> $doubts
@@ -499,7 +608,10 @@ class CustomerPoParser
     ): array {
         $all = $records;
         $read = [$records];
-        $items = $this->itemsIn($this->linesFromRows($records, $mapping, $skipPatterns));
+        $first = $this->linesFromRows($records, $mapping, $skipPatterns);
+        $items = $this->itemsIn($first);
+        $numbers = array_filter(array_column($first, 'poNumber'));
+        $carried = ($first[array_key_last($first)] ?? null)?->poNumber;
         $warnings = [];
         $doubts = [];
 
@@ -521,7 +633,7 @@ class CustomerPoParser
             }
 
             $more = $this->underColumns($more, $mapping);
-            $lines = $this->linesFromRows($more, $mapping, $skipPatterns);
+            $lines = $this->linesFromRows($more, $mapping, $skipPatterns, $carried);
 
             if ($lines === [] || in_array($more, $read, true)) {
                 continue;
@@ -543,7 +655,15 @@ class CustomerPoParser
                 continue;
             }
 
-            $warnings[] = "Lines were also read from sheet \"{$sheet['name']}\".";
+            $ownNumbers = array_filter(array_column($lines, 'poNumber'));
+
+            // A sheet with PO numbers of its own is another order, not a continuation to tell a person about.
+            if ($ownNumbers === [] || array_intersect($ownNumbers, $numbers) !== []) {
+                $warnings[] = "Lines were also read from sheet \"{$sheet['name']}\".";
+            }
+
+            array_push($numbers, ...array_values($ownNumbers));
+            $carried = $lines[array_key_last($lines)]->poNumber;
             $read[] = $more;
             array_push($all, ...$more);
             array_push($items, ...$moreItems);
@@ -597,7 +717,7 @@ class CustomerPoParser
             );
 
             foreach ($codes ?: array_filter(['description' => $line->description], $filled) as $field => $value) {
-                $items[] = "{$field}:{$value}";
+                $items[] = "{$line->poNumber}|{$field}:{$value}";
             }
         }
 
@@ -1067,10 +1187,15 @@ class CustomerPoParser
      * @param list<array<string, string>> $rows
      * @param array<string, string> $mapping
      * @param list<string> $skipPatterns
+     * @param string|null $poNumber the one carried in from above; a blank PO cell repeats the last one
      * @return list<ParsedCustomerPoLine>
      */
-    private function linesFromRows(array $rows, array $mapping, array $skipPatterns): array
-    {
+    private function linesFromRows(
+        array $rows,
+        array $mapping,
+        array $skipPatterns,
+        ?string $poNumber = null
+    ): array {
         $lines = [];
 
         foreach ($rows as $row) {
@@ -1094,6 +1219,12 @@ class CustomerPoParser
                 continue;
             }
 
+            $poColumn = array_find(
+                array_keys($row),
+                static fn (int|string $name): bool => preg_match(self::PO_NUMBER_COLUMN, (string) $name) === 1
+            );
+            $poNumber = ($poColumn === null ? null : $this->cleanText($row[$poColumn])) ?? $poNumber;
+
             $lines[] = new ParsedCustomerPoLine(
                 position: count($lines) + 1,
                 raw: $row,
@@ -1106,6 +1237,7 @@ class CustomerPoParser
                 unitPrice: MappedCsvService::number($value('unit_price')),
                 lineTotal: MappedCsvService::number($value('line_total')),
                 readable: $quantity !== null,
+                poNumber: $poNumber,
             );
         }
 

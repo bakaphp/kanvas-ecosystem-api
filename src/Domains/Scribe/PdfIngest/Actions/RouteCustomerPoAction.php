@@ -19,11 +19,13 @@ use Throwable;
 /**
  * A customer PO from the PO inbox becomes its sales order (ReceiveCustomerPoAction), and the log says how it
  * went: the sales order it made, the one already registered under that PO number, or why a person has to look.
- * A PDF arrives already read by the classifier; a spreadsheet is read by the intake's column map.
+ * A PDF arrives already read by the classifier; a spreadsheet is read by the intake's column map. A file of
+ * several POs waits for a person while any of them made no order.
  */
 class RouteCustomerPoAction
 {
     public const string LINKED_ENTITY_TYPE = 'sales_order';
+    public const string OTHER_ORDERS = 'other_sales_orders';
 
     /**
      * @param array<string, mixed>|null $extracted the classifier's reading; null for a spreadsheet
@@ -53,25 +55,71 @@ class RouteCustomerPoAction
             ))->execute();
         } catch (Throwable $e) {
             report($e);
-            // A ValidationException is written for a person. Anything else (a database error and its SQL, a
-            // provider's message) stays in the report: this reason is mailed to the owner and shown on the screen.
             $this->log->status = PdfIngestStatusEnum::FAILED;
-            $this->log->rejected_reason = $e instanceof ValidationException
-                ? "The PO could not be turned into a sales order: {$e->getMessage()}"
-                : 'The PO could not be turned into a sales order because of an error on our side. '
-                    . 'It has been reported. Send it again to try again.';
+            $this->log->rejected_reason = implode(' ', CustomerPoIntakeResult::failed($e)->problems);
 
             return;
         }
 
-        $this->log->linked_entity_type = $result->salesOrder !== null ? self::LINKED_ENTITY_TYPE : null;
-        $this->log->linked_entity_id = $result->salesOrder?->getId();
-        $this->log->status = match ($result->outcome) {
-            CustomerPoIntakeResult::CREATED => PdfIngestStatusEnum::ENTITY_CREATED,
-            CustomerPoIntakeResult::DUPLICATE => PdfIngestStatusEnum::IGNORED_DUPLICATE,
-            default => PdfIngestStatusEnum::NEEDS_REVIEW,
+        $this->record($result);
+    }
+
+    private function record(CustomerPoIntakeResult $result): void
+    {
+        $results = $result->all();
+        $outcomes = array_column($results, 'outcome');
+        $made = array_values(array_filter(
+            $results,
+            static fn (CustomerPoIntakeResult $each): bool => $each->salesOrder !== null
+        ));
+        $waits = in_array(CustomerPoIntakeResult::NEEDS_ATTENTION, $outcomes, true);
+        $created = array_find(
+            $made,
+            static fn (CustomerPoIntakeResult $each): bool => $each->outcome === CustomerPoIntakeResult::CREATED
+        );
+        $linked = $waits ? null : ($created ?? $made[0] ?? null);
+        $problems = array_values(array_unique(array_merge(...array_column($results, 'problems'))));
+
+        // While the file waits, the orders it did make are named too.
+        $existing = $waits ? $made : array_filter(
+            $made,
+            static fn (CustomerPoIntakeResult $each): bool => $each->outcome === CustomerPoIntakeResult::DUPLICATE
+        );
+
+        if ($existing !== []) {
+            $numbers = array_map(
+                static fn (CustomerPoIntakeResult $each): string => $each->salesOrder->order_number,
+                $existing
+            );
+            $problems[] = 'Already a sales order: ' . implode(', ', $numbers) . '.';
+        }
+
+        $this->log->linked_entity_type = $linked !== null ? self::LINKED_ENTITY_TYPE : null;
+        $this->log->linked_entity_id = $linked?->salesOrder->getId();
+        $this->log->status = match (true) {
+            $waits => PdfIngestStatusEnum::NEEDS_REVIEW,
+            $created !== null => PdfIngestStatusEnum::ENTITY_CREATED,
+            default => PdfIngestStatusEnum::IGNORED_DUPLICATE,
         };
-        $this->log->rejected_reason = $result->problems === [] ? null : implode(' ', $result->problems);
+        $this->log->rejected_reason = $problems === [] ? null : implode(' ', $problems);
+
+        $unlinked = array_values(array_filter(
+            $made,
+            static fn (CustomerPoIntakeResult $each): bool => $each !== $linked
+        ));
+
+        if ($unlinked !== []) {
+            $this->log->inbound_metadata = [
+                ...(array) $this->log->inbound_metadata,
+                self::OTHER_ORDERS => array_map(
+                    static fn (CustomerPoIntakeResult $each): array => [
+                        'sales_order_id' => $each->salesOrder->getId(),
+                        'outcome' => $each->outcome,
+                    ],
+                    $unlinked
+                ),
+            ];
+        }
     }
 
     /**

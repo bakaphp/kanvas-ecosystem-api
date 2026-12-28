@@ -17,6 +17,7 @@ final readonly class ParsedCustomerPo
      * @param array<string, string|null> $shipTo
      * @param list<string> $warnings what looked wrong, in words a person can act on
      * @param array<string, mixed>|null $columnMap field → column, for a table
+     * @param list<self> $others the further POs the same file holds
      */
     public function __construct(
         public CustomerPoParseStatusEnum $status,
@@ -34,6 +35,7 @@ final readonly class ParsedCustomerPo
         public ?int $layoutId = null,
         public ?float $statedTotal = null,
         public bool $needsReadingCheck = false,
+        public array $others = [],
     ) {
     }
 
@@ -41,6 +43,28 @@ final readonly class ParsedCustomerPo
     public function withLines(array $lines): self
     {
         return new self(...[...get_object_vars($this), 'lines' => $lines]);
+    }
+
+    /**
+     * Told apart by what the file says, never by who it was filed under; one with no number, by its place.
+     */
+    public function keyInFile(int $position): string
+    {
+        return $this->poNumber === null
+            ? "#{$position}"
+            : Str::lowerTrim("{$this->poNumber}|" . ($this->buyerEmail ?? $this->buyerName));
+    }
+
+    /** @param list<ParsedCustomerPoLine> $lines */
+    public function forPoNumber(string $poNumber, array $lines): self
+    {
+        return new self(...[...get_object_vars($this), 'poNumber' => $poNumber, 'lines' => $lines]);
+    }
+
+    /** @param list<self> $others */
+    public function withOthers(array $others): self
+    {
+        return new self(...[...get_object_vars($this), 'others' => $others]);
     }
 
     /**
