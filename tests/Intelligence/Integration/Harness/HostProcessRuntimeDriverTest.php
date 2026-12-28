@@ -55,6 +55,20 @@ class HostProcessRuntimeDriverTest extends TestCase
         $this->assertSame([], $ssh->files);
     }
 
+    public function testTheAgentsHomeGetsTheMachinesDockerSettings(): void
+    {
+        $agent = $this->codingAgent();
+        $loaded = $this->version() . '|' . $this->fingerprint($agent) . '|LOADED';
+        $link = "ln -s '" . self::HOME . "/.docker' '/srv/kanvas/agents/" . $agent->getId() . "/worktrees/.home/.docker'";
+
+        foreach (['MISSING', $loaded] as $state) {
+            $ssh = $this->ssh($state);
+            $this->driver()->ensure($agent, $ssh);
+
+            $this->assertStringEndsWith($link, $ssh->commandStartingWith("[ ! -d '" . self::HOME . "/.docker' ]"), $state);
+        }
+    }
+
     public function testAPlistWithoutALoadedJobIsReplaced(): void
     {
         $agent = $this->codingAgent();

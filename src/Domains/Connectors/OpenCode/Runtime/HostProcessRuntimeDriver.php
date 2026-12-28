@@ -471,6 +471,8 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
                 attempts: 1
             )
         ) {
+            $this->linkDockerSettings($client, $worktreeRoot);
+
             return $this->handle(
                 $handle,
                 $storedPort,
@@ -487,6 +489,7 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
             . ' ' . escapeshellarg($agentDir . '/tmp'),
             30
         );
+        $this->linkDockerSettings($client, $worktreeRoot);
 
         if (! $this->succeeds($client, 'test -x ' . escapeshellarg($binary))) {
             throw new ValidationException(
@@ -559,6 +562,17 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
             $password,
             $worktreeRoot
         );
+    }
+
+    /**
+     * Docker finds its compose plugin and the engine to talk to under `$HOME`, which is the agent's own folder here.
+     */
+    private function linkDockerSettings(SshClient $client, string $worktreeRoot): void
+    {
+        $settings = escapeshellarg($this->identity($client)['home'] . '/.docker');
+        $link = escapeshellarg($worktreeRoot . '/.home/.docker');
+
+        $client->exec('[ ! -d ' . $settings . ' ] || [ -e ' . $link . ' ] || ln -s ' . $settings . ' ' . $link, 30);
     }
 
     /**

@@ -1,4 +1,3 @@
-name: kanvas-agent-493-bakaphp-kanvas-ecosystem-api
 services:
   php:
     image: ${COMPOSE_PROJECT_NAME}-php:local
