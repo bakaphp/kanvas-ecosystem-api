@@ -397,7 +397,7 @@ final class RoadsideAssistanceFlowTest extends TestCase
     {
         Notification::fake();
         $order = $this->paidOrderAwaitingOperator();
-        $this->setAssistanceCase($order, ['notified_mechanic_ids' => [$this->authUser->getId()]]);
+        $this->setAssistanceCase($order, ['pin_hash' => null, 'notified_mechanic_ids' => [$this->authUser->getId()]]);
 
         OrderStatusTransitions::where('from_status_id', $this->statusId(MovipassOrderStatusEnum::PROVIDER_ASSIGNED))
             ->where('to_status_id', $this->statusId(MovipassOrderStatusEnum::DISPATCHED))
@@ -407,7 +407,7 @@ final class RoadsideAssistanceFlowTest extends TestCase
             new AcceptOrderAssignmentAction($order, $this->authUser)->execute();
             $this->fail('The accept reported success without dispatching the order');
         } catch (ValidationException) {
-            $this->assertArrayNotHasKey('pin_hash', $order->refresh()->metadata['assistance_case']);
+            $this->assertNull($order->refresh()->metadata['assistance_case']['pin_hash']);
         }
 
         new SyncRoadsideAssistanceStatusesAction($this->apps)->execute();
