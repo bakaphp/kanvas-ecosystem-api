@@ -652,7 +652,7 @@ class CustomerPoParser
         array $skipPatterns
     ): array {
         $all = $records;
-        $read = [[null, $records]];
+        $read = [];
         $first = $this->linesFromRows($records, $mapping, $skipPatterns);
         $items = $this->itemsIn($first);
         $numbers = array_filter(array_column($first, 'poNumber'));
@@ -680,14 +680,11 @@ class CustomerPoParser
             $more = $this->underColumns($more, $mapping);
             $lines = $this->linesFromRows($more, $mapping, $skipPatterns, $carried);
 
-            // Identical rows with no number of their own are another PO's when another number is above them.
-            $numbered = array_any(
-                $this->linesFromRows($more, $mapping, $skipPatterns),
-                static fn (ParsedCustomerPoLine $line): bool => $line->poNumber !== null
-            );
-            $seen = [$numbered ? null : $carried, $more];
+            // Rows with no number above them go to the PO before, so the same rows elsewhere may be another PO's.
+            $own = $this->linesFromRows($more, $mapping, $skipPatterns);
+            $seen = [($own[0] ?? null)?->poNumber === null ? $carried : null, $more];
 
-            if ($lines === [] || in_array($seen, $read, true)) {
+            if ($lines === [] || $more === $records || in_array($seen, $read, true)) {
                 continue;
             }
 

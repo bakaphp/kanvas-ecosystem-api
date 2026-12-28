@@ -7,6 +7,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 use Baka\Http\SafeUrlFetcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AdjustCustomerPoLinesTool;
@@ -201,6 +202,14 @@ class CustomerPoToolsTest extends TestCase
         $this->assertFalse($described['success'], json_encode($described));
         $this->assertStringContainsString('Send it again', $described['error']);
         $this->assertStringNotContainsString('boom', json_encode($described));
+
+        $refused = new ReflectionMethod(SubmitCustomerPoTool::class, 'describe')->invoke(
+            $this->submitTool(),
+            CustomerPoIntakeResult::failed(new ValidationException('The price cannot be negative.'))
+        );
+
+        $this->assertFalse($refused['success']);
+        $this->assertStringContainsString('what the PO needs', json_encode($refused));
     }
 
     public function testAnEmailOfSeveralPosSaysWhichWereRefused(): void

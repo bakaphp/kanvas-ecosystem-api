@@ -641,6 +641,35 @@ CSV));
         $this->assertSame([1.0, 6.0], array_column($po->others[0]->lines, 'quantity'));
     }
 
+    public function testBlankPoRowsAtTheTopOfARepeatedSheetAreNotDroppedSilently(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $repeated = "PO#,UPC,Qty\n,4511338008225,2\n200,4511338002490,1";
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            $repeated,
+            "PO#,UPC,Qty\n101,4511338002483,1",
+            $repeated,
+        ));
+
+        $this->assertStringContainsString('Sheet "Sheet4" repeats products', implode(' ', $po->warnings));
+    }
+
+    public function testAnUnreadablePoKeepsTheDoubtsOfTheFile(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,\n101,4511338008225,6",
+            "PO#,UPC,Qty\n101,4511338008225,9",
+        ));
+
+        $this->assertFalse($po->isParsed());
+        $this->assertFalse($po->needsReadingCheck);
+        $this->assertStringContainsString('repeats products', implode(' ', $po->warnings));
+    }
+
     public function testASlideDeckNeverReachesTheDocumentReader(): void
     {
         CustomerPoDocumentAgent::fake(fn () => $this->fail('A deck is not a PO format: nothing for the model to read.'));

@@ -83,7 +83,8 @@ Each one is its own sales order (`ParsedCustomerPo::$others`, `CustomerPoIntakeR
 - Word files and typed text are still read as one PO.
 - Each PO is judged and received on its own: one that fails or cannot be read leaves the others registered.
 - A client named by a person is for every PO still to be made. When those print different customers it needs the
-  PO number too (`submit_customer_po`'s `po_number`), and with a number it is that PO's only.
+  PO number too (`submit_customer_po`'s `po_number`), and with a number it is that PO's only. A number two
+  unmade POs share names neither.
 
 The inbox log links one order (a new one first) and keeps the rest in `inbound_metadata.other_sales_orders`, so
 the owner gets one mail per PO. While any PO of the file made no order, the file waits.

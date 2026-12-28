@@ -63,7 +63,7 @@ final readonly class ParsedCustomerPo
         return new self(...[
             ...get_object_vars($this),
             'status' => CustomerPoParseStatusEnum::UNREADABLE,
-            'warnings' => [$reason],
+            'warnings' => [$reason, ...$this->warnings],
             'needsReadingCheck' => false,
         ]);
     }

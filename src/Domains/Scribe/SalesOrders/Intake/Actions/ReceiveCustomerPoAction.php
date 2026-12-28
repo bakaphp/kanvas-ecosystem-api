@@ -213,7 +213,8 @@ class ReceiveCustomerPoAction
 
             $oneByOne = $this->submission->client === null
                 ? ''
-                : ' The file holds several POs, so name the PO number along with its client.';
+                : ' The file holds several POs, so name the PO number along with its client. POs that share a '
+                    . 'number are registered by hand.';
 
             return CustomerPoIntakeResult::needsAttention(
                 ["Could not tell which client {$which} is from ({$printed}).{$suggestion} "

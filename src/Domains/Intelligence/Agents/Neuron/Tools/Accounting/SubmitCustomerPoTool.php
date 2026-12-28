@@ -221,12 +221,17 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 new ReceiveCustomerPoAction($submission)->execute()->all()
             );
         } catch (ValidationException $e) {
-            return [$this->denied(
-                $e->getMessage(),
-                $source,
-                'No sales order was created. Tell the person what the PO needs.'
-            )];
+            return [$this->refused($e->getMessage(), $source)];
         }
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function refused(string $why, array $payload): array
+    {
+        return $this->denied($why, $payload, 'No sales order was created. Tell the person what the PO needs.');
     }
 
     /**
@@ -275,12 +280,13 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
     {
         $salesOrder = $result->salesOrder;
 
-        if ($result->failed) {
-            return $this->failed(
-                implode(' ', $result->problems),
-                ['po_number' => $result->parsed?->poNumber],
-                'No sales order was created for this PO. Tell the person why.'
-            );
+        if ($result->error !== null) {
+            $why = implode(' ', $result->problems);
+            $po = ['po_number' => $result->parsed?->poNumber];
+
+            return $result->error instanceof ValidationException
+                ? $this->refused($why, $po)
+                : $this->failed($why, $po, 'No sales order was created for this PO. Tell the person why.');
         }
 
         if ($salesOrder === null) {

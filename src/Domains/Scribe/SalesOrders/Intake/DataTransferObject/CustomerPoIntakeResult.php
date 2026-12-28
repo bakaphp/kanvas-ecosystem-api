@@ -28,7 +28,7 @@ final readonly class CustomerPoIntakeResult
         public ?ParsedCustomerPo $parsed = null,
         public array $problems = [],
         public array $others = [],
-        public bool $failed = false,
+        public ?Throwable $error = null,
     ) {
     }
 
@@ -66,7 +66,7 @@ final readonly class CustomerPoIntakeResult
             outcome: self::NEEDS_ATTENTION,
             parsed: $parsed,
             problems: [$problem],
-            failed: true
+            error: $e
         );
     }
 

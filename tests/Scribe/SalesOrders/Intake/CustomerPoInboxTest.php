@@ -7,6 +7,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
@@ -660,7 +661,7 @@ class CustomerPoInboxTest extends TestCase
             [CustomerPoIntakeResult::NEEDS_ATTENTION, CustomerPoIntakeResult::CREATED],
             array_column($result->all(), 'outcome')
         );
-        $this->assertTrue($result->failed);
+        $this->assertInstanceOf(ValidationException::class, $result->error);
         $this->assertSame(['5101'], $this->standingPoNumbers());
     }
 
@@ -685,6 +686,34 @@ class CustomerPoInboxTest extends TestCase
         );
 
         $this->assertSame(['5101'], $this->standingPoNumbers());
+    }
+
+    public function testANumberTwoCustomersShareNamesNeitherPo(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $lines = [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]];
+        $extracted = [
+            'customer_name' => 'Somebody Unknown',
+            'po_number' => '5100',
+            'line_items' => $lines,
+            'other_purchase_orders' => [
+                ['po_number' => '5100', 'customer_name' => 'Nobody Known', 'line_items' => $lines],
+            ],
+        ];
+
+        $result = $this->receive(
+            $extracted,
+            $this->file('pdf'),
+            $this->customer,
+            '5100'
+        );
+
+        $this->assertSame([], $this->standingPoNumbers());
+        $this->assertSame(
+            [CustomerPoIntakeResult::NEEDS_ATTENTION, CustomerPoIntakeResult::NEEDS_ATTENTION],
+            array_column($result->all(), 'outcome')
+        );
     }
 
     public function testOnePoRegisteredTwiceDoesNotCountAsTwoPosOfTheFile(): void
