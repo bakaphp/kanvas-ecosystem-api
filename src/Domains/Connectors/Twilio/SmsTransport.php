@@ -160,8 +160,8 @@ class SmsTransport implements Transport
 
     /**
      * The rule itself is `LineVerdict`. What is already known about the number is asked first — a
-     * contact marked invalid, a line an earlier lookup called a landline or a nonFixedVoip without
-     * texting (kept on the person) — so none of them pays for another lookup.
+     * contact marked invalid, a line an earlier lookup called a landline or a VoIP without texting
+     * (kept on the person) — so none of them pays for another lookup.
      */
     private function refusalForLine(Delivery $delivery, string $to): ?TransportResult
     {
@@ -195,7 +195,11 @@ class SmsTransport implements Transport
             $people->setPhoneLandline($to, $verdict->isLandline());
         }
 
-        if ($verdict->code === LineVerdict::NON_FIXED_VOIP_CODE) {
+        // TODO: give a refused fixedVoip line a mark of its own once the frontend can show it. Until
+        // then it borrows the nonFixedVoip mark, so a later text to it reads "Non Fixed Voip".
+        $refusedVoipCodes = [LineVerdict::NON_FIXED_VOIP_CODE, LineVerdict::VOIP_WITHOUT_SMS_CODE];
+
+        if (in_array($verdict->code, $refusedVoipCodes, true)) {
             $people->markPhoneNonFixedVoip($to);
         }
 

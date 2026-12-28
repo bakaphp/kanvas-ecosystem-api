@@ -46,6 +46,7 @@ class AgentMessageApprovalHandler implements ApprovalHandlerInterface, ApprovalR
         // approval.status, not the lock, so unlocking alone leaves a live Approve button.
         MessageApproval::settle($message, MessageApproval::STATUS_APPROVED);
         $message->setUnlock();
+        $message->announceOnChannels();
 
         return [
             'message_id' => $message->getId(),

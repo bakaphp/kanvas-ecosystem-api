@@ -30,7 +30,8 @@ class RescheduleCalendarEventTool extends Tool
         . 'Pass the event_uuid from get_lead_ref appointments.upcoming[].uuid. The previous slot is '
         . 'freed automatically (the appointment is moved in place, not duplicated). '
         . 'Check get_user_availability first so the new time is real. '
-        . 'When the result has lead_notified: true the lead was already emailed the new time — do not send your own.';
+        . 'When the result has lead_notified: true the lead was already emailed the new time — do not send your own. '
+        . 'Confirm the new time with the result\'s booked_time_spoken, never a weekday you worked out yourself.';
 
     #[Override]
     protected function properties(): array
@@ -110,8 +111,9 @@ class RescheduleCalendarEventTool extends Tool
         }
 
         try {
-            $start = Carbon::parse($start_datetime, $tz);
-            $end = Carbon::parse($end_datetime, $tz);
+            // A value that carries its own offset keeps it when parsed, and the calendar stores the company's clock.
+            $start = Carbon::parse($start_datetime, $tz)->setTimezone($tz);
+            $end = Carbon::parse($end_datetime, $tz)->setTimezone($tz);
         } catch (Throwable $e) {
             return [
                 'status' => 'error',

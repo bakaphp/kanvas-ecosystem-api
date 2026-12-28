@@ -13,15 +13,19 @@ use Kanvas\Social\Messages\Models\AppModuleMessage;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
+use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /**
  * The one write this agent has, and it only reaches the ledger. Evidence is checked against the
  * dealer's own messages: a finding the model cannot point at does not get recorded.
+ * One review turn records one finding per problem it finds, so the run budget is per finding, not per
+ * tool name: an eleventh finding aborted the whole review (KANVAS-ECOSYSTEM-741).
  */
 class RecordSupervisorFindingTool extends Tool
 {
     use ScopedToSupervisedDealer;
+    use TrackByInputs;
 
     private const array SEVERITIES = [Audit::SEVERITY_CRITICAL, Audit::SEVERITY_HIGH, Audit::SEVERITY_MEDIUM];
 

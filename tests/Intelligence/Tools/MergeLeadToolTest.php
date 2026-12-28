@@ -7,7 +7,9 @@ namespace Tests\Intelligence\Tools;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Guild\Leads\Models\LeadParticipant;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\MergeLeadTool;
 use Tests\TestCase;
@@ -100,6 +102,49 @@ class MergeLeadToolTest extends TestCase
         $this->assertSame(1, LeadParticipant::where('leads_id', $target->getId())->count());
     }
 
+    /**
+     * leads_attempt is unique on (leads_id, format), and format is null on every attempt that is not a
+     * provider's original payload: those must all move, and only a second original is dropped.
+     */
+    public function testMovesEveryOrdinaryAttemptAndKeepsOneOriginalPayload(): void
+    {
+        $source = $this->makeLead();
+        $target = $this->makeLead();
+
+        foreach ([$source, $source, $target] as $lead) {
+            $this->makeAttempt($lead);
+        }
+        $this->makeAttempt($source, LeadAttemptFormatEnum::ADF);
+        $kept = $this->makeAttempt($target, LeadAttemptFormatEnum::ADF);
+
+        $result = $this->tool()->__invoke(
+            source_lead_id: $source->getId(),
+            target_lead_id: $target->getId(),
+        );
+
+        $this->assertSame('success', $result['status']);
+        $this->assertSame(0, $source->attempts()->count());
+        $this->assertSame(3, $target->attempts()->whereNull('format')->count());
+        $this->assertSame(
+            [$kept->getId()],
+            $target->attempts()->where('format', LeadAttemptFormatEnum::ADF->value)->pluck('id')->all()
+        );
+    }
+
+    public function testMovesTheOriginalPayloadWhenTheTargetHasNone(): void
+    {
+        $source = $this->makeLead();
+        $target = $this->makeLead();
+        $moved = $this->makeAttempt($source, LeadAttemptFormatEnum::ADF);
+
+        $this->tool()->__invoke(
+            source_lead_id: $source->getId(),
+            target_lead_id: $target->getId(),
+        );
+
+        $this->assertSame($target->getId(), (int) $moved->fresh()->leads_id);
+    }
+
     public function testFillsContactDetailTheTargetIsMissing(): void
     {
         $source = $this->makeLead(['phone' => '8095551234', 'email' => 'source@example.com']);
@@ -185,6 +230,18 @@ class MergeLeadToolTest extends TestCase
     /**
      * @param array<string, mixed> $attributes
      */
+    private function makeAttempt(Lead $lead, ?LeadAttemptFormatEnum $format = null): LeadAttempt
+    {
+        return LeadAttempt::create([
+            'companies_id' => $lead->companies_id,
+            'apps_id' => $lead->apps_id,
+            'leads_id' => $lead->getId(),
+            'source' => 'merge test',
+            'format' => $format,
+            'processed' => 1,
+        ]);
+    }
+
     private function makeLead(array $attributes = []): Lead
     {
         $user = auth()->user();

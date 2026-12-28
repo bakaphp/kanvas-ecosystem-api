@@ -19,7 +19,7 @@ use Override;
  * Lists the current user's pending scheduled actions so the agent can answer "what have you got
  * scheduled for me?" and pick an id to cancel.
  */
-#[AgentTool(name: 'List Scheduled Actions', category: 'nervous_system')]
+#[AgentTool(name: 'List Scheduled Actions', category: 'nervous_system', readOnly: true)]
 class ListScheduledActionsTool extends Tool
 {
     use HasKanvasContext;

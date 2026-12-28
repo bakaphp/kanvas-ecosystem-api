@@ -19,7 +19,7 @@ use Override;
  * what an employee's entitlement is seeded from. Without this the agent has to guess policy names
  * before every write, and a guessed name is the most common way the leave tools fail.
  */
-#[AgentTool(name: 'List Leave Types', category: 'human_resources')]
+#[AgentTool(name: 'List Leave Types', category: 'human_resources', readOnly: true)]
 class ListLeaveTypesTool extends Tool
 {
     use HasKanvasContext;

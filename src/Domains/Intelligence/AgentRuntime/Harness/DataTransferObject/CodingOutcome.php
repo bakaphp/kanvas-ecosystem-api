@@ -49,6 +49,12 @@ final readonly class CodingOutcome
         return new self(CodingOutcomeEnum::RAN, $diff, reply: $reply);
     }
 
+    /** The plan is the run's reply; it is kept as the task's `worker_summary` until it is built. */
+    public static function planned(string $plan): self
+    {
+        return new self(CodingOutcomeEnum::PLANNED, new HarnessDiff(), reply: $plan);
+    }
+
     /**
      * @param array{pushed: bool, branch?: string, files?: int, error?: string, pull_request?: string, pull_request_error?: string} $push
      */
@@ -59,6 +65,17 @@ final readonly class CodingOutcome
         ?int $decidedByUserId = null,
     ): self {
         $branch = $push['branch'] ?? $fallbackBranch;
+
+        if (self::hadNothingToPush($push)) {
+            return new self(
+                CodingOutcomeEnum::NOTHING_TO_PUSH,
+                $diff,
+                reason: 'The run left no uncommitted changes in its folder, so nothing was pushed.'
+                    . ($branch !== null ? ' Branch `' . $branch . '` was not updated.' : ''),
+                branch: $branch,
+                decidedByUserId: $decidedByUserId,
+            );
+        }
 
         if (($push['pushed'] ?? false) !== true) {
             return new self(
@@ -79,6 +96,14 @@ final readonly class CodingOutcome
             pullRequestError: $push['pull_request_error'] ?? null,
             decidedByUserId: $decidedByUserId,
         );
+    }
+
+    /**
+     * @param array{pushed: bool, files?: int, error?: string} $push
+     */
+    public static function hadNothingToPush(array $push): bool
+    {
+        return ($push['pushed'] ?? false) !== true && ! isset($push['error']) && ($push['files'] ?? null) === 0;
     }
 
     public static function pushRejected(?string $reason, ?int $decidedByUserId, ?string $branch): self
@@ -150,6 +175,7 @@ final readonly class CodingOutcome
             CodingOutcomeEnum::PUSHED => $this->pushedLine(),
             CodingOutcomeEnum::REVIEW_ONLY => 'Nothing has been pushed — the diff is waiting on the workspace for review.',
             CodingOutcomeEnum::RAN => 'The job was run-only: no files were meant to change, and none did. The handoff has what it found.',
+            CodingOutcomeEnum::PLANNED => 'Reply to change it, or approve it and the build starts from this plan.',
             default => (string) $this->reason,
         };
     }

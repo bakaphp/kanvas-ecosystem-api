@@ -13,6 +13,7 @@ use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
+use Kanvas\SystemModules\Models\SystemModules;
 use Tests\TestCase;
 
 class MessageTest extends TestCase
@@ -1225,6 +1226,39 @@ class MessageTest extends TestCase
 
         $this->assertTrue(Channel::where('slug', $channelUuid)->exists());
         $this->assertCount(1, Channel::where('slug', $channelUuid)->first()->messages);
+    }
+
+    public function testMessagesToANewSlugWithAnEntityShareOneChannelOwnedByTheEntity(): void
+    {
+        $messageType = MessageType::factory()->create();
+        $channelSlug = 'people-ai-assist-' . Str::uuid()->toString();
+        $systemModule = SystemModules::getById(1, app(Apps::class));
+        $mutation = '
+            mutation createMessage($input: MessageInput!) {
+                createMessage(input: $input) {
+                    id
+                }
+            }
+        ';
+
+        foreach (range(1, 2) as $ignored) {
+            $this->graphQL($mutation, [
+                'input' => [
+                    'message' => fake()->text(),
+                    'message_verb' => $messageType->verb,
+                    'system_modules_id' => $systemModule->getId(),
+                    'entity_id' => '1',
+                    'channel_slug' => $channelSlug,
+                ],
+            ])->assertSuccessful();
+        }
+
+        $channels = Channel::where('slug', $channelSlug)->get();
+
+        $this->assertCount(1, $channels);
+        $this->assertSame(1, (int) $channels->first()->entity_id);
+        $this->assertSame($systemModule->model_name, $channels->first()->entity_namespace);
+        $this->assertCount(2, $channels->first()->messages()->get());
     }
 
     public function testCreateMessageInChannelByUuid()

@@ -95,7 +95,7 @@ class ReceiveCustomerPoAction
             return CustomerPoIntakeResult::needsAttention(['There is no PO file or text to read.']);
         }
 
-        if (! $parsed->isParsed()) {
+        if (! $parsed->isParsed() && ! $parsed->needsReadingCheck) {
             return CustomerPoIntakeResult::needsAttention($parsed->warnings, $parsed);
         }
 
@@ -106,9 +106,11 @@ class ReceiveCustomerPoAction
 
         if ($customer === null) {
             $named = $parsed->buyerName ?? 'no name on the PO';
+            $similar = $resolver->similarNames($parsed);
+            $suggestion = $similar === [] ? '' : ' Similar customers: ' . implode(', ', $similar) . '.';
 
             return CustomerPoIntakeResult::needsAttention(
-                ["Could not tell which client this PO is from ({$named}). Which client is it?"],
+                ["Could not tell which client this PO is from ({$named}).{$suggestion} Which client is it?"],
                 $parsed,
             );
         }
@@ -136,6 +138,7 @@ class ReceiveCustomerPoAction
         $salesOrder->review = new CustomerPoReviewService()->review(
             $lines,
             pricesVerified: $this->pricesAreTheClients($erp, $customer),
+            readingDoubts: $parsed->needsReadingCheck ? $parsed->warnings : [],
         );
         $salesOrder->reviewed_at = Carbon::now();
         $salesOrder->intake_source = $this->submission->source;
@@ -221,7 +224,7 @@ class ReceiveCustomerPoAction
     }
 
     /**
-     * Unreadable lines (no quantity) are not lines: the review holds them as differences until a person says
+     * Unreadable lines (no quantity above zero) are not lines: the review holds them as differences until a person says
      * what they are.
      *
      * @param list<MatchedCustomerPoLine> $lines

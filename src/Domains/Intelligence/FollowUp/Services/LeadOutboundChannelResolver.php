@@ -41,8 +41,8 @@ final class LeadOutboundChannelResolver
             return [];
         }
 
-        // Contact-level opt-outs alone are not enough: a stop request flags the lead and the person,
-        // and a lead created after that request carries deliverable contacts it must not use.
+        // Contact-level opt-outs alone are not enough: do-not-contact flags the lead and the person,
+        // and a lead created after that carries deliverable contacts it must not use.
         if ((bool) $lead->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value)
             || (bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value)
         ) {

@@ -56,8 +56,8 @@ final class LeadConnectedStatusTest extends TestCase
     {
         $lead = $this->lead();
 
-        $lead->markConnectedOnEngage();
-        $lead->markConnectedOnEngage();
+        $this->assertTrue($lead->markConnectedOnEngage(), 'the first reply');
+        $this->assertFalse($lead->markConnectedOnEngage(), 'a later one');
 
         $this->assertTrue($lead->isConnectedOnEngage());
         $this->assertFalse($lead->isConnectedOnCrm());

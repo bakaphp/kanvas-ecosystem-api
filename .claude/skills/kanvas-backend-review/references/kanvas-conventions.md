@@ -222,6 +222,7 @@ A `KanvasActivity` must not throw or `report()` for a business condition — emp
 - A model exposing `files:` in GraphQL needs `HasLightHouseCache` + `getGraphTypeName()` + an observer `updating()` that clears the cache. Missing the trait silently disables invalidation; uploads do not appear until the cache expires.
 - Owned children (FK points only here, orphan would be invalid, back-relation is non-null in the schema) belong in `$cascadeDeletes`. Orphans fatal the resolver with `InvariantViolation`.
 - GraphQL types expose the relation **or** the FK id, never both — and relation directives always name the method (`@belongsTo(relation: "company")`). Never expose `apps_id`.
+- Schema files under `graphql/schemas/` are Prettier-formatted. Format every one the change touches (the command is in `SKILL.md` Step 4). Rule home: `graphql/schemas/CLAUDE.md`.
 
 ### Tests are part of done
 

@@ -22,7 +22,7 @@ use Override;
  * Self-service: the caller's own expenses, in any state. Answers "did that dinner ever get approved"
  * — which what_does_the_company_owe_me cannot, because that one only counts approved-and-unpaid.
  */
-#[AgentTool(name: 'List My Expenses', category: 'accounting')]
+#[AgentTool(name: 'List My Expenses', category: 'accounting', readOnly: true)]
 class ListMyExpensesTool extends Tool
 {
     use HasKanvasContext;

@@ -43,6 +43,16 @@ class UsersInvite extends BaseModel
     }
 
     /**
+     * Admins manage every invite of the company, everyone else the ones they sent.
+     */
+    public function scopeReadableByCurrentUser(Builder $query): Builder
+    {
+        $user = auth()->user();
+
+        return $user->isAdmin() ? $query : $query->where('users_id', $user->getId());
+    }
+
+    /**
      * Get the user that owns the UsersInvite.
      */
     public function user(): BelongsTo

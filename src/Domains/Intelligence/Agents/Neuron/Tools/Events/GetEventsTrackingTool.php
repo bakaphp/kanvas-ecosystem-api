@@ -17,7 +17,7 @@ use Override;
  * goal (enrolled vs goal, % of goal). This is the read side of follow-up — which events are behind
  * and need a push. Company-scoped.
  */
-#[AgentTool(name: 'Get Events Tracking', category: 'events')]
+#[AgentTool(name: 'Get Events Tracking', category: 'events', readOnly: true)]
 class GetEventsTrackingTool extends Tool
 {
     use HasKanvasContext;

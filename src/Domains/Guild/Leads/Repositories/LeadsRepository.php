@@ -46,6 +46,15 @@ class LeadsRepository
     }
 
     /**
+     * Every lead the person owns, Duplicate ones too: what was said on a lead stays part of the
+     * person's history after the lead is marked a duplicate.
+     */
+    public static function getPeopleLeads(People $people): Builder
+    {
+        return self::leadsForPeople($people);
+    }
+
+    /**
      * The person's own leads that count for their AI settings: a co-buyer's seat on someone else's
      * lead does not, and neither does a deleted or Duplicate lead.
      */

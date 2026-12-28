@@ -31,6 +31,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\GetSalesSummaryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LeadRefTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListOrganizationPeopleTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListPeopleTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListRecentActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListStaleLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\PastOpportunitiesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReadLeadActivityTool;
@@ -65,6 +66,8 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListNervousSystemPlans
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListProjectsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\GetAgentSpendTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\SetDailyBudgetTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\RememberKnowledgeTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -158,7 +161,10 @@ class CompanyBrainAgent extends SystemUserAgent
             new SearchLeadsTool()->withContext($app, $company, $user),
             new FindLeadsByTraitsTool()->withContext($app, $company, $user),
             new ListStaleLeadsTool()->withContext($app, $company, $user),
+            new ListRecentActivityTool()->withContext($app, $company, $user),
             new GetMessageUsageReportTool()->withContext($app, $company, $user),
+            new GetAgentSpendTool()->withContext($app, $company, $user),
+            new SetDailyBudgetTool()->withContext($app, $company, $user)->forRequestingUser($person),
             new ListProjectsTool()->withContext($app, $company, $user),
             new ListAssignedWorkTool()->withContext($app, $company, $user),
             new ListNervousSystemPlansTool()->withContext($app, $company, $user),

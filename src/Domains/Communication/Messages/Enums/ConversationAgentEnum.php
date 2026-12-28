@@ -13,4 +13,10 @@ enum ConversationAgentEnum: string
     case SETTING = 'sales_agent_id';
 
     case DEFAULT_NAME = 'Sally';
+
+    /**
+     * A company whose agent is not called Sally names it here. A name that matches nobody is
+     * skipped. Read through CompanySalesAgentLocatorService, never by hand.
+     */
+    case NAME_SETTING = 'sales_assist_agent_name';
 }

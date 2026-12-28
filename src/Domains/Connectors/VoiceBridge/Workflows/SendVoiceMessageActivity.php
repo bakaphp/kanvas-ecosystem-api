@@ -57,11 +57,11 @@ class SendVoiceMessageActivity extends KanvasActivity
                     ->where('name', AgentEnum::VOICE_OUTREACH->value)
                     ->firstOrFail();
 
-                $phone = Str::normalizePhoneNumber(
-                    $lead->people->getCellPhones()->first()?->value
-                    ?? $lead->people->getAllPhones()->first()?->value
-                    ?? ''
-                );
+                $phone = Str::normalizePhoneNumber($lead->people->phoneToCall() ?? '');
+
+                if ($phone === '') {
+                    return ['success' => false, 'message' => 'Lead has no phone number that can be called'];
+                }
 
                 $sessionId = VoiceBridgeService::buildOutboundSessionId(
                     (string) $lead->getId(),

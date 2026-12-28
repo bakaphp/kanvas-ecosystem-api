@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Concerns;
 
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Database\Eloquent\Model;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Actions\CreateEntityNotesChannelAction;
 use Kanvas\Guild\Models\BaseModel;
@@ -28,8 +29,15 @@ trait RecordsEntityNotes
      */
     abstract protected function noteEntityLabel(): string;
 
-    private function postNoteToEntityChannel(BaseModel $entity, array $input, UserInterface $user): Message
-    {
+    /**
+     * @param Model|null $linkedEntity What else the note is about; the rules that react to it find it linked.
+     */
+    private function postNoteToEntityChannel(
+        BaseModel $entity,
+        array $input,
+        UserInterface $user,
+        ?Model $linkedEntity = null
+    ): Message {
         $app = $entity->app;
 
         $channel = isset($input['channel_id'])
@@ -44,6 +52,7 @@ trait RecordsEntityNotes
                 type: MessageTypeService::getOrCreate($app, $input['message_verb'] ?? 'comment'),
                 message: $input['message'],
             ),
+            linkedEntity: $linkedEntity,
         )->execute();
 
         // Attaching by hand rather than through MessageInput::channel_slug: on a slug miss

@@ -28,6 +28,7 @@ use Kanvas\Guild\Campaigns\Services\UserCampaignAudienceService;
 use Kanvas\Guild\Campaigns\Support\CampaignRouting;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ConsentGuard;
 use Kanvas\Notifications\Actions\EnsureMarketingNotificationTypeAction;
 use Kanvas\Notifications\Actions\LiftEmailSuppressionAction;
 use Kanvas\Notifications\Models\EmailSuppression;
@@ -202,30 +203,35 @@ final class CampaignProviderEventsTest extends TestCase
         $this->assertSame(CampaignRecipientStatusEnum::SENT->value, $resend->refresh()->status);
     }
 
-    public function testAComplaintAfterTheRowWasPrunedStillTurnsMarketingOffAndFlagsThePerson(): void
+    public function testAComplaintAfterTheRowWasPrunedTurnsMarketingOffAndOptsOutOnlyThatAddress(): void
     {
         $row = $this->sentRow(CampaignRecipientStatusEnum::DELIVERED);
         $user = $this->userOf($row);
         $person = $this->personWithEmail($this->sender, $user->email);
+        $person->addEmail('second-address@example.test');
         $event = $this->event($row, DeliveryStatusEnum::DELIVERED, CampaignEffectEventEnum::COMPLAINED);
         $this->pruneRow($row);
 
         $this->record($event);
 
         $this->assertFalse($this->marketingEnabled($user));
-        $this->assertTrue((bool) $person->refresh()->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertTrue($this->isOptedOut($person, $user->email));
+        $this->assertFalse($this->isOptedOut($person, 'second-address@example.test'));
+        $this->assertFalse((bool) $person->refresh()->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
     }
 
-    public function testAnUnsubscribeFlagsOnlyPeopleOfTheSendingCompany(): void
+    public function testAnUnsubscribeOptsOutTheAddressOnlyInTheSendingCompany(): void
     {
         $row = $this->sentRow(CampaignRecipientStatusEnum::DELIVERED);
         $user = $this->userOf($row);
+        $here = $this->personWithEmail($this->sender, $user->email);
         $elsewhere = $this->personWithEmail(Companies::factory()->create(), $user->email);
 
         $this->record($this->event($row, DeliveryStatusEnum::DELIVERED, CampaignEffectEventEnum::UNSUBSCRIBED));
 
         $this->assertFalse($this->marketingEnabled($user));
-        $this->assertFalse((bool) $elsewhere->refresh()->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertTrue($this->isOptedOut($here, $user->email));
+        $this->assertFalse($this->isOptedOut($elsewhere, $user->email));
     }
 
     public function testABadSignatureDoesNothing(): void
@@ -360,7 +366,7 @@ final class CampaignProviderEventsTest extends TestCase
         $this->assertFalse($this->marketingEnabled($user));
     }
 
-    public function testAnUnsubscribeFromAUserWhoNoLongerExistsStillFlagsThePerson(): void
+    public function testAnUnsubscribeFromAUserWhoNoLongerExistsStillOptsOutTheAddress(): void
     {
         $row = $this->sentRow(CampaignRecipientStatusEnum::DELIVERED);
         $campaign = $this->campaignOf($row);
@@ -379,7 +385,7 @@ final class CampaignProviderEventsTest extends TestCase
             email: 'gone-user@example.test',
         ));
 
-        $this->assertTrue((bool) $person->refresh()->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertTrue($this->isOptedOut($person, 'gone-user@example.test'));
     }
 
     public function testAPermanentFailureStoresTheProviderMessageAsTheRowReason(): void
@@ -695,6 +701,11 @@ final class CampaignProviderEventsTest extends TestCase
         }
 
         return null;
+    }
+
+    private function isOptedOut(People $person, string $email): bool
+    {
+        return ConsentGuard::isDestinationOptedOut($person->refresh(), $email, isEmail: true);
     }
 
     private function personWithEmail(Companies $company, string $email): People

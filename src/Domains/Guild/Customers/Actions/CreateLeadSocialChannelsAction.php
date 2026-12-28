@@ -6,10 +6,11 @@ namespace Kanvas\Guild\Customers\Actions;
 
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
-use Kanvas\Connectors\SalesAssist\Actions\CreateAIAssistChannelAction;
 use Kanvas\Connectors\SalesAssist\Actions\CreateSocialChannelForContactAction;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
 
 class CreateLeadSocialChannelsAction
 {
@@ -17,7 +18,7 @@ class CreateLeadSocialChannelsAction
         protected readonly Lead $lead,
         protected readonly Apps $app,
         protected readonly array $params,
-        protected readonly int $agentId,
+        protected readonly ?int $agentId,
     ) {
     }
 
@@ -33,7 +34,8 @@ class CreateLeadSocialChannelsAction
             return;
         }
 
-        $contacts = $contacts->sortBy('contacts_types_id');
+        // Every contact channel needs an agent for its session. AI Assist finds its own below.
+        $contacts = $this->agentId !== null ? $contacts->sortBy('contacts_types_id') : [];
 
         foreach ($contacts as $contact) {
             /**
@@ -65,7 +67,7 @@ class CreateLeadSocialChannelsAction
                     ->first(fn ($channel) => str_contains(strtolower($channel->name), strtolower($defaultChannel)));
 
                 if ($matchedChannel) {
-                    $this->lead->set(LeadsConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value, $matchedChannel->uuid);
+                    new ChannelPreferenceService($this->lead)->suggestPreferredChannel($matchedChannel);
                 }
             }
         }

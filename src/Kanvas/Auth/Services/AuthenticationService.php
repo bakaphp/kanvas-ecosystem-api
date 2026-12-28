@@ -9,6 +9,7 @@ use Baka\Support\Password;
 use Baka\Users\Contracts\UserAppInterface;
 use Baka\Users\Contracts\UserInterface;
 use Exception;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException as EloquentModelNotFoundException;
 use Illuminate\Support\Facades\Hash;
 use Kanvas\Apps\Models\Apps;
@@ -47,13 +48,13 @@ class AuthenticationService
         $email = $loginInput->getEmail();
 
         $userAssociatedAppQuery = UsersAssociatedApps::notDeleted()
-            ->where('email', $email)
+            ->where(
+                fn (Builder $query) => $query
+                    ->where('email', $email)
+                    ->when($displayNameLogin, fn (Builder $query) => $query->orWhere('displayname', $email))
+            )
             ->where('companies_id', AppEnums::GLOBAL_COMPANY_ID->getValue())
             ->where('apps_id', $app->getId());
-
-        if ($displayNameLogin) {
-            $userAssociatedAppQuery->orWhere('displayname', $email);
-        }
 
         $userAssociatedApp = $userAssociatedAppQuery->first();
 

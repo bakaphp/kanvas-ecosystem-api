@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Baka\Support\Url;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Actions\Models\CompanyAction;
+use Kanvas\ActionEngine\Engagements\Actions\AttachLeadActionToPeopleChannelsAction;
 use Kanvas\ActionEngine\Engagements\Actions\AttachUploadedFilesToLeadAction;
 use Kanvas\ActionEngine\Engagements\DataTransferObject\Engagement as EngagementData;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
@@ -22,7 +23,8 @@ use Kanvas\Users\Models\Users;
 /**
  * Everything CreateEngagementAction does only because the reference is a lead: following it, its
  * receiver and branch, the legacy landing-page link built from lead params, the per-lead link memo,
- * the lead channel and the uploaded files. An engagement on any other reference skips all of it.
+ * the lead channel, the conversations of its people and the uploaded files. An engagement on any other
+ * reference skips all of it.
  */
 class LeadEngagementHooks
 {
@@ -165,8 +167,12 @@ class LeadEngagementHooks
         new AttachUploadedFilesToLeadAction($this->lead, $this->engagementData->data)->execute();
     }
 
-    public function addToChannel(Message $message, Users $user): ChannelModel
+    public function addToChannel(Message $message, Users $user, People $sentTo): ChannelModel
     {
-        return $this->lead->addToDefaultChannel($message, $user);
+        $channel = $this->lead->addToDefaultChannel($message, $user);
+
+        new AttachLeadActionToPeopleChannelsAction($this->lead, $sentTo, $message)->execute();
+
+        return $channel;
     }
 }

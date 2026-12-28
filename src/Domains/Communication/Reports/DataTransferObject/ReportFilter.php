@@ -13,6 +13,8 @@ use Kanvas\Exceptions\ValidationException;
  */
 final readonly class ReportFilter
 {
+    public const array SENDER_TYPES = ['agent', 'user'];
+
     /**
      * @param class-string|null $entityType a model from `communication.report_entities`
      */
@@ -25,7 +27,8 @@ final readonly class ReportFilter
         public ?ChannelTypeEnum $channel = null,
         public bool $campaignsOnly = false,
         public ?string $entityType = null,
-        public ?int $entityId = null
+        public ?int $entityId = null,
+        public ?string $senderType = null
     ) {
     }
 
@@ -50,7 +53,8 @@ final readonly class ReportFilter
             channel: self::channel($args['channel'] ?? null),
             campaignsOnly: (bool) ($args['campaigns_only'] ?? false),
             entityType: $entityType,
-            entityId: $id('entity_id')
+            entityId: $id('entity_id'),
+            senderType: self::senderType($args['sender_type'] ?? null)
         );
     }
 
@@ -68,7 +72,8 @@ final readonly class ReportFilter
             channel: $this->channel,
             campaignsOnly: $this->campaignsOnly,
             entityType: $this->entityType,
-            entityId: $this->entityId
+            entityId: $this->entityId,
+            senderType: $this->senderType
         );
     }
 
@@ -86,7 +91,8 @@ final readonly class ReportFilter
             && $this->organizationId === null
             && $this->leadId === null
             && $this->userId === null
-            && $this->entityId === null;
+            && $this->entityId === null
+            && $this->senderType === null;
     }
 
     /**
@@ -113,6 +119,20 @@ final readonly class ReportFilter
         $key = array_search($class, config('communication.report_entities'), true);
 
         return $key === false ? null : (string) $key;
+    }
+
+    /**
+     * The sender a request recorded (`Sender::forAgent()` / `forUser()`): the AI or a teammate.
+     */
+    private static function senderType(mixed $type): ?string
+    {
+        if ($type === null || $type === '') {
+            return null;
+        }
+
+        return in_array($type, self::SENDER_TYPES, true)
+            ? (string) $type
+            : throw new ValidationException('Unknown sender_type ' . $type . '. Use agent or user.');
     }
 
     private static function channel(mixed $channel): ?ChannelTypeEnum

@@ -244,16 +244,8 @@ class PushLeadNotesActivity extends KanvasActivity
     protected function handleSpecialCases(Message $message, Lead $lead, mixed $eLeadOpportunity): void
     {
         $messageData = $message->getMessage();
-        $verb = $messageData['verb'] ?? '';
-        $status = $messageData['status'] ?? '';
-        $messageDataData = $messageData['data'] ?? [];
 
-        $verbs = [ActionEnum::CO_SIGNER->value, ActionEnum::CREDIT_APP->value, ActionEnum::GET_DOCS->value];
-        $isVerbInArray = in_array($verb, $verbs);
-        $isStatusSubmitted = $status === ActionStatusEnum::SUBMITTED->value;
-        $isGetDocsWithoutDriversLicense = $verb === ActionEnum::GET_DOCS->value && ! isset($messageDataData[3]); //3 is drivers license
-
-        if ($isVerbInArray && $isStatusSubmitted && ! $isGetDocsWithoutDriversLicense) {
+        if (ActionEnum::isReadyToImport($messageData)) {
             $text = is_string($messageData['text'] ?? null) ? $messageData['text'] : '';
             $baseComment = $lead->people->getDisplayName() . ' ' . $text . ' is ready to be imported into eLead. ';
 

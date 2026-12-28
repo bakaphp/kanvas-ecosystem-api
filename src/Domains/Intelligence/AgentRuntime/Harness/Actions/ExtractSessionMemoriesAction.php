@@ -10,6 +10,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MemoryCategoryEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\CodingRepositoryMemory;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\HandoffJson;
 
 /**
  * Turns a finished session's handoff into individual memories about the repository.
@@ -29,6 +30,8 @@ class ExtractSessionMemoriesAction
 
     public function __construct(
         private readonly AgentTaskSession $session,
+        /** What a run without a handoff said instead. */
+        private readonly ?string $report = null,
     ) {
     }
 
@@ -38,7 +41,7 @@ class ExtractSessionMemoriesAction
     public function execute(): array
     {
         $repoSlug = Str::trimToNull($this->session->repo_slug);
-        $handoff = Str::trimToNull((string) $this->session->handoff);
+        $handoff = Str::trimToNull($this->report ?? (string) $this->session->handoff);
 
         // Without a repository there is nothing for a memory to be *about* — a lesson from an anonymous
         // scratch directory has nowhere useful to apply.
@@ -46,8 +49,14 @@ class ExtractSessionMemoriesAction
             return [];
         }
 
-        $claims = $this->dedupe($this->claimsFrom($handoff));
+        $report = HandoffJson::decode($handoff) ?? [];
+        $claims = $this->dedupe($this->claimsFrom($report));
         $stored = [];
+
+        // Counted, never stored: agents reword a lesson they report again, so being used is what ranks it.
+        foreach (array_slice($this->strings($report['helped'] ?? null), 0, self::MAX_PER_SESSION) as $line) {
+            $this->bumpExisting($repoSlug, CodingRepositoryMemory::hashFor($line));
+        }
 
         foreach (array_slice($claims, 0, self::MAX_PER_SESSION) as $claim) {
             $memory = $this->remember($repoSlug, $claim['category'], $claim['content']);
@@ -87,16 +96,13 @@ class ExtractSessionMemoriesAction
     }
 
     /**
+     * Decisions stay in the pull request: they explain one change, and a rule that outlives it is a convention.
+     *
+     * @param array<string, mixed> $decoded
      * @return list<array{category: MemoryCategoryEnum, content: string}>
      */
-    private function claimsFrom(string $handoff): array
+    private function claimsFrom(array $decoded): array
     {
-        $decoded = $this->decode($handoff);
-
-        if ($decoded === null) {
-            return [];
-        }
-
         $claims = [];
 
         foreach ($this->strings($decoded['gotchas'] ?? null) as $text) {
@@ -111,121 +117,7 @@ class ExtractSessionMemoriesAction
             $claims[] = ['category' => MemoryCategoryEnum::CONVENTION, 'content' => $text];
         }
 
-        // Decisions carry their reasoning, and the reasoning is the part worth keeping: "we did X"
-        // without "because Y" reads as an instruction to the next agent rather than as context.
-        foreach ($this->decisions($decoded['decisions'] ?? null) as $text) {
-            $claims[] = ['category' => MemoryCategoryEnum::DECISION, 'content' => $text];
-        }
-
         return $claims;
-    }
-
-    /**
-     * The handoff is asked for as bare JSON, but models wrap it in prose or a fenced block often enough
-     * that refusing those would throw away most of what we asked for.
-     *
-     * Candidates are tried in order of how likely they are to be the real payload. A fenced block wins,
-     * then each balanced `{...}` span. A greedy "first brace to last brace" match looks like it would
-     * work and does not: prose mentioning `{placeholder}` before the JSON swallows both into one
-     * unparseable string, and the extraction silently yields nothing.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function decode(string $handoff): ?array
-    {
-        foreach ($this->jsonCandidates($handoff) as $candidate) {
-            $decoded = json_decode(trim($candidate), true);
-
-            if (is_array($decoded)) {
-                /** @var array<string, mixed> $decoded */
-                return $decoded;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function jsonCandidates(string $handoff): array
-    {
-        $candidates = [$handoff];
-
-        if (preg_match('/```(?:json)?\s*(\{.*?\})\s*```/s', $handoff, $fenced) === 1) {
-            $candidates[] = $fenced[1];
-        }
-
-        return [...$candidates, ...$this->balancedObjects($handoff)];
-    }
-
-    /**
-     * Every balanced `{...}` span, longest first — the handoff object contains nested objects, so the
-     * outermost balanced span is the one wanted. Quoted strings are skipped so a brace inside a value
-     * cannot end the scan early.
-     *
-     * Counted in BYTES, because `$text[$i]` and `substr()` are byte operations. `mb_strlen` here made
-     * the loop stop short of the end of any string holding a multi-byte character — so a handoff
-     * written in Spanish lost its memories and reported none, rather than failing.
-     *
-     * @return list<string>
-     */
-    private function balancedObjects(string $text): array
-    {
-        $spans = [];
-        $length = strlen($text);
-
-        for ($start = 0; $start < $length; $start++) {
-            if ($text[$start] !== '{') {
-                continue;
-            }
-
-            $depth = 0;
-            $inString = false;
-            $escaped = false;
-
-            for ($i = $start; $i < $length; $i++) {
-                $char = $text[$i];
-
-                if ($escaped) {
-                    $escaped = false;
-
-                    continue;
-                }
-
-                if ($char === '\\') {
-                    $escaped = true;
-
-                    continue;
-                }
-
-                if ($char === '"') {
-                    $inString = ! $inString;
-
-                    continue;
-                }
-
-                if ($inString) {
-                    continue;
-                }
-
-                if ($char === '{') {
-                    $depth++;
-                } elseif ($char === '}') {
-                    $depth--;
-
-                    if ($depth === 0) {
-                        $spans[] = substr($text, $start, $i - $start + 1);
-
-                        break;
-                    }
-                }
-            }
-        }
-
-        usort($spans, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
-
-        return $spans;
     }
 
     /**
@@ -253,41 +145,6 @@ class ExtractSessionMemoriesAction
             if ($text !== null && mb_strlen($text) >= self::MIN_LENGTH) {
                 $texts[] = $text;
             }
-        }
-
-        return $texts;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function decisions(mixed $value): array
-    {
-        if (! is_array($value)) {
-            return [];
-        }
-
-        $texts = [];
-
-        foreach ($value as $entry) {
-            if (is_string($entry)) {
-                $texts = [...$texts, ...$this->strings($entry)];
-
-                continue;
-            }
-
-            if (! is_array($entry)) {
-                continue;
-            }
-
-            $what = Str::trimToNull((string) ($entry['what'] ?? ''));
-            $why = Str::trimToNull((string) ($entry['why'] ?? ''));
-
-            if ($what === null) {
-                continue;
-            }
-
-            $texts[] = $why === null ? $what : $what . ' — ' . $why;
         }
 
         return $texts;

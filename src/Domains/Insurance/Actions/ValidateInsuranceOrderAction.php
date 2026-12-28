@@ -17,6 +17,7 @@ use Kanvas\Insurance\Services\InsurancePlanProductResolver;
 use Kanvas\Insurance\Services\InsuranceQuoteBinding;
 use Kanvas\Insurance\Services\InsuranceStatus;
 use Kanvas\Insurance\Services\InsuranceVehicleProduct;
+use Kanvas\Souk\Orders\Actions\ResolveCorporateOrderCreatorAction;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderItem;
 
@@ -28,6 +29,8 @@ class ValidateInsuranceOrderAction
         'shipping_price_gross_amount',
         'shipping_price_net_amount',
     ];
+
+    private ?int $buyerId = null;
 
     public function __construct(
         private readonly Order $order,
@@ -102,7 +105,9 @@ class ValidateInsuranceOrderAction
 
     private function assertOwnsVehicle(OrderItem $item): void
     {
-        if (! InsuranceVehicleProduct::isOwnedBy($item->variant?->product, $this->order->app, (int) $this->order->users_id)) {
+        $vehicle = $item->variant?->product;
+
+        if (! InsuranceVehicleProduct::isOwnedBy($vehicle, $this->order->app, $this->buyerId())) {
             throw new InsuranceValidationException('The vehicle does not belong to this account');
         }
     }
@@ -121,7 +126,7 @@ class ValidateInsuranceOrderAction
     {
         $quoteNumber = $this->data->quoteNumber ?? throw new InsuranceValidationException('Select a plan quote before contracting');
         $appId = $this->order->app->getId();
-        $userId = (int) $this->order->users_id;
+        $userId = $this->buyerId();
 
         $boundPlanId = InsuranceQuoteBinding::planIdFor($appId, $userId, $quoteNumber);
 
@@ -146,13 +151,19 @@ class ValidateInsuranceOrderAction
 
     private function assertQuoteNotContracted(): void
     {
+        $buyerId = $this->buyerId();
+
         $contracted = Order::query()
             ->fromApp($this->order->app)
-            ->where('users_id', $this->order->users_id)
             ->where('id', '!=', $this->order->getId())
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.data.quote_number')) = ?", [$this->data->quoteNumber])
+            ->whereRaw(
+                "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(metadata), metadata, '{}'), '$.data.quote_number')) = ?",
+                [(string) $this->data->quoteNumber]
+            )
             ->get()
-            ->contains(fn (Order $other): bool => $this->carriesLiveInsurance($other));
+            ->contains(
+                fn (Order $other): bool => self::buyerOf($other) === $buyerId && $this->carriesLiveInsurance($other)
+            );
 
         if ($contracted) {
             throw new InsuranceValidationException('This quote has already been contracted');
@@ -166,6 +177,28 @@ class ValidateInsuranceOrderAction
         }
 
         return InsuranceStatus::hasQuote($other);
+    }
+
+    private function buyerId(): int
+    {
+        return $this->buyerId ??= $this->resolveBuyer();
+    }
+
+    private function resolveBuyer(): int
+    {
+        $creator = new ResolveCorporateOrderCreatorAction($this->order);
+
+        if ($creator->metadataValue(ResolveCorporateOrderCreatorAction::CREATOR_METADATA_KEY) === null) {
+            return (int) $this->order->users_id;
+        }
+
+        return $creator->execute()?->getId()
+            ?? throw new InsuranceValidationException('The buyer does not belong to this company');
+    }
+
+    private static function buyerOf(Order $order): int
+    {
+        return new ResolveCorporateOrderCreatorAction($order)->execute()?->getId() ?? (int) $order->users_id;
     }
 
     private function resolver(): InsurancePlanProductResolver

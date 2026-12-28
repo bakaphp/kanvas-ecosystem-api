@@ -19,7 +19,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'List Overdue Invoices', category: 'accounting')]
+#[AgentTool(name: 'List Overdue Invoices', category: 'accounting', readOnly: true)]
 class ListOverdueInvoicesTool extends Tool
 {
     use HasKanvasContext;

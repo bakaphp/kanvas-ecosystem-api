@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
-use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\ReadAiSignalAdapter;
+use Kanvas\Connectors\ReadAi\ReadAiSignalAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Contracts\SignalSourceAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;

@@ -27,6 +27,7 @@ class DiscountData extends Data
         public ?DateTime $end_date = null,
         public bool $is_active = true,
         public ?int $usage_limit = null,
+        public ?int $free_shipping_rule_id = null,
     ) {
     }
 }

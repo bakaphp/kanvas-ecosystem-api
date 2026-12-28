@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddPersonNoteTool;
 use Kanvas\Social\Messages\Models\Message;
 use NeuronAI\Tools\TrackByInputs;
@@ -54,14 +55,19 @@ final class AddPersonNoteToolTest extends TestCase
      */
     public function testTheNoteNeverLandsInThePeopleConversationChannel(): void
     {
+        $user = auth()->user();
         $person = $this->seedPeople();
+        $conversation = new PeopleChannelService()->findOrCreateForPeople(
+            $person,
+            app(Apps::class),
+            $user->getCurrentCompany(),
+            $user
+        );
 
         $this->tool()->__invoke(person_id: $person->getId(), note: 'Internal: do not quote yet.');
 
-        $notes = $person->refresh()->notes;
-
-        $this->assertNotNull($notes);
-        $this->assertNotSame('people-channel-' . $person->getId(), $notes->slug);
+        $this->assertNotNull($this->latestNote($person));
+        $this->assertSame(0, $conversation->messages()->count());
     }
 
     public function testEmptyNoteIsRejected(): void
@@ -129,7 +135,7 @@ final class AddPersonNoteToolTest extends TestCase
 
     private function latestNote(People $person): ?Message
     {
-        return $person->refresh()->notes?->messages()->latest('messages.id')->first();
+        return $person->findDefaultChannel()?->messages()->latest('messages.id')->first();
     }
 
     private function latestNoteContent(People $person): string

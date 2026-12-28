@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Models;
 
+use Baka\Casts\Json;
 use Baka\Traits\DatabaseSearchableTrait;
 use Baka\Traits\SlugTrait;
 use Baka\Traits\UuidTrait;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 use Kanvas\Connectors\OpenClaw\SshClient;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineScopeEnum;
 use Kanvas\Intelligence\Models\BaseModel;
+use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Override;
 
 /**
@@ -21,6 +26,9 @@ use Override;
  * @property string $uuid
  * @property int $apps_id
  * @property int $companies_id
+ * @property int|null $users_id
+ * @property int|null $owner_agent_id
+ * @property string $scope
  * @property string $name
  * @property string $slug
  * @property string $host
@@ -32,6 +40,10 @@ use Override;
  * @property string|null $docker_network
  * @property string|null $private_host
  * @property string $runtime
+ * @property string|null $runner_token_hash
+ * @property string|null $runner_agent_version
+ * @property array<string, mixed>|null $runner_capabilities
+ * @property string|null $workspace_root
  * @property int $port_range_start
  * @property int $port_range_end
  * @property int $max_agents
@@ -43,6 +55,7 @@ use Override;
 class AgentMachine extends BaseModel
 {
     use CascadeSoftDeletes;
+    use EmitsLedgerEventsForEntity;
     use DatabaseSearchableTrait;
     use SlugTrait;
     use UuidTrait;
@@ -72,14 +85,17 @@ class AgentMachine extends BaseModel
 
     protected $hidden = [
         'ssh_private_key',
+        'runner_token_hash',
     ];
 
     #[Override]
     protected function casts(): array
     {
         return [
+            'owner_agent_id' => 'integer',
             'is_active' => 'boolean',
             'is_connected' => 'boolean',
+            'runner_capabilities' => Json::class,
         ];
     }
 
@@ -163,6 +179,128 @@ class AgentMachine extends BaseModel
     public function networkMode(): MachineNetworkModeEnum
     {
         return MachineNetworkModeEnum::tryFrom((string) $this->network_mode) ?? MachineNetworkModeEnum::SSH_EXEC;
+    }
+
+    public function machineScope(): MachineScopeEnum
+    {
+        return MachineScopeEnum::tryFrom((string) $this->scope) ?? MachineScopeEnum::COMPANY;
+    }
+
+    public function isOwnedBy(Agent $agent): bool
+    {
+        return self::ownedBy($agent)?->getId() === $this->getId();
+    }
+
+    public static function ownedBy(Agent $agent): ?self
+    {
+        /** @var self|null $machine */
+        $machine = self::query()
+            ->fromApp($agent->app)
+            ->where('companies_id', $agent->companies_id)
+            ->where('owner_agent_id', $agent->getId())
+            ->where('is_active', 1)
+            ->notDeleted()
+            ->first();
+
+        return $machine;
+    }
+
+    public static function hashRunnerToken(string $token): string
+    {
+        return hash('sha256', $token);
+    }
+
+    public static function findRunnerByToken(string $token): ?self
+    {
+        /** @var self|null $machine */
+        $machine = self::query()
+            ->where('runner_token_hash', self::hashRunnerToken($token))
+            ->where('network_mode', MachineNetworkModeEnum::RUNNER->value)
+            ->notDeleted()
+            ->first();
+
+        return $machine;
+    }
+
+    /**
+     * What the agent is told about the machine it runs on.
+     *
+     * @return array<string, mixed>
+     */
+    public function runnerSummary(): array
+    {
+        return [
+            'uuid' => $this->uuid,
+            'name' => $this->name,
+            'scope' => $this->machineScope()->value,
+            'runtime' => $this->runtimeMode()->value,
+            'company' => [
+                'id' => $this->companies_id,
+                'name' => $this->company?->name,
+            ],
+        ];
+    }
+
+    public function isRunner(): bool
+    {
+        return $this->networkMode() === MachineNetworkModeEnum::RUNNER;
+    }
+
+    /**
+     * A runner with no heartbeat for this long is treated like an SSH host that refuses the connection:
+     * callers fail fast instead of waiting out a command nobody will pick up.
+     */
+    public function isRunnerOnline(): bool
+    {
+        return $this->is_connected
+            && $this->last_ping_at !== null
+            && Carbon::parse($this->last_ping_at)->gt(now()->subSeconds(90));
+    }
+
+    /**
+     * Whether the machine's kanvas-agent reported a worker by that name (`shell`, `fs`, `events`): an
+     * older agent still connects, and a command it does not know would fail only when sent.
+     */
+    public function runnerSupports(string $worker): bool
+    {
+        foreach ((array) ($this->runner_capabilities['workers'] ?? []) as $reported) {
+            $available = is_array($reported) && ($reported['available'] ?? false) === true;
+
+            if ($available && ($reported['name'] ?? null) === $worker) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Reloads once before refusing: a copy held for minutes misses the heartbeats that landed in the database.
+     */
+    public function assertRunnerOnline(): void
+    {
+        if (! $this->isRunnerOnline()) {
+            $this->refresh();
+        }
+
+        if ($this->isRunnerOnline()) {
+            return;
+        }
+
+        if (! $this->is_connected) {
+            throw new AgentRuntimeUnreachableException(
+                'Machine ' . $this->name . ' is offline: its kanvas-agent is not connected.'
+            );
+        }
+
+        $since = $this->last_ping_at !== null
+            ? 'for ' . (int) Carbon::parse($this->last_ping_at)->diffInSeconds(now(), absolute: true) . ' seconds'
+            : 'yet';
+
+        throw new AgentRuntimeUnreachableException(
+            'Kanvas has not heard from machine ' . $this->name . ' ' . $since . ': its kanvas-agent is stopped, '
+            . 'or the machine or Kanvas is too busy to answer.'
+        );
     }
 
     public function searchableAs(): string

@@ -126,13 +126,7 @@ class PaymentMethodMutation
         $company = $user->getCurrentCompany();
         $input = $request['input'];
 
-        $paymentMethod = PaymentMethods::fromCompany($company)->fromApp($app)->where([
-            'id' => $request['id'],
-        ])->first();
-
-        if (! $paymentMethod) {
-            throw new ValidationException('Payment method not found');
-        }
+        $paymentMethod = $this->ownPaymentMethod($request['id']);
 
         if ($paymentMethod->processor) {
             $processor = app("payment.{$paymentMethod->processor}");
@@ -166,16 +160,7 @@ class PaymentMethodMutation
 
     public function deletePaymentMethod(mixed $root, array $request): bool
     {
-        $user = auth()->user();
-        $app = app(Apps::class);
-        $company = $user->getCurrentCompany();
-        $paymentMethod = PaymentMethods::fromCompany($company)->fromApp($app)->where([
-            'id' => $request['id'],
-        ])->first();
-
-        if (! $paymentMethod) {
-            throw new ValidationException('Payment method not found');
-        }
+        $paymentMethod = $this->ownPaymentMethod($request['id']);
 
         if ($paymentMethod->processor && $paymentMethod->stripe_card_id) {
             $processor = app("payment.{$paymentMethod->processor}");
@@ -187,13 +172,7 @@ class PaymentMethodMutation
 
     public function activatePaymentMethod(mixed $root, array $request): PaymentMethods
     {
-        $user = auth()->user();
-        $app = app(Apps::class);
-        $company = $user->getCurrentCompany();
-
-        $paymentMethod = PaymentMethods::fromCompany($company)->fromApp($app)->where([
-            'id' => $request['id'],
-        ])->firstOrFail();
+        $paymentMethod = $this->ownPaymentMethod($request['id']);
 
         if (empty($paymentMethod->processor)) {
             throw new ValidationException('Payment method has no processor configured');
@@ -269,5 +248,16 @@ class PaymentMethodMutation
         }
 
         return $sum % 10 === 0;
+    }
+
+    private function ownPaymentMethod(int|string $id): PaymentMethods
+    {
+        $user = auth()->user();
+
+        return PaymentMethods::fromCompany($user->getCurrentCompany())
+            ->fromApp(app(Apps::class))
+            ->where('users_id', $user->getId())
+            ->where('id', $id)
+            ->first() ?? throw new ValidationException('Payment method not found');
     }
 }

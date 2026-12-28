@@ -28,10 +28,13 @@ class StopContactTool extends Tool
 
     protected string $name = 'stop_contact';
 
-    protected ?string $description = 'Honor a prospect who asks to stop being contacted / unsubscribe / "stop" / "remove me" / "do not contact". '
+    protected ?string $description = 'Honor a prospect who asks to stop being contacted by the business: unsubscribe, '
+        . '"remove me from your list", "do not contact me". '
         . 'This is a full do-not-contact: it opts every phone AND email this person has out of future messages across '
         . 'SMS, WhatsApp and email, turns off automated replies on all of their leads, logs a note, and notifies a human. '
-        . 'Call it as soon as the prospect clearly asks to stop hearing from the business. '
+        . 'Call it only when the prospect clearly asks to stop hearing from the business. '
+        . 'The word "stop" on its own in a sentence is NOT a request: "I\'ll stop by tomorrow", "stop at the dealership", '
+        . '"my car stopped working" mean the conversation continues, so never call this tool for those. '
         . 'You may still send ONE short acknowledgement this turn (e.g. "Done — you won\'t hear from us again."), then stop.';
 
     #[Override]

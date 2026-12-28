@@ -258,11 +258,11 @@ class AccountsReceivableAgent extends SystemUserAgent
             new ReplyToEmailTool(),
         ]));
 
-        $tools = [...$tools, ...$this->accountingApprovalTools(), ...$this->customerPoIntakeTools()];
+        $person = $this->personAsking();
+        $tools = [...$tools, ...$this->accountingApprovalTools(), ...$this->customerPoIntakeTools($person)];
 
         // Books sales and journal entries from a file, and this agent reads inbound email: a forged export must not
         // land on its own, so it loads only when a real person is asking.
-        $person = $this->personAsking();
         if ($person !== null && $this->app !== null && $this->company !== null) {
             $tools[] = new ImportIssuedEcfExportTool()->withContext($this->app, $this->company, $person);
             $tools[] = new SendPersonEmailTool()->withContext($this->app, $this->company, $person, $this->agent);
@@ -392,7 +392,8 @@ class AccountsReceivableAgent extends SystemUserAgent
             . 'writing: ask the person how it was clarified and record it with resolve_po_difference, never invent '
             . 'the answer. An order that came through the PO intake (compared_with says so) was compared with our '
             . 'catalog and that customer\'s prices, not with a quote: say "our price", never "the quote", and there '
-            . 'the person\'s own decision settles a price or quantity difference ("billed at our price"), with no '
+            . 'the person\'s own decision settles a price, quantity or stock difference ("billed at our price"), with '
+            . 'no '
             . 'written answer from the customer needed. confirm_customer_order needs the person to tell you Operations confirmed the order is '
             . 'feasible. Operations\' answer is recorded with answer_customer_order (accept with firm etd and eta, or '
             . 'return with the reason). An order that is wrong, or that Operations returned, is corrected with '

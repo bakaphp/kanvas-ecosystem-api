@@ -7,6 +7,7 @@ namespace Kanvas\Guild\Customers\Listeners;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Guild\Customers\Events\PeopleCompanyUpdateEvent;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Messages\Events\AppModuleMessageCreatedEvent;
 
@@ -63,6 +64,15 @@ class UpdatePeopleMessageTimestampsListener implements ShouldQueue
             return;
         }
 
-        $appModuleMessage->entity?->people?->set('unread_message', 1);
+        $people = $appModuleMessage->entity?->people;
+
+        if ($people === null) {
+            return;
+        }
+
+        $people->set('unread_message', 1);
+
+        // A custom field saves no person, so the observer that announces a changed one never runs.
+        PeopleCompanyUpdateEvent::dispatch($people);
     }
 }

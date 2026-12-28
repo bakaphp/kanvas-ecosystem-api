@@ -6,6 +6,7 @@ namespace Kanvas\Guild\Customers\Actions;
 
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Event\Programs\Services\ProgramProgressService;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Duplicates\Actions\MarkDuplicateGroupsResolvedAction;
@@ -135,6 +136,12 @@ class MergePeopleAction
             targetId: $targetId,
             user: $this->user,
         )->execute();
+
+        try {
+            new ProgramProgressService()->queueForPeople([$sourceId, $targetId]);
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         try {
             $this->target->fireWorkflow(WorkflowEnum::AFTER_MERGE->value, true, [

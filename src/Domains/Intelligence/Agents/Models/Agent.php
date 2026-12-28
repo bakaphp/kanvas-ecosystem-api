@@ -359,6 +359,15 @@ class Agent extends BaseModel
         );
     }
 
+    /**
+     * The name a customer knows the agent by: its user's first name, which is the name it introduces
+     * itself with (HasCustomerPersona), else the agent's own name.
+     */
+    public function firstName(): ?string
+    {
+        return Str::trimToNull($this->user?->firstname) ?? Str::trimToNull($this->name);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(
@@ -561,6 +570,24 @@ class Agent extends BaseModel
             ->notDeleted();
     }
 
+    /**
+     * The company's own agent of that name, never the app's template; the oldest when two share it.
+     */
+    public function scopeNamedIn(
+        Builder $query,
+        AppInterface $app,
+        CompanyInterface $company,
+        string $name
+    ): Builder {
+        return $query
+            ->fromApp($app->getId())
+            // By id: given the model, an app key widens this to every company's agents.
+            ->fromCompany($company->getId())
+            ->where('name', $name)
+            ->notDeleted()
+            ->orderBy('id');
+    }
+
     public function isContainerRuntime(): bool
     {
         if ($this->activeDeployment instanceof AgentDeployment) {
@@ -600,6 +627,19 @@ class Agent extends BaseModel
         }
 
         return ! $this->isContainerRuntime()
+            && is_a($handler, BehavesAsKanvasAgent::class, true);
+    }
+
+    /**
+     * Whether `RespondToMentionJob` answers for this agent. It only runs a Neuron-shaped handler and drops
+     * a hosted or container agent without a trace, so the plan listener wakes those itself.
+     */
+    public function answersMentions(): bool
+    {
+        $handler = $this->type?->handler;
+
+        return is_string($handler)
+            && class_exists($handler)
             && is_a($handler, BehavesAsKanvasAgent::class, true);
     }
 
@@ -752,6 +792,32 @@ class Agent extends BaseModel
             ->fromApp($app)
             ->fromCompany($company)
             ->notDeleted()
+            ->where('user_id', $userId)
+            ->first();
+
+        return $agent;
+    }
+
+    /**
+     * The agent a mention of this user wakes. Active agents only, and never through the company owner's
+     * login: an agent given it would take that person's mentions and answer in their name. For who WROTE
+     * a message, use `fromUser()`.
+     */
+    public static function reachedByMention(
+        int $userId,
+        AppInterface $app,
+        CompanyInterface $company
+    ): ?self {
+        if ((int) $company->users_id === $userId && $company->getAiAgentUser()?->getId() !== $userId) {
+            return null;
+        }
+
+        /** @var self|null $agent */
+        $agent = self::query()
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->notDeleted()
+            ->where('is_active', 1)
             ->where('user_id', $userId)
             ->first();
 

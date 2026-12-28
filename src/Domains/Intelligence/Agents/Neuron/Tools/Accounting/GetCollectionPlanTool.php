@@ -10,7 +10,7 @@ use NeuronAI\Tools\ToolProperty;
 use Override;
 
 /** Reads the collection follow-up of a shipped customer order, counted from its bill of lading date. */
-#[AgentTool(name: 'Get Collection Plan', category: 'accounting')]
+#[AgentTool(name: 'Get Collection Plan', category: 'accounting', readOnly: true)]
 class GetCollectionPlanTool extends AbstractCustomerOrderTool
 {
     protected string $name = 'get_collection_plan';
@@ -43,7 +43,7 @@ class GetCollectionPlanTool extends AbstractCustomerOrderTool
         $order = $this->salesOrderByNumber($order_number);
 
         if ($order === null) {
-            return $this->notFound($order_number);
+            return $this->orderNotFound($order_number);
         }
 
         if ($order->shipment === null) {

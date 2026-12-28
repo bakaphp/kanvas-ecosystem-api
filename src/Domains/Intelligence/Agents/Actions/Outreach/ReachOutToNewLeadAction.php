@@ -55,12 +55,17 @@ final class ReachOutToNewLeadAction
 
     /**
      * Support mode holds the first message for a person to pick up, which only makes sense while
-     * someone is at work: after hours it goes out. Hours that cannot be read keep the hold.
+     * someone is at work: after hours it goes out, unless the company has people on at night and
+     * asked for the hold to stay. Hours that cannot be read keep the hold.
      */
     public static function defersDelivery(Lead $lead): bool
     {
         if (! $lead->isAiSupport()) {
             return false;
+        }
+
+        if (new LeadConfigurationService()->holdsSupportModeAfterHours($lead)) {
+            return true;
         }
 
         try {

@@ -6,8 +6,10 @@ namespace Kanvas\Filesystem\Models;
 
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Carbon;
 use Kanvas\Filesystem\Observers\FilesystemEntitiesObserver;
 use Kanvas\Models\BaseModel;
@@ -24,6 +26,7 @@ use Kanvas\Workflow\Traits\CanUseWorkflow;
  * @property int $system_modules_id
  * @property int $entity_id
  * @property string $field_name
+ * @property float $weight
  * @property string $created_at
  * @property string $updated_at
  * @property int $is_deleted
@@ -61,6 +64,17 @@ class FilesystemEntities extends BaseModel
     public function systemModule(): BelongsTo
     {
         return $this->belongsTo(SystemModules::class, 'system_modules_id');
+    }
+
+    /**
+     * Without an ORDER BY the order follows the index MySQL picks, and the pick changes with the
+     * selected columns: through `idx_optimize_query` a feed's photos come back sorted by their UUID
+     * file name. `weight` is the position an import or a reorder gave the file; `id` keeps upload
+     * order among equal weights.
+     */
+    public static function orderForDisplay(Builder|Relation $query): Builder|Relation
+    {
+        return $query->orderBy('filesystem_entities.weight')->orderBy('filesystem_entities.id');
     }
 
     public function createdAt(): Carbon

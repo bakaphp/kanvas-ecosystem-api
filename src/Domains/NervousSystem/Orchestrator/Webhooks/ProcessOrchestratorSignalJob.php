@@ -37,6 +37,7 @@ use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Jobs\ProcessWebhookJob;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Override;
+use Symfony\Component\HttpFoundation\HeaderBag;
 use Throwable;
 
 /**
@@ -70,7 +71,8 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     #[Override]
     public static function authenticateRequest(Request $request, ReceiverWebhook $receiver): bool
     {
-        $source = self::configuredSource((array) ($receiver->configuration ?? []));
+        $configured = self::configuredSource((array) ($receiver->configuration ?? []));
+        $source = SignalSourceEnum::forHeaders($request->headers, $configured);
 
         // A receiver with no valid source is reported by execute(), not refused here.
         return $source === null || $source->adapter()->authenticate($request, $receiver->company);
@@ -86,12 +88,15 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         /** @var array<string, mixed> $config */
         $config = $this->receiver->configuration ?? [];
 
-        $source = self::configuredSource($config);
-        if ($source === null) {
+        $configured = self::configuredSource($config);
+        if ($configured === null) {
             return ['status' => 'error', 'reason' => 'receiver has no valid signal_source'];
         }
 
-        $signal = SignalSourceEnum::parseWithFallback($payload, $source);
+        $headers = new HeaderBag((array) ($this->webhookRequest->headers ?? []));
+        $source = SignalSourceEnum::forHeaders($headers, $configured);
+
+        $signal = SignalSourceEnum::parseWithFallback($payload, $source, $this->receiver->company);
         if ($signal === null) {
             return ['status' => 'ignored', 'reason' => 'empty content'];
         }

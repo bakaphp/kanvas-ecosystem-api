@@ -12,7 +12,9 @@ use Kanvas\Connectors\RespondIO\Exceptions\ContactNotReadyException;
 use Kanvas\Connectors\RespondIO\Jobs\CompleteLeadPushJob;
 use Kanvas\Connectors\RespondIO\WhatsAppTransport;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Social\Messages\Models\Message;
 
 class PushLeadAction
@@ -32,13 +34,17 @@ class PushLeadAction
 
     private const int MAX_NOTES = 10;
 
+    // Where a website form's free text lands when the receiver has no template to map it to the description.
+    public const string FORM_MESSAGE_FIELD = 'message';
+
     private ?Client $client = null;
 
     private ?string $identifier = null;
 
     public function __construct(
         protected Lead $lead,
-        protected ?string $lifecycleStage = null
+        protected ?string $lifecycleStage = null,
+        protected ?int $firstMessageChannelId = null
     ) {
     }
 
@@ -50,7 +56,7 @@ class PushLeadAction
         try {
             return $this->push();
         } catch (ContactNotReadyException) {
-            CompleteLeadPushJob::dispatch($this->lead, $this->lifecycleStage)
+            CompleteLeadPushJob::dispatch($this->lead, $this->lifecycleStage, $this->firstMessageChannelId)
                 ->delay(now()->addSeconds(CompleteLeadPushJob::FIRST_DELAY_IN_SECONDS));
 
             return ['follow_up' => 'deferred'];
@@ -79,14 +85,15 @@ class PushLeadAction
             $people->set(CustomFieldEnum::RESPONDIO_CONTACT_ID->value, $contactId);
         }
 
-        // Before anything else is written: an inbox only lists open conversations, and this is the
-        // call that tells a contact still being created apart from one that is ready.
-        $this->openConversation();
+        // The first call that answers 449 while the contact is still being created.
+        $contact = $this->client()->getContact($this->identifier());
 
         $response['follow_up'] = [
-            'lifecycle' => $this->applyLifecycleStage(),
+            'conversation' => $this->openConversation($contact),
+            'lifecycle' => $this->applyLifecycleStage($contact),
             'tags' => $this->pushTags(),
             'notes' => $this->pushNotes(),
+            'first_message' => $this->sendFirstMessage(),
         ];
 
         return $response;
@@ -104,24 +111,36 @@ class PushLeadAction
         );
     }
 
-    protected function openConversation(): void
+    /**
+     * An inbox only lists open conversations. A retry finds the one it opened last time still open,
+     * and Respond.io refuses to open it again, so an open conversation is left alone. Any other
+     * refusal is reported in the run's result and the stage, tags and notes still go out.
+     */
+    protected function openConversation(array $contact): string
     {
+        if (($contact['status'] ?? null) === 'open') {
+            return 'already_open';
+        }
+
         try {
             $this->client()->updateConversationStatus($this->identifier(), 'open');
         } catch (ValidationException $e) {
-            if ($e instanceof ContactNotReadyException || ! str_contains($e->getMessage(), 'already pending')) {
+            if ($e instanceof ContactNotReadyException) {
                 throw $e;
             }
+
+            return 'refused: ' . $e->getMessage();
         }
+
+        return 'opened';
     }
 
     /**
      * A contact made through the API has no lifecycle stage, and the inbox's stage lists leave it
      * out. One already in a stage keeps it: a returning customer is not a new lead again.
      */
-    protected function applyLifecycleStage(): ?string
+    protected function applyLifecycleStage(array $contact): ?string
     {
-        $contact = $this->client()->getContact($this->identifier());
         $current = Str::trimToNull((string) ($contact['lifecycle'] ?? ''));
 
         if ($current !== null) {
@@ -168,7 +187,7 @@ class PushLeadAction
 
         try {
             if ($progress === null) {
-                $pushed += $this->pushComment((string) $this->lead->description);
+                $pushed += $this->pushComment($this->descriptionText());
                 $progress = 0;
             }
 
@@ -185,6 +204,85 @@ class PushLeadAction
         }
 
         return $pushed;
+    }
+
+    protected function descriptionText(): string
+    {
+        $description = Str::trimToNull((string) $this->lead->description);
+
+        if ($description !== null) {
+            return $description;
+        }
+
+        $formMessage = $this->lead->get(self::FORM_MESSAGE_FIELD);
+
+        return is_scalar($formMessage) ? (string) $formMessage : '';
+    }
+
+    /**
+     * The inbox orders conversations by their last message, and a comment is not one: a contact with
+     * no message sits under every other conversation. So the greeting already written for the lead
+     * goes out as an email, once, and only when the rule names the channel to send it on. A refusal
+     * is reported in the run's result; the rest of the push has already gone out.
+     */
+    protected function sendFirstMessage(): ?string
+    {
+        // 0 is what a rule param left empty arrives as.
+        if (! $this->firstMessageChannelId) {
+            return null;
+        }
+
+        if ($this->lead->get(CustomFieldEnum::RESPONDIO_FIRST_MESSAGE_ID->value) !== null) {
+            return 'already_sent';
+        }
+
+        $text = $this->firstMessageText();
+
+        if ($text === null) {
+            return 'not_written_yet';
+        }
+
+        if ($this->firstEmail() === '') {
+            return 'no_email';
+        }
+
+        try {
+            $response = $this->client()->sendEmail(
+                identifier: $this->identifier(),
+                channelId: $this->firstMessageChannelId,
+                subject: $this->lead->emailThreadSubject() ?? (string) $this->lead->company->name,
+                text: $text
+            );
+        } catch (ValidationException $e) {
+            if ($e instanceof ContactNotReadyException) {
+                throw $e;
+            }
+
+            return 'refused: ' . $e->getMessage();
+        }
+
+        $this->lead->withoutWorkflows(
+            fn () => $this->lead->set(
+                CustomFieldEnum::RESPONDIO_FIRST_MESSAGE_ID->value,
+                (string) ($response['messageId'] ?? 'sent')
+            )
+        );
+
+        return 'sent';
+    }
+
+    /**
+     * The stored greeting is the last channel's, so it may end with the SMS opt-out line.
+     */
+    protected function firstMessageText(): ?string
+    {
+        $text = $this->lead->get(LeadConfigurationEnum::FIRST_MESSAGE->value);
+
+        if (! is_string($text)) {
+            return null;
+        }
+
+        return Str::trimToNull(SmsOptOutNoticeService::withoutNotice($text));
     }
 
     /**

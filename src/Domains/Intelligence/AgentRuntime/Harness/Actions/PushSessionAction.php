@@ -11,6 +11,7 @@ use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Services\GitHubRepositoryService;
 use Kanvas\Connectors\OpenCode\Services\RepoAllowListService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\PullRequestDescription;
 use Throwable;
 
 /**
@@ -30,8 +31,14 @@ use Throwable;
  */
 class PushSessionAction
 {
+    /**
+     * @param string|null $workInProgress why unfinished work is being put away (the question nobody
+     *                                    answered): pushes it with that in the commit message and opens
+     *                                    no pull request, since nobody should review half a change
+     */
     public function __construct(
         private readonly AgentTaskSession $session,
+        private readonly ?string $workInProgress = null,
     ) {
     }
 
@@ -67,7 +74,9 @@ class PushSessionAction
             'pushed' => $result['pushed'],
             'branch' => $result['branch'],
             'files' => $result['files'],
-            ...($result['pushed'] ? $this->openPullRequest($repository, $result['branch']) : []),
+            ...($result['pushed'] && $this->workInProgress === null
+                ? $this->openPullRequest($repository, $result['branch'])
+                : []),
         ];
     }
 
@@ -91,8 +100,8 @@ class PushSessionAction
         $result = new GitHubRepositoryService($token, $repository->cloneUrl)->openFor(
             $branch,
             $repository->baseBranch,
-            (string) ($this->session->task?->title ?? 'Agent change'),
-            $this->pullRequestBody()
+            $this->title(),
+            PullRequestDescription::for($this->session)
         );
 
         if ($result === null) {
@@ -112,34 +121,36 @@ class PushSessionAction
     }
 
     /**
-     * The agent's own handoff is already a decent description — what it did, what it decided and why,
-     * and what it was unsure about. Better than anything generated a second time from the diff.
+     * The run's own title from its handoff, then the first thing it says it did. The task's title is the brief
+     * cut at 80 characters, so it is the last resort, and only ever cut at a word.
      */
-    private function pullRequestBody(): string
+    private function title(): string
     {
-        $lines = ['Opened by Kanvas for coding job #' . $this->session->task_id . '.'];
-        $handoff = Str::trimToNull((string) $this->session->handoff);
+        $handoff = $this->session->handoffData() ?? [];
+        $done = (array) ($handoff['done'] ?? []);
+        $candidates = [$handoff['title'] ?? null, $done[0] ?? null, $this->session->task?->title];
 
-        if ($handoff !== null) {
-            $lines[] = '';
-            $lines[] = '## What the agent reported';
-            $lines[] = '';
-            $lines[] = '```json';
-            $lines[] = $handoff;
-            $lines[] = '```';
+        foreach ($candidates as $candidate) {
+            $title = is_string($candidate) ? Str::trimToNull(Str::squish(str_replace('**', '', $candidate))) : null;
+
+            if ($title !== null) {
+                return Str::limit($title, 72, preserveWords: true);
+            }
         }
 
-        $lines[] = '';
-        $lines[] = '_Written by an agent. Review before merging._';
-
-        return implode("\n", $lines);
+        return 'Agent change';
     }
 
     private function commitMessage(): string
     {
-        $title = (string) ($this->session->task?->title ?? 'Agent change');
+        $title = $this->title();
+        $job = 'Dispatched by Kanvas as coding job #' . $this->session->task_id . '.';
 
-        return trim($title) . "\n\nDispatched by Kanvas as coding job #" . $this->session->task_id . '.';
+        if ($this->workInProgress !== null) {
+            return 'WIP: ' . $title . "\n\nUnfinished: " . $this->workInProgress . "\n\n" . $job;
+        }
+
+        return $title . "\n\n" . $job;
     }
 
     private function repository(): ?CodingRepository

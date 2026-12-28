@@ -18,7 +18,7 @@ use Override;
  * for the Events domain — the agent uses this to find an event before pulling its detail with
  * get_event. Company-scoped.
  */
-#[AgentTool(name: 'List Events', category: 'events')]
+#[AgentTool(name: 'List Events', category: 'events', readOnly: true)]
 class ListEventsTool extends Tool
 {
     use HasKanvasContext;

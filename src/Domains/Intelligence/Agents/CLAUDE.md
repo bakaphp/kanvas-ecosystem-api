@@ -76,7 +76,8 @@ What the customer marker actually gates today (add to this list, don't invent a 
   a prospect who talks the agent into a `filesystem_id` reads another prospect's quote. These are
   **granted per agent from the catalog**, never universal baseline. The task-level pair
   (`attach_file_to_task`, `list_task_files`) rides on every `SystemUserAgent` through
-  `followThroughTools()` so a teammate's reply can be filed on the task it answers; they and the other
+  `taskTools()` so a teammate's reply can be filed on the task it answers. A handler that builds its own
+  list without `followThroughTools()` adds `taskTools()` itself, or it cannot close its work. They and the other
   follow-through tools implement `RequiresSystemAgent`, so a customer-facing agent is refused them at
   grant and at runtime. The plan-level pair stays PM-only; `ProjectManagerAgent` holds it
   intrinsically. Do not add them to `universalTools()` — a baseline addition silently rewrites the
@@ -231,7 +232,15 @@ from widest to narrowest:
 - **Every caller that wakes an agent with nobody reading passes `unattended: true`**: scheduled
   wakes, `runAgentWake()`, `RunTaskWorkerJob` and `AgentReceiverJob`. A worker runs as the plan's
   owner and a receiver as whoever set it up; both are real people who are not there.
-- **Only Company Brain reads the unattended mark today.** It loads approve, hire and grant only when
+- **`outsideContent: true`** says the message itself was written outside Kanvas (a webhook payload):
+  `AgentReceiverJob` passes it. `requestingHuman()` is then null and every tool that checks an admin
+  refuses, because the turn's `user` is whoever set the receiver up, not whoever wrote the text. The
+  agent still reads, answers and uses its ordinary tools. It is a Neuron handler setting.
+- **`send_lead_sms` and `send_lead_email` are limited on an unattended turn** (`UnansweredOutreachService`):
+  the lead's owner is asked whether to stop after 7 and 14 days written with no reply, nothing goes out
+  after day 20, and the same text is never sent twice. A person asking in the chat is not limited, nor
+  is a follow-up plan, which has its own end.
+- **Company Brain reads the unattended mark too.** It loads approve, hire and grant only when
   `personAtKeyboard()` is not null, and filters them out of the finished list so a registry grant
   cannot bring them back. The PM keeps acting on its own wakes as before.
 - **A teammate who wrote in by email can start work, and nothing more.** That turn runs as an AI
@@ -655,7 +664,10 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
   Who is a staff caller is decided only by `VoiceCallerLookupService::staffCaller()`, which the call
   context, the tools, capture and the transcript all share: a staff call is a colleague's, never filed
-  as a contact or lead.
+  as a contact or lead. The one other colleague call is outbound: a call placed by `request_call(user_id)`.
+  Its request entry names the member (`team_member_user_id`), so `voiceAgentLeadContext` answers it as staff
+  (brief, no lead) and `recordVoiceTranscript` only updates the request. Its tools still run with nobody
+  identified: Kanvas dialed the number, but the voice that answers proves nothing.
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**
@@ -702,8 +714,10 @@ that picks the destination can be prompt-injected into mailing a quote to `attac
   param at all. Say so in the description ("you cannot choose the recipient").
 - **A destination MAY be an LLM param only if the tool validates it against a closed set before sending.**
   Two allowed shapes:
-  - Verified membership — `send_email_to_user` / `send_slack_direct_message` take `recipient_email` but
-    resolve it through `UsersRepository::getUserOfAppByEmail()` + `belongsToCompany()`; a non-member errors out.
+  - Verified membership — `send_email_to_user` / `send_slack_direct_message` / `send_slack_file` take
+    `recipient_email` but resolve it through `UsersRepository::getUserOfAppByEmail()` + `belongsToCompany()`;
+    a non-member errors out. Without one, `send_slack_file` has a single destination the model cannot
+    change: the Slack thread the turn came from, read off the session's `canal_id`.
   - Allowlist against on-file contacts — `send_lead_email`'s optional `cc` is filtered by `resolveCcRecipients()`
     to addresses that case-insensitively match an existing deliverable contact on the lead's **person, its
     participants, or its organization**; unknown addresses are silently dropped and returned in
@@ -848,7 +862,9 @@ array_diff(array_unique($m[0]), $toolNames);   // → names the model is told ab
 The crash itself is now contained: every provider `AgentProviderService` builds uses
 [`RecoversUnknownToolCalls`](Neuron/Providers/RecoversUnknownToolCalls.php), which answers an unknown
 name with a stand-in tool whose result names the tools the agent *does* have, so the model
-self-corrects on the next round instead of the turn dying. **That is a safety net, not a licence** — a
+self-corrects on the next round instead of the turn dying. Voice agents get no round to spare, so
+`VoiceAgentSpecService::withoutMentionsOf()` drops the sentences of a tool's description that name a
+catalog tool the agent doesn't have. **That is a safety net, not a licence** — a
 dangling reference still burns a round-trip and pushes the model toward a capability it doesn't have.
 `ReceptionistAgent` currently dangles `set_lead_status`, `set_lead_custom_fields`, `find_crm_records`,
 `list_people`, `create_organization`; `SalesManagerAgent` dangles `find_leads_bulk`,
@@ -937,6 +953,24 @@ the lead, tagged `handoff`: the type, who was notified and the `conversation_sum
 record of the recipients, since the owner can change right after. Private is what keeps it in Kanvas:
 every CRM note push skips a message that is not public. A call that notifies nobody leaves no note.
 
+`list_handoffs` reads those rows for internal agents ("any handoffs today?"): one line per lead, a resend
+marked `is_repeat`. No ledger event is written for a handoff, so `read_my_ledger` cannot answer that.
+
+### First messages that never went out
+
+`UnsentFirstMessageService` is the one place that says why a lead got no first message (saved outcome, else the
+workflow run, else what stood in the way when it came in, by the AI mode of that hour); the report command and `list_leads_without_first_message` both read it.
+A send by hand (`kanvas:intelligence:send-first-message`, `send_first_message`) goes through
+`SendFirstMessageAction`, never `AgentReachOutAction` directly: the action does not know a salesperson already
+wrote, and it refuses a lead whose worker died `in_progress` for good. Support mode does not hold a manual send.
+
+### How the agents did in their conversations
+
+`conversation_review_report` reads the saved `conversation_reviews` rows (`kanvas:intelligence:review-conversations
+--save` writes them). No agent class lists it on purpose: assign it per agent from the catalog. It is
+`RequiresSystemAgent`, so only an internal agent can be given it. A lead reviewed on several days counts
+once, by its lowest score.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else
@@ -986,25 +1020,60 @@ An appointment is on the calendar of the user its date rows carry, and it follow
 changed without model events is caught at the next move. `get_user_availability` returns the owner's
 busy times without titles: they name other prospects.
 
+## One turn per thread, and messages sent meanwhile
+
+`userChat` (queued) and Slack put every inbound message in the thread's inbox
+(`AgentThreadInboxService`, Redis) and call `AnswerThreadInboxAction`. One turn holds the thread; a
+message that finds it held stays in the inbox. The running turn reads it before its next inference
+(`ReadsThreadInboxMiddleware`), so a correction changes the work; what arrives after the last tool round is
+answered as one prompt by the `AnswerThreadInboxJob` the ending turn queues. Rules:
+
+- **A group is one person in one place to reply** (Slack: channel + thread + author; userChat: user +
+  lead). Never merge two groups: the turn runs with the author's identity and answers in one place.
+- **One turn per job.** Looping over the inbox inside a job would pin a worker and outlive a deploy.
+- **The hold lasts 600 s past the last step** (`HoldsThreadInboxMiddleware` extends it), like Neuron's run
+  lease. A held thread always has one delayed check queued, so a dead worker loses no waiting message.
+- **Turns outside the inbox** (wakes, schedules, continuations, the sync `userChat`) hold only Neuron's
+  lease. `yieldsToRunningTurn` makes an inbox turn throw `RunInFlightException` at once instead of
+  waiting for 150 s in the worker; the messages go back in order and are tried again.
+- **Only a turn that came from the inbox reads it**, through the `RunningTurnInboxService` its worker holds.
+  Never put "the current group" in Redis: a dead worker leaves it behind, and a wake would take a person's
+  message. Coding chats, container runtimes and laravel/ai agents have no such step; they answer at the end.
+- **A message that joins sits after a tool result**, which Neuron and some providers refuse. It carries the
+  `JOINED_MEDIA` metadata, and what is counted per turn (tool output, tool searches, the history cut) skips it.
+  `KanvasBedrock` merges it into the tool-result message and `MistralMessageMapper` puts an assistant line
+  before it. A new provider needs a case in `MidTurnMessageMappingTest`.
+- **`request_ids` on the reply, failed and cancelled events** lists every `userChat` request the turn
+  covered, joined ones included; it is the only way a client knows which of its messages were answered.
+  Empty = the agent wrote on its own.
+- **A new surface** implements `AnswersThreadInbox` (`promptFrom()` turns its scalars into what the model
+  reads, for the opening messages and the joined ones alike), puts scalars in the inbox and keeps `threadId` equal
+  to the kernel's (`AgentChatKernel::threadId()`), or the hold is never extended.
+
+Channels that combine before answering (WhatsApp, SMS, email) use the burst layer in
+`src/Domains/Connectors/CLAUDE.md`, not this.
+
 ## Stopping a turn
 
-`aiAgentCancelChat(agent_id, session_id)` sets a Redis flag keyed by the thread
+`aiAgentCancelChat(agent_id, session_id)` sets a Redis flag keyed by the agent and the thread
 (`AgentTurnCancellationService`, prefix `kanvas:agent-turn:cancel:`). `CancelsOnRequestMiddleware`, on
 `ChatNode` and `ToolNode`, reads it before every inference and every tool call and throws
 `AgentTurnCancelledException`; a request already at the provider and a tool already running finish
 first, so a stop never leaves a write half done. `RunNeuronChatAction` treats the exception as a stop,
 not a fault: no fallback prose, no `logTurn`, no `report()`; it calls `discardTurn()` on the handler
 (the message row leaves the model's window, the durable run is abandoned) and rethrows.
-`ProcessAgentChatTurnJob` broadcasts `agent.chat.cancelled`; the sync `userChat` fails with a
-validation error. The flag is cleared in `finally` on every exit, so a stop that lands after the
-reply cannot cancel the resend. The key is the thread, and userChat threads by session uuid, which
+`AnswerUserChatMessagesAction` broadcasts `agent.chat.cancelled`; the sync `userChat` fails with a
+validation error. The flag names the hold of the turn that was running, so a stop that lands as the reply
+goes out does nothing to the next message. With no hold (a queued turn, a wake, the sync chat) it stops
+whichever turn checks next, until the person sends another message. A stopped turn does not read its inbox:
+what waits is answered next. The key uses the thread, and userChat threads by session uuid, which
 is why the mutation takes a session: a channel turn (threaded by the entity) is out of its reach.
 Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 
 ## Streaming a turn
 
 `userChat` with `stream: true` queues the turn whatever `async` says and answers `streaming: true`;
-`ProcessAgentChatTurnJob` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
+`AnswerUserChatMessagesAction` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
 channel factory from `AgentChatBroadcastChannel::streamFor()`. The run then calls `chat(stream: true)`
 with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_channel`. Rules:
 
@@ -1213,6 +1282,14 @@ cannot serve, or that are not agents:
   `AgentProviderService::DEFAULT_GEMINI_MODEL`. `NoRetiredGeminiModelIdTest` fails on any file naming a
   retired id and lists the few that may (an external API's own model list, the container runtime's
   catalogue). When Google retires another id, add it to that test's `RETIRED` list.
+
+Voice calls take two more models from **company** settings, each the id of one of the admin's LLM configs
+(the company's own or a global one, resolved by `AgentProviderService::tenantConfig()`):
+`voice_backup_llm_config_id` (`ConfigurationEnum::VOICE_BACKUP_LLM_CONFIG`, the model a call switches to
+when its own errors or stalls) and `voice_summary_llm_config_id` (`VOICE_SUMMARY_LLM_CONFIG`, the
+end-of-call summary). `voiceAgentSpec` sends them as `models.backup_llm` / `models.summary_llm` —
+provider, model and base URL, never the key, as for `models.llm`. A setting that no longer resolves is
+null, never an error; a backup equal to the call's own model is null too.
 
 ## Laravel agents: a tool result must never be empty, and a sub-agent needs steps to answer in
 

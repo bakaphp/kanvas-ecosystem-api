@@ -24,7 +24,9 @@ class ReadOneDriveDocumentTool extends Tool
     protected string $name = 'onedrive_read_document';
 
     protected ?string $description = 'Reads a document from the connected OneDrive and returns its content. '
-        . 'Can read .docx, .xlsx, .txt, .csv and .md files. Word and text files return text (truncated when very long); '
+        . 'Can read .docx, .xlsx, .pdf, .pptx, .txt, .csv and .md files (not legacy .doc or .ppt). Word, PDF, '
+        . 'PowerPoint and text files return text (truncated when very long; slides are headed "# Slide N"; a scanned '
+        . 'PDF is read from its page images and comes with a `note` saying so); '
         . 'Excel files return rows of cells, at most 500 rows and 50 columns per read (`truncated` is true when more '
         . 'exist: read a narrower range). Excel dates come back as serial numbers (e.g. 45000), not formatted dates.';
 
@@ -72,6 +74,7 @@ class ReadOneDriveDocumentTool extends Tool
             $path_or_id,
             $sheet,
             $range,
+            $this->actingAgent,
         )->execute());
     }
 }

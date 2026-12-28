@@ -71,6 +71,7 @@ final class CreateAppsActionTest extends TestCase
             RolesEnums::INVENTORY_MANAGER,
             RolesEnums::ENGAGEMENT_USAGE_REPORT,
             RolesEnums::FOLLOW_UP_DEV,
+            RolesEnums::MISSED_APPOINTMENT_REPORT,
         ] as $role) {
             $this->assertTrue(
                 Role::where('name', $role->value)->where('scope', $scope)->exists(),

@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\DescribesCodingJobs;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesTaskForTool;
 use Kanvas\NervousSystem\Plan\Support\MentionHandle;
@@ -16,9 +17,10 @@ use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /** Read one task — including which plan and project it belongs to. */
-#[AgentTool(name: 'Get Task', category: 'nervous_system')]
+#[AgentTool(name: 'Get Task', category: 'nervous_system', readOnly: true)]
 class GetNervousSystemTaskTool extends Tool implements RequiresSystemAgent
 {
+    use DescribesCodingJobs;
     use HasKanvasContext;
     use ResolvesTaskForTool;
 
@@ -29,9 +31,9 @@ class GetNervousSystemTaskTool extends Tool implements RequiresSystemAgent
     protected string $name = 'get_nervous_system_task';
 
     protected ?string $description = 'Read a task by id: its title, status, blocker, result, who it is assigned to, '
-        . 'and the plan and project it belongs to. Use it whenever someone names a task id you '
-        . 'do not already have in front of you — it answers "which plan/project is this on?" '
-        . 'without asking anyone.';
+        . 'the plan and project it belongs to, and its coding jobs (running or not, last activity, pull '
+        . 'request). Use it for a task id you do not have in front of you, or to see whether the work '
+        . 'started and how it is going, without asking anyone.';
 
     /**
      * @return array<int, ToolProperty>
@@ -78,6 +80,7 @@ class GetNervousSystemTaskTool extends Tool implements RequiresSystemAgent
             ] : null,
             'parent_task_id' => $task->parent_task_id,
             'result' => $task->result,
+            'coding_jobs' => $this->codingJobs(collect([$task]))[$task->getId()] ?? [],
             'assigned_agent_id' => $task->agent_id,
             'assigned_agent_name' => $task->agent?->name,
             // How to actually reach them: an @mention must be the handle, never the display name.

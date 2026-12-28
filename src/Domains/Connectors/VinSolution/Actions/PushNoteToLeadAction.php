@@ -5,10 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Actions;
 
 use Baka\Support\Str;
-use Baka\Support\Url;
-use Kanvas\ActionEngine\Engagements\Repositories\EngagementRepository;
 use Kanvas\Connectors\SalesAssist\Services\MessageNoteService;
-use Kanvas\Connectors\SalesAssist\Services\MessageNotificationTextService;
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
@@ -17,7 +14,6 @@ use Kanvas\Connectors\VinSolution\Leads\Lead;
 use Kanvas\Connectors\VinSolution\Services\LeadUserService;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
 use Kanvas\Social\Messages\Models\Message;
-use Throwable;
 
 class PushNoteToLeadAction
 {
@@ -29,7 +25,7 @@ class PushNoteToLeadAction
 
     public function execute(?string $note = null): array
     {
-        $note = Str::trimToNull($note ?? $this->getNote($this->message->getMessage()));
+        $note = Str::trimToNull($note ?? new MessageNoteService($this->message)->crmNote($this->lead));
 
         // A message with no engagement has no card text to push; that's a skip, not a fault.
         if ($note === null) {
@@ -76,35 +72,5 @@ class PushNoteToLeadAction
         return [
             $note,
         ];
-    }
-
-    protected function getNote(array $message): ?string
-    {
-        try {
-            $linkPreview = Url::getShortUrl($message['link'] ?? '', $this->lead->app, company: $this->lead->company);
-        } catch (Throwable $e) {
-            $linkPreview = $message['link'] ?? null;
-        }
-
-        $messageNote = new MessageNoteService($this->message);
-        if ($newLink = $messageNote->generateFileLinks()) {
-            $linkPreview = $newLink;
-        }
-
-        try {
-            $parentEngagement = $this->message->getEngagement();
-            $currentEngagement = EngagementRepository::findEngagementForLeadAndEntity(
-                $this->lead,
-                $message['verb'],
-                $message['status'],
-                $parentEngagement->entity_uuid
-            );
-        } catch (Throwable $e) {
-            return null;
-        }
-
-        $engagementMessage = new MessageNotificationTextService($currentEngagement ?: $parentEngagement);
-
-        return $engagementMessage->cardText() . ' ' . $linkPreview;
     }
 }

@@ -13,9 +13,11 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Guild\Leads\Support\SalesManagers;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
+use Kanvas\Users\Models\Users;
 
 /**
  * AI Mode and Follow-Up owned by the person instead of each lead, where the
@@ -36,6 +38,13 @@ final class PeopleAiStateService
     public function isEnabled(Apps $app, CompanyInterface $company): bool
     {
         return $app->getBool(self::FLAG) || $company->getBool(self::FLAG);
+    }
+
+    public function canEdit(Users $user, People $people): bool
+    {
+        return SalesManagers::includes($user)
+            || (int) $people->users_id === $user->getId()
+            || LeadsRepository::getPeopleOwnLeads($people)->where('leads_owner_id', $user->getId())->exists();
     }
 
     /**

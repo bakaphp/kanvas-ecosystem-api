@@ -35,7 +35,8 @@ class SendBatchMessageTool extends Tool
 
     protected string $name = 'send_batch_message';
 
-    protected ?string $description = 'Send or schedule a batch SMS or email to specific leads by id — the confirmed send step. '
+    protected ?string $description = 'CRM records only; people who registered in the app are not reached by this. '
+        . 'Send or schedule a batch SMS or email to specific leads by id — the confirmed send step. '
         . 'Pass the eligible lead_ids from find_leads_by_traits (comma-separated) after the manager approved '
         . 'the list and the message. Provide schedule_at (a future date-time) to schedule instead of sending '
         . 'now. The tool re-verifies eligibility, so opted-out / do-not-contact / undeliverable / duplicate '

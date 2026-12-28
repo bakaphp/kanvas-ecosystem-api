@@ -19,6 +19,22 @@ use Tests\TestCase;
  */
 class SmsOptOutNoticeServiceTest extends TestCase
 {
+    public function testTheClosingOptOutLineIsDroppedWhoeverWroteIt(): void
+    {
+        $this->assertSame(
+            'Hi! Thanks for writing in.',
+            SmsOptOutNoticeService::withoutNotice("Hi! Thanks for writing in.\n\n" . SmsOptOutNoticeService::NOTICE)
+        );
+        $this->assertSame(
+            "Hi!\n\nWant to come by?",
+            SmsOptOutNoticeService::withoutNotice("Hi!\n\nWant to come by?\n\nReply STOP anytime to end.\n")
+        );
+        $this->assertSame(
+            'Hi! Thanks for writing in.',
+            SmsOptOutNoticeService::withoutNotice('Hi! Thanks for writing in.')
+        );
+    }
+
     public function testEmptyChannelIsFirstOutboundMessage(): void
     {
         ['message' => $message, 'channel' => $channel] = $this->setupChannelAndMessage();

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents\Neuron;
 
 use Kanvas\Intelligence\Agents\Neuron\Middleware\KanvasToolSearchMiddleware;
+use Kanvas\Intelligence\Agents\Neuron\Middleware\ReadsThreadInboxMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\KanvasToolSearchTool;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\Message;
@@ -15,6 +16,7 @@ use NeuronAI\Providers\ProviderResponse;
 use NeuronAI\Tools\ToolCall;
 use NeuronAI\Tools\ToolInterface;
 use Override;
+use ReflectionMethod;
 use Tests\Stubs\Intelligence\CapturingNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\Stubs\Intelligence\Tools\CallbackTool;
@@ -182,6 +184,23 @@ class ToolSearchMissTest extends TestCase
         $agent->chat(new UserMessage('second'));
 
         $this->assertStringStartsWith('Found 1 tool(s):', $provider->toolResults[4], 'A new turn starts with a fresh budget');
+    }
+
+    public function testAMessageThatJoinsTheTurnDoesNotRestartTheCount(): void
+    {
+        $joined = new UserMessage('or by email');
+        $joined->addMetadata(ReadsThreadInboxMiddleware::JOINED_MEDIA, []);
+        $search = new ToolResultMessage([
+            ToolCall::make('tool_search', 'c-1', ['query' => 'whatsapp'])->setResult('none'),
+        ]);
+        $middleware = new KanvasToolSearchMiddleware($this->pool());
+
+        $turn = new ReflectionMethod($middleware, 'currentTurn')->invoke(
+            $middleware,
+            [new UserMessage('send Guy a WhatsApp'), $search, $joined]
+        );
+
+        $this->assertSame([$search], $turn);
     }
 
     /**

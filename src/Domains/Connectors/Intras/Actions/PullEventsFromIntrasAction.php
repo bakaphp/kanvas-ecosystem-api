@@ -15,6 +15,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Intras\Client;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Intras\Mappers\EventVersionMapper;
+use Kanvas\Connectors\Intras\Reporting\IntrasGoalPolicy;
 use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventCategory;
@@ -513,12 +514,6 @@ class PullEventsFromIntrasAction
     }
 
     /**
-     * Catalogs behind a version FK that Kanvas does not model — their names are stored as custom
-     * fields. A catalog missing on an agency's install drops that field, not the import.
-     *
-     * @return array<string, array<int, string>>
-     */
-    /**
      * [legacy events_versions_statuses.id => kanvas event_statuses.id]
      *
      * Versions have their own status vocabulary — Pendiente, REALIZADO, Completado, Cancelado,
@@ -546,13 +541,7 @@ class PullEventsFromIntrasAction
                 continue;
             }
 
-            $idByName[$name] ??= (int) EventStatus::firstOrCreate([
-                'name' => $name,
-                'apps_id' => $this->app->getId(),
-                'companies_id' => $this->company->getId(),
-            ], [
-                'users_id' => $this->user->getId(),
-            ])->getId();
+            $idByName[$name] ??= $this->versionStatusId($name);
 
             $map[(int) $row->id] = $idByName[$name];
         }
@@ -560,6 +549,35 @@ class PullEventsFromIntrasAction
         return $map;
     }
 
+    /**
+     * SIPGO names its cancelled status in Spanish, and the platform recognises a cancelled status
+     * by slug before name. Without the slug a cancelled version would still count toward a
+     * person's program progress.
+     */
+    protected function versionStatusId(string $name): int
+    {
+        $status = EventStatus::firstOrCreate([
+            'name' => $name,
+            'apps_id' => $this->app->getId(),
+            'companies_id' => $this->company->getId(),
+        ], [
+            'users_id' => $this->user->getId(),
+        ]);
+
+        if ($name === IntrasGoalPolicy::CANCELLED_STATUS && $status->slug !== EventStatus::cancelledKey()) {
+            $status->slug = EventStatus::cancelledKey();
+            $status->saveOrFail();
+        }
+
+        return (int) $status->getId();
+    }
+
+    /**
+     * Catalogs behind a version FK that Kanvas does not model — their names are stored as custom
+     * fields. A catalog missing on an agency's install drops that field, not the import.
+     *
+     * @return array<string, array<int, string>>
+     */
     public static function loadVersionLookupNames(Client $client): array
     {
         $names = [];

@@ -124,6 +124,16 @@ class KanvasToolSearchMiddleware extends ToolSearchMiddleware
     }
 
     /**
+     * @param Message[] $messages
+     * @return Message[]
+     */
+    #[Override]
+    protected function currentTurn(array $messages): array
+    {
+        return parent::currentTurn(ReadsThreadInboxMiddleware::withoutJoined($messages));
+    }
+
+    /**
      * The tools the request carries without a search: everything in the registry that is not the
      * search itself or a pooled tool loaded earlier this turn.
      *

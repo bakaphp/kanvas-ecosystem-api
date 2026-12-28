@@ -75,7 +75,11 @@ class CapabilityProvider
     {
         $framework = $framework ?? $agent->type?->provider;
 
-        $tools = $agent->selectedTools()->active()->get();
+        $tools = $agent->selectedTools()
+            ->active()
+            ->with('agent')
+            ->get()
+            ->filter(fn (Tool $tool): bool => $tool->isAvailableTo($agent));
 
         if ($tools->isEmpty()) {
             return collect();

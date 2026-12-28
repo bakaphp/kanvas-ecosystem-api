@@ -155,7 +155,9 @@ class ProductBuilder
         $ids = $hits->pluck('id')->toArray();
 
         // @todo Improve
-        return Products::whereIn('id', $ids)
+        return Products::fromApp(app(Apps::class))
+            ->notDeleted()
+            ->whereIn('id', $ids)
             ->orderByRaw('FIELD(id, ' . implode(',', $ids) . ')')
             ->get();
     }

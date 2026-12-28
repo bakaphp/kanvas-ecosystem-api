@@ -51,7 +51,7 @@ final class UserCampaignToolDescriptionsTest extends TestCase
         $this->assertStringContainsString('ask which before calling', $user);
         $this->assertStringContainsString('registered users or CRM contacts', $user);
 
-        foreach ([new CreateLeadCampaignTool(), new CreatePeopleCampaignTool()] as $tool) {
+        foreach ([new CreateLeadCampaignTool(), new CreatePeopleCampaignTool(), new SendBatchMessageTool()] as $tool) {
             $this->assertStringStartsWith(
                 'CRM records only; people who registered in the app are not reached by this.',
                 $tool->getDescription()

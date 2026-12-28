@@ -132,6 +132,7 @@ class InvoiceDunningComposer
             ->where('companies_id', $invoice->companies_id)
             ->where('entity_namespace', People::class)
             ->where('entity_id', $people->getId())
+            ->withoutAiAssist()
             ->latest('id')
             ->first();
 

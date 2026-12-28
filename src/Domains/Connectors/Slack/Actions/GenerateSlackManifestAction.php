@@ -23,7 +23,7 @@ class GenerateSlackManifestAction
     private const int MAX_APP_NAME = 35;
     private const int MAX_BOT_NAME = 80;
 
-    private const array BOT_SCOPES = [
+    public const array BOT_SCOPES = [
         'chat:write',
         'app_mentions:read',
         'im:history',
@@ -64,6 +64,19 @@ class GenerateSlackManifestAction
         'app_uninstalled',
         'tokens_revoked',
     ];
+
+    /**
+     * A scope added to the manifest after an app was installed is not granted until the app is
+     * reinstalled, so an old install connects fine and then fails on the first call that needs it.
+     *
+     * @param list<string>|null $granted
+     *
+     * @return list<string>|null null when Slack did not say what it granted
+     */
+    public static function missingScopes(?array $granted): ?array
+    {
+        return $granted === null ? null : array_values(array_diff(self::BOT_SCOPES, $granted));
+    }
 
     public function __construct(
         private readonly Agent $agent,

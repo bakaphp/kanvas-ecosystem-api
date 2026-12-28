@@ -36,8 +36,6 @@ final class NoRetiredGeminiModelIdTest extends TestCaseUnit
             'The default `ai_model` of that same PromptMine API.',
         'src/Domains/Intelligence/AgentRuntime/Services/BaseDockerComposeBuilderService.php' =>
             'Container ids must be ones the pinned runtime\'s catalogue knows; they change with the pin.',
-        'app/Console/Commands/Connectors/PromptMine/ResetFreeImageCreditsCommand.php' =>
-            'A key of PromptMine\'s stored credit records, not a call.',
         'src/Domains/Intelligence/Agents/Laravel/Concerns/SetsGeminiThinkingLevel.php' =>
             'A comment about that model\'s pricing.',
     ];

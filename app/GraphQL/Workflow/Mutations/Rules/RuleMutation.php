@@ -172,14 +172,29 @@ class RuleMutation
             return null;
         }
 
-        $items = array_map(
-            fn (array $c) => new RuleConditionData(
-                attribute_name: $c['attribute_name'],
-                operator: RuleConditionOperatorEnum::from($c['operator']),
-                value: $c['value'] ?? null,
-            ),
-            $conditions
-        );
+        $items = [];
+        foreach (array_values($conditions) as $index => $condition) {
+            $operator = RuleConditionOperatorEnum::from($condition['operator']);
+            // Lighthouse turns an empty-string argument into null, so a missing value is the client's ''
+            // (rules_conditions.value is NOT NULL).
+            $value = $condition['value'] ?? '';
+
+            if ($value === '' && ! $operator->acceptsEmptyValue()) {
+                throw ValidationException::withMessages([
+                    'conditions.' . $index . '.value' => sprintf(
+                        'Condition %d needs a value for the "%s" operator',
+                        $index + 1,
+                        $operator->value
+                    ),
+                ]);
+            }
+
+            $items[] = new RuleConditionData(
+                attribute_name: $condition['attribute_name'],
+                operator: $operator,
+                value: $value,
+            );
+        }
 
         return RuleConditionData::collect($items, DataCollection::class);
     }

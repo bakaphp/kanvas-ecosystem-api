@@ -11,7 +11,7 @@ use Kanvas\Guild\Campaigns\Enums\CampaignEventStateEnum;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignEvent;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
-use Kanvas\Guild\Customers\Actions\Communication\ApplyDoNotContactToEmailAction;
+use Kanvas\Guild\Customers\Actions\Communication\OptOutEmailAddressAction;
 use Kanvas\Notifications\Actions\DisableNotificationTypeAction;
 use Kanvas\Notifications\Actions\EnsureMarketingNotificationTypeAction;
 use Kanvas\Notifications\Actions\SuppressEmailAddressAction;
@@ -88,7 +88,7 @@ class ApplyCampaignEventAction
             new DisableNotificationTypeAction($user, $type)->execute();
         }
 
-        $this->flagPeopleHoldingTheAddress($app);
+        $this->optOutTheAddress($app);
     }
 
     private function userChoseMarketingAfterTheEvent(Users $user, Apps $app, NotificationTypes $type): bool
@@ -101,7 +101,7 @@ class ApplyCampaignEventAction
             && Carbon::parse($setting->updated_at)->greaterThan($this->record->occurred_at);
     }
 
-    private function flagPeopleHoldingTheAddress(Apps $app): void
+    private function optOutTheAddress(Apps $app): void
     {
         $email = $this->email();
         $campaign = Campaign::query()
@@ -113,7 +113,7 @@ class ApplyCampaignEventAction
             return;
         }
 
-        new ApplyDoNotContactToEmailAction(
+        new OptOutEmailAddressAction(
             app: $app,
             company: $campaign->company,
             email: $email,

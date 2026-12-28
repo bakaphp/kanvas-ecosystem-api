@@ -96,7 +96,7 @@ The three tools above write lead and people campaigns. A campaign to the app's o
   `CampaignContent` from it, so the test mail renders exactly what will be hashed and approved.
 - The test mail goes through `CampaignNotification` with a throwaway campaign and recipient uuid, so a late
   Mailgun event for it matches no row but its effect still applies: a complaint or unsubscribe mutates the
-  teammate's marketing setting, a hard bounce suppresses their address app-wide, and DNC is skipped (no
+  teammate's marketing setting, a hard bounce suppresses their address app-wide, and the CRM opt-out is skipped (no
   CRM person is matched). A teammate who muted marketing refuses the test.
 - No tool takes a user id or an address to mail; the audience is always the filters.
 
@@ -194,9 +194,10 @@ the connector gives it a `CampaignProviderEvent` (Communication `DeliveryStatusE
   reads only that payload, so the webhook retry and `kanvas:campaigns-apply-pending-events` (every 10
   minutes, stale `pending` rows) both finish it with no recipient row. Effects are idempotent: the
   suppression is an upsert with the `lifted_at` time guard; complaint/unsubscribe turn `marketing` off
-  and, when a person in the campaign's company holds the address, run `ApplyDoNotContactAction`.
+  and opt out that address, and only it, on the people of the campaign's company who have it
+  (`OptOutEmailAddressAction`).
 - Time guard: an unsubscribe or complaint that happened before the user turned `marketing` back on
-  (`users_notification_settings.updated_at` while enabled) does nothing, DNC included.
+  (`users_notification_settings.updated_at` while enabled) does nothing, the CRM opt-out included.
 - `kanvas:campaigns-prune-events` (daily) deletes `applied` rows after 180 days; `pending` rows stay.
 
 ## Approval — `Approvals/`

@@ -17,7 +17,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'Event Configuration', category: 'crm')]
+#[AgentTool(name: 'Event Configuration', category: 'crm', readOnly: true)]
 class EventConfigurationTool extends Tool
 {
     use ResolvesLeadForTool;

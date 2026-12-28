@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Models\Channel;
@@ -53,12 +54,26 @@ class SessionChannelService
     }
 
     /**
+     * A lead's is "ai-assist-{id}" and a person's "ai-assist-people-{id}": the two ids overlap, so
+     * a person's cannot be the bare id.
+     */
+    public static function aiAssistSlug(Lead|People $entity): string
+    {
+        $id = (string) $entity->getId();
+
+        return self::createChannelSlug('ai-assist', $entity instanceof People ? 'people-' . $id : $id);
+    }
+
+    /**
      * Canonical Session.uuid for a channel-scoped agent conversation. Every runtime chat path
      * keys on this so OpenClaw/Hermes transcripts, the Intelligence Session, and the Social
      * channel share one id.
      */
-    public static function buildChannelSessionUuid(?Channel $channel, AppInterface $app, CompanyInterface $company): string
-    {
+    public static function buildChannelSessionUuid(
+        ?Channel $channel,
+        AppInterface $app,
+        CompanyInterface $company
+    ): string {
         $channelSlug = $channel?->slug ?? 'no-channel';
 
         return $channelSlug . '-' . (int) $app->getId() . '-' . (int) $company->getId();

@@ -123,6 +123,7 @@ final class UserCampaignDeliveryTest extends TestCase
         $this->assertSame(3, $this->rowsIn($campaign, CampaignRecipientStatusEnum::SENT)->count());
     }
 
+    #[Group('serial')]
     public function testACrashAfterTheProviderAcceptedLeavesTheRowUnconfirmedAndResendsNothing(): void
     {
         Notification::fake();
@@ -150,6 +151,7 @@ final class UserCampaignDeliveryTest extends TestCase
         $this->assertSame(CampaignStatusEnum::SENT->value, $campaign->refresh()->status);
     }
 
+    #[Group('serial')]
     public function testALiveLeaseIsNotExpired(): void
     {
         $campaign = $this->campaign();
@@ -744,6 +746,7 @@ final class UserCampaignDeliveryTest extends TestCase
         $this->assertNotNull($row->sent_at);
     }
 
+    #[Group('serial')]
     public function testAnExpiredLeaseReturnsAnUnattemptedRowToPendingAndSettlesAnAttemptedOne(): void
     {
         $campaign = $this->campaign();

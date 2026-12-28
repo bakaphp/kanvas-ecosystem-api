@@ -64,7 +64,7 @@ class AttachmentBudgetServiceTest extends TestCase
         $budget = new AttachmentBudgetService(1000);
         $budget->admits('a.png', 10);
 
-        $this->assertNull($budget->skippedNote());
+        $this->assertNull($budget->takeSkippedNote());
     }
 
     /** Silence would leave the model answering as though it had read them. */
@@ -74,7 +74,7 @@ class AttachmentBudgetServiceTest extends TestCase
         $budget->admits('first.pdf', 500);
         $budget->admits('second.pdf', 500);
 
-        $note = $budget->skippedNote();
+        $note = $budget->takeSkippedNote();
 
         $this->assertNotNull($note);
         $this->assertStringContainsString('first.pdf', $note);

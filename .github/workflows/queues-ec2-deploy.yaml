@@ -61,6 +61,8 @@ jobs:
             docker exec -i phpkanvas-ecosystem php artisan lighthouse:cache
             docker exec -i phpkanvas-ecosystem php artisan lighthouse:clear-cache all
             docker exec -i phpkanvas-ecosystem php artisan config:cache
+            # bootstrap/cache is not synced, so a route list cached on the host hides every route added since.
+            docker exec -i phpkanvas-ecosystem php artisan route:clear
 
             # No migrations here — this host shares the 1.x database, migrations
             # are run by hand after review.

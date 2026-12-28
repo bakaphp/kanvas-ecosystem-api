@@ -8,7 +8,11 @@ use Illuminate\Support\Str;
 use Kanvas\Connectors\VinSolution\Client;
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Dealers\User;
+use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\ContactNotFoundException;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 
 class Contact
 {
@@ -23,6 +27,7 @@ class Contact
     public array $personalInformation = [];
     public array $licenseData = [];
     public array $addresses = [];
+    private bool $smsPreferencesChanged = false;
 
     /**
      * Initialize.
@@ -45,8 +50,12 @@ class Contact
     /**
      * Get all the leads for the given dealer.
      */
-    public static function getAll(Dealer $dealer, User $user, string $search, array $params = []): array
-    {
+    public static function getAll(
+        Dealer $dealer,
+        User $user,
+        string $search,
+        array $params = []
+    ): array {
         $client = new Client($dealer->id, $user->id);
         $client->useDigitalShowRoomKey();
 
@@ -134,6 +143,110 @@ class Contact
         return new self($data);
     }
 
+    /**
+     * One number can have more than one entry: a single opt-out among them closes it.
+     *
+     * @return array<int|string, string> status by normalized number
+     */
+    public function textStatuses(): array
+    {
+        $statuses = [];
+
+        foreach ($this->smsPreferences as $preference) {
+            $number = self::normalizePhone((string) ($preference['PhoneNumber'] ?? ''));
+            $status = $preference['SubscriberStatus'] ?? null;
+
+            if ($number === '' || $status === null) {
+                continue;
+            }
+
+            if (($statuses[$number] ?? null) !== SmsSubscriberStatusEnum::OPTED_OUT->value) {
+                $statuses[$number] = $status;
+            }
+        }
+
+        return $statuses;
+    }
+
+    public function textStatus(string $number): ?string
+    {
+        return $this->textStatuses()[self::normalizePhone($number)] ?? null;
+    }
+
+    public function hasOptedOutOfTexts(string $number): bool
+    {
+        return $this->textStatus($number) === SmsSubscriberStatusEnum::OPTED_OUT->value;
+    }
+
+    /**
+     * Null while nobody was asked (`Pending`).
+     */
+    public function isClosedToTexts(string $number): ?bool
+    {
+        return match ($this->textStatus($number)) {
+            SmsSubscriberStatusEnum::OPTED_OUT->value => true,
+            SmsSubscriberStatusEnum::OPTED_IN->value => false,
+            default => null,
+        };
+    }
+
+    /**
+     * An opt-in under a "do not call" keeps the number closed here, so it is left out and still counts as
+     * new once the "do not call" is lifted.
+     */
+    public function consentMarks(): array
+    {
+        $entries = [];
+
+        foreach ($this->information['Emails'] ?? [] as $email) {
+            $entries[] = [(string) ($email['EmailAddress'] ?? ''), true, $this->information['DoNotEmail'] ?? null];
+        }
+
+        foreach (array_keys($this->textStatuses()) as $number) {
+            $closed = $this->isClosedToTexts((string) $number);
+            $entries[] = [(string) $number, false, $this->isDoNotCall() ? ($closed ?: null) : $closed];
+        }
+
+        return CrmConsentService::marks($entries);
+    }
+
+    public function isDoNotCall(): bool
+    {
+        return (bool) ($this->information['DoNotCall'] ?? false);
+    }
+
+    public function optOutOfTexts(string $number): void
+    {
+        $this->setTextStatus($number, SmsSubscriberStatusEnum::OPTED_OUT);
+    }
+
+    public function optInToTexts(string $number): void
+    {
+        $this->setTextStatus($number, SmsSubscriberStatusEnum::OPTED_IN);
+    }
+
+    private function setTextStatus(string $number, SmsSubscriberStatusEnum $status): void
+    {
+        $keys = $this->smsPreferenceKeys($number);
+
+        if ($keys === []) {
+            $keys = [count($this->smsPreferences)];
+            $this->smsPreferences[] = [
+                'PhoneNumber' => self::normalizePhone($number),
+                'PhoneType' => 'Cell',
+            ];
+        }
+
+        foreach ($keys as $key) {
+            if (($this->smsPreferences[$key]['SubscriberStatus'] ?? null) === $status->value) {
+                continue;
+            }
+
+            $this->smsPreferences[$key]['SubscriberStatus'] = $status->value;
+            $this->smsPreferencesChanged = true;
+        }
+    }
+
     public function buildUpdatePayload(int $dealerId, int $userId): array
     {
         $data = [];
@@ -182,6 +295,11 @@ class Contact
             $data['PersonalInformation'] = $this->personalInformation;
         }
 
+        // The whole list, so no other number's preference is dropped from the contact.
+        if ($this->smsPreferencesChanged) {
+            $data['SmsPreferences'] = $this->smsPreferences;
+        }
+
         if (! empty($this->addresses)) {
             $cleanedAddresses = [];
             foreach ($this->addresses as $key => $address) {
@@ -228,5 +346,26 @@ class Contact
         }
 
         return $changed;
+    }
+
+    /**
+     * The preferences are per phone entry, so one number can have more than one.
+     *
+     * @return list<int>
+     */
+    private function smsPreferenceKeys(string $number): array
+    {
+        $normalized = self::normalizePhone($number);
+
+        return array_keys(array_filter(
+            $this->smsPreferences,
+            fn (array $preference): bool => $normalized
+                === self::normalizePhone((string) ($preference['PhoneNumber'] ?? ''))
+        ));
+    }
+
+    private static function normalizePhone(string $number): string
+    {
+        return CustomerContact::normalizeValue($number, ContactTypeEnum::CELLPHONE->value);
     }
 }

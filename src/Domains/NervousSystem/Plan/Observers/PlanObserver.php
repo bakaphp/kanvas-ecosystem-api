@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Observers;
 
+use Kanvas\NervousSystem\Plan\Actions\StartHeldTasksAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\NotifyPlanOwnerOfBlockedPlanJob;
 use Kanvas\NervousSystem\Plan\Jobs\NotifyPlanOwnerOfCompletedPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Services\BlockOutcomeDeliveryService;
 use Kanvas\NervousSystem\Project\Jobs\NotifyProjectOwnerOfBlockedPlanJob;
+use Kanvas\NervousSystem\Project\Jobs\UpdateProjectMemoryJob;
 use Kanvas\NervousSystem\Project\Support\ProjectBoardColumns;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
 use Kanvas\Social\Channels\DataTransferObject\Channel as ChannelData;
@@ -51,6 +53,13 @@ class PlanObserver
     {
         if (! $plan->wasChanged('status')) {
             return;
+        }
+
+        new StartHeldTasksAction($plan)->execute();
+
+        // Later than the close, so the results of its last tasks are written.
+        if ($plan->project !== null && in_array($plan->status, PlanStatusEnum::terminalStatusValues(), true)) {
+            UpdateProjectMemoryJob::dispatch($plan->project)->delay(now()->addMinute());
         }
 
         // Success needs telling as much as failure does. Unlike a block it goes to the plan's OWNER

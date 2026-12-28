@@ -514,7 +514,7 @@ class CreateEngagementAction
     protected function addToChannel(Message $message): ModelsChannel
     {
         if ($this->leadHooks !== null) {
-            return $this->leadHooks->addToChannel($message, $this->user);
+            return $this->leadHooks->addToChannel($message, $this->user, $this->people);
         }
 
         $channel = $this->createReferenceChannel();

@@ -46,6 +46,7 @@ class WorkerToolPolicy extends ScopedToolPolicy
         'dispatch_coding_task',
         'retry_coding_job',
         'dispatch_long_task',
+        'hand_off_to_project_pm',
         'hire_agent',
         'grant_agent_tools',
         'find_and_add_nervous_system_member',
@@ -53,6 +54,7 @@ class WorkerToolPolicy extends ScopedToolPolicy
         // Outbound. A worker that emails a customer has escaped every approval gate on the plan.
         'send_lead_email',
         'send_person_email',
+        'send_customer_po_stock_notice',
         'send_outlook_email',
         'send_lead_sms',
         'send_batch_message',
@@ -64,6 +66,7 @@ class WorkerToolPolicy extends ScopedToolPolicy
         'retry_lead_campaign',
         'send_email_to_user',
         'send_slack_direct_message',
+        'send_slack_file',
         'request_call',
         'create_message',
         'hand_off_lead',

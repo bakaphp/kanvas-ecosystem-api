@@ -11,9 +11,7 @@ use Illuminate\Validation\ValidationException;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleAiStateAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
-use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
-use Kanvas\Users\Models\Users;
 
 class PeopleAiStateMutation
 {
@@ -39,7 +37,7 @@ class PeopleAiStateMutation
             throw ValidationException::withMessages(['input' => 'Send ai_mode, follow_up or both, without nulls.']);
         }
 
-        if (! $this->canEdit($ctx->user, $people)) {
+        if (! $service->canEdit($ctx->user, $people)) {
             throw new AuthorizationException('You cannot change the AI settings of this customer.');
         }
 
@@ -51,13 +49,5 @@ class PeopleAiStateMutation
         )->execute();
 
         return new PeopleAiStateQuery()->present($people, $state);
-    }
-
-    private function canEdit(Users $user, People $people): bool
-    {
-        return $user->isAdmin()
-            || $user->isAppOwner()
-            || (int) $people->users_id === $user->getId()
-            || LeadsRepository::getPeopleOwnLeads($people)->where('leads_owner_id', $user->getId())->exists();
     }
 }

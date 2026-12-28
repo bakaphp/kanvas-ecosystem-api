@@ -30,12 +30,15 @@ use Kanvas\Event\Events\Contracts\EventResourceInterface;
 use Kanvas\Guild\Agents\Models\Agent;
 use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\TracksClosedAt;
+use Kanvas\Guild\Concerns\TracksLastActivity;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Concerns\HasConnectedStatus;
+use Kanvas\Guild\Leads\Concerns\HasFirstAnswer;
 use Kanvas\Guild\Leads\Concerns\HasPeopleAiState;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
 use Kanvas\Guild\Leads\Services\LeadVariantInterestProjectionService;
@@ -45,6 +48,7 @@ use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
 use Kanvas\Guild\Pipelines\Models\PipelineStage;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesAgentContext;
+use Kanvas\Intelligence\Agents\Models\Agent as AgentRecord;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Concerns\HasManualFollowUpPlan;
@@ -112,7 +116,9 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     use HasManualFollowUpPlan;
     use EmitsLedgerEventsForEntity;
     use TracksClosedAt;
+    use TracksLastActivity;
     use HasConnectedStatus;
+    use HasFirstAnswer;
     use HasPeopleAiState;
 
     public const string REACH_OUT_APPLIES_MODE = 'reach_out_applies_mode';
@@ -304,6 +310,22 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     }
 
     /**
+     * The agent the lead already talks to, when it still exists. Sessions are keyed by agent, so
+     * opening the lead's channels with another one would add a second session to each of them.
+     */
+    public function conversationAgentId(): ?int
+    {
+        $agentId = $this->aiSession()
+            ->withoutAiAssist()
+            ->latest('id')
+            ->value('agents_id');
+
+        return $agentId !== null && AgentRecord::where('id', $agentId)->notDeleted()->exists()
+            ? (int) $agentId
+            : null;
+    }
+
+    /**
      * lead note channel
      */
     public function notes(): HasOne
@@ -376,6 +398,19 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function attempts(): HasMany
     {
         return $this->hasMany(LeadAttempt::class, 'leads_id', 'id');
+    }
+
+    /**
+     * The lead as its provider sent it, when a CRM pull kept it as an attempt on the lead.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function originalAdf(): ?array
+    {
+        return $this->attempts()
+            ->where('format', LeadAttemptFormatEnum::ADF->value)
+            ->first()
+            ?->request;
     }
 
     public function branch(): BelongsTo

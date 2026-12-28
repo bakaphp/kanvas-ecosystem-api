@@ -14,6 +14,18 @@ here knows about a connector. Off unless a company or app turns it on.
 | `people_classification_apply_tags` | also write the taxonomy's tags; unset is off |
 | `people_classification_llm_config_id` / `people_classification_model` | model override; default Flash-Lite |
 
+## Rules instead of the model
+
+A taxonomy may carry `rules`: `{"levels": [{pattern, value, fallback?}], "areas": [...]}`. When it does,
+the classifier never calls the model. Each pattern is a PCRE body (no delimiters) matched against
+`PeopleTaxonomy::normalizeTitle()` output (lower case, no accents, single spaces). The **earliest** match in
+the title wins, then the longest at the same place, then list order; a `fallback` rule counts only when
+nothing else matched. Every answer has confidence 1 and is applied, including "nothing matched", which
+clears the values an older taxonomy left. Use rules when the tenant has written guidelines: INTRAS's are a
+port of the CRM's `sugerencia.ts`, and a model only approximated them.
+
+Changing taxonomies leaves the old taxonomy's tags on people: reconciling only knows the current tags.
+
 ## Fields on People
 
 `nivel_jerarquico`, `area_funcional` hold applied values only. `classification_source` is `ai`, `manual`

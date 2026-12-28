@@ -181,6 +181,48 @@ final class SendOptOutConfirmationActionTest extends TestCase
         Notification::assertSentOnDemand(Blank::class);
     }
 
+    /**
+     * Left to choose, the send picks the heaviest contact still open: someone's other address, which
+     * they did not stop.
+     */
+    public function test_the_acknowledgement_goes_to_the_address_that_stopped(): void
+    {
+        $lead = $this->seedOptedOutLead();
+        $stopped = $lead->people->contacts()
+            ->where('contacts_types_id', ContactTypeEnum::EMAIL->value)
+            ->sole();
+        Contact::create([
+            'peoples_id' => $lead->people->getId(),
+            'contacts_types_id' => ContactTypeEnum::EMAIL->value,
+            'value' => 'other' . uniqid('', true) . '@example.com',
+            'is_opt_out' => 0,
+            'weight' => 100,
+        ]);
+
+        $result = new SendOptOutConfirmationAction(
+            $lead,
+            LeadCommunicationChannelEnum::EMAIL->value,
+            $stopped->value
+        )->execute();
+
+        $this->assertSame($stopped->value, $result['to']);
+    }
+
+    public function test_a_stop_from_an_address_not_on_file_is_acknowledged_to_nobody(): void
+    {
+        $lead = $this->seedOptedOutLead();
+        Notification::fake();
+
+        $result = new SendOptOutConfirmationAction(
+            $lead,
+            LeadCommunicationChannelEnum::EMAIL->value,
+            'stranger@example.com'
+        )->execute();
+
+        $this->assertNull($result);
+        Notification::assertNothingSent();
+    }
+
     private function seedOptedOutLead(): Lead
     {
         $people = People::create([

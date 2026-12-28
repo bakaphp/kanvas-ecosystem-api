@@ -14,12 +14,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Models\BaseModel;
 use Kanvas\Event\Participants\Observers\ParticipantObserver;
+use Kanvas\Event\Programs\Observers\ProgramProgressSourceObserver;
 use Kanvas\Event\Themes\Models\ThemeArea;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Social\Tags\Traits\HasTagsTrait;
 use Override;
 
-#[ObservedBy([ParticipantObserver::class])]
+#[ObservedBy([ParticipantObserver::class, ProgramProgressSourceObserver::class])]
 class Participant extends BaseModel
 {
     use SlugTrait;

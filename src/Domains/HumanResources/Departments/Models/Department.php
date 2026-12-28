@@ -33,6 +33,7 @@ use Override;
  * @property string|null $code
  * @property string|null $outcome_line
  * @property string|null $description
+ * @property string|null $daily_budget
  */
 class Department extends BaseModel
 {
@@ -45,6 +46,12 @@ class Department extends BaseModel
 
     protected $table = 'hr_departments';
     protected $guarded = [];
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['daily_budget' => 'decimal:2'];
+    }
 
     #[Override]
     public function getTable()

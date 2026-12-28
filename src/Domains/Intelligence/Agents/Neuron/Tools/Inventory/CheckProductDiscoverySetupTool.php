@@ -16,7 +16,7 @@ use Throwable;
  * anything. Every failed check carries its own fix — setup is ordered and the
  * order is not guessable, so a list of gaps without remedies is not much help.
  */
-#[AgentTool(name: 'Check Product Discovery Setup', category: 'inventory')]
+#[AgentTool(name: 'Check Product Discovery Setup', category: 'inventory', readOnly: true)]
 class CheckProductDiscoverySetupTool extends Tool
 {
     use HasKanvasContext;

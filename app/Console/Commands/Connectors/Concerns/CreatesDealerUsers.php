@@ -5,13 +5,9 @@ declare(strict_types=1);
 namespace App\Console\Commands\Connectors\Concerns;
 
 use Baka\Support\Str;
-use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Auth\Actions\CreateUserAction;
-use Kanvas\Auth\DataTransferObject\RegisterInput;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Companies\Models\CompaniesBranches;
-use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Users\Actions\FindOrCreateCompanyUserAction;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -36,6 +32,14 @@ trait CreatesDealerUsers
     }
 
     /**
+     * Null when users are only mapped (--create-missing=0).
+     */
+    protected function newUserPassword(): ?string
+    {
+        return (bool) $this->option('create-missing') ? (string) $this->option('password') : null;
+    }
+
+    /**
      * Null means skipped (already warned). A created user has `wasRecentlyCreated` set.
      */
     protected function findOrCreateDealerUser(
@@ -46,61 +50,23 @@ trait CreatesDealerUsers
         string $lastname
     ): ?Users {
         try {
-            return Users::getByEmail($email);
-        } catch (ModelNotFoundException) {
-        }
-
-        if (! (bool) $this->option('create-missing')) {
-            $this->warn("No Kanvas user for {$email} — skipped (create-missing disabled)");
-
-            return null;
-        }
-
-        try {
-            return $this->createDealerUser(
+            $user = new FindOrCreateCompanyUserAction(
                 $app,
                 $company,
                 $email,
                 $firstname,
                 $lastname
-            );
+            )->execute($this->newUserPassword());
         } catch (Throwable $e) {
-            $this->warn("Failed to create user {$email}: " . $e->getMessage());
+            $this->warn("Failed to add user {$email}: " . $e->getMessage());
 
             return null;
         }
-    }
 
-    /**
-     * The REGISTERED workflow is disabled, but CreateUserAction still sends the app's
-     * welcome email when SEND_WELCOME_EMAIL is on — that one carries no password.
-     */
-    private function createDealerUser(
-        Apps $app,
-        Companies $company,
-        string $email,
-        string $firstname,
-        string $lastname
-    ): Users {
-        /** @var CompaniesBranches $branch */
-        $branch = $company->defaultBranch()->firstOrFail();
+        if ($user === null) {
+            $this->warn("No Kanvas user for {$email} — skipped (create-missing disabled)");
+        }
 
-        $registerInput = RegisterInput::fromArray(
-            [
-                'firstname' => $firstname,
-                'lastname' => $lastname,
-                'displayname' => trim($firstname . ' ' . $lastname) ?: $email,
-                'email' => $email,
-                'password' => (string) $this->option('password'),
-                'role_ids' => [RolesEnums::USER->value],
-            ],
-            $branch,
-            $app
-        );
-
-        $action = new CreateUserAction($registerInput, $app);
-        $action->disableWorkflow();
-
-        return $action->execute();
+        return $user;
     }
 }

@@ -49,7 +49,7 @@ class ShopifyProductService
         }, $productTags);
         $productAttributes = [];
 
-        $productType = $shopifyProduct['product_type'] ?? 'Default';
+        $productType = Str::trimToNull($shopifyProduct['product_type'] ?? null) ?? 'Default';
         $productCategory = ! empty($shopifyProduct['category']) ? $shopifyProduct['category']['name'] : 'Uncategorized';
 
         if ($this->app->get(ConfigEnum::SHOPIFY_PRODUCT_TYPE_AS_CATEGORY->value)) {

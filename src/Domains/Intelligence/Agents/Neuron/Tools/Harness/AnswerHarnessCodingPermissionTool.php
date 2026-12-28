@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
+use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\AgentHarness;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\PermissionDecisionEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\PermissionRisk;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretRedactor;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -51,6 +55,7 @@ class AnswerHarnessCodingPermissionTool extends Tool implements RequiresSystemAg
     public function __construct(
         private readonly Agent $agent,
         private readonly bool $onlyRelays = false,
+        private readonly ?AgentHarness $harness = null,
     ) {
     }
 
@@ -134,7 +139,31 @@ class AnswerHarnessCodingPermissionTool extends Tool implements RequiresSystemAg
         }
 
         try {
-            HarnessFactory::forSession($session)->answerPermission($session, $permission_id, $choice);
+            $harness = $this->harness ?? HarnessFactory::forSession($session);
+            $pending = $harness->poll($session)->permissions;
+            $permission = array_find(
+                $pending,
+                static fn (HarnessPermissionRequest $open): bool => $open->id === $permission_id
+            );
+
+            if ($permission === null) {
+                return $this->noLongerOpen($session, $pending);
+            }
+
+            $commands = $this->readable($session, $permission);
+
+            if ($choice !== PermissionDecisionEnum::REJECT
+                && $relaying_human_instruction !== true
+                && PermissionRisk::needsAPerson($permission, $session->workspace_path)
+            ) {
+                return $this->denied(
+                    'Only a person may allow this one: ' . implode(' · ', $commands),
+                    guidance: 'It removes, installs, reaches the network or another container, or writes outside the '
+                        . 'job\'s folder. The person has been asked; answer it when they do.'
+                );
+            }
+
+            $harness->answerPermission($session, $permission_id, $choice);
         } catch (Throwable $e) {
             report($e);
 
@@ -145,8 +174,36 @@ class AnswerHarnessCodingPermissionTool extends Tool implements RequiresSystemAg
         }
 
         return $this->ok(
-            ['job_id' => $job_id, 'decision' => $choice->value],
-            guidance: 'Answered. The job carries on from where it stopped; check it again on a later turn.'
+            ['job_id' => $job_id, 'decision' => $choice->value, 'commands' => $commands],
+            guidance: 'Answered. Say what was decided and repeat `commands` word for word, never from memory. The '
+                . 'job carries on from where it stopped; check it again on a later turn.'
         );
+    }
+
+    /**
+     * @param list<HarnessPermissionRequest> $pending
+     * @return array<string, mixed>
+     */
+    private function noLongerOpen(AgentTaskSession $session, array $pending): array
+    {
+        return $this->notFound(
+            ['pending_permissions' => array_map(
+                fn (HarnessPermissionRequest $open): array => [
+                    'permission_id' => $open->id,
+                    'commands' => $this->readable($session, $open),
+                ],
+                $pending
+            )],
+            guidance: 'That request is no longer open, so nothing was answered. A yes given for it does not cover '
+                . 'another one: show the person the open requests, if any, and ask again.'
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function readable(AgentTaskSession $session, HarnessPermissionRequest $permission): array
+    {
+        return array_map(SessionSecretRedactor::for($session)->redact(...), $permission->lines());
     }
 }

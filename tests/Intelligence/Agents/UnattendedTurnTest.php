@@ -10,9 +10,11 @@ use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Actions\Chat\WakeAgentInSessionAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\Tools\DynamicSubAgentTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use Tests\Stubs\Intelligence\CapturingSystemUserAgentStub;
+use Tests\Stubs\Intelligence\GuardedToolStub;
 use Tests\TestCase;
 use Tests\Traits\MakesEmployees;
 
@@ -111,6 +113,54 @@ final class UnattendedTurnTest extends TestCase
 
         $this->assertTrue(CapturingSystemUserAgentStub::$lastUnattended);
         $this->assertNull(CapturingSystemUserAgentStub::$lastPersonAtKeyboard);
+    }
+
+    public function testOutsideContentCarriesNobodysRights(): void
+    {
+        new AgentChatKernel(
+            agent: $this->agent,
+            session: null,
+            message: 'New form entry',
+            user: $this->human,
+            persistConversation: false,
+            unattended: true,
+            outsideContent: true,
+        )->execute();
+
+        $this->assertNull(CapturingSystemUserAgentStub::$lastRequestingHuman);
+    }
+
+    public function testAnAdminToolRefusesOnOutsideContent(): void
+    {
+        $guarded = new GuardedToolStub()->forRequestingUser($this->human);
+        $handler = $this->handler();
+        $handler->addTool($guarded);
+
+        $handler->getTools();
+        $this->assertTrue($guarded->allowed());
+
+        $handler->setOutsideContentTurn(true);
+        $handler->getTools();
+        $this->assertFalse($guarded->allowed());
+    }
+
+    public function testAnAgentItDelegatesToHasNoRightsEither(): void
+    {
+        $delegate = new DynamicSubAgentTool(
+            agentRecord: $this->agent,
+            entity: null,
+            user: $this->human,
+        );
+        $delegate('Check the entry');
+        $this->assertNotNull(CapturingSystemUserAgentStub::$lastRequestingHuman);
+
+        $handler = $this->handler();
+        $handler->addTool($delegate);
+        $handler->setOutsideContentTurn(true);
+        $handler->getTools();
+        $delegate('Check the entry');
+
+        $this->assertNull(CapturingSystemUserAgentStub::$lastRequestingHuman);
     }
 
     private function handler(): CapturingSystemUserAgentStub

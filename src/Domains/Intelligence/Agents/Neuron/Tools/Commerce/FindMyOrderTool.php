@@ -19,7 +19,7 @@ use Override;
  * own People; an anonymous one must supply the email on the order as well, and a miss on either
  * field reads the same so the tool cannot be used to probe which order numbers exist.
  */
-#[AgentTool(name: 'Find My Order', category: 'commerce')]
+#[AgentTool(name: 'Find My Order', category: 'commerce', readOnly: true)]
 class FindMyOrderTool extends Tool
 {
     use ResolvesShopperOrdersForTool;

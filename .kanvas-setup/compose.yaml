@@ -1,0 +1,51 @@
+name: kanvas-agent-493-bakaphp-kanvas-ecosystem-api
+services:
+  php:
+    image: ${COMPOSE_PROJECT_NAME}-php:local
+    mem_limit: 3g
+    environment:
+      COMPOSER_ALLOW_SUPERUSER: '1'
+      COMPOSER_MEMORY_LIMIT: 2G
+    volumes:
+      - ..:/var/www/html
+      - dependencies:/var/www/html/vendor
+      - ${KANVAS_APP_FILE:?Run setup.sh}:/var/www/html/.env:ro
+  mysql:
+    image: mysql:8.4
+    mem_limit: 1g
+    command: --innodb-buffer-pool-size=256M --performance-schema=OFF
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      MYSQL_USER: kanvas
+      MYSQL_PASSWORD: ${DB_PASSWORD:?}
+      MYSQL_DATABASE: kanvas
+    volumes:
+      - databases:/var/lib/mysql
+    healthcheck:
+      test: [CMD, mysqladmin, ping, -h, 127.0.0.1, --silent]
+      interval: 2s
+      retries: 60
+  redis:
+    image: redis:7-alpine
+    mem_limit: 256m
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    command: sh -c 'exec redis-server --requirepass "$$REDIS_PASSWORD"'
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 2s
+      retries: 30
+  meilisearch:
+    image: getmeili/meilisearch:v1.15
+    mem_limit: 512m
+    environment:
+      MEILI_MASTER_KEY: ${MEILISEARCH_KEY:?Run setup.sh}
+      MEILI_NO_ANALYTICS: 'true'
+      MEILI_MAX_INDEXING_MEMORY: 256MiB
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:7700/health]
+      interval: 2s
+      retries: 30
+volumes:
+  databases:
+  dependencies:

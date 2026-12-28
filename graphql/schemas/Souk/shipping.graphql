@@ -15,11 +15,24 @@ type ShippingQuote {
     transit_max_days: Int
 }
 
+type ShippingService {
+    provider: String!
+    service_code: String!
+    service_name: String!
+}
+
+extend type Query @guard {
+    shippingServices: [ShippingService!]!
+        @can(
+            ability: "view"
+            model: "Kanvas\\Souk\\Shipping\\FreeShipping\\Models\\FreeShippingRule"
+        )
+        @field(resolver: "App\\GraphQL\\Souk\\Queries\\ShippingQuery@services")
+}
+
 extend type Query @guardByKanvasIdentifier {
     shippingQuotes(destination: ShippingDestinationInput!): [ShippingQuote!]!
-        @field(
-            resolver: "App\\GraphQL\\Souk\\Queries\\ShippingQuery@quotes"
-        )
+        @field(resolver: "App\\GraphQL\\Souk\\Queries\\ShippingQuery@quotes")
 }
 
 extend type Mutation @guardByKanvasIdentifier {

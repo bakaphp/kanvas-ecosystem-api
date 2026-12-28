@@ -12,19 +12,25 @@ use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
+use Kanvas\Analytics\Reporting\Observers\ReportSourceObserver;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Contracts\ReadableAtLocation;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Services\ResourceTimezoneService;
 use Kanvas\Event\Models\BaseModel;
+use Kanvas\Event\Programs\Models\Program;
+use Kanvas\Event\Programs\Observers\ProgramProgressSourceObserver;
 use Kanvas\Event\Themes\Models\Theme;
 use Kanvas\Event\Themes\Models\ThemeArea;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -36,8 +42,13 @@ use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
+use Throwable;
 
-#[ObservedBy([ClearsLightHouseCacheObserver::class])]
+#[ObservedBy([
+    ClearsLightHouseCacheObserver::class,
+    ProgramProgressSourceObserver::class,
+    ReportSourceObserver::class,
+])]
 class Event extends BaseModel implements ReadableAtLocation
 {
     use UuidTrait;
@@ -55,6 +66,16 @@ class Event extends BaseModel implements ReadableAtLocation
 
     protected $table = 'events';
     protected $guarded = [];
+
+    public function programs(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            Program::class,
+            Program::EVENTS_TABLE,
+            'event_id',
+            'program_id'
+        );
+    }
 
     public function versions(): HasMany
     {
@@ -74,6 +95,48 @@ class Event extends BaseModel implements ReadableAtLocation
     public function eventStatus(): BelongsTo
     {
         return $this->belongsTo(EventStatus::class);
+    }
+
+    public function scopeOfType(Builder $query, EventTypeEnum $type): Builder
+    {
+        return $query->whereHas('eventType', fn (Builder $eventType) => $eventType->where('name', $type->value));
+    }
+
+    /**
+     * @param list<EventStatusEnum> $statuses
+     */
+    public function scopeWhereStatusIn(Builder $query, array $statuses): Builder
+    {
+        return $query->whereHas(
+            'eventStatus',
+            fn (Builder $status) => $status->whereIn('name', array_column($statuses, 'value'))
+        );
+    }
+
+    /**
+     * An Event with no status at all passes.
+     *
+     * @param list<EventStatusEnum> $statuses
+     */
+    public function scopeWhereStatusNotIn(Builder $query, array $statuses): Builder
+    {
+        return $query->whereDoesntHave(
+            'eventStatus',
+            fn (Builder $status) => $status->whereIn('name', array_column($statuses, 'value'))
+        );
+    }
+
+    /**
+     * Called once the event exists, so it reports instead of throwing: a failed stamp must never
+     * make the agent book the same appointment again.
+     */
+    public function markBookedByAi(): void
+    {
+        try {
+            $this->forceFill(['booked_by_ai' => true])->saveQuietly();
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     public function isCancelled(): bool

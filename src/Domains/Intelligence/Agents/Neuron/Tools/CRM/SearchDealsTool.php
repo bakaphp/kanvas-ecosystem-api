@@ -6,9 +6,10 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FiltersByOwnerName;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesUpdatedWindow;
-use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -21,9 +22,10 @@ use Override;
  * by design — an internal-teammate capability, NOT for the customer-facing prospect surface (a
  * prospect must never be able to search other prospects' deals; see Agents/CLAUDE.md audience rule).
  */
-#[AgentTool(name: 'Search Deals', category: 'crm')]
-class SearchDealsTool extends Tool
+#[AgentTool(name: 'Search Deals', category: 'crm', readOnly: true)]
+class SearchDealsTool extends Tool implements RequiresSystemAgent
 {
+    use FiltersByOwnerName;
     use HasKanvasContext;
     use ResolvesUpdatedWindow;
     use TrackByInputs;
@@ -35,8 +37,9 @@ class SearchDealsTool extends Tool
         . 'is this email on", "look up deals for Acme". Returns deal_id, title, contact, owner, pipeline stage '
         . 'and status so you can act on the right one. Filter by status (open/closed/all) and by owner. '
         . 'THIS IS ALSO THE TOOL FOR "which deals moved today": pass updated_since ("today", "yesterday", '
-        . '"last_7_days", or a YYYY-MM-DD date), on its own or with owner. Day boundaries are resolved in '
-        . 'the company timezone. '
+        . '"last_7_days", or a YYYY-MM-DD date), on its own or with owner. A deal counts as moved when it '
+        . 'was edited or got a note or message. Day boundaries are resolved in the '
+        . 'company timezone. '
         . 'For MORE THAN ONE name — a spreadsheet column, a CSV, any list — use find_deals_bulk instead and '
         . 'pass every name in a single call; do not call this tool once per row.';
 
@@ -69,7 +72,8 @@ class SearchDealsTool extends Tool
             new ToolProperty(
                 name: 'updated_since',
                 type: PropertyType::STRING,
-                description: 'Only deals whose record changed on/after this point: "today", "yesterday", '
+                description: 'Only deals that moved (record edited, or a note/message added) on/after this '
+                    . 'point: "today", "yesterday", '
                     . '"this_week", "last_7_days", "this_month", "last_30_days", or an explicit YYYY-MM-DD '
                     . 'date. Resolved in the company timezone.',
                 required: false,
@@ -77,13 +81,13 @@ class SearchDealsTool extends Tool
             new ToolProperty(
                 name: 'updated_until',
                 type: PropertyType::STRING,
-                description: 'Only deals whose record changed on/before this YYYY-MM-DD date (inclusive).',
+                description: 'Only deals that moved on/before this YYYY-MM-DD date (inclusive).',
                 required: false,
             ),
             new ToolProperty(
                 name: 'limit',
                 type: PropertyType::INTEGER,
-                description: 'Max deals to return, most recently updated first. Defaults to 25, max 100.',
+                description: 'Max deals to return, most recently moved first. Defaults to 25, max 100.',
                 required: false,
             ),
             ...$this->tenantCompanyProperty(),
@@ -148,29 +152,10 @@ class SearchDealsTool extends Tool
                         );
                 });
             })
-            ->when(
-                $window['from'] !== null,
-                fn ($q) => $q->where('updated_at', '>=', $window['from']),
-            )
-            ->when(
-                $window['to'] !== null,
-                fn ($q) => $q->where('updated_at', '<', $window['to']),
-            )
-            ->when($owner !== '', function ($q) use ($owner): void {
-                // owner is a Users relation on the `ecosystem` connection — resolve ids first
-                // instead of whereHas(), which would try to join `users` on the `crm` connection.
-                $ownerIds = Users::query()
-                    ->where(
-                        fn ($o) => $o->where('firstname', 'like', '%' . $owner . '%')
-                            ->orWhere('lastname', 'like', '%' . $owner . '%')
-                            ->orWhere('email', 'like', '%' . $owner . '%'),
-                    )
-                    ->pluck('id');
-
-                $q->whereIn('owner_id', $ownerIds);
-            })
+            ->lastActivityWithin($window['from'], $window['to'])
+            ->when($owner !== '', fn ($q) => $this->whereOwnerNamed($q, 'owner_id', $owner))
             ->with(['owner', 'people', 'pipelineStage', 'leadStatus'])
-            ->orderByDesc('updated_at')
+            ->orderByLastActivity()
             ->limit($limit)
             ->get();
 
@@ -188,6 +173,10 @@ class SearchDealsTool extends Tool
                 'is_open' => $deal->hasOpenStatus(),
                 'last_updated' => $deal->updated_at?->copy()->setTimezone($window['timezone'])->toDateString(),
                 'last_updated_at' => $deal->updated_at?->copy()->setTimezone($window['timezone'])->toIso8601String(),
+                'last_activity_at' => $deal->last_activity_at
+                    ?->copy()
+                    ->setTimezone($window['timezone'])
+                    ->toIso8601String(),
                 ...$this->tenantLabel($deal),
             ])->all(),
             ...$this->tenantScopeSummary(),

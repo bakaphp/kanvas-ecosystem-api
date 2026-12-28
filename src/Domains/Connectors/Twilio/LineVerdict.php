@@ -16,6 +16,8 @@ final readonly class LineVerdict
 {
     public const string NON_FIXED_VOIP_CODE = 'non_fixed_voip';
 
+    public const string VOIP_WITHOUT_SMS_CODE = 'voip_without_sms';
+
     /**
      * The Lookup v2 `fields` every caller must fetch: `fromLookup()` reads both packages.
      */
@@ -100,7 +102,7 @@ final readonly class LineVerdict
         if ($isVoip && ! Str::contains($carrier, self::VOIP_CARRIER_KEYWORDS)) {
             return $lineType === self::NONFIXED_VOIP_LINE_TYPE
                 ? new self(self::NON_FIXED_VOIP_CODE, self::NON_FIXED_VOIP, $lineType)
-                : new self('voip_without_sms', self::VOIP_WITHOUT_SMS, $lineType);
+                : new self(self::VOIP_WITHOUT_SMS_CODE, self::VOIP_WITHOUT_SMS, $lineType);
         }
 
         $lineStatus = strtolower((string) ($line->lineStatus['status'] ?? 'unknown'));
@@ -111,7 +113,8 @@ final readonly class LineVerdict
     }
 
     /**
-     * What a number already marked `is_nonfixed_voip` is refused with, without another Lookup.
+     * What a number already marked `is_nonfixed_voip` is refused with, without another Lookup. A
+     * refused fixedVoip line carries that mark too for now, so it is answered as a nonFixedVoip.
      */
     public static function nonFixedVoip(): self
     {
@@ -161,7 +164,7 @@ final readonly class LineVerdict
     public function isPermanent(): bool
     {
         return match ($this->code) {
-            'invalid_number', 'voip_without_sms', self::NON_FIXED_VOIP_CODE => true,
+            'invalid_number', self::VOIP_WITHOUT_SMS_CODE, self::NON_FIXED_VOIP_CODE => true,
             'not_mobile' => ! in_array($this->lineType, ['', self::UNKNOWN_LINE_TYPE], true),
             default => false,
         };

@@ -8,6 +8,7 @@ use App\Console\Commands\Analytics\ReportingRebuildCommand;
 use App\Console\Commands\Analytics\ReportingReconcileCommand;
 use App\Console\Commands\Analytics\SendEngageUsageReportCommand;
 use Illuminate\Console\Scheduling\Schedule;
+use Kanvas\Analytics\Reporting\LeadActivity\LeadActivityDefinition;
 
 /**
  * Analytics domain cron registry. Wired into Kernel.php::schedule().
@@ -35,6 +36,16 @@ use Illuminate\Console\Scheduling\Schedule;
  *     — Two hours after the rebuild, so it reports on a table that just finished rather than one
  *       mid-write. A flat table fails by being quietly wrong rather than by raising, so drift is
  *       only visible if something looks for it.
+ *
+ *   Every 5 minutes  ReportingRebuildCommand --all-apps --model=lead_activity --since=20m
+ *     — The Sales AI Performance dashboard's table, for every app with the dashboard on. Each run
+ *       re-reads the last 20 minutes, four runs deep, so a slow or skipped run leaves no gap, and
+ *       visits only the companies with something in that window.
+ *
+ *   Daily 04:00 UTC  ReportingRebuildCommand --all-apps --model=lead_activity --since=35d
+ *     — What the short window cannot see: an outcome on a send older than three days, the rep an
+ *       older message counts for once its person has a newer lead, and whatever an outage longer
+ *       than 20 minutes skipped. 35 days covers any month a dashboard range usually asks for.
  */
 final class AnalyticsSchedule
 {
@@ -65,6 +76,20 @@ final class AnalyticsSchedule
 
         $schedule->command(ReportingReconcileCommand::class, ['49'])
             ->dailyAt('05:00')
+            ->withoutOverlapping(720)
+            ->onOneServer()
+            ->runInBackground();
+
+        $leadActivity = '--model=' . LeadActivityDefinition::MODEL;
+
+        $schedule->command(ReportingRebuildCommand::class, ['--all-apps', $leadActivity, '--since=20m'])
+            ->everyFiveMinutes()
+            ->withoutOverlapping(15)
+            ->onOneServer()
+            ->runInBackground();
+
+        $schedule->command(ReportingRebuildCommand::class, ['--all-apps', $leadActivity, '--since=35d'])
+            ->dailyAt('04:00')
             ->withoutOverlapping(720)
             ->onOneServer()
             ->runInBackground();

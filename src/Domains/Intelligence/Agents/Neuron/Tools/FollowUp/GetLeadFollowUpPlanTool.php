@@ -15,7 +15,7 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-#[AgentTool(name: 'Get Lead Follow-up Plan', category: 'crm')]
+#[AgentTool(name: 'Get Lead Follow-up Plan', category: 'crm', readOnly: true)]
 class GetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;

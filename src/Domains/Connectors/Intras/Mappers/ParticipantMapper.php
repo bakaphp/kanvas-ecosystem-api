@@ -235,18 +235,21 @@ class ParticipantMapper
     }
 
     /**
-     * The applied classification as PushToIntrasAction items. Empty when the person is waiting
-     * on review or is not a SIPGO participant.
+     * The applied classification as PushToIntrasAction items. Empty when the person was never classified,
+     * is waiting on review, or is not a SIPGO participant. A cleared value is sent as an empty string, so
+     * SIPGO does not keep one the classifier took back.
      *
      * @return list<array{kind: string, legacy_id: int, changes: array{custom_fields: array<string, array{from: null, to: string}>}}>
      */
     public static function classificationChanges(People $people): array
     {
         $participantId = self::participantId($people);
+        $source = $people->get(PeopleClassificationFieldEnum::SOURCE->value);
 
         if (
             $participantId === null
-            || $people->get(PeopleClassificationFieldEnum::SOURCE->value) === PeopleClassificationSourceEnum::PENDING_REVIEW->value
+            || $source === null
+            || $source === PeopleClassificationSourceEnum::PENDING_REVIEW->value
         ) {
             return [];
         }
@@ -254,14 +257,13 @@ class ParticipantMapper
         $changes = [];
 
         foreach (array_keys(self::CLASSIFICATION_FIELDS) as $name) {
-            $value = Str::trimToNull((string) $people->get($name));
-
-            if ($value !== null) {
-                $changes[$name] = ['from' => null, 'to' => $value];
-            }
+            $changes[$name] = [
+                'from' => null,
+                'to' => trim((string) $people->get($name)),
+            ];
         }
 
-        return $changes === [] ? [] : [SipgoEntityEnum::PARTICIPANT->item($participantId, ['custom_fields' => $changes])];
+        return [SipgoEntityEnum::PARTICIPANT->item($participantId, ['custom_fields' => $changes])];
     }
 
     /**

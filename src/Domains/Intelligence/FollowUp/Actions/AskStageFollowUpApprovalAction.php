@@ -40,7 +40,7 @@ final class AskStageFollowUpApprovalAction
             ->fromApp($this->lead->app)
             ->fromCompany($this->lead->company)
             ->notDeleted()
-            ->where('slug', SessionChannelService::createChannelSlug('ai-assist', (string) $this->lead->getId()))
+            ->where('slug', SessionChannelService::aiAssistSlug($this->lead))
             ->first();
 
         // The same pick as the activity that answers on the channel: whoever asks is who reads the answer.

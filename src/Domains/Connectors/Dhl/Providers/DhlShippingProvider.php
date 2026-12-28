@@ -10,14 +10,17 @@ use Kanvas\Connectors\Dhl\Actions\BuildDhlRatesPayloadAction;
 use Kanvas\Connectors\Dhl\Client;
 use Kanvas\Connectors\Dhl\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Dhl\Enums\CustomsAttributeEnum;
+use Kanvas\Connectors\Dhl\Enums\DhlProductEnum;
 use Kanvas\Souk\Shipping\Contracts\ShippingRateProviderInterface;
+use Kanvas\Souk\Shipping\Contracts\ShippingServiceCatalogInterface;
 use Kanvas\Souk\Shipping\DataTransferObject\Parcel;
 use Kanvas\Souk\Shipping\DataTransferObject\ShipmentRequest;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingService;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Override;
 
-class DhlShippingProvider implements ShippingRateProviderInterface
+class DhlShippingProvider implements ShippingRateProviderInterface, ShippingServiceCatalogInterface
 {
     public const string NAME = 'dhl';
     public const string BILLING_CURRENCY_TYPE = 'BILLC';
@@ -86,6 +89,19 @@ class DhlShippingProvider implements ShippingRateProviderInterface
             fn (array $product): ?ShippingQuote => $this->buildQuote($product, $payload->signatureService()),
             $response['products'] ?? []
         )));
+    }
+
+    #[Override]
+    public function services(): array
+    {
+        return array_map(
+            fn (DhlProductEnum $product): ShippingService => new ShippingService(
+                provider: self::NAME,
+                serviceCode: $product->value,
+                serviceName: $product->label(),
+            ),
+            DhlProductEnum::cases()
+        );
     }
 
     private function buildQuote(array $product, string $signatureCode): ?ShippingQuote

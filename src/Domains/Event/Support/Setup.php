@@ -7,6 +7,7 @@ namespace Kanvas\Event\Support;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Users\Contracts\UserInterface;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventClass;
 use Kanvas\Event\Events\Models\EventStatus;
@@ -48,12 +49,12 @@ class Setup
 
     /** @var array<int, array<string, mixed>> */
     protected array $eventTypes = [
-        ['name' => 'Seminar', 'setup' => 'full'],
-        ['name' => 'Workshop', 'setup' => 'full'],
-        ['name' => 'Webinar', 'setup' => 'full'],
-        ['name' => 'Networking', 'setup' => 'full'],
-        ['name' => 'Festival', 'setup' => 'full'],
-        ['name' => 'Appointment', 'is_default' => 1, 'setup' => 'standard'],
+        ['name' => EventTypeEnum::SEMINAR->value, 'setup' => 'full'],
+        ['name' => EventTypeEnum::WORKSHOP->value, 'setup' => 'full'],
+        ['name' => EventTypeEnum::WEBINAR->value, 'setup' => 'full'],
+        ['name' => EventTypeEnum::NETWORKING->value, 'setup' => 'full'],
+        ['name' => EventTypeEnum::FESTIVAL->value, 'setup' => 'full'],
+        ['name' => EventTypeEnum::APPOINTMENT->value, 'is_default' => 1, 'setup' => 'standard'],
     ];
 
     /** @var array<int, array<string, mixed>> */
@@ -61,6 +62,7 @@ class Setup
         ['name' => 'Upcoming', 'setup' => 'standard'],
         ['name' => 'Ongoing', 'setup' => 'standard'],
         ['name' => 'Completed', 'setup' => 'standard'],
+        ['name' => 'Missed', 'setup' => 'standard'],
         ['name' => 'Cancelled', 'setup' => 'standard'],
         ['name' => 'Postponed', 'setup' => 'standard'],
     ];
@@ -76,12 +78,12 @@ class Setup
 
     /** @var array<int, array<string, mixed>> */
     protected array $categories = [
-        ['type' => 'Seminar', 'class' => 'Free', 'category' => 'Educational', 'setup' => 'full'],
-        ['type' => 'Workshop', 'class' => 'Paid', 'category' => 'Skill Development', 'setup' => 'full'],
-        ['type' => 'Webinar', 'class' => 'VIP', 'category' => 'Exclusive Knowledge', 'setup' => 'full'],
-        ['type' => 'Networking', 'class' => 'Public', 'category' => 'Professional Growth', 'setup' => 'full'],
-        ['type' => 'Festival', 'class' => 'Exclusive', 'category' => 'Entertainment', 'setup' => 'full'],
-        ['type' => 'Appointment', 'class' => 'Free', 'category' => 'Appointment', 'is_default' => 1, 'setup' => 'standard'],
+        ['type' => EventTypeEnum::SEMINAR->value, 'class' => 'Free', 'category' => 'Educational', 'setup' => 'full'],
+        ['type' => EventTypeEnum::WORKSHOP->value, 'class' => 'Paid', 'category' => 'Skill Development', 'setup' => 'full'],
+        ['type' => EventTypeEnum::WEBINAR->value, 'class' => 'VIP', 'category' => 'Exclusive Knowledge', 'setup' => 'full'],
+        ['type' => EventTypeEnum::NETWORKING->value, 'class' => 'Public', 'category' => 'Professional Growth', 'setup' => 'full'],
+        ['type' => EventTypeEnum::FESTIVAL->value, 'class' => 'Exclusive', 'category' => 'Entertainment', 'setup' => 'full'],
+        ['type' => EventTypeEnum::APPOINTMENT->value, 'class' => 'Free', 'category' => 'Appointment', 'is_default' => 1, 'setup' => 'standard'],
     ];
 
     public function __construct(

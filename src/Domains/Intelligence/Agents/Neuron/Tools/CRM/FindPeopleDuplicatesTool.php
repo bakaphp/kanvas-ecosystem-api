@@ -19,7 +19,7 @@ use Override;
 /**
  * Lists every person in the company, so it stays off customer-facing agents.
  */
-#[AgentTool(name: 'Find People Duplicates', category: 'crm')]
+#[AgentTool(name: 'Find People Duplicates', category: 'crm', readOnly: true)]
 class FindPeopleDuplicatesTool extends Tool implements RequiresSystemAgent
 {
     use HasKanvasContext;

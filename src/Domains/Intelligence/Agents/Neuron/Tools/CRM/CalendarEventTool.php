@@ -46,7 +46,9 @@ class CalendarEventTool extends Tool
         . 'time instead of booking a second (the result says rescheduled: true, and the event is the same one). '
         . 'Pass separate_appointment=true only when the lead needs another appointment in addition to the one '
         . 'already booked. '
-        . 'Use cancel_calendar_event to cancel.';
+        . 'Use cancel_calendar_event to cancel. '
+        . 'Confirm the booking with the result\'s booked_time_spoken (the day and time in words), never a '
+        . 'weekday you worked out yourself.';
 
     #[Override]
     protected function properties(): array
@@ -182,8 +184,9 @@ class CalendarEventTool extends Tool
         $tz = $company->timezone ?? 'UTC';
 
         try {
-            $start = Carbon::parse($start_datetime, $tz);
-            $end = Carbon::parse($end_datetime, $tz);
+            // A value that carries its own offset keeps it when parsed, and the calendar stores the company's clock.
+            $start = Carbon::parse($start_datetime, $tz)->setTimezone($tz);
+            $end = Carbon::parse($end_datetime, $tz)->setTimezone($tz);
         } catch (Throwable $e) {
             return [
                 'status' => 'error',
@@ -344,9 +347,12 @@ class CalendarEventTool extends Tool
                     ]);
                 }
 
+                $event->markBookedByAi();
+
                 return $this->appointmentSaved([
                     'status' => 'success',
                     'lead_id' => $lead->getId(),
+                    'booked_time_spoken' => self::spokenTime($start),
                     'event' => [
                         'id' => $event->getId(),
                         'uuid' => $event->uuid,
@@ -452,6 +458,7 @@ class CalendarEventTool extends Tool
                 [
                     'status' => 'success',
                     'lead_id' => $lead->getId(),
+                    'booked_time_spoken' => self::spokenTime($start),
                     'event' => ['id' => $existing->getId(), ...$describe($existing)],
                     'message' => 'This lead is already booked for exactly this time. Nothing was added.',
                 ],

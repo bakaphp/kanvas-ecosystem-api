@@ -25,7 +25,7 @@ use Throwable;
  * on lives only in the runtime, and an agent told it is blocked without being told what by cannot
  * unblock it.
  */
-#[AgentTool(name: 'Check Self-Hosted Coding Job', category: 'coding')]
+#[AgentTool(name: 'Check Self-Hosted Coding Job', category: 'coding', readOnly: true)]
 class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;
@@ -87,6 +87,7 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                 ...($waiting ? $this->whatItIsWaitingOn($session) : []),
                 'elapsed_seconds' => $session->elapsedSeconds(),
                 'seconds_since_activity' => $session->secondsSinceHeartbeat(),
+                'runs_on' => $session->runsOn(),
                 'model' => $session->model,
                 'input_tokens' => $session->input_tokens,
                 'output_tokens' => $session->output_tokens,
@@ -101,8 +102,8 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                     . 'Answer each pending_permissions entry with answer_self_hosted_coding_permission '
                     . 'and each pending_questions entry with answer_self_hosted_coding_question, passing '
                     . 'the id it came with. "once" is yours to judge on a specific command, "always" '
-                    . 'only if a human in this conversation said so. Never tell the person to click '
-                    . 'Approve somewhere; there is no such button, and you hold the tools.'
+                    . 'only if a human in this conversation said so. The person gets the same request in their chat, '
+                    . 'with buttons, and may also just answer you.'
                 : null
         );
     }

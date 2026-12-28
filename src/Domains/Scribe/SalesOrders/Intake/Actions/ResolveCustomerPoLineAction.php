@@ -75,6 +75,7 @@ class ResolveCustomerPoLineAction
                 $this->writeLine($order, $row, $matched);
                 $this->closeDifferences($order, $pending, "Matched to {$this->variant->sku} by {$who}");
                 $this->openNewDifferences($order, $matched);
+                $this->followStock($order, $this->variant, $this->user);
             }
 
             $this->saveWithTotal($order);

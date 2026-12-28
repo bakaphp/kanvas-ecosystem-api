@@ -7,16 +7,20 @@ namespace Tests\GraphQL\Intelligence;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\Agents\Actions\Chat\AnswerUserChatMessagesAction;
 use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
+use Kanvas\Intelligence\Agents\Jobs\AnswerThreadInboxJob;
 use Kanvas\Intelligence\Agents\Jobs\ProcessAgentChatTurnJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Services\AgentThreadInboxService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
@@ -118,6 +122,7 @@ class UserAgentChatAsyncTest extends TestCase
                 && $job->agent->getId() === $this->agent->getId()
                 && $job->app->getId() === $this->currentApp->getId()
                 && str_contains($job->message, 'Cross-reference this list')
+                && $job->requestId === $response->json('data.aiAgentUserChat.request_id')
                 && $job->queue === 'agent-chat',
         );
     }
@@ -216,6 +221,97 @@ class UserAgentChatAsyncTest extends TestCase
             ->all();
 
         $this->assertContains('Turn two, queued', $contents);
+    }
+
+    public function testMessagesSentWhileTheAgentWorksAreAnsweredTogether(): void
+    {
+        $seed = $this->chat(['message' => 'Turn one, inline']);
+        $session = Session::where('uuid', $seed->json('data.aiAgentUserChat.session_id'))->firstOrFail();
+        $inbox = new AgentThreadInboxService($session->uuid, $this->agent->getId());
+        $hold = $inbox->hold();
+        Event::fake([AgentChatResponseEvent::class, AgentChatFailedEvent::class]);
+
+        foreach (['request-1' => 'Find my leads', 'request-2' => 'Only the ones from May'] as $requestId => $text) {
+            new ProcessAgentChatTurnJob(
+                app: $this->currentApp,
+                agent: $this->agent,
+                session: $session,
+                user: auth()->user(),
+                message: $text,
+                requestId: $requestId,
+            )->handle();
+        }
+
+        Event::assertNotDispatched(AgentChatResponseEvent::class);
+        Event::assertNotDispatched(AgentChatFailedEvent::class);
+
+        $hold?->release();
+        new AnswerThreadInboxJob(
+            $this->currentApp,
+            $session->uuid,
+            $this->agent->getId(),
+            AnswerUserChatMessagesAction::class
+        )->handle();
+
+        Event::assertDispatchedTimes(AgentChatResponseEvent::class, 1);
+        Event::assertDispatched(
+            AgentChatResponseEvent::class,
+            fn (AgentChatResponseEvent $event): bool => $event->broadcastWith()['request_ids'] === ['request-1', 'request-2']
+        );
+        $contents = Channel::findOrFail($session->channel_id)
+            ->messages()
+            ->get()
+            ->map(fn (Message $message): string => (string) ($message->getMessage()['content'] ?? ''))
+            ->all();
+        $this->assertCount(4, $contents);
+        $this->assertContains("Find my leads\n\nOnly the ones from May", $contents);
+    }
+
+    public function testACodingChatNeverJoinsACommandToAnotherMessage(): void
+    {
+        $session = Session::where(
+            'uuid',
+            $this->chat(['message' => 'Turn one, inline'])->json('data.aiAgentUserChat.session_id')
+        )->firstOrFail();
+        $this->agent->set(CodingChatSettingEnum::MODE->value, true);
+        $inbox = new AgentThreadInboxService($session->uuid, $this->agent->getId());
+        $hold = $inbox->hold();
+
+        foreach (['Fix the login page', '/stop'] as $text) {
+            new ProcessAgentChatTurnJob(
+                app: $this->currentApp,
+                agent: $this->agent,
+                session: $session,
+                user: auth()->user(),
+                message: $text,
+            )->handle();
+        }
+
+        $hold?->release();
+        $turns = [$inbox->takeNext(), $inbox->takeNext()];
+
+        $this->assertSame(
+            [['Fix the login page'], ['/stop']],
+            array_map(
+                static fn (array $entries): array => array_column(array_column($entries, 'message'), 'message'),
+                $turns
+            )
+        );
+    }
+
+    /** Without this a turn longer than the hold lets a second one start beside it. */
+    public function testEveryStepOfATurnKeepsItsHoldAlive(): void
+    {
+        $this->runOnANeuronHandler();
+        $seed = $this->chat(['message' => 'Turn one, inline']);
+        $sessionId = $seed->json('data.aiAgentUserChat.session_id');
+        new AgentThreadInboxService($sessionId, $this->agent->getId())->hold();
+        $key = 'kanvas:agent-thread:hold:' . $this->agent->getId() . ':' . $sessionId;
+        Redis::connection()->expire($key, 5);
+
+        $this->chat(['message' => 'Turn two', 'session_id' => $sessionId])->assertSuccessful();
+
+        $this->assertGreaterThan(500, Redis::connection()->ttl($key));
     }
 
     /** A reply too big to ride along is the normal case for fan-out answers, not an edge case. */
@@ -407,6 +503,7 @@ class UserAgentChatAsyncTest extends TestCase
                     status
                     broadcast_channel
                     streaming
+                    request_id
                     message { id }
                     channel { id }
                 }

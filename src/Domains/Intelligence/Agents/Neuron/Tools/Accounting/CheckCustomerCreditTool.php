@@ -10,7 +10,7 @@ use NeuronAI\Tools\ToolProperty;
 use Override;
 
 /** Reads where a customer stands against their credit limit. */
-#[AgentTool(name: 'Check Customer Credit', category: 'accounting')]
+#[AgentTool(name: 'Check Customer Credit', category: 'accounting', readOnly: true)]
 class CheckCustomerCreditTool extends AbstractCustomerCreditTool
 {
     protected string $name = 'check_customer_credit';

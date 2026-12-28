@@ -10,8 +10,15 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
+use Kanvas\Intelligence\Agents\Neuron\Company\CompanyBrainAgent;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesAgent;
+use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListRecentActivityTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListStaleLeadsTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchDealsTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\DispatchHarnessCodingTaskTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\ConversationReviewReportTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\FindTeammateTool;
 use Kanvas\NervousSystem\Capability\Actions\SetAgentToolAction;
 use Kanvas\NervousSystem\Capability\Enums\ToolTypeEnum;
@@ -92,6 +99,44 @@ class SystemOnlyToolGrantTest extends TestCase
             $this->agentWithHandler(SalesAgent::class),
             $this->systemTool(FindTeammateTool::class),
         );
+    }
+
+    /** It names other customers and says what went wrong with them. */
+    public function testOnlyAnInternalAgentMayHoldTheConversationReviewReport(): void
+    {
+        $tool = $this->systemTool(ConversationReviewReportTool::class);
+
+        SetAgentToolAction::assertMayHold($this->agentWithHandler(SalesManagerAgent::class), $tool);
+        SetAgentToolAction::assertMayHold($this->agentWithHandler(CompanyBrainAgent::class), $tool);
+
+        $this->expectException(ValidationException::class);
+        SetAgentToolAction::assertMayHold($this->agentWithHandler(SalesAgent::class), $tool);
+    }
+
+    /**
+     * Company-wide CRM reads: other prospects' names and owners, and times that move on private notes.
+     */
+    public function testACustomerFacingAgentCannotBeGrantedTheCompanyWideCrmReads(): void
+    {
+        $agent = $this->agentWithHandler(SalesAgent::class);
+        $refused = [];
+
+        $crmReads = [
+            ListRecentActivityTool::class,
+            SearchLeadsTool::class,
+            SearchDealsTool::class,
+            ListStaleLeadsTool::class,
+        ];
+
+        foreach ($crmReads as $handler) {
+            try {
+                SetAgentToolAction::assertMayHold($agent, $this->systemTool($handler));
+            } catch (ValidationException) {
+                $refused[] = $handler;
+            }
+        }
+
+        $this->assertSame($crmReads, $refused);
     }
 
     private function codingTool(): Tool

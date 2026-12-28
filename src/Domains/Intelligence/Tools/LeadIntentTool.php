@@ -7,6 +7,8 @@ namespace Kanvas\Intelligence\Tools;
 use Exception;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Companies\Enums\ConfigurationEnum;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\LeadIntent\ClassifyLeadIntentAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Contracts\ContextToolInterface;
 use Override;
@@ -23,6 +25,12 @@ class LeadIntentTool implements ContextToolInterface
     #[Override]
     public function execute(array $params = []): array
     {
+        $byAgent = $this->entity instanceof Lead ? new ClassifyLeadIntentAction($this->entity)->execute() : null;
+
+        if ($byAgent !== null) {
+            return $byAgent;
+        }
+
         $sources = $this->entity->company->get('adf_sources') ?? [];
 
         if (empty($sources)) {

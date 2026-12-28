@@ -6,6 +6,7 @@ namespace Kanvas\Social\Messages\Services;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as BaseCollection;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\DataTransferObject\BurstPolicy;
@@ -159,9 +160,9 @@ final readonly class MessageBurstService
     /**
      * The whole burst as one turn.
      *
-     * @param Collection<int, Message> $messages
+     * @param BaseCollection<int, Message> $messages
      */
-    public static function promptFor(Collection $messages): string
+    public static function promptFor(BaseCollection $messages): string
     {
         return trim(
             $messages

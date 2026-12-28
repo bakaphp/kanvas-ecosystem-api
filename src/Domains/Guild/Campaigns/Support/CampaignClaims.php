@@ -18,6 +18,7 @@ use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 final class CampaignClaims
 {
     public const int LEASE_SECONDS = 900;
+    private const int CLAIM_ATTEMPTS = 3;
 
     private const array UNCLAIMED = [
         'status' => CampaignRecipientStatusEnum::PENDING->value,
@@ -34,17 +35,21 @@ final class CampaignClaims
     {
         $token = self::token();
 
-        $claimed = CampaignRecipient::query()
-            ->where('lead_campaigns_id', $campaign->getId())
-            ->where('status', CampaignRecipientStatusEnum::PENDING->value)
-            ->notDeleted()
-            ->orderBy('id')
-            ->limit($limit)
-            ->update([
-                'status' => CampaignRecipientStatusEnum::SENDING->value,
-                'claim_token' => $token,
-                'claimed_at' => Carbon::now(),
-            ]);
+        // An audience being written or the lease sweep can deadlock this update, and an uncaught deadlock ends the job.
+        $claimed = DB::connection('crm')->transaction(
+            fn (): int => CampaignRecipient::query()
+                ->where('lead_campaigns_id', $campaign->getId())
+                ->where('status', CampaignRecipientStatusEnum::PENDING->value)
+                ->notDeleted()
+                ->orderBy('id')
+                ->limit($limit)
+                ->update([
+                    'status' => CampaignRecipientStatusEnum::SENDING->value,
+                    'claim_token' => $token,
+                    'claimed_at' => Carbon::now(),
+                ]),
+            attempts: self::CLAIM_ATTEMPTS
+        );
 
         if ($claimed === 0) {
             return new Collection();

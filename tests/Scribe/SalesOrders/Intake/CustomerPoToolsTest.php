@@ -4,17 +4,22 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\SalesOrders\Intake;
 
+use Baka\Http\SafeUrlFetcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AdjustCustomerPoLinesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\FindCustomerOrderTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolveCustomerPoLineTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolvePoDifferenceTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoLineMatcher;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\SalesOrders\Services\SalesOrderValidityService;
+use Kanvas\Social\Messages\Models\Message;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Scribe\SalesOrders\Intake\Concerns\BuildsCustomerPoTenant;
 use Tests\Scribe\SalesOrders\Intake\Fakes\FakeErpCatalog;
@@ -90,6 +95,42 @@ class CustomerPoToolsTest extends TestCase
         );
     }
 
+    public function testOneAnswerCoversTheStockShortagesNamedAndNoOther(): void
+    {
+        $black = $this->variant('4511338002490', stock: 0);
+        $blender = $this->variant('4511338002483', stock: 0);
+        $this->clientPrices([$black->barcode => 2.90, $blender->barcode => 2.90]);
+
+        CustomerPoDocumentAgent::fake([[
+            'buyer_name' => $this->customer->name,
+            'lines' => [
+                ['upc' => $black->barcode, 'quantity' => 6, 'unit_price' => 2.90, 'line_total' => 17.40],
+                ['upc' => $blender->barcode, 'quantity' => 6, 'unit_price' => 1.00, 'line_total' => 6.00],
+            ],
+        ]]);
+
+        $submitted = $this->submitTool()->__invoke(po_text: 'two black markers and two blenders');
+        $orderNumber = SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->order_number;
+        $tool = new ResolvePoDifferenceTool()->withContext($this->kanvasApp, $this->seller, $this->user);
+
+        $one = $tool->__invoke(order_number: $orderNumber, key: 'line_1_stock', resolution: 'go on anyway');
+
+        $this->assertContains('line_2_stock', $one['open_differences'], 'A shortage not named stays open.');
+
+        $both = $tool->__invoke(
+            order_number: $orderNumber,
+            key: 'line_1_stock, line_2_stock',
+            resolution: 'go on anyway'
+        );
+
+        $this->assertTrue($both['resolved'], json_encode($both));
+        $this->assertSame(['line_2_unit_price'], $both['open_differences']);
+        $this->assertSame(
+            ['line_2_unit_price'],
+            SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->openDifferenceKeys()
+        );
+    }
+
     public function testALineCanBeDropped(): void
     {
         $black = $this->variant('4511338002490');
@@ -107,6 +148,95 @@ class CustomerPoToolsTest extends TestCase
 
         $this->assertTrue($dropped['success'], json_encode($dropped));
         $this->assertSame(1, SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->lines()->count());
+    }
+
+    public function testALabelOfZeroItemsLeavesTheQuantityAsWritten(): void
+    {
+        $black = $this->variant('4511338002490');
+        CustomerPoDocumentAgent::fake([[
+            'buyer_name' => $this->customer->name,
+            'lines' => [[
+                'upc' => $black->barcode,
+                'quantity' => 2,
+                'quantity_unit' => 'boxes - 0 items',
+                'unit_price' => 2.90,
+            ]],
+        ]]);
+
+        $submitted = $this->submitTool()->__invoke(po_text: 'two boxes of black');
+
+        $this->assertTrue($submitted['success'], json_encode($submitted));
+        $line = SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->lines()->sole();
+        $this->assertSame(2.0, (float) $line->quantity);
+        $this->assertSame(['line_1_quantity'], array_column($submitted['open_differences'], 'key'));
+    }
+
+    public function testAPoTheOrderRefusesIsToldToThePersonInsteadOfEndingTheChat(): void
+    {
+        $black = $this->variant('4511338002490');
+        CustomerPoDocumentAgent::fake([[
+            'buyer_name' => $this->customer->name,
+            'lines' => [
+                ['upc' => $black->barcode, 'quantity' => 1, 'unit_price' => 2.90],
+                ['description' => 'Early order discount', 'quantity' => 1, 'unit_price' => -5.00],
+            ],
+        ]]);
+
+        $submitted = $this->submitTool()->__invoke(po_text: 'one black marker, five off');
+
+        $this->assertFalse($submitted['success']);
+        $this->assertStringContainsString('Early order discount', $submitted['error']);
+    }
+
+    public function testAnEmailOfSeveralPosSaysWhichWereRefused(): void
+    {
+        $black = $this->variant('4511338002490');
+        $discount = fn (string $amount): string => $this->csv([
+            [$black->barcode, 'Black', 1, '2.90', '2.90'],
+            ['4511338009999', 'Early order discount', 1, $amount, $amount],
+        ]);
+        $contents = [
+            'refused.csv' => $discount('-5.00'),
+            'good.csv' => $this->csv([[$black->barcode, 'Black', 6, '2.90', '17.40']]),
+            'refused-too.csv' => $discount('-7.00'),
+        ];
+        SafeUrlFetcher::fake(fn (string $url): string => $contents[basename($url)]);
+
+        $mixed = $this->submitEmailed(['refused.csv', 'good.csv']);
+
+        $this->assertTrue($mixed['success'], json_encode($mixed));
+        $this->assertStringContainsString('No sales order was created for: refused.csv.', $mixed['note']);
+        $this->assertSame([false, true], array_column($mixed['pos'], 'success'));
+
+        $refused = $this->submitEmailed(['refused.csv', 'refused-too.csv']);
+
+        $this->assertFalse($refused['success'], json_encode($refused));
+        $this->assertSame(['refused.csv', 'refused-too.csv'], array_column($refused['pos'], 'file'));
+    }
+
+    public function testAnEmailWhosePosAllNeedAPersonIsNotASuccess(): void
+    {
+        SafeUrlFetcher::fake(fn (string $url): string => $this->csv([[
+            '4511338002490',
+            basename($url),
+            0,
+            '2.90',
+            '0.00',
+        ]]));
+
+        $submitted = $this->submitEmailed(['first.csv', 'second.csv']);
+
+        $this->assertFalse($submitted['success'], json_encode($submitted));
+        $this->assertSame(['first.csv', 'second.csv'], array_column($submitted['pos'], 'file'));
+    }
+
+    public function testAFileOfAnotherCompanyOnTheMessageIsNotRead(): void
+    {
+        SafeUrlFetcher::fake(fn (string $url): string => $this->fail("Read {$url}"));
+
+        $submitted = $this->submitEmailed(['theirs.csv'], $this->clientCompany);
+
+        $this->assertSame('not_found', $submitted['outcome'], json_encode($submitted));
     }
 
     public function testAnotherCompanyCannotResolveTheSellersSalesOrder(): void
@@ -295,6 +425,41 @@ class CustomerPoToolsTest extends TestCase
             ->__invoke(order_number: $submitted['order_number']);
 
         $this->assertSame([1, 2], array_column($found['lines'], 'customer_po_line'), 'The agent names a line by this.');
+    }
+
+    /**
+     * @param list<string> $names
+     * @return array<string, mixed>
+     */
+    private function submitEmailed(array $names, ?Companies $fileOwner = null): array
+    {
+        $message = Message::factory()->withCompanyId($this->seller->getId())->create();
+
+        foreach ($names as $name) {
+            $file = new Filesystem();
+            $file->apps_id = $this->kanvasApp->getId();
+            $file->companies_id = ($fileOwner ?? $this->seller)->getId();
+            $file->users_id = $this->user->getId();
+            $file->name = $name;
+            $file->path = 'inbound/' . uniqid() . '/' . $name;
+            $file->url = 'https://example.test/' . $file->path;
+            $file->size = '1234';
+            $file->file_type = 'csv';
+            $file->saveOrFail();
+            $message->addFile($file, $name);
+        }
+
+        return $this->submitTool()->__invoke(
+            message_id: $message->getId(),
+            customer_organization_id: $this->customer->getId(),
+            column_map: json_encode([
+                'upc' => 'UPC',
+                'description' => 'Name',
+                'quantity' => 'Qty',
+                'unit_price' => 'Price',
+                'line_total' => 'Total',
+            ]),
+        );
     }
 
     private function submitTool(): SubmitCustomerPoTool

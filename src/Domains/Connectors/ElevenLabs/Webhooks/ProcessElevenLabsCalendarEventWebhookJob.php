@@ -93,6 +93,7 @@ class ProcessElevenLabsCalendarEventWebhookJob extends ProcessElevenLabsWebhookJ
         ]);
 
         $event = new CreateEventAction($eventDto)->execute();
+        $event->markBookedByAi();
 
         $customerName = trim((string) $lead->people->firstname . ' ' . (string) $lead->people->lastname);
         $conversationSummary = isset($payload['conversation_summary']) && (string) $payload['conversation_summary'] !== ''

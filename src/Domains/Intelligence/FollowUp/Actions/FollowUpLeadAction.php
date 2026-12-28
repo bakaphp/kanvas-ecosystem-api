@@ -460,6 +460,7 @@ final class FollowUpLeadAction
             $session = (clone $sessions)
                 ->where('entity_namespace', People::class)
                 ->where('entity_id', $this->lead->people_id)
+                ->withoutAiAssist()
                 ->latest('id')
                 ->first();
 

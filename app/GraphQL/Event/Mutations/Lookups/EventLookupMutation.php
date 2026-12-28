@@ -92,12 +92,17 @@ class EventLookupMutation
 
     public function createParticipantType(mixed $root, array $req): ParticipantType
     {
-        return self::createLookup(ParticipantType::class, $req['input']);
+        return self::createLookup(ParticipantType::class, $req['input'], ['counts_as_attendance']);
     }
 
     public function updateParticipantType(mixed $root, array $req): ParticipantType
     {
-        return self::updateLookup(ParticipantType::class, (int) $req['id'], $req['input']);
+        return self::updateLookup(
+            ParticipantType::class,
+            (int) $req['id'],
+            $req['input'],
+            ['counts_as_attendance']
+        );
     }
 
     public function deleteParticipantType(mixed $root, array $req): bool
@@ -108,9 +113,10 @@ class EventLookupMutation
     /**
      * @template T of BaseModel
      * @param class-string<T> $modelClass
+     * @param array<int, string> $flags boolean columns only this lookup has
      * @return T
      */
-    protected static function createLookup(string $modelClass, array $input): BaseModel
+    protected static function createLookup(string $modelClass, array $input, array $flags = []): BaseModel
     {
         $user = auth()->user();
         $app = app(Apps::class);
@@ -122,9 +128,7 @@ class EventLookupMutation
         $model->users_id = $user->getId();
         $model->name = $input['name'];
 
-        if (array_key_exists('is_default', $input)) {
-            $model->is_default = (int) (bool) $input['is_default'];
-        }
+        self::fillFlags($model, $input, $flags);
 
         $model->saveOrFail();
 
@@ -134,10 +138,15 @@ class EventLookupMutation
     /**
      * @template T of BaseModel
      * @param class-string<T> $modelClass
+     * @param array<int, string> $flags boolean columns only this lookup has
      * @return T
      */
-    protected static function updateLookup(string $modelClass, int $id, array $input): BaseModel
-    {
+    protected static function updateLookup(
+        string $modelClass,
+        int $id,
+        array $input,
+        array $flags = []
+    ): BaseModel {
         $user = auth()->user();
         $app = app(Apps::class);
         $company = $user->getCurrentCompany();
@@ -149,13 +158,23 @@ class EventLookupMutation
             $model->name = $input['name'];
         }
 
-        if (array_key_exists('is_default', $input)) {
-            $model->is_default = (int) (bool) $input['is_default'];
-        }
+        self::fillFlags($model, $input, $flags);
 
         $model->saveOrFail();
 
         return $model;
+    }
+
+    /**
+     * @param array<int, string> $flags
+     */
+    protected static function fillFlags(BaseModel $model, array $input, array $flags): void
+    {
+        foreach (['is_default', ...$flags] as $flag) {
+            if (array_key_exists($flag, $input)) {
+                $model->{$flag} = (int) (bool) $input[$flag];
+            }
+        }
     }
 
     /**

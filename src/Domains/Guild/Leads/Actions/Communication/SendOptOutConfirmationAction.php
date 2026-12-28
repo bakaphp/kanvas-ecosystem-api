@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum as TwilioConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Throwable;
@@ -22,7 +23,7 @@ use Throwable;
  */
 final class SendOptOutConfirmationAction
 {
-    private const string DEFAULT_MESSAGE = 'You have been unsubscribed and will not receive any further messages from us.';
+    private const string DEFAULT_MESSAGE = 'You have been unsubscribed. We will not message this number or address again.';
 
     private const array SUPPORTED_CHANNELS = [
         LeadCommunicationChannelEnum::SMS->value,
@@ -33,12 +34,20 @@ final class SendOptOutConfirmationAction
     public function __construct(
         private readonly Lead $lead,
         private readonly string $channel,
+        private readonly ?string $stoppedAddress = null,
     ) {
     }
 
     public function execute(): ?array
     {
         if (! $this->shouldSend()) {
+            return null;
+        }
+
+        $recipient = $this->recipient();
+
+        // The address that stopped is not one of their contacts, and nobody else gets its acknowledgement.
+        if ($this->stoppedAddress !== null && $recipient === null) {
             return null;
         }
 
@@ -57,12 +66,25 @@ final class SendOptOutConfirmationAction
                     $this->message(),
                     signature: false,
                     title: 'Unsubscribed',
+                    to: $recipient,
                 );
         } catch (Throwable $e) {
             report($e);
 
             return null;
         }
+    }
+
+    /**
+     * The contact that stopped. Left to choose, the send picks the best one still open, which after a
+     * one-address opt-out is somebody's other number. With no address known the send does choose.
+     */
+    private function recipient(): ?string
+    {
+        return $this->lead->people
+            ?->contactsMatching((string) $this->stoppedAddress, Contact::typesForChannel($this->channel))
+            ->first()
+            ?->value;
     }
 
     private function shouldSend(): bool

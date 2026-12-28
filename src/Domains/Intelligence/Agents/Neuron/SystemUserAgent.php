@@ -37,6 +37,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\System\ReadMyLedgerTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\ReadUserActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendEmailToUserTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendSlackDirectMessageTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendSlackFileTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\WhoIsUserTool;
 use Kanvas\Intelligence\Agents\Services\EntityContextBriefService;
 use Kanvas\Intelligence\Agents\Traits\MergesRegisteredTools;
@@ -395,10 +396,7 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
                 $human,
                 $agent,
             ),
-            new GetNervousSystemTaskTool()->withContext($this->app, $this->company, $human),
-            new UpdateNervousSystemTaskStatusTool()->withContext($this->app, $this->company, $human),
-            new AttachFileToNervousSystemTaskTool()->withContext($this->app, $this->company, $human),
-            new ListNervousSystemTaskFilesTool()->withContext($this->app, $this->company, $human),
+            ...$this->taskTools($agent),
             ...$this->scheduleTools($agent, $human),
         ];
 
@@ -429,9 +427,33 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
                 $human,
                 $agent,
             );
+            $tools[] = new SendSlackFileTool($agent, $this->session, $this->inboundMessageId)->withContext(
+                $this->app,
+                $this->company,
+                $human,
+                $agent,
+            );
         }
 
         return $tools;
+    }
+
+    /**
+     * How an agent reads and closes the tasks it is given. An agent that builds its own tool list needs these
+     * even without the rest of followThroughTools(): work it cannot close never reports back to who asked.
+     *
+     * @return list<object>
+     */
+    protected function taskTools(Agent $agent): array
+    {
+        $human = $this->requestingHuman() ?? $agent->user;
+
+        return [
+            new GetNervousSystemTaskTool()->withContext($this->app, $this->company, $human),
+            new UpdateNervousSystemTaskStatusTool()->withContext($this->app, $this->company, $human),
+            new AttachFileToNervousSystemTaskTool()->withContext($this->app, $this->company, $human),
+            new ListNervousSystemTaskFilesTool()->withContext($this->app, $this->company, $human),
+        ];
     }
 
     /**

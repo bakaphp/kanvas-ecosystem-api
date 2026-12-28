@@ -63,6 +63,10 @@ class PushCreditAppAction
         $contact->personalInformation = $creditApp->personalInformation;
         $contact->licenseData = $creditApp->licenseData;
 
+        if ($creditApp->companyName !== null && empty($contact->information['CompanyName'])) {
+            $contact->information['CompanyName'] = $creditApp->companyName;
+        }
+
         // Keep the People row in sync so later integrations read the person, not this form.
         if (! empty($creditApp->licenseData['LicenseID'])) {
             new UpdatePeopleDriverLicenseAction(
@@ -74,14 +78,17 @@ class PushCreditAppAction
             )->execute();
         }
 
-        $this->people->addDefaultAddress(Address::from([
-            'address' => $creditApp->address[0]['StreetAddress'],
-            'address_2' => $creditApp->address[0]['StreetAddress2'],
-            'city' => $creditApp->address[0]['City'],
-            'state' => $creditApp->address[0]['State'],
-            'zip' => $creditApp->address[0]['PostalCode'],
-            'duration' => $creditApp->address[0]['Duration'],
-        ]));
+        // A form that asks for no home address must not turn a blank row into the person's default.
+        if (! empty($creditApp->address[0]['StreetAddress'])) {
+            $this->people->addDefaultAddress(Address::from([
+                'address' => $creditApp->address[0]['StreetAddress'],
+                'address_2' => $creditApp->address[0]['StreetAddress2'],
+                'city' => $creditApp->address[0]['City'],
+                'state' => $creditApp->address[0]['State'],
+                'zip' => $creditApp->address[0]['PostalCode'],
+                'duration' => $creditApp->address[0]['Duration'],
+            ]));
+        }
 
         //add other address
         if (isset($creditApp->address[1]) && ! empty($creditApp->address[1]['StreetAddress'])) {

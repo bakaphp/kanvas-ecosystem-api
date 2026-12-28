@@ -16,6 +16,7 @@ use Kanvas\Insurance\DataTransferObject\InsurancePaymentOption;
 use Kanvas\Insurance\DataTransferObject\InsuranceQuoteRequest;
 use Kanvas\Insurance\DataTransferObject\InsuranceSearchEntry;
 use Kanvas\Insurance\DataTransferObject\InsuranceSearchFailure;
+use Kanvas\Insurance\DataTransferObject\QuoteResult;
 use Kanvas\Insurance\Models\InsurancePlan;
 use Kanvas\Insurance\Providers\InsuranceProviderFactory;
 use Kanvas\Insurance\Services\InsuranceContractGate;
@@ -51,6 +52,8 @@ class InsuranceQuery
                 payload: (array) ($request['input'] ?? []),
             )
         );
+
+        $this->bindDirectQuote($provider->name(), (string) $request['product'], $quote);
 
         return [
             'provider' => $provider->name(),
@@ -105,6 +108,27 @@ class InsuranceQuery
             ),
             'failures' => array_map($this->presentFailure(...), $result->failures),
         ];
+    }
+
+    protected function bindDirectQuote(string $provider, string $product, QuoteResult $quote): void
+    {
+        if (! $quote->success || $quote->quoteNumber === '') {
+            return;
+        }
+
+        $ctx = $this->actingContext();
+        $plan = InsurancePlanProductResolver::forActing($ctx->app, $ctx->company)->activePlan($provider, $product);
+
+        if ($plan === null) {
+            return;
+        }
+
+        InsuranceQuoteBinding::bind(
+            $ctx->app->getId(),
+            $ctx->user->getId(),
+            $quote->quoteNumber,
+            $plan->getId()
+        );
     }
 
     protected function planVariantIds(AppInterface $app, CompanyInterface $company, array $entries): array

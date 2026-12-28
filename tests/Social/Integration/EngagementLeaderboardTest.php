@@ -24,10 +24,12 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Tests\Concerns\CreatesEventLookups;
 use Tests\TestCase;
 
 class EngagementLeaderboardTest extends TestCase
 {
+    use CreatesEventLookups;
     use DatabaseTransactions;
 
     /**
@@ -511,46 +513,22 @@ class EngagementLeaderboardTest extends TestCase
         ])->saveQuietly();
     }
 
-    /**
-     * `events` has FKs onto six lookup tables. A seeded DB already has rows; a fresh CI database
-     * does not, and `value('id')` on an empty table returns null which casts to 0 and trips the
-     * constraint. Create the row when it is missing rather than assuming a seed.
-     *
-     * @param  array<string, mixed>  $extra
-     */
-    private function eventLookupId(string $table, array $extra = []): int
-    {
-        $existing = (int) DB::connection('event')->table($table)->value('id');
-
-        if ($existing > 0) {
-            return $existing;
-        }
-
-        return (int) DB::connection('event')->table($table)->insertGetId([
-            'companies_id' => $this->company->getId(),
-            'apps_id' => $this->kanvasApp->getId(),
-            'users_id' => auth()->user()->getId(),
-            'name' => 'Test ' . $table,
-            ...$extra,
-        ]);
-    }
-
     private function createAppointment(Users $owner): void
     {
-        $typeId = $this->eventLookupId('event_types');
-        $classId = $this->eventLookupId('event_classes');
+        $typeId = $this->eventLookupId('event_types', $this->company);
+        $classId = $this->eventLookupId('event_classes', $this->company);
 
         DB::connection('event')->table('events')->insert([
             'uuid' => fake()->uuid(),
             'users_id' => $owner->getId(),
             'companies_id' => $this->company->getId(),
             'apps_id' => $this->kanvasApp->getId(),
-            'theme_id' => $this->eventLookupId('themes'),
-            'theme_area_id' => $this->eventLookupId('theme_areas'),
-            'event_status_id' => $this->eventLookupId('event_statuses'),
+            'theme_id' => $this->eventLookupId('themes', $this->company),
+            'theme_area_id' => $this->eventLookupId('theme_areas', $this->company),
+            'event_status_id' => $this->eventLookupId('event_statuses', $this->company),
             'event_type_id' => $typeId,
             'event_class_id' => $classId,
-            'event_category_id' => $this->eventLookupId('event_categories', [
+            'event_category_id' => $this->eventLookupId('event_categories', $this->company, [
                 'event_type_id' => $typeId,
                 'event_class_id' => $classId,
                 'slug' => 'test-category-' . uniqid('', true),
