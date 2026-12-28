@@ -106,6 +106,8 @@ final class EquipmentCleanerTest extends TestCase
             ['TPMS tires', 'Safety'],
             ['ABS disc brakes', 'Safety'],
             ['Adaptive cruise control', 'Safety'],
+            ['Automatic emergency braking', 'Safety'],
+            ['Automatic transmission', 'Mechanical'],
             ['Trailer sway control', 'Mechanical'],
             ['Trailer hitch', 'Mechanical'],
             ['Steering wheel', 'Interior'],
@@ -174,6 +176,13 @@ final class EquipmentCleanerTest extends TestCase
             $this->assertSame(count($final), $result['total_final']);
             $this->assertSame(implode('|', $final), $result['features_kanvas']);
         }
+    }
+
+    public function testCapAcceptsOnlyThePopulatedCategories(): void
+    {
+        $categories = ['Interior' => $this->items('Seat', 64)];
+        $this->assertSame(['Interior' => $this->items('Seat', 63)], new EquipmentCleaner()->cap($categories));
+        $this->assertSame(['Other' => ['A']], new EquipmentCleaner()->cap(['Other' => ['A', 'B']], 1));
     }
 
     public function testCapRedistributesUnusedSlotsUntilFilled(): void

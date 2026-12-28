@@ -94,6 +94,18 @@ final class DownloadInventoryActionTest extends TestCase
         $this->assertSame(['Heated Seats'], $equipment['categorias']['Miscellaneous']);
     }
 
+    public function testCsvUsesOptionsOnlyWhenCleanedEquipmentIsEmpty(): void
+    {
+        $csv = $this->download([
+            ['vin' => 'FALLBACK', 'specifications' => ['interior' => [' '], 'options' => ['ABS', 'abs']]],
+            ['vin' => 'PRIMARY', 'specifications' => ['interior' => 'Heated Seats', 'options' => ['ABS']]],
+        ]);
+
+        [, $fallback, $primary] = explode("\n", $csv);
+        $this->assertSame('ABS', str_getcsv($fallback, escape: '')[24]);
+        $this->assertSame('Heated Seats', str_getcsv($primary, escape: '')[24]);
+    }
+
     public function testEmptySpecificationsHaveNoEquipment(): void
     {
         $equipment = $this->action()->extractEquipment([]);

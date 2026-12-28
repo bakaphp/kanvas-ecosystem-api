@@ -502,7 +502,7 @@ class DownloadInventoryAction
     public function extractEquipment(array $specs): array
     {
         $tabs = [];
-        foreach (['mechanical', 'exterior', 'interior', 'safety', 'entertainment', 'package'] as $tab) {
+        foreach (['mechanical', 'exterior', 'interior', 'safety', 'entertainment', 'package', 'options'] as $tab) {
             foreach ($this->specItems($specs[$tab] ?? []) as $item) {
                 $value = is_array($item) ? ($item['value'] ?? $item['label'] ?? null) : $item;
                 if (is_string($value)) {

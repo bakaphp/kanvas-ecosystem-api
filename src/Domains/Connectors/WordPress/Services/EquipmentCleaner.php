@@ -4,10 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\WordPress\Services;
 
-/**
- * WordPress supplies flat strings, so the inline cut (step b) covers rule 1.1's sub-item explanations.
- * The keyword patterns are a starting point: tune the private constants in first-match order.
- */
 class EquipmentCleaner
 {
     private const array OUTPUT_ORDER = ['Mechanical', 'Safety', 'Entertainment', 'Exterior', 'Interior', 'Miscellaneous'];
@@ -17,7 +13,7 @@ class EquipmentCleaner
         ['Miscellaneous', '\b(package|pkg|preferred equipment group|equipment group|edition)\b'],
         ['Safety', 'tire pressure monitor|\bTPMS\b'],
         ['Safety', '\bABS\b|traction control|stability control|brake assist|brake force distribution'],
-        ['Safety', 'adaptive cruise|dynamic radar cruise'],
+        ['Safety', 'adaptive cruise|dynamic radar cruise|automatic emergency braking'],
         ['Mechanical', 'trailer sway control|trailer brake controller'],
         ['Mechanical', '\btow\b|towing|trailer hitch|trailering|receiver hitch|tow package|trailer wiring'],
         ['Interior', 'steering wheel|volante'],
@@ -41,7 +37,7 @@ class EquipmentCleaner
             . '|diesel|EcoBoost|Duramax|horsepower|torque|transmission|automatic|all-wheel drive|four-wheel drive'
             . '|suspension|brake|steering|fuel|tank|differential|locking differential|battery|alternator'],
         ['Safety', 'airbag|seat belt|seatbelt|traction|stability|\b(ABS|360)\b|brake assist|backup camera|rear camera'
-            . '|reverse camera|parking sensor|parking assist|collision|automatic emergency braking|blind spot'
+            . '|reverse camera|parking sensor|parking assist|collision|blind spot'
             . '|cross traffic|lane keep|lane departure|lane assist|tire pressure|alarm|anti-theft|LATCH|child safety lock'
             . '|child lock|safety lock'],
         ['Entertainment', 'radio|AM/FM|\b(AM|FM|USB)\b|SiriusXM|touchscreen|infotainment|screen|display|Bluetooth'
@@ -136,10 +132,7 @@ class EquipmentCleaner
         return $unique;
     }
 
-    /**
-     * OWNER ASSUMPTION (undecided): cut before the 120-character check so only the label counts.
-     * Change the inline explanation policy here when the owner confirms it.
-     */
+    /** WordPress appends explanations to labels; only the label counts toward the length limit. */
     private function cutInlineExplanation(string $item): string
     {
         $offset = stripos($item, ' -inc');
@@ -173,10 +166,11 @@ class EquipmentCleaner
         }
 
         $limits = array_fill_keys(array_keys($categorias), 0);
-        $limits['Miscellaneous'] = min(max(0, $max), $counts['Miscellaneous']);
+        $limits['Miscellaneous'] = min(max(0, $max), $counts['Miscellaneous'] ?? 0);
         $quota = $max - $limits['Miscellaneous'];
+        $active = array_merge(self::QUOTA_ORDER, array_diff(array_keys($counts), self::OUTPUT_ORDER));
         while ($quota > 0) {
-            $active = array_values(array_filter(self::QUOTA_ORDER, fn ($name) => $counts[$name] > $limits[$name]));
+            $active = array_values(array_filter($active, fn ($name) => ($counts[$name] ?? 0) > ($limits[$name] ?? 0)));
             $n = count($active);
             $base = intdiv($quota, $n);
             $remainder = $quota % $n;
