@@ -12,6 +12,7 @@ use Kanvas\Connectors\ChromeData\Enums\ConfigurationEnum;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Products\Models\Products;
+use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes;
 use Kanvas\Inventory\Support\Setup as InventorySetup;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Inventory\Variants\Models\VariantsChannels;
@@ -37,10 +38,16 @@ final class VehicleOptionsTest extends TestCase
         new InventorySetup($app, auth()->user(), $company)->run();
         $this->channel = Channels::getDefault($company, $app);
 
-        $product = Products::withoutSyncingToSearch(fn () => Products::factory()
-            ->withAppId($app->getId())
-            ->withCompanyId($company->getId())
-            ->create(['is_published' => 1, 'is_deleted' => 0]));
+        // Not its factory: that one creates a company, whose counter every parallel test waits on.
+        $product = new Products()->forceFill([
+            'apps_id' => $app->getId(),
+            'companies_id' => $company->getId(),
+            'users_id' => $company->users_id,
+            'products_types_id' => ProductsTypes::fromApp($app)->fromCompany($company)->firstOrFail()->getId(),
+            'name' => 'Vehicle',
+            'is_published' => 1,
+        ]);
+        Products::withoutSyncingToSearch(fn () => $product->saveOrFail());
         $this->variant = Variants::withoutSyncingToSearch(fn () => Variants::factory()
             ->withProductId($product->getId())
             ->create(['sku' => 'WDD' . strtoupper(substr(uniqid(), -10)) . '1234']));

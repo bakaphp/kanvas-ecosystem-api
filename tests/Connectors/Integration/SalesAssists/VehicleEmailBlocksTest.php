@@ -25,6 +25,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Inventory\Attributes\Models\Attributes;
 use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Products\Models\Products;
+use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes;
 use Kanvas\Inventory\Support\Setup as InventorySetup;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Inventory\Variants\Models\VariantsChannels;
@@ -32,6 +33,7 @@ use Kanvas\Inventory\Variants\Models\VariantsWarehouses;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Models\Users;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 final class VehicleEmailBlocksTest extends TestCase
@@ -117,6 +119,7 @@ final class VehicleEmailBlocksTest extends TestCase
         }
     }
 
+    #[Group('serial')]
     public function testWithNoCustomerSiteTheCarsHaveNoLink(): void
     {
         $lead = $this->lead($this->vehicle('C-Class', 12958));
@@ -453,11 +456,16 @@ final class VehicleEmailBlocksTest extends TestCase
         ?string $body = null,
         int $year = 2018
     ): Variants {
-        /** @var Products $product */
-        $product = Products::withoutSyncingToSearch(fn () => Products::factory()
-            ->withAppId($this->kanvasApp->getId())
-            ->withCompanyId($this->company->getId())
-            ->create(['is_published' => 1, 'is_deleted' => 0]));
+        // Not its factory: that one creates a company, whose counter every parallel test waits on.
+        $product = new Products()->forceFill([
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $this->company->users_id,
+            'products_types_id' => ProductsTypes::fromApp($this->kanvasApp)->fromCompany($this->company)->firstOrFail()->getId(),
+            'name' => 'Vehicle',
+            'is_published' => 1,
+        ]);
+        Products::withoutSyncingToSearch(fn () => $product->saveOrFail());
 
         /** @var Variants $variant */
         $variant = Variants::withoutSyncingToSearch(fn () => Variants::factory()
