@@ -67,8 +67,6 @@ class UpdateProjectMemoryJob implements ShouldQueue
             return;
         }
 
-        $this->project->emitLedgerEvent('project.memory.updated', payload: ['message_id' => $summary->getId()]);
-
         // One run reads a few plans. The next one takes the rest, or finds nothing and asks no model.
         self::dispatch($this->project)->delay(now()->addMinute());
     }

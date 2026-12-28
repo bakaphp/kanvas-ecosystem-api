@@ -47,7 +47,8 @@ class UpdateProjectMemoryAction
     }
 
     /**
-     * @return Message|null the summary, or null when no plan closed with something to remember
+     * @return Message|null the summary, a person's own when they changed it meanwhile, or null when no plan
+     *                      closed with something to remember
      */
     public function execute(): ?Message
     {
@@ -76,6 +77,7 @@ class UpdateProjectMemoryAction
             'closed_at' => $plans->last()->updated_at->toDateTimeString(),
             'plan_id' => $plans->last()->getId(),
         ]);
+        $this->project->emitLedgerEvent('project.memory.updated', payload: ['message_id' => $summary->getId()]);
 
         return $summary;
     }

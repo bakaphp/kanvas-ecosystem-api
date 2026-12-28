@@ -179,6 +179,7 @@ final class ProjectMemoryTest extends TestCase
         new UpdateProjectMemoryAction($project)->execute();
         $this->assertSame('Launch moved to April.', new ProjectMemoryService()->text($project));
         $this->assertSame(1, $this->posted($project, ProjectMemoryTypeEnum::DECISION));
+        $this->assertSame(1, $this->ledgerEvents($project, 'project.memory.updated'));
 
         new UpdateProjectMemoryAction($project)->execute();
         $this->assertStringContainsString('Answer 3.', new ProjectMemoryService()->text($project));
@@ -216,13 +217,7 @@ final class ProjectMemoryTest extends TestCase
         new UpdateProjectMemoryJob($project)->handle();
 
         $this->assertStringContainsString('Research is done.', new ProjectMemoryService()->text($project));
-        $this->assertTrue(
-            Event::query()
-                ->where('source_entity_type', Project::class)
-                ->where('source_entity_id', $project->getId())
-                ->where('event_type', 'project.memory.failed')
-                ->exists()
-        );
+        $this->assertSame(1, $this->ledgerEvents($project, 'project.memory.failed'));
 
         $this->travel(5)->minutes();
         new UpdateProjectMemoryJob($project)->handle();
@@ -268,7 +263,6 @@ final class ProjectMemoryTest extends TestCase
             SystemUserAgent::class,
             SelfHostedProgrammingAgent::class,
             OperatorAgent::class,
-            ProjectManagerAgent::class,
         ];
         foreach ($handlers as $handler) {
             foreach ([$plan, $task] as $entity) {
@@ -276,6 +270,11 @@ final class ProjectMemoryTest extends TestCase
                 $this->assertSame(1, substr_count($text, 'The form posts to the receiver.'), $handler);
             }
         }
+        $this->assertStringNotContainsString(
+            'The form posts to the receiver.',
+            $instructions(ProjectManagerAgent::class, $owner),
+            'It manages another project, and the memory would read as that one\'s.'
+        );
         $this->assertStringNotContainsString('receiver', $instructions(ShoppingAssistantAgent::class, $owner, $task));
         $this->assertStringNotContainsString(
             'ALREADY KNOWS',
@@ -331,6 +330,15 @@ final class ProjectMemoryTest extends TestCase
             'next_step' => 'Build it.',
             'new_decisions' => $newDecisions,
         ];
+    }
+
+    private function ledgerEvents(Project $project, string $type): int
+    {
+        return Event::query()
+            ->where('source_entity_type', Project::class)
+            ->where('source_entity_id', $project->getId())
+            ->where('event_type', $type)
+            ->count();
     }
 
     private function posted(Project $project, ProjectMemoryTypeEnum $type): int

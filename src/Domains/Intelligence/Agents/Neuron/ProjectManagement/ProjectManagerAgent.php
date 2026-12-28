@@ -412,11 +412,11 @@ class ProjectManagerAgent extends SystemUserAgent
             : null;
     }
 
-    /** The project it manages brings its memory in the CURRENT PROJECT bundle. */
+    /** Only through the CURRENT PROJECT bundle: another project's memory beside it would read as that project's. */
     #[Override]
     protected function projectMemoryBlock(): string
     {
-        return $this->agent !== null && $this->wakeProject($this->agent) !== null ? '' : parent::projectMemoryBlock();
+        return '';
     }
 
     /** The project the person picked for this conversation (`switch_project`), kept across its turns. */
