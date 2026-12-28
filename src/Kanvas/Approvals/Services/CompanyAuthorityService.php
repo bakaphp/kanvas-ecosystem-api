@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Approvals\Services;
 
 use Illuminate\Auth\Access\AuthorizationException;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
@@ -24,6 +25,18 @@ class CompanyAuthorityService
 
     public static function authorityOf(Companies $company, Users $user): ?string
     {
+        return self::resolveAuthority($company, $user, includeManagers: false);
+    }
+
+    public static function assertMayChangeSettings(Companies $company, Users $user): void
+    {
+        if (self::resolveAuthority($company, $user, includeManagers: true) === null) {
+            throw new AuthorizationException('Only the company owner, an admin or a manager can change its settings.');
+        }
+    }
+
+    private static function resolveAuthority(Companies $company, Users $user, bool $includeManagers): ?string
+    {
         if ($company->isOwner($user)) {
             return self::OWNER;
         }
@@ -38,7 +51,15 @@ class CompanyAuthorityService
             return null;
         }
 
-        return $user->isAdmin() ? self::ADMIN : null;
+        if ($user->isAdmin()) {
+            return self::ADMIN;
+        }
+
+        if ($includeManagers && $user->isAn(RolesEnums::MANAGER->value, RolesEnums::MANAGER_SINGULAR->value)) {
+            return 'manager';
+        }
+
+        return null;
     }
 
     /**

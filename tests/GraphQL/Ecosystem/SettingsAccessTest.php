@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Testing\TestResponse;
 use Kanvas\AccessControlList\Enums\RolesEnums;
+use Kanvas\Approvals\Services\CompanyAuthorityService;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Users\Actions\SwitchCompanyBranchAction;
 use Kanvas\Users\Models\Users;
@@ -44,9 +45,16 @@ class SettingsAccessTest extends TestCase
         parent::tearDown();
     }
 
-    public function testAMemberDoesNotChangeTheCompanySettings(): void
+    public static function refusedCompanyUsers(): array
     {
-        $this->actingAs($this->member(RolesEnums::USER), 'api');
+        return ['rep' => [true], 'manager without membership' => [false]];
+    }
+
+    #[DataProvider('refusedCompanyUsers')]
+    public function testUnauthorizedUsersCannotChangeCompanySettings(bool $isMember): void
+    {
+        $user = $isMember ? $this->member(RolesEnums::USER) : $this->userWithRole(RolesEnums::MANAGER);
+        $this->actingAs($user, 'api');
 
         $this->assertRefused($this->setField($this->company));
         $this->assertRefused($this->deleteField($this->company));
@@ -62,15 +70,34 @@ class SettingsAccessTest extends TestCase
         $this->updateCompany(['phone' => '8095550100'])->assertGraphQLErrorFree();
     }
 
-    #[DataProvider('authorityProvider')]
-    public function testTheOwnerAndAnAdminChangeTheCompanySettings(bool $isOwner): void
+    public static function companyAuthorityProvider(): array
     {
-        $this->actingAs($isOwner ? $this->owner : $this->member(RolesEnums::ADMIN), 'api');
+        return [
+            'owner' => [null],
+            'admin' => [RolesEnums::ADMIN],
+            'Managers' => [RolesEnums::MANAGER],
+            'Manager' => [RolesEnums::MANAGER_SINGULAR],
+        ];
+    }
+
+    #[DataProvider('companyAuthorityProvider')]
+    public function testAuthorizedUsersChangeCompanySettings(?RolesEnums $role): void
+    {
+        $this->actingAs($role === null ? $this->owner : $this->member($role), 'api');
 
         $this->assertManages($this->company);
 
         $this->updateCompany($this->customField('again'))->assertGraphQLErrorFree();
         $this->assertSame('again', $this->company->get($this->name));
+    }
+
+    public function testAManagerDoesNotGainAdminAuthority(): void
+    {
+        $manager = $this->member(RolesEnums::MANAGER);
+        $this->actingAs($manager, 'api');
+
+        $this->assertNull(CompanyAuthorityService::authorityOf($this->company, $manager));
+        $this->assertRefused($this->setField($this->owner));
     }
 
     public function testAMemberDoesNotChangeTheSettingsOfAnotherUser(): void
@@ -146,8 +173,10 @@ class SettingsAccessTest extends TestCase
     private function userWithRole(RolesEnums $role): Users
     {
         $user = $this->createUser();
+        Bouncer::role()->firstOrCreate(['name' => $role->value], ['title' => $role->value]);
         Bouncer::sync($user)->roles([$role->value]);
         Bouncer::refreshFor($user);
+        $this->assertTrue($user->isAn($role->value));
 
         return $user;
     }
