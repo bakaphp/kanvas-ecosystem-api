@@ -71,6 +71,9 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   `SalesAgent`. AI Assist: `ai_assist_agent`, the company's `SalesManagerAgent`, then the customer's
   agent. The type comes last for customers because many companies have Sally on an older one, next to
   helpers of the new one. The two are independent: AI Assist opens with no sales agent.
+- **Communication setup** honours the company's chosen sales agent (`sales_assist_agent_name`,
+  then `sales_agent_id`). If neither resolves, setup looks for "Sally" and copies the app's
+  template if needed. Setup never selects an agent by type.
 - **A message on a second channel is attached, not posted.** `Channel::attachMessage()` is the one
   way: no rule, no announcement, the last message stays. `Channel::addMessage()`, the lead and
   person conversation services and the AI Assist copy all go through it.
