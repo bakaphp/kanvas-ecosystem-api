@@ -37,6 +37,8 @@ class CloseRoadsideServiceAction
 
     public function execute(): Order
     {
+        new RefreshRoadsideAdditionalChargesAction($this->order)->execute();
+
         $assistanceCase = $this->assistanceCaseFrom($this->order);
         $reason = Str::trimToNull($this->reason);
 

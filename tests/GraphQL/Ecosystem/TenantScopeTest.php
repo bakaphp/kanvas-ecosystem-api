@@ -41,6 +41,7 @@ use Kanvas\Souk\Affiliates\Models\Affiliate;
 use Kanvas\Souk\Affiliates\Models\AffiliateConversion;
 use Kanvas\Souk\Affiliates\Models\AffiliateProgram;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Orders\Models\OrderTypes;
 use Kanvas\Souk\Orders\Models\OrderProvider;
 use Kanvas\Souk\Orders\Models\OrderTransitionHistory;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
@@ -510,6 +511,39 @@ final class TenantScopeTest extends TestCase
         Order::withoutSyncingToSearch(
             fn () => $this->graphQL($update, ['id' => $order->getId()])->assertGraphQLErrorFree()
         );
+    }
+
+    public function testATechnicianReportsProgressOnTheRoadsideOrderTheyWork(): void
+    {
+        $order = $this->draftOrder();
+        $technician = $this->customer(RolesEnums::ADMIN);
+        $other = $this->customer(RolesEnums::ADMIN);
+        $update = 'mutation ($id: ID!) {
+            updateOrder(id: $id, input: { status: "completed", metadata: { scope: 1 } }) { message }
+        }';
+        $setCase = fn (array $case) => $order->updateQuietly(['metadata' => ['assistance_case' => $case]]);
+        $offered = ['notified_mechanic_ids' => [$technician->getId(), (string) $other->getId()]];
+
+        $setCase($offered);
+        $this->assertRefused($this->as($technician)->graphQL($update, ['id' => $order->getId()]));
+
+        $orderType = OrderTypes::withoutSyncingToSearch(fn () => OrderTypes::firstOrCreate(
+            ['apps_id' => $order->apps_id, 'name' => 'roadside_assistance'],
+            ['companies_id' => 0]
+        ));
+        $order->updateQuietly(['order_types_id' => $orderType->getId()]);
+        $status = $order->status;
+
+        Order::withoutSyncingToSearch(
+            fn () => $this->as($technician)->graphQL($update, ['id' => $order->getId()])->assertGraphQLErrorFree()
+        );
+
+        $order->refresh();
+        $this->assertSame(1, $order->metadata['scope']);
+        $this->assertSame($status, $order->status);
+
+        $setCase([...$offered, 'mechanic' => ['user_id' => $technician->getId()]]);
+        $this->assertRefused($this->as($other)->graphQL($update, ['id' => $order->getId()]));
     }
 
     public function testOrdersAreReadByTheirCompanyTheirBuyerAndTheirProvider(): void

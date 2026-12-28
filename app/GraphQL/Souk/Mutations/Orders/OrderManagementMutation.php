@@ -10,6 +10,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Enums\AppEnums;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Actions\CreatePeopleFromUserAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
@@ -169,7 +170,13 @@ class OrderManagementMutation
             throw new ValidationException('User is not authorized to update this order');
         }
 
-        $order = Order::getReadableById($orderId, $user, $app);
+        try {
+            $order = Order::getReadableById($orderId, $user, $app);
+        } catch (ModelNotFoundException $e) {
+            // Whoever works the order reports progress on it; its items, status and payment are not theirs.
+            $order = Order::findWorkedBy($orderId, $user, $app) ?? throw $e;
+            $orderData = ['metadata' => $orderData['metadata'] ?? [], 'metadata_action' => 'MERGE'];
+        }
 
         if ($order->isFulfilled() && ! $app->get('ALLOW_USERS_UPDATE_ORDERS') && ! $user->isAdmin()) {
             throw new ValidationException('Order is already fulfilled');
