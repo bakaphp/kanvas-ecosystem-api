@@ -59,7 +59,6 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\CreateEmailRouteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\ListCompanyWorkflowsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\ListWorkflowOptionsTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
-use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Project\Services\ProjectContextService;
 use Kanvas\NervousSystem\Project\Support\ConversationProject;
@@ -400,17 +399,24 @@ class ProjectManagerAgent extends SystemUserAgent
     }
 
     /**
-     * A wake runs the PM on a session whose entity is the project, or a plan of it, so that project
+     * A wake runs the PM on a session whose entity is the project, or a plan or task of it, so that project
      * wins — an agent that PMs several projects would otherwise ground on an arbitrary row and
      * contradict the very context it was woken with.
      */
     private function wakeProject(Agent $agent): ?Project
     {
-        $entity = $this->entity instanceof Plan ? $this->entity->project : $this->entity;
+        $project = $this->projectAtWork();
 
-        return $entity instanceof Project && ! $entity->is_deleted && $entity->agent_id === $agent->getId()
-            ? $entity
+        return $project !== null && ! $project->is_deleted && $project->agent_id === $agent->getId()
+            ? $project
             : null;
+    }
+
+    /** The project it manages brings its memory in the CURRENT PROJECT bundle. */
+    #[Override]
+    protected function projectMemoryBlock(): string
+    {
+        return $this->agent !== null && $this->wakeProject($this->agent) !== null ? '' : parent::projectMemoryBlock();
     }
 
     /** The project the person picked for this conversation (`switch_project`), kept across its turns. */

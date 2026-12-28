@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
+use Kanvas\Intelligence\Agents\Neuron\Commerce\ShoppingAssistantAgent;
 use Kanvas\Intelligence\Agents\Neuron\Machines\OperatorAgent;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
@@ -16,6 +17,7 @@ use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\RunTaskWorkerJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Actions\UpdateProjectMemoryAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectMemoryTypeEnum;
 use Kanvas\NervousSystem\Project\Jobs\UpdateProjectMemoryJob;
@@ -133,6 +135,11 @@ final class ProjectMemoryTest extends TestCase
         StructuredAnonymousAgent::fake(fn (): array => $this->answer('Going well.'));
         new UpdateProjectMemoryAction($project)->execute();
 
+        // What the API stores when a person edits it: the content alone.
+        $summary = new ProjectMemoryService()->summary($project);
+        $summary->message = ['content' => 'Corrected by a person.'];
+        $summary->saveOrFail();
+
         $this->freezeSecond();
         foreach (range(1, 7) as $number) {
             $this->closedPlan($project, "Plan {$number}", "Result number {$number}.", minutesLater: 0);
@@ -170,7 +177,10 @@ final class ProjectMemoryTest extends TestCase
         $this->closedPlan($project, 'Copy', 'Copy written.');
 
         new UpdateProjectMemoryAction($project)->execute();
+        $this->assertSame('Launch moved to April.', new ProjectMemoryService()->text($project));
+        $this->assertSame(1, $this->posted($project, ProjectMemoryTypeEnum::DECISION));
 
+        new UpdateProjectMemoryAction($project)->execute();
         $this->assertStringContainsString('Answer 3.', new ProjectMemoryService()->text($project));
         $this->assertSame(2, $this->posted($project, ProjectMemoryTypeEnum::DECISION));
         StructuredAnonymousAgent::assertPrompted(
@@ -219,7 +229,7 @@ final class ProjectMemoryTest extends TestCase
         $this->assertStringContainsString('All caught up.', new ProjectMemoryService()->text($project));
     }
 
-    public function testThePmAndAWorkerStartFromTheMemory(): void
+    public function testThePmsBundleCarriesTheMemoryOnce(): void
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Research result.');
@@ -232,15 +242,9 @@ final class ProjectMemoryTest extends TestCase
             'The form posts to the receiver.',
             (string) json_encode($bundle['recent_messages'])
         );
-
-        $brief = fn (Project $of): string => new ReflectionMethod(RunTaskWorkerJob::class, 'brief')->invoke(
-            new RunTaskWorkerJob($this->planUnderProject($of, 'Next')->tasks()->firstOrFail())
-        );
-        $this->assertStringContainsString('The form posts to the receiver.', $brief($project));
-        $this->assertStringNotContainsString('ALREADY KNOWS', $brief($this->makeProject('Another')));
     }
 
-    public function testAPlansOwnerAndADirectCodingAgentStartFromTheMemory(): void
+    public function testWhoeverWorksOnTheProjectStartsFromTheMemoryAndACustomerNeverDoes(): void
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Research result.');
@@ -248,9 +252,9 @@ final class ProjectMemoryTest extends TestCase
         new UpdateProjectMemoryAction($project)->execute();
         $plan = $this->planUnderProject($project, 'Build');
 
-        $instructions = function (string $handler, Agent $agent) use ($plan): string {
+        $instructions = function (string $handler, Agent $agent, Plan|Task|null $entity = null) use ($plan): string {
             $instance = new $handler();
-            $instance->setConfiguration(agent: $agent, entity: $plan, user: auth()->user());
+            $instance->setConfiguration(agent: $agent, entity: $entity ?? $plan, user: auth()->user());
 
             return $instance->instructions();
         };
@@ -259,15 +263,35 @@ final class ProjectMemoryTest extends TestCase
 
         $this->assertStringContainsString('The form posts to the receiver.', $coding);
         $owner = $this->makeAgent();
-        foreach ([SystemUserAgent::class, SelfHostedProgrammingAgent::class, OperatorAgent::class] as $handler) {
-            $this->assertSame(1, substr_count($instructions($handler, $owner), 'The form posts to the receiver.'));
+        $task = $plan->tasks()->firstOrFail();
+        $handlers = [
+            SystemUserAgent::class,
+            SelfHostedProgrammingAgent::class,
+            OperatorAgent::class,
+            ProjectManagerAgent::class,
+        ];
+        foreach ($handlers as $handler) {
+            foreach ([$plan, $task] as $entity) {
+                $text = $instructions($handler, $owner, $entity);
+                $this->assertSame(1, substr_count($text, 'The form posts to the receiver.'), $handler);
+            }
         }
+        $this->assertStringNotContainsString('receiver', $instructions(ShoppingAssistantAgent::class, $owner, $task));
+        $this->assertStringNotContainsString(
+            'ALREADY KNOWS',
+            $instructions(SystemUserAgent::class, $owner, $this->planUnderProject($this->makeProject('Another'), 'Next'))
+        );
 
         $project->forceFill(['agent_id' => $owner->getId()])->saveQuietly();
         $plan->unsetRelation('project');
         $forThePm = $instructions(ProjectManagerAgent::class, $owner);
         $this->assertSame(1, substr_count($forThePm, 'The form posts to the receiver.'));
         $this->assertStringContainsString('CURRENT PROJECT', $forThePm);
+        $this->assertSame(
+            1,
+            substr_count($instructions(SystemUserAgent::class, $owner), 'The form posts to the receiver.'),
+            'A PM without the bundle still gets it.'
+        );
     }
 
     private function closedPlan(

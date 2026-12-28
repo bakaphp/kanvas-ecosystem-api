@@ -7,6 +7,7 @@ namespace Kanvas\NervousSystem\Project\Actions;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
@@ -21,8 +22,8 @@ use Laravel\Ai\Responses\StructuredAgentResponse;
 use function Laravel\Ai\agent;
 
 /**
- * Folds the next closed plans into the project's living summary. The summary carries the last plan it read,
- * so a failed run, or more plans than one run takes, is caught up by the next one.
+ * Folds the next closed plans into the project's living summary. The project carries the last plan it read, so a
+ * failed run, or more plans than one run takes, is caught up by the next one.
  */
 class UpdateProjectMemoryAction
 {
@@ -51,7 +52,8 @@ class UpdateProjectMemoryAction
     public function execute(): ?Message
     {
         $current = new ProjectMemoryService()->summary($this->project);
-        $plans = $this->closedAfter($current?->getMessage()[self::READ_UP_TO] ?? null);
+        // Kept off the message: an edit replaces its whole payload. A deleted summary starts over.
+        $plans = $this->closedAfter($current !== null ? $this->project->get(self::READ_UP_TO) : null);
 
         if ($plans->isEmpty()) {
             return null;
@@ -64,14 +66,38 @@ class UpdateProjectMemoryAction
             throw new ValidationException('The model returned an empty project summary; the current one was kept.');
         }
 
-        // Somebody corrected or deleted it while the model was writing: their version is the one to start from.
-        if (new ProjectMemoryService()->summary($this->project)?->contentText() !== $startedFrom) {
-            return $this->execute();
+        $summary = DB::connection('social')->transaction(fn (): ?Message => $this->publish($memory, $startedFrom));
+
+        if ($summary === null) {
+            return new ProjectMemoryService()->stored($this->project);
+        }
+
+        $this->project->set(self::READ_UP_TO, [
+            'closed_at' => $plans->last()->updated_at->toDateTimeString(),
+            'plan_id' => $plans->last()->getId(),
+        ]);
+
+        return $summary;
+    }
+
+    /**
+     * Null when somebody corrected or deleted the summary while the model was writing: theirs stays, and the
+     * next run reads the same plans again from it.
+     *
+     * @param array<string, mixed> $memory
+     */
+    private function publish(array $memory, ?string $startedFrom): ?Message
+    {
+        $stored = new ProjectMemoryService()->stored($this->project, lock: true);
+        $now = $stored?->is_deleted ? null : $stored?->contentText();
+
+        if ($now !== $startedFrom) {
+            return null;
         }
 
         $this->recordDecisions($memory['new_decisions'] ?? []);
 
-        return $this->store($this->render($memory), $plans->last());
+        return $this->store($this->render($memory), $stored);
     }
 
     /**
@@ -265,47 +291,30 @@ class UpdateProjectMemoryAction
         }
     }
 
-    private function store(string $content, Plan $lastRead): Message
+    private function store(string $content, ?Message $stored): Message
     {
-        $stored = new ProjectMemoryService()->stored($this->project);
-        $readUpTo = [
-            self::READ_UP_TO => [
-                'closed_at' => $lastRead->updated_at->toDateTimeString(),
-                'plan_id' => $lastRead->getId(),
-            ],
-        ];
-
         if ($stored === null) {
             return $this->post(
                 ProjectMemoryTypeEnum::SUMMARY,
                 $content,
-                ProjectMemoryService::summarySlug($this->project),
-                $readUpTo
+                ProjectMemoryService::summarySlug($this->project)
             );
         }
 
-        $stored->message = array_merge($stored->getMessage(), ['content' => $content], $readUpTo);
+        $stored->message = [...$stored->getMessage(), 'content' => $content];
         $stored->is_deleted = 0;
         $stored->saveOrFail();
 
         return $stored;
     }
 
-    /**
-     * @param array<string, mixed> $extraPayload
-     */
-    private function post(
-        ProjectMemoryTypeEnum $type,
-        string $content,
-        string $slug,
-        array $extraPayload = []
-    ): Message {
+    private function post(ProjectMemoryTypeEnum $type, string $content, string $slug): Message
+    {
         return new PostProjectMessageAction(
             project: $this->project,
             verb: $type->value,
             content: $content,
             author: $this->project->pmUser(),
-            extraPayload: $extraPayload,
             fromIa: true,
             tags: ['project-' . $this->project->getId()],
             slug: $slug,

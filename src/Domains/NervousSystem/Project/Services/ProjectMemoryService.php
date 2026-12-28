@@ -28,13 +28,14 @@ class ProjectMemoryService
     /**
      * Deleted or not: its slug stays taken, so the message a person deleted is the one to write again.
      */
-    public function stored(Project $project): ?Message
+    public function stored(Project $project, bool $lock = false): ?Message
     {
         /** @var Message|null $message */
         $message = Message::withTrashed()
             ->fromApp($project->app)
             ->where('companies_id', $project->companies_id)
             ->where('slug', self::summarySlug($project))
+            ->when($lock, fn ($query) => $query->lockForUpdate())
             ->first();
 
         return $message;

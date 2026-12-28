@@ -382,7 +382,7 @@ class RunTaskWorkerJob implements ShouldQueue
             . 'question, so do not ask one. The task\'s instructions count as the person\'s request.',
             'Task: ' . $this->task->title,
             Str::trimToNull((string) $this->task->description) !== null ? 'Detail: ' . $this->task->description : null,
-            $this->projectMemory(),
+            new ProjectMemoryService()->promptBlock($plan->project),
             // Every factory task, whoever wrote it: the repository's own rules decide how a change is made and
             // proven, and a pull request opened on work nobody ran is the failure this prevents.
             'Before you change anything, read the repository\'s `CLAUDE.md` and its `specs/` (or `docs/`) and '
@@ -464,12 +464,7 @@ class RunTaskWorkerJob implements ShouldQueue
             $this->task->description !== null && $this->task->description !== ''
                 ? 'Detail: ' . $this->task->description . "\n"
                 : '',
-        ) . "\n\n" . $this->projectMemory();
-    }
-
-    private function projectMemory(): string
-    {
-        return new ProjectMemoryService()->promptBlock($this->task->plan->project);
+        );
     }
 
     /**

@@ -143,7 +143,7 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
                 . new EntityContextBriefService()->renderText($subject);
         }
 
-        return $instructions . $this->planProjectMemory();
+        return $instructions;
     }
 
     private function selfIdentityBlock(): string
