@@ -6,6 +6,7 @@ namespace Kanvas\Inventory\Variants\Actions;
 
 use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Validator;
 use Kanvas\Companies\Repositories\CompaniesRepository;
 use Kanvas\Exceptions\ValidationException;
@@ -44,6 +45,10 @@ class CreateVariantsAction
             $this->variantDto->product->company,
             $this->user
         );
+
+        if (! $this->variantDto->product->isWritableBy($this->user)) {
+            throw new AuthorizationException('You are not allowed to modify this product');
+        }
 
         TaxCategory::assertCodesExist($this->variantDto->product->app, $this->variantDto->tax_category);
 
