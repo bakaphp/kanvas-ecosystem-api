@@ -32,17 +32,21 @@ class CompanySalesAgentLocatorService
     ) {
     }
 
+    public function chosenAgent(): ?Agent
+    {
+        $configuredName = $this->company->get(ConversationAgentEnum::NAME_SETTING->value);
+
+        return ($configuredName !== null ? $this->named((string) $configuredName) : null)
+            ?? $this->configured(ConversationAgentEnum::SETTING->value);
+    }
+
     /**
      * The agent that writes to the customer. An agent found by name is never replaced: many companies
      * still have theirs on an older type, next to first message and follow-up helpers of this one.
      */
     public function conversationAgent(): ?Agent
     {
-        $configuredName = $this->company->get(ConversationAgentEnum::NAME_SETTING->value);
-
-        $agent = ($configuredName !== null ? $this->named((string) $configuredName) : null)
-            ?? $this->configured(ConversationAgentEnum::SETTING->value)
-            ?? $this->named(ConversationAgentEnum::DEFAULT_NAME->value);
+        $agent = $this->chosenAgent() ?? $this->named(ConversationAgentEnum::DEFAULT_NAME->value);
 
         if ($agent !== null) {
             return $agent;
@@ -62,7 +66,8 @@ class CompanySalesAgentLocatorService
         }
 
         // Every person saved in every app gets here: one that never set up a sales agent is not a fault.
-        if ($configuredName !== null || $this->company->get(ConversationAgentEnum::SETTING->value) !== null) {
+        if ($this->company->get(ConversationAgentEnum::NAME_SETTING->value) !== null
+            || $this->company->get(ConversationAgentEnum::SETTING->value) !== null) {
             $this->reportDaily('has no sales agent, so its SMS and email channels are not opened', SalesAgent::class);
         }
 
