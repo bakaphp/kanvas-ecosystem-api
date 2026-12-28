@@ -85,7 +85,7 @@ class EmployeeIdentityResolver
 
         return Employee::query()
             ->fromApp($app)
-            ->fromCompany($company)
+            ->fromCompany($company->getId())
             ->notDeleted()
             ->whereIn('users_id', $userIds)
             ->with(['position', 'department'])
