@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Approvals\Services;
 
 use Illuminate\Auth\Access\AuthorizationException;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
@@ -21,6 +22,7 @@ class CompanyAuthorityService
 {
     public const string OWNER = 'owner';
     public const string ADMIN = 'admin';
+    public const string MANAGER = 'manager';
 
     public static function authorityOf(Companies $company, Users $user): ?string
     {
@@ -28,17 +30,17 @@ class CompanyAuthorityService
             return self::OWNER;
         }
 
-        // belongsToCompany throws rather than returning false for a non-member, and a stranger has to
-        // come back as "no authority", not as a bare ModelNotFoundException out of an authorization check.
-        try {
-            if (! UsersRepository::belongsToCompany($user, $company)) {
-                return null;
-            }
-        } catch (Throwable) {
-            return null;
-        }
+        return self::isCompanyMember($company, $user) && $user->isAdmin() ? self::ADMIN : null;
+    }
 
-        return $user->isAdmin() ? self::ADMIN : null;
+    private static function isCompanyMember(Companies $company, Users $user): bool
+    {
+        // belongsToCompany throws rather than returning false for a non-member.
+        try {
+            return (bool) UsersRepository::belongsToCompany($user, $company);
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -53,5 +55,23 @@ class CompanyAuthorityService
         }
 
         return $authority;
+    }
+
+    /**
+     * @throws AuthorizationException
+     */
+    public static function assertOwnerAdminOrManager(Companies $company, Users $user, string $doingWhat): string
+    {
+        $authority = self::authorityOf($company, $user);
+        if ($authority !== null) {
+            return $authority;
+        }
+
+        if (self::isCompanyMember($company, $user)
+            && $user->isAn(RolesEnums::MANAGER->value, RolesEnums::MANAGER_SINGULAR->value)) {
+            return self::MANAGER;
+        }
+
+        throw new AuthorizationException("Only the company's owner, an admin or a manager can {$doingWhat}.");
     }
 }

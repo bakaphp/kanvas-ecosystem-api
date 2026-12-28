@@ -22,7 +22,7 @@ trait ProtectsSettings
         $user = auth()->user();
 
         if ($entity instanceof Companies) {
-            CompanyAuthorityService::assertOwnerOrAdmin($entity, $user, 'change its settings');
+            CompanyAuthorityService::assertOwnerAdminOrManager($entity, $user, 'change its settings');
         }
 
         if (! $entity instanceof Users || $entity->getId() === $user->getId()) {
