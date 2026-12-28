@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Campaigns\Jobs;
 
 use Baka\Traits\KanvasJobsTrait;
+use Closure;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -83,6 +84,10 @@ class BuildCampaignAudienceJob implements ShouldQueue
             return;
         }
 
+        if (! $this->clearInterruptedBuild($campaign)) {
+            return;
+        }
+
         foreach ($audience->chunks(createMarketingType: true) as $members) {
             if (! $this->writeRows($campaign, $members)) {
                 return;
@@ -101,6 +106,21 @@ class BuildCampaignAudienceJob implements ShouldQueue
             ]),
             'status' => CampaignStatusEnum::FAILED->value,
         ]);
+    }
+
+    /**
+     * A retry starts from no rows: what an interrupted try wrote may name people who left the audience or
+     * an address they no longer use. Nothing was sent while the campaign was still building.
+     */
+    private function clearInterruptedBuild(Campaign $campaign): bool
+    {
+        return $this->whileWanted(
+            $campaign,
+            static fn (): int => CampaignRecipient::query()
+                ->where('lead_campaigns_id', $campaign->getId())
+                ->toBase()
+                ->delete()
+        );
     }
 
     private function writeRows(Campaign $campaign, array $members): bool
@@ -127,7 +147,15 @@ class BuildCampaignAudienceJob implements ShouldQueue
             $members
         );
 
-        return DB::connection('crm')->transaction(function () use ($campaign, $rows): bool {
+        return $this->whileWanted(
+            $campaign,
+            static fn (): int => CampaignRecipient::query()->insertOrIgnore($rows)
+        );
+    }
+
+    private function whileWanted(Campaign $campaign, Closure $write): bool
+    {
+        return DB::connection('crm')->transaction(function () use ($campaign, $write): bool {
             $current = Campaign::query()
                 ->whereKey($campaign->getId())
                 ->lockForUpdate()
@@ -137,7 +165,7 @@ class BuildCampaignAudienceJob implements ShouldQueue
                 return false;
             }
 
-            CampaignRecipient::query()->insertOrIgnore($rows);
+            $write();
 
             return true;
         });
@@ -163,6 +191,15 @@ class BuildCampaignAudienceJob implements ShouldQueue
 
         if ($pending === 0) {
             $this->refuse($campaign, 'empty', ['total_recipients' => 0, 'skipped_count' => $skipped]);
+
+            return;
+        }
+
+        // Counted again on the rows themselves: people can register between the preview and the build.
+        try {
+            new UserCampaignGate($campaign->app)->assertWithinSizeCap($pending);
+        } catch (ValidationException $exception) {
+            $this->refuse($campaign, $exception->getMessage());
 
             return;
         }

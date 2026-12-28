@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -845,6 +846,84 @@ final class UserCampaignDeliveryTest extends TestCase
         $this->assertSame(CampaignRecipientStatusEnum::SENT->value, $firstRow->refresh()->status);
         $this->assertSkipped($secondRow, 'frequency_cap');
         Notification::assertSentToTimes($user, CampaignNotification::class, 1);
+    }
+
+    public function testAnUnconfirmedAttemptCountsTowardsTheFrequencyCap(): void
+    {
+        Notification::fake();
+        $this->tenant->set(UserCampaignSettingEnum::MIN_DAYS_BETWEEN_CAMPAIGNS->value, 7);
+        $user = $this->member();
+        $maybeArrived = $this->addRow($this->campaign(), $user, CampaignRecipientStatusEnum::UNCONFIRMED);
+        CampaignRecipient::query()->whereKey($maybeArrived->getId())->update(['attempted_at' => now()->subHour()]);
+        $campaign = $this->campaign();
+        $row = $this->addRow($campaign, $user);
+
+        $this->runJob($campaign);
+
+        $this->assertSkipped($row, 'frequency_cap');
+        Notification::assertNothingSent();
+    }
+
+    public function testABatchWaitsItsTurnWhileAnotherCampaignOfTheAppIsSending(): void
+    {
+        Notification::fake();
+        Queue::fake();
+        Sleep::fake(syncWithCarbon: true);
+        $campaign = $this->campaign();
+        $row = $this->addRow($campaign, $this->member());
+        $turn = Cache::lock(UserCampaignDelivery::turnKey($this->tenant), 600);
+        $this->assertTrue($turn->get());
+
+        try {
+            $this->runJob($campaign);
+        } finally {
+            $turn->release();
+            Sleep::fake(false);
+        }
+
+        $this->assertSame(CampaignRecipientStatusEnum::PENDING->value, $row->refresh()->status);
+        $this->assertNull($row->claim_token);
+        Notification::assertNothingSent();
+        Queue::assertPushed(ProcessCampaignJob::class, 1);
+
+        $this->runJob($campaign);
+        $this->assertSame(CampaignRecipientStatusEnum::SENT->value, $row->refresh()->status);
+    }
+
+    public function testAnAddressChangedWhileTheBatchIsCheckedIsNotMailed(): void
+    {
+        Notification::fake();
+        $campaign = $this->campaign();
+        $user = $this->member();
+        $row = $this->addRow($campaign, $user);
+        $isMoved = false;
+        Event::listen('eloquent.retrieved: ' . Users::class, function (Users $read) use ($user, &$isMoved): void {
+            if (! $isMoved && $read->getId() === $user->getId()) {
+                $isMoved = true;
+                Users::query()->toBase()->where('id', $user->getId())->update(['email' => 'moved-' . uniqid() . '@example.com']);
+            }
+        });
+
+        $this->runJob($campaign);
+
+        $this->assertTrue($isMoved);
+        $this->assertSkipped($row, 'email_changed');
+        Notification::assertNothingSent();
+    }
+
+    public function testAResendOfACampaignCancelledMeanwhileIsRefused(): void
+    {
+        Notification::fake();
+        $campaign = $this->campaign();
+        $user = $this->member();
+        $this->addRow($campaign, $user, CampaignRecipientStatusEnum::SENT);
+        new CancelCampaignAction(Campaign::query()->findOrFail($campaign->getId()))->execute();
+        $this->assertSame(CampaignStatusEnum::SENDING->value, $campaign->status);
+
+        $this->assertResendRefused($campaign, $user);
+
+        $this->assertSame(1, CampaignRecipient::query()->where('lead_campaigns_id', $campaign->getId())->count());
+        Notification::assertNothingSent();
     }
 
     public function testResendIsNotHeldBackByTheFrequencyCap(): void

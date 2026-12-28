@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Guild\Campaigns;
 
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -32,6 +33,7 @@ use Kanvas\Notifications\Enums\NotificationTypesEnum;
 use Kanvas\Notifications\Models\EmailSuppression;
 use Kanvas\Notifications\Models\NotificationTypes;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Models\UsersAssociatedApps;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 use Tests\TestCase;
@@ -439,6 +441,48 @@ final class UserCampaignAudienceTest extends TestCase
         $this->assertStringContainsString('eligible users', $campaign->settings['audience_error']);
         $this->assertSame(0, $this->rowCount($campaign));
         Event::assertNotDispatched(CampaignAudienceBuilt::class);
+    }
+
+    public function testAnAudienceThatGrowsPastTheCapWhileItIsBuiltIsCancelled(): void
+    {
+        Event::fake([CampaignAudienceBuilt::class]);
+        $this->member();
+        $this->member();
+        $campaign = $this->campaign(CampaignStatusEnum::BUILDING);
+        DB::connection('crm')->listen(function (QueryExecuted $query): void {
+            if (str_starts_with($query->sql, 'insert ignore into `lead_campaign_recipients`')) {
+                $this->tenant->set(UserCampaignSettingEnum::SIZE_CAP->value, 1);
+            }
+        });
+
+        $this->runBuild($campaign);
+
+        $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->refresh()->status);
+        $this->assertStringContainsString('eligible users', $campaign->settings['audience_error']);
+        Event::assertNotDispatched(CampaignAudienceBuilt::class);
+    }
+
+    public function testARetriedBuildDropsWhatTheInterruptedOneWrote(): void
+    {
+        Event::fake([CampaignAudienceBuilt::class]);
+        $moved = $this->member();
+        $left = $this->member();
+        $campaign = $this->campaign(CampaignStatusEnum::BUILDING);
+        $this->runBuild($campaign);
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::BUILDING->value]);
+
+        $address = 'moved-' . uniqid() . '@example.com';
+        Users::query()->whereKey($moved->getId())->update(['email' => $address]);
+        UsersAssociatedApps::query()
+            ->where('users_id', $left->getId())
+            ->where('apps_id', $this->tenant->getId())
+            ->update(['is_deleted' => 1]);
+
+        $this->runBuild($campaign);
+
+        $rows = CampaignRecipient::query()->where('lead_campaigns_id', $campaign->getId())->get()->keyBy('recipient_id');
+        $this->assertSame($address, $rows[$moved->getId()]->destination);
+        $this->assertFalse($rows->has($left->getId()));
     }
 
     public function testAnotherCompanyIsRefused(): void

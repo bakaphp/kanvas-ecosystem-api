@@ -213,6 +213,9 @@ token), so two workers never hold a row, and every status write goes through
   fires `CampaignPausedForContentChange` for the approval flow.
 - The recheck is `UserCampaignAudienceService::recheck()`, the same checks as the build. Don't add a
   second copy in the delivery.
+- User campaigns of one app send one batch at a time (a lock in `UserCampaignDelivery::deliver()`), or two of
+  them would check the frequency cap together and both mail the same user. A batch that waits a minute for
+  its turn is released and the job deferred. An `unconfirmed` attempt counts towards the cap.
 - Pace is `CampaignPace` (cache counters per app: per minute and per day). When it grants nothing the
   job re-dispatches itself with a delay; `CampaignHeartbeat` is how the stuck sweep knows a job is
   still alive or deferred. Both live in the cache: with Redis down `beat()`/`grant()` throw, so the job
@@ -263,6 +266,7 @@ under a row lock on the campaign and freezes the counts and `content_hash` in th
 - Reject, expiry and a withdrawn request all cancel through `CancelCampaignAction`; cancelling a user campaign
   withdraws its open request. `ProcessCampaignJob` re-dispatches itself to `scheduled_at` when run early, and the
   stuck sweep also picks up user campaigns left `scheduled` ten minutes past their time.
+- The size cap is checked on the preview and again on the rows written, and a retried build starts from no rows.
 - An audience build with no pending row is cancelled as `audience_error = 'empty'` and asks nobody.
 
 ## Turning it on

@@ -18,6 +18,7 @@ use Kanvas\Enums\AppEnums;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\DataTransferObject\AudienceCriteria;
 use Kanvas\Guild\Campaigns\Enums\AudienceSkipReasonEnum;
+use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Campaigns\Support\AudienceMember;
@@ -183,7 +184,11 @@ final class UserCampaignAudienceService
         }
     }
 
-    private function classify(Collection $profiles, array $addressOverrides = []): array
+    /**
+     * @param array<int, string> $frozenAddresses  by user, the address the build stored: a user who has
+     *                                             another one by now is not mailed at either
+     */
+    private function classify(Collection $profiles, array $frozenAddresses = []): array
     {
         $users = Users::query()
             ->whereIn('id', $profiles->pluck('users_id')->all())
@@ -198,9 +203,18 @@ final class UserCampaignAudienceService
             $user = $users->get($userId);
             $basicReasons[$userId] = $this->basicReason($profile, $user);
 
-            if ($basicReasons[$userId] === null) {
-                $checkable[$userId] = EmailSuppression::normalizeEmail($addressOverrides[$userId] ?? $user->email);
+            if ($basicReasons[$userId] !== null) {
+                continue;
             }
+
+            $address = EmailSuppression::normalizeEmail($user->email);
+            if ($address !== EmailSuppression::normalizeEmail($frozenAddresses[$userId] ?? $user->email)) {
+                $basicReasons[$userId] = AudienceSkipReasonEnum::EMAIL_CHANGED;
+
+                continue;
+            }
+
+            $checkable[$userId] = $address;
         }
 
         $lookups = $this->lookups($checkable);
@@ -309,11 +323,25 @@ final class UserCampaignAudienceService
             return [];
         }
 
+        $since = Carbon::now()->subDays($this->minDaysBetweenCampaigns);
+
         return CampaignRecipient::query()
             ->where('apps_id', $this->app->getId())
             ->where('recipient_type', RecipientTypeEnum::USER->value)
             ->whereIn('recipient_id', $userIds)
-            ->where('sent_at', '>', Carbon::now()->subDays($this->minDaysBetweenCampaigns))
+            ->where(
+                fn (Builder $query) => $query
+                    ->where('sent_at', '>', $since)
+                    // An attempt nobody could confirm may have arrived, so it counts as mail.
+                    ->orWhere(
+                        fn (Builder $attempt) => $attempt
+                            ->whereIn('status', [
+                                CampaignRecipientStatusEnum::SENDING->value,
+                                CampaignRecipientStatusEnum::UNCONFIRMED->value,
+                            ])
+                            ->where('attempted_at', '>', $since)
+                    )
+            )
             ->distinct()
             ->pluck('recipient_id')
             ->map(fn (mixed $id): int => (int) $id)

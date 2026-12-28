@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Campaigns\Delivery;
 
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ModelNotFoundException;
@@ -22,7 +24,6 @@ use Kanvas\Guild\Campaigns\Support\CampaignContent;
 use Kanvas\Guild\Campaigns\Support\CampaignHeartbeat;
 use Kanvas\Guild\Campaigns\Support\CampaignTemplateContext;
 use Kanvas\Notifications\Actions\EnsureMarketingNotificationTypeAction;
-use Kanvas\Notifications\Models\EmailSuppression;
 use Kanvas\Notifications\Models\NotificationTypes;
 use Kanvas\Users\Models\Users;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
@@ -30,6 +31,8 @@ use Throwable;
 
 final class UserCampaignDelivery implements CampaignDelivery
 {
+    private const int TURN_WAIT_SECONDS = 60;
+
     private readonly Apps $app;
     private readonly Companies $company;
     private readonly UserCampaignAudienceService $audience;
@@ -48,7 +51,34 @@ final class UserCampaignDelivery implements CampaignDelivery
         );
     }
 
+    /**
+     * One batch at a time per app: two campaigns that check the frequency cap together would both find
+     * the same user unmailed. The pace is per app too, so taking turns costs no speed.
+     */
     public function deliver(Collection $claimed): int
+    {
+        if ($this->isResend) {
+            return $this->deliverBatch($claimed);
+        }
+
+        try {
+            return Cache::lock(self::turnKey($this->app), CampaignClaims::LEASE_SECONDS)->block(
+                self::TURN_WAIT_SECONDS,
+                fn (): int => $this->deliverBatch($claimed)
+            );
+        } catch (LockTimeoutException) {
+            CampaignClaims::release($claimed);
+
+            throw new CampaignTransportUnavailable(sent: 0);
+        }
+    }
+
+    public static function turnKey(Apps $app): string
+    {
+        return 'user-campaign-turn:' . $app->getId();
+    }
+
+    private function deliverBatch(Collection $claimed): int
     {
         $content = $this->verifiedContent();
         $users = Users::query()->whereIn('id', $claimed->pluck('recipient_id')->all())->get()->keyBy('id');
@@ -136,18 +166,9 @@ final class UserCampaignDelivery implements CampaignDelivery
             return AudienceSkipReasonEnum::NO_EMAIL;
         }
 
-        if ($this->normalized($user->email) !== $this->normalized($recipient->destination)) {
-            return AudienceSkipReasonEnum::EMAIL_CHANGED;
-        }
-
         $userId = (int) $recipient->recipient_id;
 
         return array_key_exists($userId, $verdicts) ? $verdicts[$userId] : AudienceSkipReasonEnum::INACTIVE;
-    }
-
-    private function normalized(?string $email): string
-    {
-        return EmailSuppression::normalizeEmail((string) $email);
     }
 
     private function send(CampaignRecipient $recipient, Users $user, CampaignContent $content): bool

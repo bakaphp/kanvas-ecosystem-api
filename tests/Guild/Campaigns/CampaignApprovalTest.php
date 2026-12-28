@@ -335,12 +335,7 @@ final class CampaignApprovalTest extends TestCase
     {
         Event::fake([CampaignAudienceBuilt::class]);
         $campaign = $this->campaign(CampaignStatusEnum::BUILDING);
-        $this->addRow(
-            $campaign,
-            $this->member(),
-            CampaignRecipientStatusEnum::SKIPPED,
-            'bounced'
-        );
+        $this->muteMarketing($this->member(profile: ['created_at' => '2999-01-02 00:00:00']));
 
         new BuildCampaignAudienceJob($campaign, ['registered_from' => '2999-01-01'])->handle();
 

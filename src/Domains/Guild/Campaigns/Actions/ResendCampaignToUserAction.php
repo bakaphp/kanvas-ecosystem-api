@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Delivery\UserCampaignDelivery;
 use Kanvas\Guild\Campaigns\Enums\CampaignApprovalReasonEnum;
@@ -91,7 +92,7 @@ class ResendCampaignToUserAction
     private function assertResendable(): void
     {
         if ($this->campaign->recipient_type !== RecipientTypeEnum::USER
-            || ! in_array($this->campaign->status, array_column(self::RESENDABLE_STATUSES, 'value'), true)
+            || ! $this->isResendable($this->campaign->status)
             || ! $this->campaign->isApproved()) {
             throw new ValidationException('Only a user campaign that has been approved and started can be resent.');
         }
@@ -170,15 +171,35 @@ class ResendCampaignToUserAction
         return $recipient;
     }
 
+    /**
+     * Under the campaign's lock, which a cancel takes too: a cancel that came first refuses the resend,
+     * and one that comes after finds the row and skips it.
+     */
     private function persist(CampaignRecipient $recipient, bool $reclaiming, string $previousStatus): void
     {
-        if ($reclaiming) {
-            $this->persistReclaim($recipient, $previousStatus);
+        DB::connection('crm')->transaction(function () use ($recipient, $reclaiming, $previousStatus): void {
+            $status = Campaign::query()
+                ->whereKey($this->campaign->getId())
+                ->lockForUpdate()
+                ->value('status');
 
-            return;
-        }
+            if (! $this->isResendable($status)) {
+                throw new ValidationException('The campaign was stopped, so it can no longer be resent.');
+            }
 
-        $recipient->saveOrFail();
+            if ($reclaiming) {
+                $this->persistReclaim($recipient, $previousStatus);
+
+                return;
+            }
+
+            $recipient->saveOrFail();
+        });
+    }
+
+    private function isResendable(?string $status): bool
+    {
+        return in_array($status, array_column(self::RESENDABLE_STATUSES, 'value'), true);
     }
 
     private function persistReclaim(CampaignRecipient $recipient, string $previousStatus): void
