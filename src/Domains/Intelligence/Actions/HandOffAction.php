@@ -73,6 +73,12 @@ class HandOffAction
         $notificationsSent = $this->notificationsSent();
         $maxNotifications = $this->maxNotificationsAllowed();
 
+        // A resend about a handoff still waiting is a reminder whatever slots are left: taking the
+        // first-handoff path again would re-fire the trigger and re-apply the handoff type.
+        if ($this->resend && Handoff::openFor($this->lead) !== null) {
+            return $this->resendToOwner($handOffType, $notificationsSent, $maxNotifications);
+        }
+
         // Claim before anything can notify, and claim atomically: HandOffActivity retries 3x,
         // fireHandOffWorkflow() re-enters this action through the AI trigger, and the tool and
         // workflow lanes can fire concurrently.

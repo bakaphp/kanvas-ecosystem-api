@@ -11,6 +11,7 @@ use Kanvas\Guild\Leads\Handoffs\Actions\EscalateOverdueHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\MoveHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\OpenHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\RespondToHandoffAction;
+use Kanvas\Guild\Leads\Handoffs\Actions\SetupHandoffAgentAction;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffResolutionTimingEnum;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffResponseEnum;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffStageKindEnum;
@@ -20,20 +21,27 @@ use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Handoffs\Models\HandoffUser;
 use Kanvas\Guild\Leads\Handoffs\Notifications\HandoffOverdueNotification;
 use Kanvas\Guild\Leads\Handoffs\Services\HandoffDeadlineService;
+use Kanvas\Guild\Leads\Handoffs\Services\HandoffSettingService;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\LeadMessageLedgerService;
 use Kanvas\Guild\Leads\Services\LeadWakeContextService;
 use Kanvas\Intelligence\Actions\AskOwnerAboutHandoffAction;
 use Kanvas\Intelligence\Actions\HandOffAction;
 use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\HandOffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RespondToLeadHandoffTool;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Jobs\WakeAgentForLedgerEventJob;
 use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
+use Kanvas\NervousSystem\Ledger\Models\EventSubscription;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Users\Models\Users;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Stubs\Intelligence\ClassifierNeuronAgentStub;
 use Tests\TestCase;
 
 /**
@@ -639,6 +647,245 @@ final class HandoffLifecycleTest extends TestCase
             ->assertJsonPath('data.moveLeadHandoff.close_reason', 'Done');
     }
 
+    public function testTheReportCountsEachOwnersHandoffsAndHowTheyEnded(): void
+    {
+        $onTime = $this->handedOff($this->lead());
+        new MoveHandoffAction($onTime, HandoffStageKindEnum::ACKNOWLEDGED)->execute();
+        new MoveHandoffAction($onTime, HandoffStageKindEnum::RESOLVED)->execute();
+        $late = $this->handedOff($this->lead());
+        $late->update(['due_at' => now()->subMinutes(30)]);
+        new MoveHandoffAction($late, HandoffStageKindEnum::RESOLVED)->execute();
+        new MoveHandoffAction($this->handedOff($this->lead()), HandoffStageKindEnum::CANCELLED)->execute();
+        $this->handedOff($this->lead());
+
+        $report = $this->graphQL(
+            'query($from: DateTime!, $to: DateTime!, $user: ID) { leadHandoffOwnerReport(from: $from, to: $to, users_id: $user) {
+                user { id } total open overdue acknowledged resolved resolved_on_time resolved_late cancelled
+                need_met average_minutes_to_resolve average_late_by_minutes } }',
+            [
+                'from' => now()->subHour()->toDateTimeString(),
+                'to' => now()->addHour()->toDateTimeString(),
+                'user' => auth()->user()->getId(),
+            ]
+        )->assertSuccessful()->json('data.leadHandoffOwnerReport');
+
+        $this->assertCount(1, $report);
+        $this->assertSame((string) auth()->user()->getId(), $report[0]['user']['id']);
+        $this->assertGreaterThanOrEqual(4, $report[0]['total']);
+        $this->assertGreaterThanOrEqual(1, $report[0]['open']);
+        $this->assertGreaterThanOrEqual(1, $report[0]['acknowledged']);
+        $this->assertGreaterThanOrEqual(2, $report[0]['resolved']);
+        $this->assertGreaterThanOrEqual(1, $report[0]['resolved_on_time']);
+        $this->assertGreaterThanOrEqual(1, $report[0]['resolved_late']);
+        $this->assertGreaterThanOrEqual(1, $report[0]['cancelled']);
+        $this->assertSame(0, $report[0]['need_met']);
+        $this->assertEqualsWithDelta(30, $report[0]['average_late_by_minutes'], 1);
+    }
+
+    public function testAPersonWritingToTheCustomerAcknowledgesTheHandoff(): void
+    {
+        $lead = $this->lead();
+        $handoff = $this->handedOff($lead);
+
+        $lead->emitLedgerEvent(LeadMessageLedgerService::SENT, payload: [
+            'message_id' => 987,
+            'sender_type' => 'user',
+            'sender_id' => $this->owner($lead)->getId(),
+        ]);
+
+        $handoff->refresh();
+        $acknowledged = $this->ledger($lead, 'lead.handoff.acknowledged')[0];
+
+        $this->assertSame(HandoffStageKindEnum::ACKNOWLEDGED, $handoff->stage->kind);
+        $this->assertNotNull($handoff->acknowledged_at);
+        $this->assertTrue($handoff->isOpen());
+        $this->assertSame($this->owner($lead)->getId(), $acknowledged->payload['by_user_id']);
+        $this->assertSame(987, $acknowledged->payload['message_id']);
+    }
+
+    public function testAMessageWrittenOutsideKanvasAcknowledgesItAsNobody(): void
+    {
+        $lead = $this->lead();
+        $handoff = $this->handedOff($lead);
+
+        $lead->emitLedgerEvent(LeadMessageLedgerService::SENT, payload: [
+            'sender_type' => LeadMessageLedgerService::SENDER_EXTERNAL,
+        ]);
+
+        $this->assertSame(HandoffStageKindEnum::ACKNOWLEDGED, $handoff->refresh()->stage->kind);
+        $this->assertNull($this->ledger($lead, 'lead.handoff.acknowledged')[0]->payload['by_user_id']);
+    }
+
+    public function testTheAgentsOwnMessageOrACampaignAcknowledgesNothing(): void
+    {
+        $lead = $this->lead();
+        $handoff = $this->handedOff($lead);
+
+        $lead->emitLedgerEvent(LeadMessageLedgerService::SENT, payload: ['sender_type' => 'agent', 'sender_id' => 1]);
+        $lead->emitLedgerEvent(LeadMessageLedgerService::SENT, payload: [
+            'sender_type' => 'user',
+            'sender_id' => $this->owner($lead)->getId(),
+            'tag' => 'campaign',
+        ]);
+
+        $this->assertSame(HandoffStageKindEnum::GENERATED, $handoff->refresh()->stage->kind);
+    }
+
+    #[Group('serial')]
+    public function testAMetNeedResolvesTheHandoffOnlyWhereTheCompanyLetsTheAgent(): void
+    {
+        $observed = $this->lead();
+        $watched = $this->handedOff($observed);
+        $this->evaluated($observed, $this->sellerWrote($observed), ['need_met' => true, 'reason' => 'She got the price.']);
+
+        $this->assertTrue($watched->refresh()->need_met);
+        $this->assertTrue($watched->isOpen());
+
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_RESOLVES);
+        $handoff = $this->handedOff($lead);
+        $this->evaluated($lead, $this->sellerWrote($lead), ['need_met' => true, 'reason' => 'She got the price.']);
+
+        $handoff->refresh();
+        $resolved = $this->ledger($lead, 'lead.handoff.resolved')[0];
+
+        $this->assertSame(HandoffStageKindEnum::RESOLVED, $handoff->stage->kind);
+        $this->assertFalse($handoff->isOpen());
+        $this->assertSame(HandoffResolutionTimingEnum::ON_TIME, $handoff->resolution_timing);
+        $this->assertSame('She got the price.', $handoff->close_reason);
+        $this->assertNull($resolved->payload['by_user_id']);
+    }
+
+    #[Group('serial')]
+    public function testAnActionThatDidNotMeetTheNeedMovesItToActionTaken(): void
+    {
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_RESOLVES);
+        $handoff = $this->handedOff($lead);
+
+        $this->evaluated($lead, $this->sellerWrote($lead), [
+            'need_met' => false,
+            'action_taken' => true,
+            'reason' => 'He called, but gave no price yet.',
+        ]);
+
+        $handoff->refresh();
+
+        $this->assertSame(HandoffStageKindEnum::ACTION_TAKEN, $handoff->stage->kind);
+        $this->assertNotNull($handoff->action_taken_at);
+        $this->assertTrue($handoff->isOpen());
+        $this->assertFalse($handoff->need_met);
+    }
+
+    #[Group('serial')]
+    public function testAVerdictAboutWhatHappenedBeforeTheHandoffDoesNotTouchIt(): void
+    {
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_RESOLVES);
+        $earlier = $this->sellerWrote($lead);
+        $this->travel(5)->minutes();
+        $handoff = $this->handedOff($lead);
+
+        $this->evaluated($lead, $earlier, ['need_met' => true, 'reason' => 'Answered.']);
+
+        $this->assertNull($handoff->refresh()->need_met);
+        $this->assertTrue($handoff->isOpen());
+    }
+
+    #[Group('serial')]
+    public function testTheAgentOpensTheHandoffTheConversationNeededWhereTheCompanyLetsIt(): void
+    {
+        $observed = $this->lead();
+        $this->evaluated($observed, $this->customerWrote($observed), $this->needsAPerson());
+
+        $this->assertNull(Handoff::openFor($observed));
+
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_OPENS);
+        $this->evaluated($lead, $this->customerWrote($lead), $this->needsAPerson());
+
+        $handoff = Handoff::openFor($lead);
+
+        $this->assertNotNull($handoff);
+        $this->assertSame('PRICING', $handoff->need);
+        $this->assertSame(HandoffUrgencyEnum::URGENT, $handoff->urgency);
+        $this->assertSame('She asked for the out-the-door price twice.', $handoff->summary);
+
+        $this->evaluated($lead, $this->customerWrote($lead), $this->needsAPerson());
+
+        $this->assertCount(1, Handoff::query()->where('leads_id', $lead->getId())->get());
+        $this->assertSame(0, $handoff->refresh()->reminders_count);
+    }
+
+    #[Group('serial')]
+    public function testANeedAPersonCancelledIsNotOpenedAgainByTheAgent(): void
+    {
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_OPENS);
+        $this->evaluated($lead, $this->customerWrote($lead), $this->needsAPerson());
+        new MoveHandoffAction(Handoff::openFor($lead), HandoffStageKindEnum::CANCELLED, $this->owner($lead))->execute();
+
+        $this->evaluated($lead, $this->customerWrote($lead), $this->needsAPerson());
+
+        $this->assertNull(Handoff::openFor($lead));
+
+        $this->evaluated($lead, $this->customerWrote($lead), [...$this->needsAPerson(), 'need' => 'TRADE_IN']);
+
+        $this->assertSame('TRADE_IN', Handoff::openFor($lead)?->need);
+    }
+
+    public function testSettingUpTheHandoffAgentSubscribesItToWhatItJudges(): void
+    {
+        $type = AgentType::factory()->withAppId($this->currentApp()->getId())->create([
+            'provider' => 'neuron',
+            'handler' => ClassifierNeuronAgentStub::class,
+        ]);
+        $agent = Agent::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->currentCompany()->getId())
+            ->create(['agent_type_id' => $type->getId(), 'user_id' => auth()->user()->getId()]);
+
+        $eventTypes = new SetupHandoffAgentAction($agent, auth()->user())->execute();
+        new SetupHandoffAgentAction($agent, auth()->user())->execute();
+
+        $subscribed = EventSubscription::query()->where('agent_id', $agent->getId())->pluck('event_type')->all();
+
+        $this->assertEqualsCanonicalizing($eventTypes, $subscribed);
+        $this->assertContains(LeadMessageLedgerService::SENT, $subscribed);
+        $this->assertContains('lead.handoff.acknowledged', $subscribed);
+        $this->assertNotContains('lead.follow_up.skipped', $subscribed);
+    }
+
+    public function testAnAgentThatCannotJudgeIsNotSetUpAsTheHandoffAgent(): void
+    {
+        $agent = Agent::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->currentCompany()->getId())
+            ->create();
+
+        $this->expectException(ValidationException::class);
+
+        new SetupHandoffAgentAction($agent, auth()->user())->execute();
+    }
+
+    public function testASalesAgentsHandoffCarriesItsNeedAndUrgency(): void
+    {
+        $lead = $this->lead();
+        $tool = new HandOffTool()->withContext($this->currentApp(), $this->currentCompany(), auth()->user());
+
+        $result = $tool(
+            lead_id: $lead->getId(),
+            conversation_summary: 'Wants the value of her Civic.',
+            need: 'TRADE_IN',
+            urgency: 'urgent',
+        );
+
+        $handoff = Handoff::query()->findOrFail($result['handoff_id']);
+
+        $this->assertSame('TRADE_IN', $handoff->need);
+        $this->assertSame(HandoffUrgencyEnum::URGENT, $handoff->urgency);
+    }
+
     /**
      * The signed-in user owns the lead, so the GraphQL calls are made by someone on the handoff.
      */
@@ -664,6 +911,66 @@ final class HandoffLifecycleTest extends TestCase
             ->create(['user_id' => auth()->user()->getId()]);
 
         return new CreateAIAssistChannelAction($lead, $this->currentApp(), $agent->getId())->execute()['channel'];
+    }
+
+    /** Company settings outlive the test's transaction, so the switch is put back when the test ends. */
+    private function letTheAgent(Lead $lead, string $setting): void
+    {
+        $lead->company->set($setting, 1);
+        $this->beforeApplicationDestroyed(fn () => $lead->company->set($setting, 0));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function needsAPerson(): array
+    {
+        return [
+            'handoff' => true,
+            'type' => 'inbound',
+            'need' => 'PRICING',
+            'urgency' => 'urgent',
+            'reason' => 'She asked for the out-the-door price twice.',
+        ];
+    }
+
+    private function sellerWrote(Lead $lead): LedgerEvent
+    {
+        $lead->emitLedgerEvent(LeadMessageLedgerService::SENT, payload: [
+            'sender_type' => 'user',
+            'sender_id' => $this->owner($lead)->getId(),
+        ]);
+
+        return last($this->ledger($lead, LeadMessageLedgerService::SENT));
+    }
+
+    private function customerWrote(Lead $lead): LedgerEvent
+    {
+        $lead->emitLedgerEvent(LeadMessageLedgerService::RECEIVED, payload: ['channel' => 'sms']);
+
+        return last($this->ledger($lead, LeadMessageLedgerService::RECEIVED));
+    }
+
+    /**
+     * What the handoff agent leaves on the ledger after it was woken about `$trigger`.
+     *
+     * @param array<string, mixed> $answer
+     */
+    private function evaluated(Lead $lead, LedgerEvent $trigger, array $answer): void
+    {
+        new AppendEventAction(new EventData(
+            app: $this->currentApp(),
+            company: $lead->company,
+            sourceDomain: 'NervousSystem',
+            eventType: WakeAgentForLedgerEventJob::EVALUATED,
+            sourceEntityType: Lead::class,
+            sourceEntityId: $lead->getId(),
+            payload: [
+                'event_id' => $trigger->id,
+                'event_type' => $trigger->event_type,
+                'answer' => $answer,
+            ],
+        ))->execute();
     }
 
     private function owner(Lead $lead): Users

@@ -96,7 +96,37 @@ type LeadHandoff {
     updated_at: DateTime
 }
 
+"How one person answered the handoffs generated for them in a period."
+type LeadHandoffOwnerReport {
+    "The lead owner the handoffs were generated for, whoever closed them."
+    user: User @belongsTo(relation: "owner")
+    total: Int!
+    open: Int!
+    "Still open past their time."
+    overdue: Int!
+    "Reached the stage. A stage nobody marked is not counted, so this can be lower than resolved."
+    acknowledged: Int!
+    action_taken: Int!
+    resolved: Int!
+    resolved_on_time: Int!
+    resolved_late: Int!
+    cancelled: Int!
+    "Found still open past their time, whether or not they were resolved later."
+    escalated: Int!
+    "Handoffs the handoff agent judged; the rest were never evaluated."
+    need_met: Int!
+    need_unmet: Int!
+    average_minutes_to_acknowledge: Int
+    average_minutes_to_resolve: Int
+    "Over the handoffs resolved late."
+    average_late_by_minutes: Int
+}
+
 extend type Query @guard {
+    "Response and compliance per lead owner over the handoffs generated between two moments."
+    leadHandoffOwnerReport(from: DateTime!, to: DateTime!, users_id: ID): [LeadHandoffOwnerReport!]!
+        @field(resolver: "App\\GraphQL\\Guild\\Queries\\Leads\\HandoffReportQuery@byOwner")
+
     "The handoff records with their stage, deadline and people. The dashboard counts are leadHandoffs."
     leadHandoffRecords(
         where: _ @whereConditions(columns: ["id", "uuid", "leads_id", "handoff_type", "need", "urgency", "need_met", "resolution_timing", "handoff_pipeline_stage_id"])
