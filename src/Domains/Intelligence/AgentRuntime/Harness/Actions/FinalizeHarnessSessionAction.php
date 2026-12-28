@@ -7,7 +7,6 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
-use Illuminate\Support\Sleep;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
@@ -20,6 +19,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\VerifyHarnessDiffJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ClosingQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingReview;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -44,8 +44,6 @@ class FinalizeHarnessSessionAction
     use AnnouncesPlanOutcome;
     use PostsSessionActivity;
 
-    private const int HANDOFF_READS = 12;
-    private const int HANDOFF_READ_SECONDS = 5;
     private const int REFUSED_COMMANDS_SHOWN = 5;
 
     public function __construct(
@@ -345,28 +343,16 @@ class FinalizeHarnessSessionAction
         }
     }
 
-    /**
-     * Reads until the answer's own turn closes, for a minute at most: a fixed wait loses a report that takes a
-     * second longer.
-     */
     private function askForHandoff(AgentHarness $harness): string
     {
         $tick = $this->tick ?? $harness->poll($this->session);
-        $turnsBefore = $tick->closedTurns;
-        $harness->ask($this->session, CodingReview::of($this->session)->isDone()
+        $request = CodingReview::of($this->session)->isDone()
             ? CodingPolicy::HANDOFF_REQUEST . "\n\n" . CodingPolicy::REVIEW_HANDOFF
-            : CodingPolicy::HANDOFF_REQUEST);
+            : CodingPolicy::HANDOFF_REQUEST;
 
-        for ($read = 0; $read < self::HANDOFF_READS; $read++) {
-            Sleep::for(self::HANDOFF_READ_SECONDS)->seconds();
-            $tick = $harness->poll($this->session);
+        $answer = new ClosingQuestion($harness, $this->session)->ask($request, $tick->closedTurns);
 
-            if ($tick->closedTurns > $turnsBefore) {
-                break;
-            }
-        }
-
-        return trim(implode("\n", $tick->narration));
+        return trim(implode("\n", $answer->narration));
     }
 
     /**
