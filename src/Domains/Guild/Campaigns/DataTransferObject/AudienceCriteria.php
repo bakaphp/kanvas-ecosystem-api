@@ -11,6 +11,7 @@ use Spatie\LaravelData\Data;
 class AudienceCriteria extends Data
 {
     private const array FILTERS = ['verified_email', 'registered_from', 'registered_to', 'active_since', 'roles'];
+    public const array DATE_FILTERS = ['registered_from', 'registered_to', 'active_since'];
 
     public function __construct(
         public readonly ?bool $verified_email = null,
@@ -29,8 +30,13 @@ class AudienceCriteria extends Data
             throw new ValidationException('The audience filters must be a JSON object.');
         }
 
+        return self::forFilters($decoded);
+    }
+
+    public static function forFilters(array $filters): self
+    {
         // A filter that is not understood is refused, never dropped: without it the audience is every user.
-        $unknown = array_diff(array_keys($decoded), self::FILTERS);
+        $unknown = array_diff(array_keys($filters), self::FILTERS);
 
         if ($unknown !== []) {
             throw new ValidationException(
@@ -38,6 +44,23 @@ class AudienceCriteria extends Data
             );
         }
 
-        return self::from($decoded);
+        foreach (self::DATE_FILTERS as $name) {
+            $value = $filters[$name] ?? null;
+
+            // Cast as it is, a bare date takes the current time of day; the last day has to be a whole one.
+            if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1) {
+                $date = Carbon::parse($value);
+                $filters[$name] = ($name === 'registered_to' ? $date->endOfDay() : $date)->toAtomString();
+            }
+        }
+
+        $filters['roles'] ??= [];
+
+        return self::from($filters);
+    }
+
+    public function equals(self $other): bool
+    {
+        return $this->toArray() === $other->toArray();
     }
 }

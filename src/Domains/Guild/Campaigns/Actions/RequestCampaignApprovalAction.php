@@ -33,13 +33,16 @@ class RequestCampaignApprovalAction
                 return null;
             }
 
-            $open = $campaign->pendingApproval(CampaignApprovalPolicyService::APPROVAL_TYPE);
+            $open = $campaign->openApprovalRequest();
 
             if ($open !== null) {
                 $this->clearApprovalError($campaign);
 
                 return $open;
             }
+
+            // Left open when an edit stopped halfway: approving it would send nothing, and it blocks a new one.
+            $campaign->withdrawReplacedApprovals();
 
             if (! CampaignApprovalPolicyService::existsFor($campaign)) {
                 $this->recordApprovalError($campaign, 'no_policy');

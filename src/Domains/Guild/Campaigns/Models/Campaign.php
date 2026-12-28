@@ -9,10 +9,13 @@ use Baka\Support\Number;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Kanvas\Approvals\Actions\CancelApprovalAction;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
+use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Approvals\Traits\HasApprovals;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Campaigns\Approvals\CampaignApprovalPolicyService;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
@@ -189,6 +192,58 @@ class Campaign extends BaseModel implements DescribesApprovalDetailsInterface
     public function settingsJson(array $changes = []): string
     {
         return json_encode([...($this->settings ?? []), ...$changes]);
+    }
+
+    public function openApprovalRequest(): ?ApprovalRequest
+    {
+        // Leads and people campaigns never have one, and a list asks for this on every row.
+        if ($this->recipient_type !== RecipientTypeEnum::USER || $this->approval_request_id === null) {
+            return null;
+        }
+
+        $request = $this->pendingApproval(CampaignApprovalPolicyService::APPROVAL_TYPE);
+
+        return $request !== null && $this->isAwaiting($request) ? $request : null;
+    }
+
+    /**
+     * Only this request decides on the campaign. An edit leaves the ones before it without a say.
+     */
+    public function isAwaiting(ApprovalRequest $request): bool
+    {
+        return (int) $this->approval_request_id === (int) $request->getId();
+    }
+
+    public function withdrawReplacedApprovals(): void
+    {
+        foreach ($this->pendingApprovals(CampaignApprovalPolicyService::APPROVAL_TYPE) as $request) {
+            if (! $this->isAwaiting($request)) {
+                new CancelApprovalAction($request, 'The campaign was edited')->execute();
+            }
+        }
+    }
+
+    public function ctaUrl(): ?string
+    {
+        return $this->settings['cta_url'] ?? null;
+    }
+
+    public function ctaLabel(): ?string
+    {
+        return $this->settings['cta_label'] ?? null;
+    }
+
+    public function preheader(): ?string
+    {
+        return $this->settings['preheader'] ?? null;
+    }
+
+    /**
+     * Why it stopped before sending, or why nobody could be asked to approve it.
+     */
+    public function problem(): ?string
+    {
+        return $this->settings['audience_error'] ?? $this->settings['approval_error'] ?? null;
     }
 
     public function getNameAttribute(): ?string

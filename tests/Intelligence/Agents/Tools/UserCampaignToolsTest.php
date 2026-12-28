@@ -25,6 +25,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CancelCampaignTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CreateUserCampaignTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ResendCampaignToUserTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\UpdateUserCampaignTool;
 use Kanvas\NervousSystem\Plan\Support\ApprovalPolicy as PlanApprovalPolicy;
 use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
 use Kanvas\Users\Models\Users;
@@ -84,7 +85,12 @@ final class UserCampaignToolsTest extends TestCase
 
     public function testTheToolsAreInternalOnlyAndOutOfReachOfUnsupervisedWorkers(): void
     {
-        foreach ([new CreateUserCampaignTool(), new CancelCampaignTool(), new ResendCampaignToUserTool()] as $tool) {
+        foreach ([
+            new CreateUserCampaignTool(),
+            new UpdateUserCampaignTool(),
+            new CancelCampaignTool(),
+            new ResendCampaignToUserTool(),
+        ] as $tool) {
             $this->assertInstanceOf(RequiresSystemAgent::class, $tool);
             $this->assertInstanceOf(RequiresPersonPresent::class, $tool);
             $this->assertFalse(WorkerToolPolicy::permits($tool->getName()));
@@ -602,6 +608,58 @@ final class UserCampaignToolsTest extends TestCase
         $notification->toMail($this->teammate);
 
         return $notification->getEmailContent();
+    }
+
+    public function testTheAgentEditsAWaitingCampaignAndItAsksForApprovalAgain(): void
+    {
+        $campaign = $this->userCampaign(CampaignStatusEnum::PENDING_APPROVAL);
+        $campaign->scheduled_at = now()->addWeek();
+        $campaign->saveOrFail();
+        $this->campaignRow($campaign, $this->audienceMember());
+
+        $result = $this->updateTool()->__invoke(
+            campaign_id: $campaign->getId(),
+            subject: 'A better subject',
+            schedule_at: 'now',
+        );
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertSame(CampaignStatusEnum::PENDING_APPROVAL->value, $result['campaign_status']);
+        $campaign->refresh();
+        $this->assertSame('A better subject', $campaign->subject);
+        $this->assertNull($campaign->scheduled_at);
+        $this->assertSame($this->body->name, $campaign->template_name);
+        $this->assertSame('A better subject', $campaign->openApprovalRequest()->payload['subject']);
+        Notification::assertNotSentTo(auth()->user(), CampaignNotification::class);
+    }
+
+    public function testTheAgentCannotEditWithoutAnAdminOrOnceItIsSending(): void
+    {
+        $waiting = $this->userCampaign(CampaignStatusEnum::PENDING_APPROVAL);
+        $sending = $this->userCampaign(CampaignStatusEnum::SENDING);
+
+        $results = [
+            $this->updateTool(Users::factory()->create())->__invoke(campaign_id: $waiting->getId(), subject: 'New'),
+            $this->updateTool()->__invoke(campaign_id: $sending->getId(), subject: 'New'),
+            $this->updateTool()->__invoke(campaign_id: $waiting->getId()),
+        ];
+
+        foreach ($results as $result) {
+            $this->assertFalse($result['success']);
+        }
+
+        $this->assertSame('Our newsletter', $waiting->refresh()->subject);
+        $this->assertSame('Our newsletter', $sending->refresh()->subject);
+    }
+
+    private function updateTool(?Users $human = null): UpdateUserCampaignTool
+    {
+        $human ??= auth()->user();
+
+        return new UpdateUserCampaignTool()
+            ->withContext($this->tenant, $this->sender, $human)
+            ->forRequestingUser($human)
+            ->forConversationHuman($human);
     }
 
     private function createTool(?Users $human = null, ?Companies $company = null): CreateUserCampaignTool

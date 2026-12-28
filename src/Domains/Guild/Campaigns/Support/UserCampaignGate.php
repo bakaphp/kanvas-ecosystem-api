@@ -37,6 +37,12 @@ final class UserCampaignGate
         }
     }
 
+    public function assertMayCreateCampaigns(CompanyInterface $company): void
+    {
+        $this->assertMayMailAppUsers($company);
+        $this->assertHasApprovalPolicy($company);
+    }
+
     public function assertHasApprovalPolicy(CompanyInterface $company): void
     {
         if (! CampaignApprovalPolicyService::existsForCompany($this->app, $company)) {

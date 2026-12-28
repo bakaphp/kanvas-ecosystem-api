@@ -44,13 +44,27 @@ class BuildCampaignAudienceJob implements ShouldQueue
         $this->onQueue('campaigns');
     }
 
+    /**
+     * Files the campaign as failed when the job cannot be queued; nothing else picks up one left `building`.
+     */
+    public static function start(Campaign $campaign, array $criteria): void
+    {
+        try {
+            self::dispatch($campaign, $criteria);
+        } catch (Throwable $exception) {
+            new self($campaign, $criteria)->failed($exception);
+
+            throw $exception;
+        }
+    }
+
     public function handle(): void
     {
         $this->overwriteAppService($this->campaign->app);
 
         $campaign = $this->campaign->refresh();
 
-        if ($campaign->status !== CampaignStatusEnum::BUILDING->value) {
+        if (! $this->isStillWanted($campaign)) {
             return;
         }
 
@@ -114,12 +128,12 @@ class BuildCampaignAudienceJob implements ShouldQueue
         );
 
         return DB::connection('crm')->transaction(function () use ($campaign, $rows): bool {
-            $status = Campaign::query()
+            $current = Campaign::query()
                 ->whereKey($campaign->getId())
                 ->lockForUpdate()
-                ->value('status');
+                ->firstOrFail();
 
-            if ($status !== CampaignStatusEnum::BUILDING->value) {
+            if (! $this->isStillWanted($current)) {
                 return false;
             }
 
@@ -127,6 +141,17 @@ class BuildCampaignAudienceJob implements ShouldQueue
 
             return true;
         });
+    }
+
+    /**
+     * An edit can put the campaign back to `building` with other filters; a late run of the job for the old
+     * ones must not add their users to it, nor finish or fail the new build.
+     */
+    private function isStillWanted(Campaign $campaign): bool
+    {
+        return $campaign->status === CampaignStatusEnum::BUILDING->value
+            && ($campaign->criteria === null
+                || AudienceCriteria::from($campaign->criteria)->equals(AudienceCriteria::from($this->criteria)));
     }
 
     private function completeBuild(Campaign $campaign): void
@@ -167,6 +192,10 @@ class BuildCampaignAudienceJob implements ShouldQueue
 
     private function leaveBuilding(Campaign $campaign, array $changes): int
     {
+        if (! $this->isStillWanted($campaign->refresh())) {
+            return 0;
+        }
+
         return Campaign::query()
             ->whereKey($campaign->getId())
             ->where('status', CampaignStatusEnum::BUILDING->value)

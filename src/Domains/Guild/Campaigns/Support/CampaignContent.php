@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Campaigns\Support;
 
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Templates\Models\Templates;
 use Kanvas\Templates\Repositories\TemplatesRepository;
@@ -44,6 +45,16 @@ final readonly class CampaignContent
     {
         return str_contains((string) $this->body->template, self::UNSUBSCRIBE_VARIABLE)
             || str_contains((string) $this->parent?->template, self::UNSUBSCRIBE_VARIABLE);
+    }
+
+    public function assertHasUnsubscribeFooter(): void
+    {
+        if (! $this->hasUnsubscribeFooter()) {
+            throw new ValidationException(
+                'The template and its layout must carry the unsubscribe link ({{ '
+                . self::UNSUBSCRIBE_VARIABLE . ' }}) before it can go to the app users.'
+            );
+        }
     }
 
     public function matches(Campaign $campaign): bool

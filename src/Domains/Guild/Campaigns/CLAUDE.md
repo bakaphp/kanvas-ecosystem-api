@@ -81,6 +81,7 @@ The three tools above write lead and people campaigns. A campaign to the app's o
 | Tool | Does |
 |---|---|
 | `create_user_campaign` | `template_name`, `subject`, `filters` (JSON string of `AudienceCriteria`), `schedule_at`, `test_to`, optional `cta_url` / `cta_label` / `preheader`. With `test_to`: audience type, count, masked samples, exclusions by reason, and two test emails (a first name, then an empty one) to that company user only; creates nothing. Without it: creates the campaign `building`, stores `CampaignContent::hash()` and dispatches `BuildCampaignAudienceJob`, returning no count; approval follows from `CampaignAudienceBuilt` |
+| `update_user_campaign` | `UpdateUserCampaignAction` on a campaign that waits for approval: only the arguments given change, `schedule_at: "now"` drops the date |
 | `cancel_campaign` | `CancelCampaignAction` on a campaign of the caller's company and app |
 | `resend_campaign_to_user` | `ResendCampaignToUserAction`, only for a user already a recipient of that campaign (by id, or by the address they were mailed at) |
 | `get_batch_history` | gains `recipient_type` and, for a user campaign, `UserCampaignReport`: rows by status, skip and failure reasons, unconfirmed rows, the Mailgun tag `campaign-{uuid}` |
@@ -99,6 +100,27 @@ The three tools above write lead and people campaigns. A campaign to the app's o
   teammate's marketing setting, a hard bounce suppresses their address app-wide, and the CRM opt-out is skipped (no
   CRM person is matched). A teammate who muted marketing refuses the test.
 - No tool takes a user id or an address to mail; the audience is always the filters.
+
+The UI has the same front in GraphQL (`userCampaign.graphql`, admin only): `userCampaignAudience`,
+`userCampaignPreview`, `sendUserCampaignTest` (always to the person asking), `createUserCampaign`,
+`updateUserCampaign`. Both fronts build a `UserCampaign` and call the same actions; a new check goes in the
+gate or the action, never in one front. The final send is `approveApprovalRequest` on
+`LeadCampaign.approval_request`; there is no other way to send.
+
+## Editing one that waits for approval
+
+`UpdateUserCampaignAction` takes `pending_approval` and `paused` only. The approver has not seen the new
+version, so every edit asks again:
+
+- `approval_request_id` is cleared under the campaign's row lock first. `ApproveCampaignAction` claims on
+  that id, so from there the old request sends nothing, even an approval already in flight.
+- Only the request in `approval_request_id` decides (`Campaign::isAwaiting()`): closing or rejecting any other one
+  leaves the campaign alone. One left open by an edit that stopped halfway is withdrawn by
+  `RequestCampaignApprovalAction`, which the stuck sweep runs.
+- New filters delete the unsent rows and build the list again. They are refused once anyone was mailed. A
+  build job queued for the old filters writes nothing and cannot finish or fail the new build (`BuildCampaignAudienceJob::isStillWanted()`).
+- The content hash covers the template and its layout only. The subject and button live on the campaign and
+  change only through this action, which always reopens the approval; a second writer would have to do the same.
 
 ## What a recipient row can carry
 
@@ -214,6 +236,8 @@ under a row lock on the campaign and freezes the counts and `content_hash` in th
   (future `scheduled_at`, one delayed `ProcessCampaignJob`) or `sending`, conditionally. If the content hash
   changed since the request was opened it sends nothing: the campaign is held `paused` and a new request opens.
   A paused campaign's `content_hash` is reset only to the hash frozen in the approved request.
+- Any owner or admin of the company may approve (`allow_authority_override`), the person who built it included;
+  the request keeps who did.
 - Reject, expiry and a withdrawn request all cancel through `CancelCampaignAction`; cancelling a user campaign
   withdraws its open request. `ProcessCampaignJob` re-dispatches itself to `scheduled_at` when run early, and the
   stuck sweep also picks up user campaigns left `scheduled` ten minutes past their time.
@@ -230,7 +254,7 @@ Deploy, once:
 2. `kanvas:backfill-campaign-recipient-types` (`--dry-run` first). Until it runs, a people-only campaign
    reads as `lead` and old rows have no `recipient_type`.
 3. `CAMPAIGN_SIGNING_SECRET` in the environment, the `campaigns-queue` worker, and the scheduler.
-4. `kanvas:nervous-system:sync-tools`, so the three tools exist in the catalog.
+4. `kanvas:nervous-system:sync-tools`, so the four tools exist in the catalog.
 
 Per app that mails its users:
 
@@ -239,7 +263,7 @@ Per app that mails its users:
    `marketing_min_days_between_campaigns`, `user_campaign_rate_per_minute` (120),
    `user_campaign_daily_cap` (none), `user_campaign_retention_days` (30).
 2. `kanvas:campaigns-setup-approval-policy --app= --company=`.
-3. Grant `create_user_campaign`, `cancel_campaign` and `resend_campaign_to_user` to the agent.
+3. Grant `create_user_campaign`, `update_user_campaign`, `cancel_campaign` and `resend_campaign_to_user` to the agent.
 4. A template (or its layout) carrying `{{ unsubscribe_url }}`.
 5. The app's Mailgun domain posts its events (delivered, permanent failure, complained, unsubscribed) to
    the app's Mailgun receiver, or bounces and complaints never suppress anyone.

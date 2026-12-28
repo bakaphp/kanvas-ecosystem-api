@@ -141,16 +141,26 @@ class CreateUserCampaignTool extends Tool implements RequiresPersonPresent, Requ
         }
 
         $templateName = Str::trimToNull($template_name);
-        $subject = Str::trimToNull($subject);
 
-        if ($templateName === null || $subject === null) {
+        if ($templateName === null || Str::trimToNull($subject) === null) {
             return $this->invalidArgs('template_name and subject are both required.');
         }
 
         try {
-            $criteria = AudienceCriteria::fromJson((string) Str::trimToNull($filters));
-            $scheduledAt = $this->futureDateOrNull($schedule_at);
-            $ctaUrl = $this->httpUrlOrNull($cta_url);
+            $data = UserCampaignData::from(
+                $this->app,
+                $caller,
+                $this->company,
+                [
+                    'template_name' => $templateName,
+                    'subject' => $subject,
+                    'filters' => AudienceCriteria::fromJson((string) Str::trimToNull($filters)),
+                    'scheduled_at' => $this->futureDateOrNull($schedule_at),
+                    'cta_url' => $cta_url,
+                    'cta_label' => $cta_label,
+                    'preheader' => $preheader,
+                ]
+            );
         } catch (Throwable $e) {
             return $this->invalidArgs(
                 $e instanceof ValidationException
@@ -159,19 +169,6 @@ class CreateUserCampaignTool extends Tool implements RequiresPersonPresent, Requ
                 guidance: 'Nothing was sent or created.'
             );
         }
-
-        $data = new UserCampaignData(
-            app: $this->app,
-            company: $this->company,
-            user: $caller,
-            templateName: $templateName,
-            subject: $subject,
-            criteria: $criteria,
-            scheduledAt: $scheduledAt,
-            ctaUrl: $ctaUrl,
-            ctaLabel: Str::trimToNull($cta_label),
-            preheader: Str::trimToNull($preheader),
-        );
 
         try {
             return $this->process($data, Str::trimToNull($test_to));
@@ -210,8 +207,7 @@ class CreateUserCampaignTool extends Tool implements RequiresPersonPresent, Requ
         }
 
         $gate = new UserCampaignGate($this->app);
-        $gate->assertMayMailAppUsers($this->company);
-        $gate->assertHasApprovalPolicy($this->company);
+        $gate->assertMayCreateCampaigns($this->company);
 
         return $member instanceof Users
             ? $this->dryRun($data, $member, $gate)
@@ -264,8 +260,9 @@ class CreateUserCampaignTool extends Tool implements RequiresPersonPresent, Requ
                 'scheduled_at' => $data->scheduledAt?->toIso8601String(),
             ],
             'Campaign created and its audience is being built in the background. It then waits for approval; '
-            . 'nothing is sent until an approver says yes. No count is known yet: it arrives with the approval '
-            . 'request and in the campaign history. If the audience is empty or above the size limit the '
+            . 'nothing is sent until an approver says yes. Tell the person they can open it on the campaigns page to '
+            . 'see the email, change it and approve it, which is what sends it. No count is known yet: it arrives with '
+            . 'the approval request and in the campaign history. If the audience is empty or above the size limit the '
             . 'campaign is cancelled with the reason in its history.'
         );
     }
@@ -279,22 +276,5 @@ class CreateUserCampaignTool extends Tool implements RequiresPersonPresent, Requ
             'excluded_count' => $preview->excludedCount(),
             'excluded_by_reason' => $preview->exclusions,
         ];
-    }
-
-    private function httpUrlOrNull(?string $url): ?string
-    {
-        $url = Str::trimToNull($url);
-
-        if ($url === null) {
-            return null;
-        }
-
-        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-
-        if (filter_var($url, FILTER_VALIDATE_URL) === false || ! in_array($scheme, ['http', 'https'], true)) {
-            throw new ValidationException('cta_url must be a full http or https link.');
-        }
-
-        return $url;
     }
 }

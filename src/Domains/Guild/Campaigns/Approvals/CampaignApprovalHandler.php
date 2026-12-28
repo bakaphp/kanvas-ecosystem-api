@@ -43,6 +43,11 @@ final class CampaignApprovalHandler implements
     {
         $campaign = $this->campaign($request);
 
+        // An edit closes the old request to ask again; the campaign itself goes on.
+        if (! $campaign->isAwaiting($request)) {
+            return ['cancelled' => false, 'status' => $campaign->status];
+        }
+
         if ($campaign->status === CampaignStatusEnum::CANCELLED->value) {
             return ['cancelled' => false, 'status' => $campaign->status];
         }

@@ -18,6 +18,19 @@ type LeadCampaign {
     failed_count: Int!
     skipped_count: Int!
     opened_count: Int!
+    "The button and inbox preview text of a campaign to the app users."
+    cta_url: String @method(name: "ctaUrl")
+    cta_label: String @method(name: "ctaLabel")
+    preheader: String @method(name: "preheader")
+    "Why it stopped before sending (empty, build_failed, no_policy, or the size limit in words), or missing_unsubscribe_footer while it waits."
+    problem: String @method(name: "problem")
+    "The open approval of a campaign to the app users: approving it sends the campaign."
+    approval_request: ApprovalRequest @method(name: "openApprovalRequest")
+    "The email as it goes out, for a campaign to the app users. Rendered on every read: ask for it on one campaign, not on a list."
+    preview_html: String
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\UserCampaignQuery@previewHtml"
+        )
     "Delivered, opened, clicked and bounced across the campaign's sends, from the delivery ledger and on every channel."
     delivery_stats: CommunicationStats!
         @field(

@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ResendCampaignToUserTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendBatchMessageTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendEmailTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendPersonEmailTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\UpdateUserCampaignTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendEmailToUserTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Templates\CreateTemplateTool;
 use NeuronAI\Tools\ToolInterface;
@@ -35,7 +36,12 @@ final class UserCampaignToolDescriptionsTest extends TestCase
     {
         $userCampaignNames = array_map(
             fn (ToolInterface $tool): string => $tool->getName(),
-            [new CreateUserCampaignTool(), new CancelCampaignTool(), new ResendCampaignToUserTool()]
+            [
+                new CreateUserCampaignTool(),
+                new UpdateUserCampaignTool(),
+                new CancelCampaignTool(),
+                new ResendCampaignToUserTool(),
+            ]
         );
 
         $dangling = $this->danglingNames($this->olderSendTools());
@@ -67,7 +73,12 @@ final class UserCampaignToolDescriptionsTest extends TestCase
 
     public function testTheNewDescriptionsStayLiteralSoTheCatalogSyncReadsThem(): void
     {
-        foreach ([CreateUserCampaignTool::class, CancelCampaignTool::class, ResendCampaignToUserTool::class] as $class) {
+        foreach ([
+            CreateUserCampaignTool::class,
+            UpdateUserCampaignTool::class,
+            CancelCampaignTool::class,
+            ResendCampaignToUserTool::class,
+        ] as $class) {
             $defaults = new ReflectionClass($class)->getDefaultProperties();
 
             $this->assertIsString($defaults['description']);
@@ -87,6 +98,7 @@ final class UserCampaignToolDescriptionsTest extends TestCase
     {
         return [
             new CreateUserCampaignTool(),
+            new UpdateUserCampaignTool(),
             new CancelCampaignTool(),
             new ResendCampaignToUserTool(),
             new GetBatchHistoryTool(),

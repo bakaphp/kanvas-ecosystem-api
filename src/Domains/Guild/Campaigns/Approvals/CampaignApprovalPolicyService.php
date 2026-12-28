@@ -60,7 +60,7 @@ final class CampaignApprovalPolicyService
                 'fallback_config' => [],
                 'notify' => 'all',
                 'expires_after_hours' => $expiresAfterHours ?? self::DEFAULT_EXPIRY_HOURS,
-                'allow_authority_override' => false,
+                'allow_authority_override' => true,
             ]
         );
     }

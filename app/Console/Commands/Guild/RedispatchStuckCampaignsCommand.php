@@ -8,7 +8,6 @@ use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Guild\Campaigns\Actions\RequestCampaignApprovalAction;
-use Kanvas\Guild\Campaigns\Approvals\CampaignApprovalPolicyService;
 use Kanvas\Guild\Campaigns\Enums\CampaignApprovalReasonEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
@@ -88,7 +87,7 @@ class RedispatchStuckCampaignsCommand extends Command
             ->where('is_deleted', 0);
 
         foreach ($waiting->lazyById() as $campaign) {
-            if ($campaign->pendingApproval(CampaignApprovalPolicyService::APPROVAL_TYPE) !== null) {
+            if ($campaign->openApprovalRequest() !== null) {
                 continue;
             }
 

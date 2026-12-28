@@ -48,6 +48,7 @@ final class SetupCampaignApprovalPolicyCommandTest extends TestCase
         $this->assertSame('company_owner', $policy->steps[0]['resolver']);
         $this->assertSame([], $policy->steps[0]['config']);
         $this->assertSame(1, $policy->steps[0]['required_approvals']);
+        $this->assertTrue($policy->allow_authority_override);
     }
 
     public function testARoleResolverStoresTheRoleApprovalsAndExpiry(): void
