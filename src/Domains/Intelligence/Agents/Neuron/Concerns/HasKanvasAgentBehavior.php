@@ -45,7 +45,10 @@ use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\NervousSystem\Capability\Services\AgentSkillService;
+use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Project\Models\Project;
+use Kanvas\NervousSystem\Project\Services\ProjectMemoryService;
 use Kanvas\NervousSystem\Scheduling\Services\ScheduledActionTimezoneResolver;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Agent\AgentResources;
@@ -969,7 +972,7 @@ trait HasKanvasAgentBehavior
             ],
             steps: explode("\n", $this->agent?->roleSection('steps', "\n") ?? ''),
             output: explode("\n", $this->agent?->roleSection('output', "\n") ?? ''),
-        )->__toString();
+        )->__toString() . $this->projectMemoryBlock();
     }
 
     /**
@@ -1016,7 +1019,34 @@ trait HasKanvasAgentBehavior
     {
         return "\n\nHOW WORK IS DONE HERE — this applies to you like every other agent:\n"
             . implode("\n", array_map(fn (string $line): string => '- ' . $line, self::platformContext()))
-            . $this->waitingOnPersonBlock();
+            . $this->waitingOnPersonBlock()
+            . $this->projectMemoryBlock();
+    }
+
+    /**
+     * In the instructions and not in the message that wakes the agent, because every wake of a plan joins one
+     * thread and would leave another copy there. Never on a customer surface: it is the team's own record.
+     */
+    protected function projectMemoryBlock(): string
+    {
+        if ($this instanceof ConversesWithCustomer) {
+            return '';
+        }
+
+        $memory = new ProjectMemoryService()->promptBlock($this->projectAtWork());
+
+        return $memory !== '' ? "\n\n" . $memory : '';
+    }
+
+    /** The project of the plan or task this turn runs on. */
+    protected function projectAtWork(): ?Project
+    {
+        return match (true) {
+            $this->entity instanceof Project => $this->entity,
+            $this->entity instanceof Plan => $this->entity->project,
+            $this->entity instanceof Task => $this->entity->plan?->project,
+            default => null,
+        };
     }
 
     /** The waiting-tasks lines as a prompt block, for the agents that write their own `instructions()`. */

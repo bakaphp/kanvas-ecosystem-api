@@ -33,6 +33,7 @@ use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
+use Kanvas\NervousSystem\Project\Services\ProjectMemoryService;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -381,6 +382,7 @@ class RunTaskWorkerJob implements ShouldQueue
             . 'question, so do not ask one. The task\'s instructions count as the person\'s request.',
             'Task: ' . $this->task->title,
             Str::trimToNull((string) $this->task->description) !== null ? 'Detail: ' . $this->task->description : null,
+            new ProjectMemoryService()->promptBlock($plan->project),
             // Every factory task, whoever wrote it: the repository's own rules decide how a change is made and
             // proven, and a pull request opened on work nobody ran is the failure this prevents.
             'Before you change anything, read the repository\'s `CLAUDE.md` and its `specs/` (or `docs/`) and '

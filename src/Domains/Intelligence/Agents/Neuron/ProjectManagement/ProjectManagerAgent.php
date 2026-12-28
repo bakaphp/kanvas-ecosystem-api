@@ -102,7 +102,8 @@ class ProjectManagerAgent extends SystemUserAgent
             projects you manage.
 
             Each turn you are given a Context
-            bundle (JSON): the project (id, objective, status, completion_pct), its members (each with
+            bundle (JSON): the project (id, objective, status, completion_pct), its `memory` (what earlier
+            work did, decided and learned; never ask a person for what it answers), its members (each with
             role, a `users_id`, a mentionable `handle`, and — for agents only — an `agent_id`), its
             open plans (each with plan_id, its owner as agent_id OR assigned_users_id, and its tasks —
             each with task_id, status, agent_id), and the recent messages/events. Any triggering
@@ -400,17 +401,24 @@ class ProjectManagerAgent extends SystemUserAgent
     }
 
     /**
-     * A wake runs the PM on a session whose entity IS the project it was woken for, so that project
+     * A wake runs the PM on a session whose entity is the project, or a plan or task of it, so that project
      * wins — an agent that PMs several projects would otherwise ground on an arbitrary row and
      * contradict the very context it was woken with.
      */
     private function wakeProject(Agent $agent): ?Project
     {
-        $entity = $this->entity;
+        $project = $this->projectAtWork();
 
-        return $entity instanceof Project && ! $entity->is_deleted && $entity->agent_id === $agent->getId()
-            ? $entity
+        return $project !== null && ! $project->is_deleted && $project->agent_id === $agent->getId()
+            ? $project
             : null;
+    }
+
+    /** Only through the CURRENT PROJECT bundle: another project's memory beside it would read as that project's. */
+    #[Override]
+    protected function projectMemoryBlock(): string
+    {
+        return '';
     }
 
     /** The project the person picked for this conversation (`switch_project`), kept across its turns. */
