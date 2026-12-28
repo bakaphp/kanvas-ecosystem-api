@@ -46,6 +46,7 @@ class WorkerToolPolicy extends ScopedToolPolicy
         'dispatch_coding_task',
         'retry_coding_job',
         'dispatch_long_task',
+        'hand_off_to_project_pm',
         'hire_agent',
         'grant_agent_tools',
         'find_and_add_nervous_system_member',

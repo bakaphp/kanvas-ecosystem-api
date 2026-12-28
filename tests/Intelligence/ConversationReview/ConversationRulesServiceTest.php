@@ -7,6 +7,7 @@ namespace Tests\Intelligence\ConversationReview;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\AgentAnswerLimits;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
@@ -22,6 +23,13 @@ final class ConversationRulesServiceTest extends TestCase
     private const string PROMISE = 'Great! I\'ve passed your request for a phone call this Saturday to our sales team so they can confirm it.';
 
     private int $nextId = 1;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->freezeTime();
+    }
 
     public function testAPromiseWithNoHandoffIsFlagged(): void
     {
@@ -151,7 +159,7 @@ final class ConversationRulesServiceTest extends TestCase
             $followUp(),
         ])));
         $this->assertSame([], $this->findings([
-            $this->customer('Yes, noon works' . $quoted, now()->subHours(5)),
+            $this->customer('Yes, noon works' . $quoted),
             $followUp(),
         ]));
     }
@@ -196,6 +204,133 @@ final class ConversationRulesServiceTest extends TestCase
         ])));
     }
 
+    public function testALateAnswerIsFlaggedWithHowLongItTook(): void
+    {
+        $findings = $this->findings([
+            $question = $this->customer('Is it still available?', now()->subMinutes(200)),
+            $answer = $this->agent('Yes, it is.', now()->subMinutes(187)),
+        ]);
+
+        $this->assertSame(['slow_answer'], $this->problems($findings));
+        $this->assertSame([$question->id, $answer->id], $findings[0]->messageIds);
+        $this->assertStringContainsString('after 13 minutes, in open hours; the limit was 5', $findings[0]->detail);
+        $this->assertSame([], $this->findings([
+            $this->customer('Is it still available?', now()->subMinutes(200)),
+            $this->agent('Yes, it is.', now()->subMinutes(195)->addSeconds(40)),
+        ]));
+    }
+
+    public function testMessagesInARowAreOneQuestionAndANudgeIsNot(): void
+    {
+        $this->assertSame([], $this->findings([
+            $this->customer('Is it still available?', now()->subMinutes(200)),
+            $this->customer('The blue one', now()->subMinutes(196)),
+            $this->agent('Yes, it is.', now()->subMinutes(192)),
+        ]));
+        $this->assertSame(['slow_answer'], $this->problems($this->findings([
+            $this->customer('Is it still available?', now()->subMinutes(200)),
+            $this->customer('Hello?', now()->subMinutes(140)),
+            $this->customer('Anyone there?', now()->subMinutes(139)),
+            $this->agent('Yes, it is.', now()->subMinutes(138)),
+        ])));
+    }
+
+    public function testConfirmingAnOptOutIsNotALateAnswerButTheOtherChannelStillWaits(): void
+    {
+        $question = $this->customer('Is it still available?', now()->subMinutes(200));
+
+        $this->assertSame([], $this->findings([
+            $question,
+            $this->customer('STOP', now()->subMinutes(199)),
+            $this->agent('You will get no more texts.', now()->subMinutes(192)),
+        ]));
+        $this->assertSame(['slow_answer'], $this->problems($this->findings([
+            $question,
+            new ConversationEntry(
+                id: 600,
+                at: now()->subMinutes(199),
+                sender: MessageSenderTypeEnum::CONTACT,
+                text: 'STOP',
+                channel: 'email',
+            ),
+            $this->agent('Yes, it is.', now()->subMinutes(180)),
+        ])));
+    }
+
+    public function testConfirmingAnOptOutDoesNotAnswerTheOtherChannel(): void
+    {
+        $question = new ConversationEntry(
+            id: 600,
+            at: now()->subMinutes(200),
+            sender: MessageSenderTypeEnum::CONTACT,
+            text: 'Is it still available?',
+            channel: 'email',
+        );
+        $answer = new ConversationEntry(
+            id: 601,
+            at: now()->subMinutes(180),
+            sender: MessageSenderTypeEnum::AGENT,
+            text: 'Yes, it is.',
+            channel: 'email',
+        );
+
+        $this->assertSame(['slow_answer'], $this->problems($this->findings([
+            $question,
+            $this->customer('STOP', now()->subMinutes(199)),
+            $this->agent('You will get no more texts.', now()->subMinutes(198)),
+            $answer,
+        ])));
+    }
+
+    public function testAWaitThatWasNotTheAgentsIsNotLate(): void
+    {
+        $question = fn (): ConversationEntry => $this->customer('Is it still available?', now()->subMinutes(200));
+        $late = fn (): ConversationEntry => $this->agent('Yes, it is.', now()->subMinutes(100));
+        $person = new ConversationEntry(
+            id: 500,
+            at: now()->subMinutes(190),
+            sender: MessageSenderTypeEnum::USER,
+            text: 'Let me check.',
+        );
+
+        $this->assertSame([], $this->findings([$question(), $person, $late()]), 'a person answered');
+        $this->assertSame([], $this->findings([$question(), $late()], handedOff: true));
+        $this->assertSame([], $this->findings([$this->customer('Thanks!', now()->subMinutes(200)), $late()]));
+        $this->assertSame([], $this->findings(
+            [$question(), $late()],
+            answerLimits: new AgentAnswerLimits(replyOpen: null)
+        ), 'the AI was off then');
+        $this->assertSame([], $this->findings(
+            [$question(), $late()],
+            answerLimits: new AgentAnswerLimits(replyOpen: 120)
+        ), 'support mode waits for a person');
+    }
+
+    public function testALateAnswerBeforeTheHandoffStillCounts(): void
+    {
+        $this->assertSame(['slow_answer'], $this->problems($this->findings([
+            $this->customer('Is it still available?', now()->subMinutes(300)),
+            $this->tool('handoff_lead', ['success' => true]),
+            $this->agent('Yes, it is.', now()->subMinutes(100)),
+        ], handedOff: true)));
+    }
+
+    public function testALateFirstMessageIsFlaggedOnlyWhenOneWasDue(): void
+    {
+        $first = fn (): ConversationEntry => $this->agent('Hi! This is Sally.', now()->subMinutes(100));
+        $cameIn = now()->subMinutes(160);
+
+        $this->assertSame([], $this->findings([$first()]));
+        $findings = $this->findings([$first()], firstMessageDueFrom: $cameIn);
+        $this->assertSame(['slow_first_message'], $this->problems($findings));
+        $this->assertStringContainsString('60 minutes after the lead came in', $findings[0]->detail);
+        $this->assertSame([], $this->findings(
+            [$first()],
+            firstMessageDueFrom: $cameIn,
+            answerLimits: new AgentAnswerLimits(firstOpen: 65)
+        ));
+    }
+
     public function testAProblemFromBeforeTheSpanIsNotReportedAgain(): void
     {
         $this->assertSame([], $this->findings([
@@ -232,8 +367,13 @@ final class ConversationRulesServiceTest extends TestCase
      * @param list<ConversationEntry> $entries
      * @return list<ConversationFinding>
      */
-    private function findings(array $entries, bool $handedOff = false, bool $aiOn = true): array
-    {
+    private function findings(
+        array $entries,
+        bool $handedOff = false,
+        bool $aiOn = true,
+        AgentAnswerLimits $answerLimits = new AgentAnswerLimits(),
+        ?Carbon $firstMessageDueFrom = null,
+    ): array {
         return new ConversationRulesService()->findings(new LeadConversation(
             lead: new Lead(),
             entries: new Collection($entries),
@@ -241,6 +381,8 @@ final class ConversationRulesServiceTest extends TestCase
             to: now(),
             handedOff: $handedOff,
             aiOn: $aiOn,
+            answerLimits: $answerLimits,
+            firstMessageDueFrom: $firstMessageDueFrom,
         ));
     }
 

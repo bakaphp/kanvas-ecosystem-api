@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Plan\Listeners;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
-use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
@@ -15,6 +14,7 @@ use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Services\BlockOutcomeDeliveryService;
+use Kanvas\NervousSystem\Plan\Support\AnsweringTurn;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Throwable;
@@ -37,7 +37,11 @@ class WakeProjectManagerOnPlanOutcomeListener
     public function handle(PlanBroadcast $event): void
     {
         if ($this->leftThePlanStuck($event)) {
-            $this->reportStuckPlan($event);
+            if (AnsweringTurn::tellsTheAskerOf($event->plan, $event->plan->agentAwaitingIt())) {
+                return;
+            }
+
+            ReportStuckPlanJob::schedule($event->plan, $event->plan->agent);
 
             return;
         }
@@ -59,6 +63,13 @@ class WakeProjectManagerOnPlanOutcomeListener
 
         [$project, $creator] = $target;
         $plan = $event->plan;
+
+        if (! $finishedEveryTask && AnsweringTurn::tellsTheAskerOf($plan, $creator)) {
+            $this->leaveItToTheReply($plan);
+
+            return;
+        }
+
         // The creator answers the person who asked in their conversation: work it handed off, or a plan
         // it created from that conversation on a board it runs itself.
         $answersTheAsker = $creator->is($plan->createdByAgent)
@@ -124,6 +135,25 @@ class WakeProjectManagerOnPlanOutcomeListener
             }
 
             throw $e;
+        }
+    }
+
+    /** The creator made this change itself and is about to say so, so the alerts must not say it as well. */
+    private function leaveItToTheReply(Plan $plan): void
+    {
+        AnsweringTurn::leaveToTheReply($plan);
+
+        if ($plan->status === PlanStatusEnum::DONE->value) {
+            $plan->rememberAnswerIsComing();
+
+            return;
+        }
+
+        $delivery = new BlockOutcomeDeliveryService($plan);
+        $cycle = $plan->status === PlanStatusEnum::BLOCKED->value ? $delivery->currentCycleId() : null;
+
+        if ($cycle !== null) {
+            $delivery->reserveForCreator($cycle, blockedByIt: true);
         }
     }
 
@@ -198,43 +228,15 @@ class WakeProjectManagerOnPlanOutcomeListener
             && $event->plan->isStuck();
     }
 
-    private function reportStuckPlan(PlanBroadcast $event): void
-    {
-        $worker = $event->plan->agent;
-
-        // `WakeAgentForPlanJob` already hands a factory agent's blocked tasks to the creator.
-        if ($worker !== null && CodingChatSettingEnum::isEnabledFor($worker)) {
-            return;
-        }
-
-        $target = $this->wakeTarget($event);
-
-        if ($target === null) {
-            return;
-        }
-
-        [, $creator] = $target;
-
-        ReportStuckPlanJob::dispatch($event->plan, $creator)
-            ->delay(now()->addSeconds(ReportStuckPlanJob::DELAY_SECONDS));
-    }
-
     /**
-     * Who should hear about this plan: the agent that asked for it, preferred over the project's
-     * current PM. That is right for a plan whose project has since changed hands, and it is the only
-     * answer that exists when the creator delegated outside a project.
-     *
      * @return array{0: Project, 1: Agent}|null
      */
     private function wakeTarget(PlanBroadcast $event): ?array
     {
         $plan = $event->plan;
-        $project = $plan->project;
+        $creator = $plan->agentAwaitingIt();
 
-        /** @var Agent|null $creator */
-        $creator = $plan->createdByAgent ?? $project?->pmAgent;
-
-        if ($project === null || $creator === null || ! $creator->is_active) {
+        if ($plan->project === null || $creator === null) {
             return null;
         }
 
@@ -244,7 +246,7 @@ class WakeProjectManagerOnPlanOutcomeListener
             return null;
         }
 
-        return [$project, $creator];
+        return [$plan->project, $creator];
     }
 
     private function everyTaskFinishedFact(Plan $plan): string

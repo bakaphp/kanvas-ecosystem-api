@@ -24,12 +24,33 @@ enum UnsentFirstMessageReasonEnum: string
     case NO_CONTACT_INFO = 'no usable phone or email';
     case FIRST_MESSAGE_OFF = 'first message is off for this lead type';
     case AI_OFF = 'AI is off';
+    case AI_OFF_ON_ARRIVAL = 'AI was off at the hour the lead came in';
+    case AI_TURNED_OFF = 'AI was on when the lead came in and off when the message was due';
+    case NOT_IN_CRM = 'support mode: held and dropped, the lead has no id in the CRM';
     case COMPANY_AI_OFF = 'AI is off for the dealer';
     case SOURCE_NOT_ALLOWED = 'the agent does not write to this lead source';
     case SALESPERSON_ANSWERED = 'a salesperson answered first';
     case SALESPERSON_FIRST_IN_SUPPORT = 'support mode: salesperson got there first';
     case ALREADY_CONTACTED = 'already contacted';
     case NOTHING_STARTED_IT = 'nothing started it (came in late or by the command?)';
+    case NEVER_STARTED_THEN_CONTACTED = 'nothing started it, and a salesperson contacted the lead later';
+
+    /**
+     * Whether the message should have gone out and the system is why it did not. Every other reason is
+     * the dealer's configuration, the customer or a salesperson: nothing to fix.
+     */
+    public function needsReview(): bool
+    {
+        return match ($this) {
+            self::NEVER_FINISHED,
+            self::HELD_NEVER_SENT,
+            self::AI_TURNED_OFF,
+            self::NOT_IN_CRM,
+            self::NOTHING_STARTED_IT,
+            self::NEVER_STARTED_THEN_CONTACTED => true,
+            default => false,
+        };
+    }
 
     /**
      * The reason AgentReachOutAction and its callers save on a lead they skipped.
@@ -43,6 +64,7 @@ enum UnsentFirstMessageReasonEnum: string
             $saved === 'do_not_contact' => self::DO_NOT_CONTACT,
             $saved === 'no_contact_info' => self::NO_CONTACT_INFO,
             $saved === 'contacted_by_salesperson_before_delay' => self::SALESPERSON_FIRST_IN_SUPPORT,
+            $saved === 'crm_id_missing' => self::NOT_IN_CRM,
             str_starts_with($saved, 'source_not_allowed') => self::SOURCE_NOT_ALLOWED,
             default => null,
         };

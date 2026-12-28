@@ -76,7 +76,8 @@ What the customer marker actually gates today (add to this list, don't invent a 
   a prospect who talks the agent into a `filesystem_id` reads another prospect's quote. These are
   **granted per agent from the catalog**, never universal baseline. The task-level pair
   (`attach_file_to_task`, `list_task_files`) rides on every `SystemUserAgent` through
-  `followThroughTools()` so a teammate's reply can be filed on the task it answers; they and the other
+  `taskTools()` so a teammate's reply can be filed on the task it answers. A handler that builds its own
+  list without `followThroughTools()` adds `taskTools()` itself, or it cannot close its work. They and the other
   follow-through tools implement `RequiresSystemAgent`, so a customer-facing agent is refused them at
   grant and at runtime. The plan-level pair stays PM-only; `ProjectManagerAgent` holds it
   intrinsically. Do not add them to `universalTools()` — a baseline addition silently rewrites the
@@ -216,7 +217,7 @@ from widest to narrowest:
 | Method | Answers | Null when |
 |---|---|---|
 | `requestingHuman()` | whose rights a guarded tool checks: `conversationHuman ?? user` | the turn has no user |
-| `personAsking()` | a real person, not an AI identity | the human is the agent's own user or the company AI user |
+| `personAsking()` | a real person, not an AI identity | the human is the agent's own user or the company AI user, or a sub-agent's parent had none |
 | `personAtKeyboard()` | a real person who is present | the above, or the turn is marked unattended |
 
 - **`unattended`** is set by the caller, never inferred: `WakeAgentInSessionAction` (scheduled tasks,
@@ -235,7 +236,11 @@ from widest to narrowest:
   `AgentReceiverJob` passes it. `requestingHuman()` is then null and every tool that checks an admin
   refuses, because the turn's `user` is whoever set the receiver up, not whoever wrote the text. The
   agent still reads, answers and uses its ordinary tools. It is a Neuron handler setting.
-- **Only Company Brain reads the unattended mark today.** It loads approve, hire and grant only when
+- **`send_lead_sms` and `send_lead_email` are limited on an unattended turn** (`UnansweredOutreachService`):
+  the lead's owner is asked whether to stop after 7 and 14 days written with no reply, nothing goes out
+  after day 20, and the same text is never sent twice. A person asking in the chat is not limited, nor
+  is a follow-up plan, which has its own end.
+- **Company Brain reads the unattended mark too.** It loads approve, hire and grant only when
   `personAtKeyboard()` is not null, and filters them out of the finished list so a registry grant
   cannot bring them back. The PM keeps acting on its own wakes as before.
 - **A teammate who wrote in by email can start work, and nothing more.** That turn runs as an AI
@@ -952,10 +957,17 @@ marked `is_repeat`. No ledger event is written for a handoff, so `read_my_ledger
 ### First messages that never went out
 
 `UnsentFirstMessageService` is the one place that says why a lead got no first message (saved outcome, else the
-workflow run, else what blocks it now); the report command and `list_leads_without_first_message` both read it.
+workflow run, else what stood in the way when it came in, by the AI mode of that hour); the report command and `list_leads_without_first_message` both read it.
 A send by hand (`kanvas:intelligence:send-first-message`, `send_first_message`) goes through
 `SendFirstMessageAction`, never `AgentReachOutAction` directly: the action does not know a salesperson already
 wrote, and it refuses a lead whose worker died `in_progress` for good. Support mode does not hold a manual send.
+
+### How the agents did in their conversations
+
+`conversation_review_report` reads the saved `conversation_reviews` rows (`kanvas:intelligence:review-conversations
+--save` writes them). No agent class lists it on purpose: assign it per agent from the catalog. It is
+`RequiresSystemAgent`, so only an internal agent can be given it. A lead reviewed on several days counts
+once, by its lowest score.
 
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
@@ -1006,25 +1018,60 @@ An appointment is on the calendar of the user its date rows carry, and it follow
 changed without model events is caught at the next move. `get_user_availability` returns the owner's
 busy times without titles: they name other prospects.
 
+## One turn per thread, and messages sent meanwhile
+
+`userChat` (queued) and Slack put every inbound message in the thread's inbox
+(`AgentThreadInboxService`, Redis) and call `AnswerThreadInboxAction`. One turn holds the thread; a
+message that finds it held stays in the inbox. The running turn reads it before its next inference
+(`ReadsThreadInboxMiddleware`), so a correction changes the work; what arrives after the last tool round is
+answered as one prompt by the `AnswerThreadInboxJob` the ending turn queues. Rules:
+
+- **A group is one person in one place to reply** (Slack: channel + thread + author; userChat: user +
+  lead). Never merge two groups: the turn runs with the author's identity and answers in one place.
+- **One turn per job.** Looping over the inbox inside a job would pin a worker and outlive a deploy.
+- **The hold lasts 600 s past the last step** (`HoldsThreadInboxMiddleware` extends it), like Neuron's run
+  lease. A held thread always has one delayed check queued, so a dead worker loses no waiting message.
+- **Turns outside the inbox** (wakes, schedules, continuations, the sync `userChat`) hold only Neuron's
+  lease. `yieldsToRunningTurn` makes an inbox turn throw `RunInFlightException` at once instead of
+  waiting for 150 s in the worker; the messages go back in order and are tried again.
+- **Only a turn that came from the inbox reads it**, through the `RunningTurnInboxService` its worker holds.
+  Never put "the current group" in Redis: a dead worker leaves it behind, and a wake would take a person's
+  message. Coding chats, container runtimes and laravel/ai agents have no such step; they answer at the end.
+- **A message that joins sits after a tool result**, which Neuron and some providers refuse. It carries the
+  `JOINED_MEDIA` metadata, and what is counted per turn (tool output, tool searches, the history cut) skips it.
+  `KanvasBedrock` merges it into the tool-result message and `MistralMessageMapper` puts an assistant line
+  before it. A new provider needs a case in `MidTurnMessageMappingTest`.
+- **`request_ids` on the reply, failed and cancelled events** lists every `userChat` request the turn
+  covered, joined ones included; it is the only way a client knows which of its messages were answered.
+  Empty = the agent wrote on its own.
+- **A new surface** implements `AnswersThreadInbox` (`promptFrom()` turns its scalars into what the model
+  reads, for the opening messages and the joined ones alike), puts scalars in the inbox and keeps `threadId` equal
+  to the kernel's (`AgentChatKernel::threadId()`), or the hold is never extended.
+
+Channels that combine before answering (WhatsApp, SMS, email) use the burst layer in
+`src/Domains/Connectors/CLAUDE.md`, not this.
+
 ## Stopping a turn
 
-`aiAgentCancelChat(agent_id, session_id)` sets a Redis flag keyed by the thread
+`aiAgentCancelChat(agent_id, session_id)` sets a Redis flag keyed by the agent and the thread
 (`AgentTurnCancellationService`, prefix `kanvas:agent-turn:cancel:`). `CancelsOnRequestMiddleware`, on
 `ChatNode` and `ToolNode`, reads it before every inference and every tool call and throws
 `AgentTurnCancelledException`; a request already at the provider and a tool already running finish
 first, so a stop never leaves a write half done. `RunNeuronChatAction` treats the exception as a stop,
 not a fault: no fallback prose, no `logTurn`, no `report()`; it calls `discardTurn()` on the handler
 (the message row leaves the model's window, the durable run is abandoned) and rethrows.
-`ProcessAgentChatTurnJob` broadcasts `agent.chat.cancelled`; the sync `userChat` fails with a
-validation error. The flag is cleared in `finally` on every exit, so a stop that lands after the
-reply cannot cancel the resend. The key is the thread, and userChat threads by session uuid, which
+`AnswerUserChatMessagesAction` broadcasts `agent.chat.cancelled`; the sync `userChat` fails with a
+validation error. The flag names the hold of the turn that was running, so a stop that lands as the reply
+goes out does nothing to the next message. With no hold (a queued turn, a wake, the sync chat) it stops
+whichever turn checks next, until the person sends another message. A stopped turn does not read its inbox:
+what waits is answered next. The key uses the thread, and userChat threads by session uuid, which
 is why the mutation takes a session: a channel turn (threaded by the entity) is out of its reach.
 Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 
 ## Streaming a turn
 
 `userChat` with `stream: true` queues the turn whatever `async` says and answers `streaming: true`;
-`ProcessAgentChatTurnJob` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
+`AnswerUserChatMessagesAction` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
 channel factory from `AgentChatBroadcastChannel::streamFor()`. The run then calls `chat(stream: true)`
 with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_channel`. Rules:
 

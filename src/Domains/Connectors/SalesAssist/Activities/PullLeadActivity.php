@@ -25,7 +25,7 @@ use Kanvas\Connectors\VinSolution\Services\ContactRejectionService;
 use Kanvas\Guild\Customers\Actions\CreateLeadSocialChannelsAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
-use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 use Kanvas\Intelligence\Triggers\Actions\ApplyLeadClosingStatusAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Workflow\Attributes\WorkflowAction;
@@ -157,18 +157,19 @@ class PullLeadActivity extends KanvasActivity implements WorkflowActivityInterfa
 
         try {
             if ($resolvedLead instanceof Lead) {
-                $agent = Agent::query()->conversationDefaultOf($app, $company)->firstOrFail();
+                $agent = new CompanySalesAgentLocatorService($app, $company)->conversationAgent();
 
                 new CreateLeadSocialChannelsAction(
                     $resolvedLead,
                     $app,
                     $params,
-                    $agent->getId(),
+                    $agent?->getId(),
                 )->execute();
 
                 new ApplyLeadClosingStatusAction($resolvedLead)->execute();
 
-                if ($resolvedLead->getAiModeValue() == null) {
+                // With no agent to write to the customer, there is nothing to trigger.
+                if ($agent !== null && $resolvedLead->getAiModeValue() == null) {
                     $resolvedLead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
                 }
             }

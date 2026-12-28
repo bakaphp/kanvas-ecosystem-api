@@ -28,6 +28,7 @@ class CreateDepartmentAction
             $department->code = $this->data->code;
             $department->outcome_line = $this->data->outcomeLine;
             $department->description = $this->data->description;
+            $department->daily_budget = $this->data->dailyBudget;
             $department->saveOrFail();
 
             return $department;

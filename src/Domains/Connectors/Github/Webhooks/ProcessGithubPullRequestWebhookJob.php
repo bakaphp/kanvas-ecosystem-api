@@ -12,6 +12,7 @@ use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Jobs\ProcessWebhookJob;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Override;
 use Symfony\Component\HttpFoundation\HeaderBag;
 use Throwable;
@@ -33,6 +34,13 @@ class ProcessGithubPullRequestWebhookJob extends ProcessWebhookJob
     private const int DELIVERY_TTL_SECONDS = 86400;
     private const int MAX_BODY = 1500;
     private const array FAILED_CHECKS = ['failure', 'timed_out', 'action_required'];
+
+    public function __construct(ReceiverWebhookCall $webhookRequest)
+    {
+        parent::__construct($webhookRequest);
+
+        $this->onQueue('agent-wakes');
+    }
 
     /**
      * `X-Hub-Signature-256` is `sha256=` + the HMAC-SHA256 of the raw body with the webhook's secret.

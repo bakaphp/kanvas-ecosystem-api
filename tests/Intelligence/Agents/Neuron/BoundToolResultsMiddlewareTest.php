@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents\Neuron;
 
 use Illuminate\Support\Facades\Log;
+use Kanvas\Intelligence\Agents\ChatHistory\KanvasHistoryTrimmer;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
+use Kanvas\Intelligence\Agents\Neuron\Middleware\ReadsThreadInboxMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Nodes\BoundedToolNode;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Fallback\RefusedToolStub;
 use NeuronAI\Agent\AgentResources;
@@ -59,6 +61,22 @@ class BoundToolResultsMiddlewareTest extends TestCase
 
         $this->assertSame('{"files":3}', (string) $call->getResult());
         Log::shouldNotHaveReceived('warning');
+    }
+
+    public function testAMessageThatJoinsTheTurnDoesNotRefillTheBudget(): void
+    {
+        $joined = new UserMessage('Look at the other file too');
+        $joined->addMetadata(ReadsThreadInboxMiddleware::JOINED_MEDIA, []);
+        $resources = $this->resources([
+            new UserMessage('Review pull request 233'),
+            ...$this->toolRound('get_diff', str_repeat('d', BoundToolResultsMiddleware::MAX_CHARS_PER_TURN - 10_000)),
+            $joined,
+        ]);
+
+        $call = $this->callWithResult('get_file', str_repeat('h', 50_000));
+        $this->runAfter(new AgentState(), $resources, $call);
+
+        $this->assertStringContainsString('[... truncated: showing 10000 of 50000', (string) $call->getResult());
     }
 
     public function testResultsEarlierInTheTurnSpendTheBudget(): void
@@ -365,8 +383,13 @@ class BoundToolResultsMiddlewareTest extends TestCase
      */
     private function resources(array $messages, array $tools = []): AgentResources
     {
-        // Wide enough that Neuron's own trimmer never drops a message and muddies what the turn spent.
-        $history = new ChatHistory(new InMemoryMessageStore(), 'thread', 10_000_000);
+        // Wide enough that the trimmer never drops a message and muddies what the turn spent.
+        $history = new ChatHistory(
+            new InMemoryMessageStore(),
+            'thread',
+            10_000_000,
+            KanvasHistoryTrimmer::make()
+        );
 
         foreach ($messages as $message) {
             $history->addMessage($message);

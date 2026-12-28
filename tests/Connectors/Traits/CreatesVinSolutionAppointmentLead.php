@@ -45,6 +45,8 @@ trait CreatesVinSolutionAppointmentLead
             ->create();
 
         $lead->people_id = $people->getId();
+        // The factory's owner is user 1, and tests running in parallel give that user a VinSolutions id.
+        $lead->leads_owner_id = $lead->users_id;
         $lead->saveQuietly();
         $lead->refresh();
 

@@ -7,7 +7,6 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
-use Illuminate\Support\Sleep;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
@@ -20,6 +19,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\VerifyHarnessDiffJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ClosingQuestion;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingReview;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Throwable;
@@ -43,8 +44,6 @@ class FinalizeHarnessSessionAction
     use AnnouncesPlanOutcome;
     use PostsSessionActivity;
 
-    private const int HANDOFF_READS = 12;
-    private const int HANDOFF_READ_SECONDS = 5;
     private const int REFUSED_COMMANDS_SHOWN = 5;
 
     public function __construct(
@@ -78,6 +77,12 @@ class FinalizeHarnessSessionAction
 
         // Read AFTER the handoff, because the handoff is usually where the claim lives.
         $diff = $this->diff ?? HarnessFactory::diffOrNull($this->session);
+
+        // The handoff alone can take a minute. A job cancelled meanwhile is already closed and announced, and its
+        // work must not be pushed.
+        if ($this->session->endedElsewhere()) {
+            return $this->session->refresh();
+        }
 
         // "Could not read the diff" is not "no changes". Recording it as empty turned a workspace
         // hiccup into a failed run with a post-mortem a person then chased.
@@ -303,6 +308,10 @@ class FinalizeHarnessSessionAction
             return HarnessStatusEnum::COMPLETED;
         }
 
+        if (CodingReview::of($this->session)->wasCutShort()) {
+            return HarnessStatusEnum::COMPLETED;
+        }
+
         return match ($this->tick?->status) {
             HarnessStatusEnum::IDLE, HarnessStatusEnum::COMPLETED => HarnessStatusEnum::COMPLETED,
             HarnessStatusEnum::CANCELLED => HarnessStatusEnum::CANCELLED,
@@ -334,26 +343,16 @@ class FinalizeHarnessSessionAction
         }
     }
 
-    /**
-     * Reads until the answer's own turn closes, for a minute at most: a fixed wait loses a report that takes a
-     * second longer.
-     */
     private function askForHandoff(AgentHarness $harness): string
     {
         $tick = $this->tick ?? $harness->poll($this->session);
-        $turnsBefore = $tick->closedTurns;
-        $harness->ask($this->session, CodingPolicy::HANDOFF_REQUEST);
+        $request = CodingReview::of($this->session)->isDone()
+            ? CodingPolicy::HANDOFF_REQUEST . "\n\n" . CodingPolicy::REVIEW_HANDOFF
+            : CodingPolicy::HANDOFF_REQUEST;
 
-        for ($read = 0; $read < self::HANDOFF_READS; $read++) {
-            Sleep::for(self::HANDOFF_READ_SECONDS)->seconds();
-            $tick = $harness->poll($this->session);
+        $answer = new ClosingQuestion($harness, $this->session)->ask($request, $tick->closedTurns);
 
-            if ($tick->closedTurns > $turnsBefore) {
-                break;
-            }
-        }
-
-        return trim(implode("\n", $tick->narration));
+        return trim(implode("\n", $answer->narration));
     }
 
     /**
@@ -408,8 +407,11 @@ class FinalizeHarnessSessionAction
             ? new CollectSessionOutputFilesAction($this->session)->execute()
             : [];
 
+        $tests = $this->session->testsReport();
+        $review = CodingReview::of($this->session)->report();
         $body = $title . "\n\n" . $detail
-            . $this->testsLine()
+            . ($tests !== null ? "\n\n" . $tests : '')
+            . ($review !== null ? "\n\n" . $review : '')
             . $this->fileLines('Files', $files)
             . $this->fileLines('Screenshots', $screenshots)
             . "\n\n" . $this->costLine();
@@ -417,33 +419,6 @@ class FinalizeHarnessSessionAction
         $message = $this->announceCodingResult($plan, $title, $this->redacted($this->session, $body));
         $this->attachFiles($message, $files, 'output');
         $this->attachFiles($message, $screenshots, 'screenshot');
-    }
-
-    /**
-     * What the run said about the tests it ran, from its handoff. Said either way, so a pull request
-     * whose suite is red never reads as a clean finish.
-     */
-    private function testsLine(): string
-    {
-        $tests = $this->session->handoffData()['tests'] ?? null;
-        $tests = is_array($tests) ? $tests : null;
-
-        if ($tests === null || ! array_key_exists('passed', $tests)) {
-            return '';
-        }
-
-        $summary = Str::trimToNull((string) ($tests['summary'] ?? ''));
-        $command = Str::trimToNull((string) ($tests['command'] ?? ''));
-        $verdict = match ($tests['passed']) {
-            true => '🧪 Tests passed',
-            false => '❌ Tests failing',
-            // A runner that is not installed, a suite that would not start: not a verdict on the change.
-            default => '⚠️ Tests could not run',
-        };
-
-        return "\n\n" . $verdict
-            . ($summary !== null ? ': ' . $summary : '')
-            . ($command !== null ? ' (`' . $command . '`)' : '');
     }
 
     private function costLine(): string

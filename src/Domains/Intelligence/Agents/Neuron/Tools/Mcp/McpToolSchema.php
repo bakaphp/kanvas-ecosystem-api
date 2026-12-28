@@ -92,7 +92,91 @@ final class McpToolSchema
             $node[$key] = $this->inline($child, $root, $trail);
         }
 
+        return $this->withoutUnion($node);
+    }
+
+    /**
+     * Providers take one shape per field, and typeOf() does not look inside a union. An optional field
+     * (`anyOf: [<shape>, null]`, any Pydantic server) takes its one real shape. A union led by an object takes
+     * the fields of every object in it: as a string the model is never told they exist (Higgsfield's
+     * `generate_video.params`). A union of anything else stays a string.
+     *
+     * @param array<array-key, mixed> $node
+     * @return array<array-key, mixed>
+     */
+    private function withoutUnion(array $node): array
+    {
+        foreach (['anyOf', 'oneOf'] as $union) {
+            if (isset($node['type']) || ! is_array($node[$union] ?? null)) {
+                continue;
+            }
+
+            $shapes = array_values(array_filter(
+                $node[$union],
+                static fn (mixed $branch): bool => is_array($branch) && ($branch['type'] ?? null) !== 'null',
+            ));
+
+            $shape = match (true) {
+                count($shapes) === 1 => $shapes[0],
+                $shapes !== [] && $this->declared($shapes[0]) !== [] => $this->mergedObject($shapes),
+                default => null,
+            };
+
+            if ($shape !== null) {
+                unset($node[$union]);
+
+                return [...$shape, ...$node];
+            }
+        }
+
         return $node;
+    }
+
+    /**
+     * Required is only what every object requires. A field they disagree on keeps the first one's shape, with
+     * the values all of them accept (`role` is `video` in one and `image` in the other).
+     *
+     * @param list<array<string, mixed>> $shapes
+     * @return array<string, mixed>
+     */
+    private function mergedObject(array $shapes): array
+    {
+        $objects = array_values(array_filter($shapes, fn (array $shape): bool => $this->declared($shape) !== []));
+        $properties = [];
+
+        foreach ($objects as $object) {
+            foreach ($this->declared($object) as $name => $child) {
+                $properties[$name] ??= $child;
+                $known = $this->fixedValues($properties[$name]);
+                $added = $this->fixedValues($child);
+                unset($properties[$name]['const'], $properties[$name]['enum']);
+
+                // Either one taking any value means the merged field does too.
+                if ($known !== [] && $added !== []) {
+                    $properties[$name]['enum'] = [
+                        ...$known,
+                        ...array_filter($added, static fn (mixed $value): bool => ! in_array($value, $known, true)),
+                    ];
+                }
+            }
+        }
+
+        return [
+            ...$objects[0],
+            'properties' => $properties,
+            'required' => array_values(array_intersect(
+                ...array_map(static fn (array $object): array => (array) ($object['required'] ?? []), $objects),
+            )),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return list<mixed>
+     */
+    private function fixedValues(array $schema): array
+    {
+        return array_key_exists('const', $schema) ? [$schema['const']] : array_values((array) ($schema['enum'] ?? []));
     }
 
     /**
@@ -204,6 +288,11 @@ final class McpToolSchema
      */
     private function decode(array $schema, mixed $value): mixed
     {
+        // The client drops nulls before the call; decoded as an object, an unset field would be sent as `{}`.
+        if ($value === null) {
+            return null;
+        }
+
         $type = $this->typeOf($schema);
 
         if ($type === PropertyType::ARRAY && is_array($value)) {

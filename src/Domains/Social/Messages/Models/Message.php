@@ -240,6 +240,20 @@ class Message extends BaseModel
         ->where('is_deleted', 0);
     }
 
+    /**
+     * For a true/false key of the body. A plain `where('message->key', ...)` fails the whole query when it
+     * reaches one of the old plain-text bodies.
+     */
+    public function scopeWhereBodyFlag(Builder $query, string $key, bool $value): Builder
+    {
+        $column = $query->getQuery()->getGrammar()->wrap($this->qualifyColumn('message'));
+
+        return $query->whereRaw(
+            "IF(JSON_VALID({$column}), JSON_EXTRACT({$column}, ?), NULL) = " . ($value ? 'true' : 'false'),
+            ['$."' . $key . '"']
+        );
+    }
+
     public function getMessage(): array
     {
         /**

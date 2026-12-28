@@ -15,8 +15,10 @@ use Kanvas\Connectors\SalesAssist\Activities\RecordAgentReachOutActivity;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use ReflectionClass;
+use Tests\Connectors\Traits\HasIntegrationCompany;
 use Tests\TestCase;
 use Tests\Workflow\Support\WatchesWorkflowEvents;
 use Workflow\Models\StoredWorkflow;
@@ -28,9 +30,10 @@ use Workflow\Models\StoredWorkflow;
 final class StopResponseClockActivityTest extends TestCase
 {
     use DatabaseTransactions;
+    use HasIntegrationCompany;
     use WatchesWorkflowEvents;
 
-    protected $connectionsToTransact = [null, 'crm', 'workflow', 'intelligence', 'social'];
+    protected $connectionsToTransact = [null, 'crm', 'workflow', 'intelligence', 'social', 'inventory'];
 
     public function testTheEleadIntegrationDeclaresTheRuleOnTheFirstAnswer(): void
     {
@@ -54,22 +57,41 @@ final class StopResponseClockActivityTest extends TestCase
 
     public function testALeadEleadIsNotTimingIsLeftAlone(): void
     {
-        $app = app(Apps::class);
-        $lead = $this->lead();
-
-        $result = new StopResponseClockActivity(
-            0,
-            now()->toDateTimeString(),
-            new StoredWorkflow(),
-            []
-        )->execute(
-            $lead,
-            $app,
-            ['message_id' => 1]
-        );
+        $result = $this->activity()->execute($this->lead(), app(Apps::class), ['message_id' => 1]);
 
         $this->assertSame('Not a lead Elead is timing; nothing to stop', $result['message']);
         $this->assertTrue($result['skipped'], 'recorded as skipped, like every run with nothing to do');
+    }
+
+    public function testALeadWithAnOpportunityNeedsNoDownloadMark(): void
+    {
+        $app = app(Apps::class);
+        $lead = $this->lead();
+        $this->setIntegration(
+            $app,
+            IntegrationsEnum::ELEAD,
+            ELeadHandler::class,
+            $lead->company,
+            auth()->user()
+        );
+        $lead->set(CustomFieldEnum::OPPORTUNITY_ID->value, 'opportunity-1');
+        // Already stamped, so the run gets to the call without making one.
+        $lead->set(CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT->value, '2026-12-24 16:00:00');
+
+        $this->assertNull($lead->get('downloaded_from_eleads'));
+
+        $result = $this->activity()->execute($lead, $app, ['message_id' => 1]);
+
+        $this->assertSame('Elead response clock stopped', $result['message'] ?? null);
+        $this->assertArrayNotHasKey('skipped', $result);
+    }
+
+    public function testALeadWithAnOpportunityAndNoMessageIsLeftAlone(): void
+    {
+        $lead = $this->lead();
+        $lead->set(CustomFieldEnum::OPPORTUNITY_ID->value, 'opportunity-1');
+
+        $this->assertTrue($this->activity()->execute($lead, app(Apps::class), [])['skipped']);
     }
 
     public function testAReachOutIsAnnouncedToTheIntegrationsRulesWithWhatWasSent(): void
@@ -112,6 +134,16 @@ final class StopResponseClockActivityTest extends TestCase
 
         $this->assertNull(
             new AddOutBoundPhoneCallActivityToLeadAction($lead)->execute('Mia Takes Over', 'Mia stops the clock')
+        );
+    }
+
+    private function activity(): StopResponseClockActivity
+    {
+        return new StopResponseClockActivity(
+            0,
+            now()->toDateTimeString(),
+            new StoredWorkflow(),
+            []
         );
     }
 

@@ -6,12 +6,14 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CodingJobAlreadyRunningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsInternalDispatchFailure;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsRunningJob;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\SplitsReferenceSlugs;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
@@ -37,6 +39,7 @@ use Throwable;
 class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
 {
     use ReportsInternalDispatchFailure;
+    use ReportsRunningJob;
     use ReportsToolOutcome;
     use SplitsReferenceSlugs;
     use TrackByInputs;
@@ -149,6 +152,8 @@ class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                 referenceSlugs: $this->splitReferenceSlugs($references),
                 expectsChanges: $expects_changes ?? true,
             )->execute();
+        } catch (CodingJobAlreadyRunningException $e) {
+            return $this->alreadyRunning($e);
         } catch (HarnessTransportException $e) {
             return $this->internalFailure($e, 'The branch is untouched.');
         } catch (ValidationException $e) {

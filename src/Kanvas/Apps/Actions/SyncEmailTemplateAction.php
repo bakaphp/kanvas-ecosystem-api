@@ -156,7 +156,7 @@ class SyncEmailTemplateAction
         ]);
 
         $action = new CreateTemplateAction($dto);
-        $parent = $action->execute();
+        $parent = $action->execute(overwrite: $overWrite);
 
         //remove first
         array_shift($templates);

@@ -49,6 +49,19 @@ final readonly class ShellRules
         return array_keys($this->rules, 'allow', true);
     }
 
+    public function isOpen(): bool
+    {
+        return ($this->rules['*'] ?? null) === 'allow';
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function refused(): array
+    {
+        return array_keys($this->rules, 'deny', true);
+    }
+
     public function allows(string $command): bool
     {
         $verdict = 'deny';

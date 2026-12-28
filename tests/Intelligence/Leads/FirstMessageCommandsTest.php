@@ -4,26 +4,40 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Leads;
 
+use App\Console\Commands\Intelligence\Messaging\SendDelayMessageCommand;
+use Illuminate\Console\OutputStyle;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Workflow\StopResponseClockActivity;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Leads\Actions\SendFirstMessageReportAction;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessageReport;
+use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
+use Kanvas\Intelligence\Leads\Enums\UnsentFirstMessageReasonEnum;
 use Kanvas\Intelligence\Leads\Jobs\SendFirstMessageJob;
 use Kanvas\Intelligence\Leads\Services\UnsentFirstMessageService;
 use Kanvas\Notifications\Templates\Blank;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Templates\Support\TemplateSandbox;
+use Kanvas\Workflow\Enums\WorkflowEnum;
 use Override;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionMethod;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 use Tests\Concerns\SeedsUnsentFirstMessages;
 use Tests\TestCase;
+use Tests\Workflow\Support\BuildsSyncRules;
 
 final class FirstMessageCommandsTest extends TestCase
 {
+    use BuildsSyncRules;
     use DatabaseTransactions;
     use SeedsUnsentFirstMessages;
 
@@ -48,6 +62,21 @@ final class FirstMessageCommandsTest extends TestCase
 
         $this->assertStringContainsString((string) $lead->getId(), $output);
         $this->assertStringContainsString('NOT sent: 1', $output);
+        $this->assertStringContainsString('❌ not sent', $output);
+        $this->assertStringNotContainsString('✅', $output);
+        $this->assertSame([], $this->emailed());
+    }
+
+    public function testTheReportIgnoresADealerWithoutAi(): void
+    {
+        $this->firstMessageAgent();
+        $lead = $this->unsentLead();
+        $this->dealer->set(ConfigurationEnum::AI_ENABLE->value, 0);
+
+        $output = $this->reportCommand(['--email' => 'typed@example.com']);
+
+        $this->assertStringContainsString('NOT sent: 0', $output);
+        $this->assertStringNotContainsString((string) $lead->getId(), $output);
         $this->assertSame([], $this->emailed());
     }
 
@@ -72,6 +101,37 @@ final class FirstMessageCommandsTest extends TestCase
 
         $this->assertSame(['one@example.com', 'two@example.com'], $this->emailed());
         $this->assertSame(['saved@example.com'], $this->savedRecipients());
+    }
+
+    public function testAClockLeftRunningIsEmailedEvenWhenEveryLeadGotItsMessage(): void
+    {
+        $this->createSyncRule(
+            app: $this->kanvasApp,
+            event: WorkflowEnum::LEAD_FIRST_ANSWERED->value,
+            modelClass: Lead::class,
+            activityClass: StopResponseClockActivity::class,
+            company: $this->dealer,
+        );
+        $lead = $this->answeredVinLead();
+
+        $output = $this->reportCommand(['--email' => 'typed@example.com']);
+
+        $this->assertStringContainsString('stopped: 0 | NOT stopped: 1', $output);
+        $this->assertStringContainsString('it never ran', $output);
+        $this->assertStringContainsString('✅ sent', $output);
+        $this->assertStringNotContainsString('❌ not sent', $output);
+        $data = $this->emailData('typed@example.com');
+        $this->assertSame([$lead->getId()], array_column($data['clocks'], 'lead_id'));
+
+        $html = TemplateSandbox::renderHtml(
+            file_get_contents(resource_path('views/emails/firstMessageReport.twig')),
+            $data
+        );
+        $this->assertStringContainsString('1 not stopped', $html);
+        $this->assertStringContainsString('&#9989; First message sent', $html);
+        $this->assertStringNotContainsString('No first message from the AI', $html);
+        $this->assertStringContainsString('it never ran', $html);
+        $this->assertStringNotContainsString('AI on arrival', $html, 'no empty table of unsent leads');
     }
 
     public function testRecipientsAreAddedOnceAndRemoved(): void
@@ -106,6 +166,10 @@ final class FirstMessageCommandsTest extends TestCase
         );
         $this->assertStringContainsString((string) $mine->getId(), $html);
         $this->assertStringContainsString(e($data['reasons'][0]['reason']), $html);
+        $this->assertStringContainsString('1 to review.', $html);
+        $this->assertStringContainsString('To review', $html);
+        $this->assertStringContainsString('Came by: <strong>' . $data['leads'][0]['came_by'] . '</strong>', $html);
+        $this->assertStringContainsString('Follow-up: <strong>' . $data['leads'][0]['follow_up'] . '</strong>', $html);
     }
 
     #[Group('serial')]
@@ -151,6 +215,26 @@ final class FirstMessageCommandsTest extends TestCase
         $this->assertSame(['group@example.com'], $sent);
     }
 
+    public function testAHeldLeadWithNoCrmIdIsNotBlamedOnASalesperson(): void
+    {
+        $this->firstMessageAgent();
+        $this->dealer->set(CustomFieldEnum::COMPANY->value, 'test-subscription');
+        $lead = $this->unsentLead([
+            AgentReachOutConfigEnum::STATUS->value => AgentReachOutConfigEnum::STATUS_SCHEDULED,
+        ]);
+        $message = $this->createStub(Message::class);
+        $message->method('preferredEntity')->willReturn($lead);
+        $message->method('hasTag')->willReturn(true);
+        $command = new SendDelayMessageCommand();
+        $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
+
+        new ReflectionMethod($command, 'processMessage')->invoke($command, $this->dealer, $message, 60);
+
+        $row = new UnsentFirstMessageService($this->kanvasApp)->report(1, $this->dealer)->rows()->sole();
+        $this->assertSame(UnsentFirstMessageReasonEnum::NOT_IN_CRM->value, $row->reason);
+        $this->assertTrue($row->needsReview);
+    }
+
     public function testTheSendCommandSendsNothingWithoutSend(): void
     {
         $this->firstMessageAgent();
@@ -178,16 +262,18 @@ final class FirstMessageCommandsTest extends TestCase
         $this->assertQueued([$lead->getId()]);
     }
 
-    public function testAllLeavesOldLeadsOutAndRespectsTheLimit(): void
+    public function testAllLeavesOldLeadsOutAndSendsToTheNewestUpToTheLimit(): void
     {
         $this->firstMessageAgent();
-        $this->unsentLead(crmCreatedAt: now()->subDays(9));
-        $first = $this->unsentLead();
-        $this->unsentLead();
+        $newest = $this->unsentLead();
+        $older = $this->unsentLead();
+        Lead::query()->whereKey($older->getId())->update(['created_at' => now()->subHours(4)]);
+        $old = $this->unsentLead(crmCreatedAt: now()->subDays(9));
+        Lead::query()->whereKey($old->getId())->update(['created_at' => now()->subHours(2)]);
 
         $this->sendCommand(['--all' => true, '--limit' => 1, '--send' => true]);
 
-        $this->assertQueued([$first->getId()]);
+        $this->assertQueued([$newest->getId()]);
     }
 
     public function testTheSendCommandNeedsToKnowWhichLeads(): void

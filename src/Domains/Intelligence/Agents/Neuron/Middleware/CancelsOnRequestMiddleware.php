@@ -22,6 +22,11 @@ use Override;
  */
 final class CancelsOnRequestMiddleware extends AgentMiddleware
 {
+    public function __construct(
+        private readonly int $agentId,
+    ) {
+    }
+
     #[Override]
     protected function beforeAgentNode(
         AgentNodeInterface $node,
@@ -35,7 +40,7 @@ final class CancelsOnRequestMiddleware extends AgentMiddleware
 
         $threadId = $resources->history->getThreadId();
 
-        if (AgentTurnCancellationService::isRequested($threadId)) {
+        if (new AgentTurnCancellationService($threadId, $this->agentId)->isRequested()) {
             throw new AgentTurnCancelledException($threadId);
         }
     }

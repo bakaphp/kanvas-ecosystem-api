@@ -50,6 +50,9 @@ interface BehavesAsKanvasAgent extends AgentInterface, ProvidesToolDependencies,
 
     public function setUnattendedTurn(bool $unattended): void;
 
+    /** For a sub-agent: its parent found no person asking, and the parent's own user looks like one to it. */
+    public function setNobodyAsking(bool $nobodyAsking): void;
+
     /** The message was written outside Kanvas, so the turn carries nobody's admin rights. */
     public function setOutsideContentTurn(bool $outsideContent): void;
 
@@ -71,6 +74,6 @@ interface BehavesAsKanvasAgent extends AgentInterface, ProvidesToolDependencies,
      */
     public function recoverInterruptedRun(Message $inbound): ?AgentState;
 
-    /** Drop a cancelled turn from the model's window and release the thread for the next message. */
-    public function discardTurn(Message $message): void;
+    /** Drop what the person wrote in a cancelled turn from the model's window and release the thread. */
+    public function discardTurn(Message ...$messages): void;
 }

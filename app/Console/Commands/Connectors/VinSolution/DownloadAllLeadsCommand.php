@@ -40,7 +40,7 @@ class DownloadAllLeadsCommand extends Command
                             {--total-page-limit= : Limit the total number of pages to process}
                             {--items-per-page=10 : Number of items per page}
                             {--sync-duplicates=1 : Sync duplicate active leads before download (1=yes, 0=no)}
-                            {--start-conversation=0 : Start the AI conversation on new internet leads (1=yes, 0=no)}';
+                            {--start-conversation=1 : Start the AI conversation on new internet leads (1=yes, 0=no, for the first download of a dealer)}';
 
     /**
      * The console command description.

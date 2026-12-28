@@ -6,6 +6,7 @@ namespace Kanvas\Souk\Orders\DataTransferObject;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Baka\Support\Money;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Exceptions\ValidationException;
@@ -111,6 +112,8 @@ class OrderItem extends Data
         // Price resolution with multiple fallback strategies
         if (isset($request['price'])) {
             $price = (float) $request['price'];
+        } elseif (array_key_exists('requested_price', $request) && $variant->hasOpenAmount()) {
+            $price = self::openAmount($variant, $request['requested_price']);
         } else {
             $cartPrices = new VariantPriceService($app, $company);
             $price = $channelId !== null || $app->get(AppEnums::CAN_USE_COMMERCE_DISCOUNT_PRICE->getValue())
@@ -164,6 +167,17 @@ class OrderItem extends Data
             metadata: $request['attributes'] ?? $request['metadata'] ?? null,
             channelId: $channelId,
         );
+    }
+
+    private static function openAmount(Variants $variant, string|int|float|null $amount): float
+    {
+        $amount = Money::cents($amount ?? 0);
+
+        if ($amount <= 0) {
+            throw new ValidationException("'{$variant->name}' needs an amount greater than zero");
+        }
+
+        return $amount;
     }
 
     public function getTotal(): float

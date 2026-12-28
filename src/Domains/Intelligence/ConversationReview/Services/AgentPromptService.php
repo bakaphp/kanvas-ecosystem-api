@@ -37,6 +37,18 @@ final class AgentPromptService
     }
 
     /**
+     * The same for every message written with the same prompt. The row holds the wording that edit replaced, so
+     * read the prompt itself with at(). Null before the first edit.
+     */
+    public static function lastEditIdBefore(Agent $agent, Carbon $moment): ?int
+    {
+        return $agent->versions()
+            ->where('is_deleted', 0)
+            ->where('created_at', '<=', $moment)
+            ->max('id');
+    }
+
+    /**
      * @return Collection<int, AgentVersion> oldest first
      */
     private static function editsAfter(Agent $agent, Carbon $moment): Collection

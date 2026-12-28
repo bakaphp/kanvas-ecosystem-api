@@ -178,6 +178,7 @@ final class UnattendedTurnTest extends TestCase
 
         $this->delegateFrom($agentUser);
         $this->assertNull(CapturingSystemUserAgentStub::$lastPersonAtKeyboard, 'a turn the agent runs as itself');
+        $this->assertFalse(CapturingSystemUserAgentStub::$lastUnattended, 'a customer in a live chat is still there');
 
         $this->delegateFrom($agentUser, mentionedBy: $this->human);
         $this->assertTrue($this->human->is(CapturingSystemUserAgentStub::$lastPersonAtKeyboard));

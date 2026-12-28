@@ -26,6 +26,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentCodingRepositorySecret;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingReview;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretFiles;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
@@ -120,12 +121,18 @@ class ProvisionCodingSessionAction
             $this->session->markLaunchStage(LaunchStageEnum::PREPARING_WORKTREE);
             $workspace = $this->prepareWorkspace($client, $workspaceRoot, $runtime->worktreeRoot);
             $recipe = $this->recipe($client, $workspaceRoot);
+
+            if ($recipe->review !== null) {
+                CodingReview::of($this->session)->remember($recipe->review);
+            }
+
             $this->writeRuntimeConfig(
                 client: $client,
                 workspace: $workspace,
                 hostTools: $hostTools,
                 browser: $browser,
                 recipe: $recipe,
+                ownsMachine: $machine->isOwnedBy($agent),
             );
         } finally {
             $client->disconnect();
@@ -142,6 +149,8 @@ class ProvisionCodingSessionAction
 
     /**
      * Read after the worktree is prepared, because that is what fetches the mirror the recipe is read from.
+     * Always the repository's own base branch: a job may start from any branch, and that branch must not decide
+     * which commands run without asking.
      */
     private function recipe(SshClient $client, string $workspaceRoot): CodingRecipe
     {
@@ -193,7 +202,7 @@ class ProvisionCodingSessionAction
             client: $client,
             cloneUrl: $this->repository->cloneUrl,
             repoSlug: $this->repository->slug,
-            baseBranch: $this->repository->baseBranch,
+            baseBranch: $this->session->baseBranch() ?? $this->repository->baseBranch,
             branchPrefix: $this->repository->branchPrefix,
             root: $workspaceRoot,
             worktreeRoot: $worktreeRoot,
@@ -218,6 +227,7 @@ class ProvisionCodingSessionAction
         array $hostTools,
         ?AgentBrowser $browser,
         CodingRecipe $recipe,
+        bool $ownsMachine,
     ): void {
         if ($browser?->token !== null) {
             $this->writeBrowserToken($client, $browser);
@@ -232,6 +242,7 @@ class ProvisionCodingSessionAction
             planOnly: $this->session->isPlanOnly(),
             recipe: $recipe,
             setup: $this->session->isSetup(),
+            ownsMachine: $ownsMachine,
         );
 
         $client->writeFile($workspace . '/opencode.json', $config->toJson());

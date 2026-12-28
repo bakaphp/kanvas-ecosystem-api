@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
+use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ExtractSessionMemoriesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MemoryCategoryEnum;
@@ -26,7 +27,7 @@ class ExtractSessionMemoriesActionTest extends TestCase
 
     protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
 
-    public function testHandoffIsSplitIntoCategorisedMemories(): void
+    public function testOnlyWhatOutlivesTheChangeBecomesAMemory(): void
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
@@ -42,25 +43,44 @@ class ExtractSessionMemoriesActionTest extends TestCase
         $session = $this->seedCompletedSession($app, $company, $agent, $handoff, 'widgets');
         $stored = new ExtractSessionMemoriesAction($session)->execute();
 
-        $this->assertCount(2, $stored);
+        $this->assertCount(1, $stored);
+        $this->assertSame(MemoryCategoryEnum::GOTCHA->value, $stored[0]->category);
 
-        $memories = $this->memoriesFor($app, $company, 'widgets');
-        $byCategory = $memories->keyBy('category');
+        // `done` and `decisions` are about one change, not claims about the repository.
+        $this->assertSame(
+            ['The intelligence connection is not the default one'],
+            $this->memoriesFor($app, $company, 'widgets')->pluck('content')->all()
+        );
+    }
+
+    public function testALessonThatHelpedRanksHigherAndAnUnknownOneIsNotStored(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $agent = $this->makeAgent($app, $company, $user);
+        $lesson = 'The intelligence connection is not the default one';
+        $first = $this->handoffJson(['gotchas' => [$lesson]]);
+        $second = $this->handoffJson(['helped' => [$lesson, 'A line that was never in the list']]);
+
+        new ExtractSessionMemoriesAction($this->seedCompletedSession($app, $company, $agent, $first, 'widgets'))->execute();
+        new ExtractSessionMemoriesAction($this->seedCompletedSession($app, $company, $agent, $second, 'widgets'))->execute();
+
+        $this->assertSame([$lesson => 2], $this->memoriesFor($app, $company, 'widgets')
+            ->pluck('times_reported', 'content')->all());
+    }
+
+    public function testARuleLearnedFromAReviewIsKeptAsAConvention(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $handoff = $this->handoffJson(['conventions' => ['Every agent tool needs the AgentTool attribute']]);
+        $session = $this->seedCompletedSession($app, $company, $this->makeAgent($app, $company, $user), $handoff, 'widgets');
+
+        new ExtractSessionMemoriesAction($session)->execute();
 
         $this->assertSame(
-            'The intelligence connection is not the default one',
-            $byCategory[MemoryCategoryEnum::GOTCHA->value]->content
+            MemoryCategoryEnum::CONVENTION->value,
+            $this->memoriesFor($app, $company, 'widgets')->first()?->category
         );
-
-        $decision = $byCategory[MemoryCategoryEnum::DECISION->value]->content;
-        $this->assertStringContainsString('Kept the poller on the history endpoint', $decision);
-        $this->assertStringContainsString('the event stream has no replay', $decision);
-        $this->assertStringContainsString(' — ', $decision);
-
-        // `done` is a record of the run, not a claim about the repository.
-        $this->assertEmpty($memories->filter(
-            fn (CodingRepositoryMemory $memory): bool => str_contains($memory->content, 'Rewrote the queue worker')
-        ));
+        $this->assertStringContainsString('"conventions"', CodingPolicy::HANDOFF_REQUEST);
     }
 
     public function testHandoffWrappedInProseOrAFencedBlockStillParses(): void

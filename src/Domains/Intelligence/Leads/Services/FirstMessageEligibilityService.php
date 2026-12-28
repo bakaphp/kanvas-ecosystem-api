@@ -65,9 +65,14 @@ final class FirstMessageEligibilityService
 
     /**
      * The checks on the lead alone, whatever happened to its first message.
+     *
+     * @param bool|null $aiMuted whether the AI was off at the moment asked about; null reads it now
      */
-    public function leadBlocker(Lead $lead, ?FirstMessageSetup $setup = null): ?UnsentFirstMessageReasonEnum
-    {
+    public function leadBlocker(
+        Lead $lead,
+        ?FirstMessageSetup $setup = null,
+        ?bool $aiMuted = null
+    ): ?UnsentFirstMessageReasonEnum {
         return match (true) {
             ! $lead->isOpen() => UnsentFirstMessageReasonEnum::NOT_ACTIVE,
             $lead->people === null => UnsentFirstMessageReasonEnum::NO_CUSTOMER,
@@ -80,7 +85,7 @@ final class FirstMessageEligibilityService
                 => UnsentFirstMessageReasonEnum::NO_CONTACT_INFO,
             ! new LeadConfigurationService()->isFirstMessageEnabled($lead)
                 => UnsentFirstMessageReasonEnum::FIRST_MESSAGE_OFF,
-            $lead->isAiMuted() => UnsentFirstMessageReasonEnum::AI_OFF,
+            $aiMuted ?? $lead->isAiMuted() => UnsentFirstMessageReasonEnum::AI_OFF,
             ! $lead->company->getBool(ConfigurationEnum::AI_ENABLE->value, true)
                 => UnsentFirstMessageReasonEnum::COMPANY_AI_OFF,
             $setup !== null && ! $setup->allowsSourceOf($lead) => UnsentFirstMessageReasonEnum::SOURCE_NOT_ALLOWED,

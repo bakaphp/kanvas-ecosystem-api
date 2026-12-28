@@ -27,7 +27,7 @@ class CancelAgentTurnTest extends TestCase
         $agent = new CapturingNeuronAgentStub()->setThreadId($thread);
         $agent->capturedProvider = $provider;
 
-        AgentTurnCancellationService::request($thread);
+        new AgentTurnCancellationService($thread, 0)->request();
 
         try {
             $agent->chat(new UserMessage('Draft the whole proposal'));
@@ -35,7 +35,7 @@ class CancelAgentTurnTest extends TestCase
         } catch (AgentTurnCancelledException $e) {
             $this->assertSame($thread, $e->threadId);
         } finally {
-            AgentTurnCancellationService::clear($thread);
+            new AgentTurnCancellationService($thread, 0)->clear();
         }
 
         $this->assertSame([], $provider->messages, 'No inference ran');
@@ -47,7 +47,7 @@ class CancelAgentTurnTest extends TestCase
         $ran = 0;
         $tool = new CallbackTool('search_leads', 'Find leads.', function () use (&$ran, $thread): string {
             $ran++;
-            AgentTurnCancellationService::request($thread);
+            new AgentTurnCancellationService($thread, 0)->request();
 
             return 'found 3';
         });
@@ -61,7 +61,7 @@ class CancelAgentTurnTest extends TestCase
             $this->fail('The turn must stop after the tool, before the model answers');
         } catch (AgentTurnCancelledException) {
         } finally {
-            AgentTurnCancellationService::clear($thread);
+            new AgentTurnCancellationService($thread, 0)->clear();
         }
 
         $this->assertSame(1, $ran, 'A tool that started runs to its end');
@@ -75,12 +75,12 @@ class CancelAgentTurnTest extends TestCase
         $agent = new CapturingNeuronAgentStub()->setThreadId($thread);
         $agent->capturedProvider = new CapturingNeuronProvider('Still answering.');
 
-        AgentTurnCancellationService::request($other);
+        new AgentTurnCancellationService($other, 0)->request();
 
         try {
             $reply = $agent->chat(new UserMessage('Hello'))->getMessage();
         } finally {
-            AgentTurnCancellationService::clear($other);
+            new AgentTurnCancellationService($other, 0)->clear();
         }
 
         $this->assertSame('Still answering.', $reply?->getContent());

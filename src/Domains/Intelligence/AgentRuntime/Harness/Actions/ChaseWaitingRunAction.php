@@ -256,13 +256,22 @@ final class ChaseWaitingRunAction
      */
     private function stop(HarnessQuestion|HarnessPermissionRequest $ask, int $minutes): void
     {
+        $kind = $ask instanceof HarnessQuestion ? 'question' : 'permission request';
+        $unanswered = sprintf('nobody answered its %s for %d open minutes.', $kind, $minutes);
+
+        if (new DeliverUnreviewedWorkAction($this->session, $unanswered)->execute()) {
+            self::end($this->session);
+
+            return;
+        }
+
         HarnessFactory::interrupt($this->session);
 
         $saved = $this->saveTheWork($ask);
         $reason = $this->redacted($this->session, sprintf(
             'Nobody answered its %s for %d open minutes: %s %s Reply with the answer and the agent picks it up '
             . 'again on the same branch.',
-            $ask instanceof HarnessQuestion ? 'question' : 'permission request',
+            $kind,
             $minutes,
             $ask->describe(),
             $saved,

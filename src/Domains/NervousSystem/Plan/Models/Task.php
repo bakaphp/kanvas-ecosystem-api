@@ -8,6 +8,7 @@ use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
@@ -15,6 +16,7 @@ use Kanvas\Approvals\Traits\HasApprovals;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\NervousSystem\Capability\Models\McpAsyncJob;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\NervousSystem\Models\BaseModel;
 use Kanvas\NervousSystem\Plan\Concerns\TruncatesTitle;
@@ -41,6 +43,7 @@ use Override;
  * @property array|null $result
  * @property string|null $blocked_reason
  * @property Carbon|null $wake_at
+ * @property Carbon|null $queued_at
  * @property int|null $waiting_on_users_id
  * @property int|null $waiting_on_channel_id
  * @property string|null $current_attempt_id
@@ -90,6 +93,7 @@ class Task extends BaseModel
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
             'wake_at' => 'datetime',
+            'queued_at' => 'datetime',
         ];
     }
 
@@ -222,29 +226,11 @@ class Task extends BaseModel
         return AgentTaskSession::query()->whereIn('task_id', $ids)->live()->exists();
     }
 
-    /**
-     * An earlier unfinished step of this plan is factory work. Only those hold a task that runs in Kanvas:
-     * a planner handed the factory's answer as its second step started at once and found nothing to read.
-     * Plans with no factory work keep running their tasks as they always did.
-     */
-    public function waitsOnEarlierFactoryWork(): bool
-    {
-        if ($this->parent_task_id !== null) {
-            return false;
-        }
-
-        return $this->earlierUnfinishedSteps()
-            ->whereNotNull('agent_id')
-            ->with('agent')
-            ->get()
-            ->contains(fn (self $earlier): bool => $earlier->runsInFactory());
-    }
-
-    /** Not started, and an earlier step has to finish first. Factory work waits on every one of them. */
+    /** Not started, and cannot be until an earlier step finishes, whether or not it was handed to anyone yet. */
     public function isHeldByEarlierSteps(): bool
     {
         return $this->status === TaskStatusEnum::PENDING->value
-            && ($this->runsInFactory() ? $this->waitsOnEarlierTasks() : $this->waitsOnEarlierFactoryWork());
+            && $this->waitsOnEarlierTasks();
     }
 
     /** Its agent works it on a factory machine, not in Kanvas. */
@@ -253,18 +239,47 @@ class Task extends BaseModel
         return $this->agent !== null && CodingChatSettingEnum::runsTaskInFactory($this->agent, $this->fullText());
     }
 
-    /**
-     * The assigned task that may start now that this one is done: the earliest pending one after it with
-     * nothing unfinished before it.
-     */
-    public function nextInLine(): ?self
+    /** Sent back, it starts with its own agent: the plan's agent ignores a wake about factory work. */
+    public function rerunsInFactory(): bool
     {
-        if ($this->parent_task_id !== null) {
+        $owner = $this->plan?->agent;
+
+        return $this->agent !== null
+            && ($this->runsInFactory() || ($owner !== null && CodingChatSettingEnum::isEnabledFor($owner)));
+    }
+
+    /** Who is woken when this task goes from finished or blocked back to pending; null when nobody is. */
+    public function agentWokenByAReset(): ?Agent
+    {
+        $plan = $this->plan;
+
+        if ($plan === null || ! $plan->broadcastsChanges()) {
             return null;
         }
 
-        /** @var self|null $next */
-        $next = self::query()
+        // `WakeAgentForTaskJob` does nothing without a project.
+        if ($this->rerunsInFactory()) {
+            return $plan->project_id !== null && $this->agent->is_active ? $this->agent : null;
+        }
+
+        $owner = $plan->agent;
+
+        return $owner?->is_active && ! CodingChatSettingEnum::isEnabledFor($owner) ? $owner : null;
+    }
+
+    /**
+     * The next step's tasks that were handed to their agents too early and may start now that this one is
+     * done. Factory work starts even if it was never held.
+     *
+     * @return Collection<int, self>
+     */
+    public function heldTasksThatMayStart(): Collection
+    {
+        if ($this->parent_task_id !== null) {
+            return new Collection();
+        }
+
+        return self::query()
             ->where('plan_id', $this->plan_id)
             ->whereNull('parent_task_id')
             ->where('sequence', '>', (int) $this->sequence)
@@ -273,15 +288,27 @@ class Task extends BaseModel
             ->notDeleted()
             ->orderBy('sequence')
             ->orderBy('id')
-            ->first();
+            ->get()
+            ->filter(fn (self $next): bool => ! $next->waitsOnEarlierTasks()
+                && ($next->queued_at !== null || $this->runsInFactory() || $next->runsInFactory()))
+            ->values();
+    }
 
-        return $next !== null && ! $next->waitsOnEarlierTasks() ? $next : null;
+    /** One caller wins, so two earlier steps ending together start this one once. */
+    public function claimQueued(): bool
+    {
+        return self::query()->whereKey($this->getKey())->whereNotNull('queued_at')->update(['queued_at' => null]) === 1;
     }
 
     /** Not yet at a terminal status — pending, in progress or waiting. */
     public function scopeOpen(Builder $query): Builder
     {
         return $query->whereNotIn('status', TaskStatusEnum::terminalStatusValues());
+    }
+
+    public function scopeFinished(Builder $query): Builder
+    {
+        return $query->whereIn('status', TaskStatusEnum::completedStatusValues());
     }
 
     public function isTerminal(): bool
@@ -388,7 +415,10 @@ class Task extends BaseModel
             ->whereRaw('COALESCE(started_at, created_at) >= ?', [now()->subHours(3)]);
     }
 
-    /** Running, or handed to the factory and waiting on a run that is: its run lives on a plan of its own. */
+    /**
+     * Running, or waiting on what is: a factory run (it lives on a plan of its own), or an MCP call that is
+     * still going or waits for approval.
+     */
     public function scopeWorkingNow(Builder $query): Builder
     {
         return $query->where(
@@ -396,7 +426,11 @@ class Task extends BaseModel
                 ->orWhere(
                     fn (Builder $waiting): Builder => $waiting
                         ->where('status', TaskStatusEnum::WAITING->value)
-                        ->whereHas('children', fn (Builder $run): Builder => $run->runningRecently())
+                        ->where(
+                            fn (Builder $source): Builder => $source
+                                ->whereHas('children', fn (Builder $run): Builder => $run->runningRecently())
+                                ->orWhereIn($source->qualifyColumn('id'), McpAsyncJob::openTaskIds())
+                        )
                 )
         );
     }

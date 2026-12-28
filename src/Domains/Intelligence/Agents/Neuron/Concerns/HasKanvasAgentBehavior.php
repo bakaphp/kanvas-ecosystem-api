@@ -23,6 +23,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\CancelsOnRequestMiddleware;
+use Kanvas\Intelligence\Agents\Neuron\Middleware\HoldsThreadInboxMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\KanvasToolSearchMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\PendingInboundHistoryMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Nodes\BoundedToolNode;
@@ -44,7 +45,10 @@ use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\NervousSystem\Capability\Services\AgentSkillService;
+use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Project\Models\Project;
+use Kanvas\NervousSystem\Project\Services\ProjectMemoryService;
 use Kanvas\NervousSystem\Scheduling\Services\ScheduledActionTimezoneResolver;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Agent\AgentResources;
@@ -142,6 +146,7 @@ trait HasKanvasAgentBehavior
     protected array $turnMedia = [];
     protected bool $privateUserTurn = false;
     protected bool $unattendedTurn = false;
+    protected bool $nobodyAsking = false;
     protected bool $outsideContentTurn = false;
     protected bool $rendersArtifacts = false;
     protected ?int $inboundMessageId = null;
@@ -275,7 +280,7 @@ trait HasKanvasAgentBehavior
     {
         $human = $this->requestingHuman();
 
-        if ($human === null || $this->agent === null) {
+        if ($this->nobodyAsking || $human === null || $this->agent === null) {
             return null;
         }
 
@@ -299,16 +304,22 @@ trait HasKanvasAgentBehavior
     }
 
     /**
-     * A cancelled turn leaves the person's message in the transcript but out of the model's window, so
+     * A cancelled turn leaves the person's messages in the transcript but out of the model's window, so
      * the resend is the only copy the agent answers; the durable run is abandoned so the thread takes it.
      */
-    public function discardTurn(Message $message): void
+    public function discardTurn(Message ...$messages): void
     {
         $threadId = $this->getThreadId();
         $store = $this->resolveMessageStore();
 
         if ($threadId !== null && $store instanceof KanvasMessageStore) {
-            $store->archiveMessages($threadId, [KanvasMessageStore::bareId($message->getId())]);
+            $store->archiveMessages(
+                $threadId,
+                array_map(
+                    static fn (Message $message): string => KanvasMessageStore::bareId($message->getId()),
+                    $messages
+                )
+            );
         }
 
         if (! $this->durableRunsActive()) {
@@ -399,6 +410,11 @@ trait HasKanvasAgentBehavior
     public function setUnattendedTurn(bool $unattended): void
     {
         $this->unattendedTurn = $unattended;
+    }
+
+    public function setNobodyAsking(bool $nobodyAsking): void
+    {
+        $this->nobodyAsking = $nobodyAsking;
     }
 
     public function setOutsideContentTurn(bool $outsideContent): void
@@ -607,7 +623,8 @@ trait HasKanvasAgentBehavior
             currentLead: $this->resolveLeadForTurn(),
             threadId: $this->getThreadId(),
             conversationHuman: $this->conversationHuman,
-            unattended: $this->personAtKeyboard() === null,
+            unattended: $this->unattendedTurn,
+            nobodyAsking: $this->personAsking() === null,
         );
     }
 
@@ -837,11 +854,17 @@ trait HasKanvasAgentBehavior
     #[Override]
     protected function middleware(): array
     {
-        $cancel = new CancelsOnRequestMiddleware();
+        $cancel = new CancelsOnRequestMiddleware($this->agent?->getId() ?? 0);
         $middleware = [
             ToolNode::class => [new BoundToolResultsMiddleware(), $cancel],
             ChatNode::class => [$cancel],
         ];
+
+        if ($this->agent !== null) {
+            $hold = new HoldsThreadInboxMiddleware($this->agent->getId());
+            $middleware[ToolNode::class][] = $hold;
+            $middleware[ChatNode::class][] = $hold;
+        }
 
         if ($this->summarizesHistory()) {
             $middleware[ChatNode::class][] = $this->summarization();
@@ -972,7 +995,7 @@ trait HasKanvasAgentBehavior
             ],
             steps: explode("\n", $this->agent?->roleSection('steps', "\n") ?? ''),
             output: explode("\n", $this->agent?->roleSection('output', "\n") ?? ''),
-        )->__toString();
+        )->__toString() . $this->projectMemoryBlock();
     }
 
     /**
@@ -1019,7 +1042,34 @@ trait HasKanvasAgentBehavior
     {
         return "\n\nHOW WORK IS DONE HERE — this applies to you like every other agent:\n"
             . implode("\n", array_map(fn (string $line): string => '- ' . $line, self::platformContext()))
-            . $this->waitingOnPersonBlock();
+            . $this->waitingOnPersonBlock()
+            . $this->projectMemoryBlock();
+    }
+
+    /**
+     * In the instructions and not in the message that wakes the agent, because every wake of a plan joins one
+     * thread and would leave another copy there. Never on a customer surface: it is the team's own record.
+     */
+    protected function projectMemoryBlock(): string
+    {
+        if ($this instanceof ConversesWithCustomer) {
+            return '';
+        }
+
+        $memory = new ProjectMemoryService()->promptBlock($this->projectAtWork());
+
+        return $memory !== '' ? "\n\n" . $memory : '';
+    }
+
+    /** The project of the plan or task this turn runs on. */
+    protected function projectAtWork(): ?Project
+    {
+        return match (true) {
+            $this->entity instanceof Project => $this->entity,
+            $this->entity instanceof Plan => $this->entity->project,
+            $this->entity instanceof Task => $this->entity->plan?->project,
+            default => null,
+        };
     }
 
     /** The waiting-tasks lines as a prompt block, for the agents that write their own `instructions()`. */

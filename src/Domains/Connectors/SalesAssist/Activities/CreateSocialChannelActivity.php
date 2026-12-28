@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Actions\CreateCrmNoteAction;
 use Kanvas\Connectors\SalesAssist\Actions\CreateSocialChannelForContactAction;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
@@ -22,7 +24,8 @@ use Kanvas\Workflow\KanvasActivity;
         . 'and does nothing without one.',
     integration: IntegrationsEnum::INTERNAL,
     params: [
-        'agent_id' => 'The agent the channel belongs to. Required — without it the step errors.',
+        'agent_id' => 'The agent the channel belongs to, one of the company\'s own. Required — without it the '
+            . 'step errors.',
         'ai_assist_agent_id' => 'Optional. Agent for the lead AI Assist channel when AI Assist is enabled; '
             . 'falls back to the company ai_assist_agent setting, then to agent_id.',
     ],
@@ -46,7 +49,14 @@ class CreateSocialChannelActivity extends KanvasActivity
             entity: $entity,
             app: $app,
             integration: IntegrationsEnum::INTERNAL,
-            integrationOperation: function () use ($entity, $app, $params): array {
+            integrationOperation: function () use ($entity, $app, $company, $params): array {
+                if (! $this->isCompanyAgent((int) $params['agent_id'], $app, $company)) {
+                    return $this->failWorkflow([
+                        'message' => 'Agent ' . $params['agent_id'] . ' is not an agent of this company',
+                        'entity' => null,
+                    ]);
+                }
+
                 if ($entity instanceof Lead) {
                     return $this->executeForLead($entity, $app, $params);
                 }
@@ -55,6 +65,20 @@ class CreateSocialChannelActivity extends KanvasActivity
             },
             company: $company
         );
+    }
+
+    /**
+     * The id can come from a client. By id: given the models, an app key widens the scope to every
+     * company. An inactive agent still counts, it keeps the company's conversations.
+     */
+    private function isCompanyAgent(int $agentId, Apps $app, Companies $company): bool
+    {
+        return Agent::query()
+            ->whereKey($agentId)
+            ->fromApp($app->getId())
+            ->fromCompany($company->getId())
+            ->notDeleted()
+            ->exists();
     }
 
     private function executeForLead(Lead $lead, Apps $app, array $params): array

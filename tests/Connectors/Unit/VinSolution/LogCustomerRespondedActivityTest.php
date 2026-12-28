@@ -7,14 +7,13 @@ namespace Tests\Connectors\Unit\VinSolution;
 use Baka\Contracts\DefaultRule;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Handlers\VinSolutionHandler;
 use Kanvas\Connectors\VinSolution\Workflow\LogCustomerRespondedActivity;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
-use Mockery;
 use ReflectionClass;
 use Tests\Connectors\Traits\CreatesVinSolutionAppointmentLead;
 use Tests\TestCase;
@@ -41,22 +40,23 @@ final class LogCustomerRespondedActivityTest extends TestCase
         $this->assertTrue($rule->isAsync);
     }
 
-    public function testALeadNotFromVinSolutionsIsLeftAlone(): void
+    public function testALeadWithNoVinSolutionsIdIsLeftAlone(): void
     {
-        $result = $this->activity()->execute($this->makeVinSolutionMappedLead(), app(Apps::class), []);
+        $lead = $this->makeVinSolutionMappedLead();
+        $lead->del(CustomFieldEnum::LEADS->value);
+
+        $result = $this->activity()->execute($lead, app(Apps::class), []);
 
         $this->assertSame('Not a VinSolutions lead; no call to log', $result['message']);
         $this->assertTrue($result['skipped']);
     }
 
-    public function testACompanyWithoutABrowserSessionIsSkippedNotFailed(): void
+    public function testAVinSolutionsLeadNeedsNoDownloadMarkAndIsSkippedOnlyForTheMissingSession(): void
     {
-        $company = Mockery::mock(Companies::class);
-        $company->shouldReceive('get')->once()->with(ConfigurationEnum::SESSION_COOKIES->value)->andReturn(null);
+        $lead = $this->makeVinSolutionMappedLead();
+        $lead->company->del(ConfigurationEnum::SESSION_COOKIES->value);
 
-        $lead = Mockery::mock(Lead::class)->makePartial();
-        $lead->shouldReceive('get')->once()->with('downloaded_from_vin_solution')->andReturn(true);
-        $lead->company = $company;
+        $this->assertNull($lead->get('downloaded_from_vin_solution'));
 
         $result = $this->activity()->execute($lead, app(Apps::class), []);
 

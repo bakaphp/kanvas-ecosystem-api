@@ -9,6 +9,7 @@ use Kanvas\Connectors\OpenCode\Client;
 use Kanvas\Connectors\OpenCode\OpenCodeHarness;
 use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -711,6 +712,87 @@ class OpenCodeHarnessTest extends TestCase
         $this->expectExceptionMessage('FormInvalidAnswerError');
 
         $harness->answerQuestion($this->taskSession(), 'frm_1a17abcc8001lKXKsmCJ1HID8x', 'Red');
+    }
+
+    public function testAPlanLimitSaysWhenItEnds(): void
+    {
+        $body = '{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_at":1798339309}}';
+
+        $this->assertSame(1798339309, $this->pollEndedWith('provider.quota', $body)->limitedUntil);
+        // Without a reset time, an hour from the failure.
+        $this->assertSame(1_798_332_109 + 3600, $this->pollEndedWith('provider.quota', 'not json')->limitedUntil);
+        $this->assertNull($this->pollEndedWith('provider.internal', $body)->limitedUntil);
+    }
+
+    /**
+     * The switch is Kanvas's own: the first model stays in the history and must not read as a substitution.
+     */
+    public function testAJobMovedToThePaidModelIsBilledOnlyForWhatThePaidModelSpent(): void
+    {
+        $session = $this->subscriptionSession('api-backup', 'gpt-6-luna');
+        $session->turn_offset = 1;
+        $onThePlan = $this->assistantMessage(createdAt: 1000, text: 'half', model: 'gpt-6.3-astra');
+        $onThePlan['model']['providerID'] = 'openai';
+
+        $tick = $this->harness([
+            'message' => $this->page([
+                $onThePlan,
+                ['type' => 'idle', 'time' => ['created' => 1100], 'outcome' => 'failed', 'error' => ['type' => 'provider.quota', 'message' => 'limit']],
+                $this->assistantMessage(
+                    createdAt: 2000,
+                    text: 'rest',
+                    model: 'gpt-6-luna',
+                    tokens: ['input' => 7, 'output' => 2]
+                ),
+            ], idle: null),
+        ])->poll($session);
+
+        $this->assertSame(['gpt-6-luna'], $tick->modelsObserved);
+        $this->assertSame(17, $tick->usage->inputTokens);
+        $this->assertSame(7, $tick->billedUsage?->inputTokens);
+        $this->assertNull($tick->limitedUntil);
+        $this->assertSame(HarnessStatusEnum::RUNNING, $tick->status);
+    }
+
+    public function testAMissingLoginNamesTheCommandThatFixesIt(): void
+    {
+        $session = $this->subscriptionSession('openai', 'gpt-6.3-astra');
+        $session->agent_id = 493;
+
+        foreach (['provider.auth', 'provider.no-route'] as $type) {
+            $error = (string) $this->pollEndedWith($type, '', $session)->error;
+
+            $this->assertStringContainsString('kanvas-agent coding login --agent 493', $error);
+            $this->assertStringContainsString($type, $error);
+        }
+
+        // A bad API key has no login to repeat.
+        $this->assertStringNotContainsString(
+            'kanvas-agent',
+            (string) $this->pollEndedWith('provider.auth', '')->error
+        );
+    }
+
+    private function subscriptionSession(string $provider, string $model): AgentTaskSession
+    {
+        $session = $this->taskSession();
+        $session->credential_source = AgentTaskSession::SUBSCRIPTION;
+        $session->provider = $provider;
+        $session->model = $model;
+
+        return $session;
+    }
+
+    private function pollEndedWith(string $type, string $body, ?AgentTaskSession $session = null): HarnessTick
+    {
+        return $this->harness([
+            'message' => $this->page([], idle: [
+                'type' => 'idle',
+                'time' => ['created' => 1_798_332_109_250],
+                'outcome' => 'failed',
+                'error' => ['type' => $type, 'message' => 'refused', 'response' => ['body' => $body]],
+            ]),
+        ])->poll($session ?? $this->taskSession());
     }
 
     private function taskSession(): AgentTaskSession

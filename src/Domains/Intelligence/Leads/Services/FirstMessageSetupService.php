@@ -10,6 +10,7 @@ use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\AppEnums;
+use Kanvas\Guild\Leads\Contracts\StopsResponseClock;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Activities\AgentReachOutActivity;
 use Kanvas\Intelligence\Agents\Activities\ReachOutToNewLeadActivity;
@@ -103,6 +104,21 @@ final class FirstMessageSetupService
             ->all();
     }
 
+    /**
+     * @return array<int, class-string<StopsResponseClock>> the activity of each CRM the dealer answers to, by
+     *                                                       workflow action id
+     */
+    public function responseClocks(Companies $company): array
+    {
+        return $this->rulesOf($company)
+            ->flatMap(fn (Rule $rule): Collection => $rule->workflowActivities)
+            ->filter(fn (RuleAction $step): bool => $this->runs($step, StopsResponseClock::class))
+            ->mapWithKeys(fn (RuleAction $step): array => [
+                (int) $step->activity->actions_id => $step->activity->action->model_name,
+            ])
+            ->all();
+    }
+
     private function newLeadAgent(Companies $company): ?Agent
     {
         $agent = $this->newLeadAgents[$company->getId()] ??= Agent::forNewLeads($this->app, $company) ?? false;
@@ -129,7 +145,7 @@ final class FirstMessageSetupService
     }
 
     /**
-     * @param class-string $activity
+     * @param class-string $activity a class or what it implements
      */
     private function runs(RuleAction $step, string $activity): bool
     {

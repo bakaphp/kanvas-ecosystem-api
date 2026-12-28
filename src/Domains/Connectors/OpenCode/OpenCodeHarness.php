@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\OpenCode;
 
 use Baka\Support\Str;
+use Kanvas\Connectors\OpenCode\Services\CodingModelResolver;
 use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\CodingHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
@@ -24,6 +25,9 @@ class OpenCodeHarness implements CodingHarness
 {
     private const int MESSAGE_PAGE_SIZE = 100;
     private const int MAX_MESSAGE_PAGES = 50;
+    private const array LIMIT_ERRORS = ['provider.quota', 'provider.chatgpt-limit'];
+    private const array SIGN_IN_ERRORS = ['provider.auth', 'provider.no-route'];
+    private const int DEFAULT_LIMIT_MS = 3_600_000;
 
     public function __construct(
         private readonly Client $client,
@@ -47,10 +51,7 @@ class OpenCodeHarness implements CodingHarness
             throw new HarnessTransportException('opencode did not return a session id');
         }
 
-        $session->external_session_id = $sessionId;
-        $session->status = HarnessStatusEnum::RUNNING->value;
-        $session->touchHeartbeat();
-        $session->saveOrFail();
+        $session->startTurn($sessionId);
 
         // Belt and braces: the model is passed at creation AND set explicitly, because a session that
         // cannot resolve the configured provider silently falls back to the runtime's own hosted model
@@ -60,12 +61,28 @@ class OpenCodeHarness implements CodingHarness
         }
 
         $this->client->prompt($sessionId, $prompt->toText());
+
+        // A cancel that read the row before the turn had an id had nothing to interrupt.
+        if ($session->endedElsewhere()) {
+            $this->stop($session);
+            $session->assertNotEndedElsewhere();
+        }
     }
 
     #[Override]
     public function steer(AgentTaskSession $session, string $message): void
     {
         $this->client->prompt($this->sessionId($session), $message, 'steer');
+    }
+
+    #[Override]
+    public function switchModel(AgentTaskSession $session): void
+    {
+        $model = $this->modelRef($session);
+
+        if ($model !== null) {
+            $this->client->setModel($this->sessionId($session), $model);
+        }
     }
 
     #[Override]
@@ -94,7 +111,7 @@ class OpenCodeHarness implements CodingHarness
         $questions = $this->mapForms($forms);
         $currentTurn = $this->currentTurn($assistant, $idle, $turnOffset);
         $settledIdle = $this->settledIdle($page['messages'], $currentTurnIdle);
-        $error = $this->lastError($settledIdle, $currentTurn);
+        $error = $this->withSignInHelp($session, $this->lastError($settledIdle, $currentTurn));
         [$refused, $runnable] = $this->refusedCommands($session, $currentTurn);
 
         return new HarnessTick(
@@ -109,7 +126,8 @@ class OpenCodeHarness implements CodingHarness
             narration: $this->narrationSince($assistant, $session->last_message_at),
             permissions: $this->mapPermissions($permissions),
             questions: $questions,
-            modelsObserved: $this->modelsObserved($assistant),
+            // A subscription job may have changed model on purpose: its earlier turns are the old one's.
+            modelsObserved: $this->modelsObserved($session->usesSubscription() ? $currentTurn : $assistant),
             cursor: $page['cursor'],
             lastMessageAt: $this->newestMessageAt($assistant),
             error: $error,
@@ -120,6 +138,8 @@ class OpenCodeHarness implements CodingHarness
             turnStartedAt: $this->turnStartedAt($currentTurn),
             refusedCommands: $refused,
             runnableCommands: $runnable,
+            billedUsage: $session->usesSubscription() ? $this->sumUsage($this->billed($assistant)) : null,
+            limitedUntil: $this->limitedUntil($settledIdle),
         );
     }
 
@@ -745,6 +765,60 @@ class OpenCodeHarness implements CodingHarness
         return $this->describeError($newest['error'] ?? null)
             ?? $this->lastAssistantError($assistant)
             ?? 'the run ended as "' . $outcome . '"';
+    }
+
+    /**
+     * When the model that ended the turn can be used again, or null when it ended for any other reason. The
+     * plan says so itself (`resets_at`); without it, an hour from the failure is worth another try.
+     *
+     * @param list<array<string, mixed>> $idle
+     */
+    private function limitedUntil(array $idle): ?int
+    {
+        $newest = $idle === [] ? [] : $idle[array_key_last($idle)];
+        $error = is_array($newest['error'] ?? null) ? $newest['error'] : [];
+
+        if (! in_array($error['type'] ?? null, self::LIMIT_ERRORS, true)) {
+            return null;
+        }
+
+        $body = json_decode((string) ($error['response']['body'] ?? ''), true);
+        $resetsAt = is_array($body) ? data_get($body, 'error.resets_at') : null;
+
+        return is_int($resetsAt)
+            ? $resetsAt
+            : intdiv(self::createdAt($newest) + (int) ($error['retryAfterMs'] ?? self::DEFAULT_LIMIT_MS), 1000);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $assistant
+     * @return list<array<string, mixed>>
+     */
+    private function billed(array $assistant): array
+    {
+        return array_values(array_filter(
+            $assistant,
+            static fn (array $message): bool =>
+                ($message['model']['providerID'] ?? null) !== CodingModelResolver::SUBSCRIPTION_PROVIDER
+        ));
+    }
+
+    /**
+     * opencode reports a missing login as "Model unavailable", and only a person at the machine can sign in.
+     */
+    private function withSignInHelp(AgentTaskSession $session, ?string $error): ?string
+    {
+        if ($error === null
+            || $session->provider !== CodingModelResolver::SUBSCRIPTION_PROVIDER
+            || ! $session->usesSubscription()
+            || ! Str::startsWith($error, self::SIGN_IN_ERRORS)
+        ) {
+            return $error;
+        }
+
+        return 'The ChatGPT login of this agent does not work or does not include ' . $session->model
+            . '. A person has to run this on ' . ($session->machine?->name ?? 'its machine')
+            . ': kanvas-agent coding login --agent ' . $session->agent_id . ' (' . $error . ')';
     }
 
     /**

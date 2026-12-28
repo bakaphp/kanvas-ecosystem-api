@@ -64,6 +64,18 @@ class SessionConfigBuilder
     ];
 
     /**
+     * On a machine the agent owns: anything on that machine. Pushing and merging reach outside it, and are
+     * done by Kanvas and by a person.
+     */
+    public const array OWN_MACHINE_BASH_RULES = [
+        '*' => 'allow',
+        'git push*' => 'deny',
+        'git -* push*' => 'deny',
+        'gh pr merge*' => 'deny',
+        'gh -* pr merge*' => 'deny',
+    ];
+
+    /**
      * A plan run reads and answers; nothing it may run writes a file. The repository's own toolchain
      * (php, composer, npm) is left out with everything else, since any of them can.
      *
@@ -112,6 +124,7 @@ class SessionConfigBuilder
         private readonly bool $planOnly = false,
         private readonly ?CodingRecipe $recipe = null,
         private readonly bool $setup = false,
+        private readonly bool $ownsMachine = false,
     ) {
     }
 
@@ -136,15 +149,17 @@ class SessionConfigBuilder
             'instructions' => $this->instructions(),
         ];
 
-        $provider = $this->provider();
-        $model = $this->pinnedModel();
+        $resolver = new CodingModelResolver($this->app, $this->agent);
+        $provider = $this->provider($resolver);
+        $model = $resolver->reference();
+        $keyModel = $resolver->keyModel()?->reference();
 
         // Pinning a model whose provider was never declared produces a config opencode accepts, serves
         // on /config, and then fails every turn with "ModelUnavailableError" — pointing nowhere near
         // the missing setting. Refuse to write that file at all.
-        if ($model !== null && $provider === null) {
+        if ($keyModel !== null && $provider === null) {
             throw new ValidationException(
-                'Cannot pin ' . $model . ': the provider cannot be declared. With '
+                'Cannot pin ' . $keyModel . ': the provider cannot be declared. With '
                 . CodingModelResolver::DEFAULT_NPM . ' you must also set '
                 . ConfigurationEnum::PROVIDER_BASE_URL->value . ' (or ' . AgentCustomFieldEnum::PROVIDER_BASE_URL->value
                 . ' on an agent with its own provider; for OpenAI, https://api.openai.com/v1).'
@@ -157,7 +172,7 @@ class SessionConfigBuilder
 
         if ($model !== null) {
             $config['model'] = $model;
-            $config['experimental'] = ['policies' => $this->providerPolicies()];
+            $config['experimental'] = ['policies' => $this->providerPolicies($resolver)];
         }
 
         if ($this->mcpServers !== []) {
@@ -168,26 +183,15 @@ class SessionConfigBuilder
     }
 
     /**
-     * `provider/model`, matching what the session is pinned to. A mismatch between this and the
-     * session row is what the poller's substitution guard exists to catch.
-     */
-    private function pinnedModel(): ?string
-    {
-        return new CodingModelResolver($this->app, $this->agent)->reference();
-    }
-
-    /**
      * The provider block, declared against whatever base URL the agent or app configured. `env` names
      * the variable holding the key — the key itself never enters this file, only the container's
      * environment.
      *
      * @return array<string, mixed>|null
      */
-    private function provider(): ?array
+    private function provider(CodingModelResolver $resolver): ?array
     {
-        $resolver = new CodingModelResolver($this->app, $this->agent);
-        $id = $resolver->provider();
-        $model = $resolver->model();
+        $model = $resolver->keyModel();
         $baseUrl = $resolver->baseUrl();
         $npm = $resolver->npm();
 
@@ -195,22 +199,22 @@ class SessionConfigBuilder
         // pinning a baseURL on it is how you end up sending Responses API calls somewhere that has none.
         $needsBaseUrl = $npm === CodingModelResolver::DEFAULT_NPM;
 
-        if ($id === null || $model === null || ($needsBaseUrl && $baseUrl === null)) {
+        if ($model === null || ($needsBaseUrl && $baseUrl === null)) {
             return null;
         }
 
         $provider = [
-            'name' => $id,
+            'name' => $model->provider,
             'npm' => $npm,
             'env' => [$resolver->envVar()],
-            'models' => [$model => ['name' => $model]],
+            'models' => [$model->id => ['name' => $model->id]],
         ];
 
         if ($baseUrl !== null && $needsBaseUrl) {
             $provider['options'] = ['baseURL' => $baseUrl];
         }
 
-        return [$id => $provider];
+        return [$model->provider => $provider];
     }
 
     /**
@@ -239,25 +243,38 @@ class SessionConfigBuilder
 
     /**
      * A hard stop on the substitution problem rather than a check after the fact: every provider is
-     * denied except the one this agent pinned, so a misconfigured session cannot quietly answer from
+     * denied except the ones this agent is set up with, so a misconfigured session cannot quietly answer from
      * opencode's own hosted model with the tenant's code in the prompt. The poller's `model.id`
      * assertion stays as the backstop — this is the lock, that is the alarm.
      *
      * @return list<array<string, string>>
      */
-    private function providerPolicies(): array
+    private function providerPolicies(CodingModelResolver $resolver): array
     {
-        $provider = new CodingModelResolver($this->app, $this->agent)->provider();
-
-        if ($provider === null) {
-            return [];
-        }
+        $providers = array_unique(array_filter([$resolver->provider(), $resolver->keyModel()?->provider]));
 
         // Last matching rule wins, so the deny-all comes first.
         return [
             ['effect' => 'deny', 'action' => 'provider.use', 'resource' => '*'],
-            ['effect' => 'allow', 'action' => 'provider.use', 'resource' => $provider],
+            ...array_map(
+                static fn (string $provider): array => [
+                    'effect' => 'allow',
+                    'action' => 'provider.use',
+                    'resource' => $provider,
+                ],
+                array_values($providers)
+            ),
         ];
+    }
+
+    /**
+     * A job driving a browser keeps the short list: the pages it reads are not the agent's own instructions.
+     */
+    private function hasOpenShell(): bool
+    {
+        return $this->ownsMachine
+            && ! $this->planOnly
+            && ! array_key_exists(AgentBrowser::SERVER_NAME, $this->mcpServers);
     }
 
     /**
@@ -265,14 +282,18 @@ class SessionConfigBuilder
      */
     private function permissions(): array
     {
-        $bash = $this->planOnly
-            ? self::PLAN_BASH_RULES
-            : [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)];
+        $openShell = $this->hasOpenShell();
+        $hostRules = CodingHostToolsService::bashRules($this->hostTools);
+        $bash = match (true) {
+            $this->planOnly => self::PLAN_BASH_RULES,
+            $openShell => [...self::OWN_MACHINE_BASH_RULES, ...$hostRules],
+            default => [...self::DEFAULT_BASH_RULES, ...$hostRules],
+        };
 
         // Setting a project up, or working on one that has a recipe, needs more than reading and the
         // toolchain: what is listed runs, anything else asks a person instead of failing, and the never
         // list comes last so no recipe line can reopen it.
-        if (! $this->planOnly && ($this->setup || ($this->recipe?->exists ?? false))) {
+        if (! $this->planOnly && ! $openShell && ($this->setup || ($this->recipe?->exists ?? false))) {
             $bash['*'] = 'ask';
             $bash = [...$bash, ...CodingRecipe::SETUP_BASH_RULES];
 
@@ -302,9 +323,13 @@ class SessionConfigBuilder
         $permission = [
             'edit' => $this->planOnly ? 'deny' : 'allow',
             // The container has no egress restrictions yet, so the agent does not get a fetch tool.
-            'webfetch' => 'deny',
+            'webfetch' => $openShell ? 'allow' : 'deny',
             'bash' => $bash,
         ];
+
+        if ($openShell) {
+            $permission['external_directory'] = 'allow';
+        }
 
         $read = CodingHostToolsService::readRules($this->hostTools);
 

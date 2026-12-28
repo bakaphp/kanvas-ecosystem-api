@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\VinSolution;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
@@ -49,5 +50,12 @@ final class DownloadAllLeadsCommandTest extends TestCase
         $this->artisan('kanvas:vinsolution-download-all-leads', ['app_id' => $app->getId()])
             ->expectsOutputToContain('No companies opted into the VinSolution bulk lead download')
             ->assertSuccessful();
+    }
+
+    public function testStartsTheConversationUnlessToldNotTo(): void
+    {
+        $options = Artisan::all()['kanvas:vinsolution-download-all-leads']->getDefinition();
+
+        $this->assertSame('1', $options->getOption('start-conversation')->getDefault());
     }
 }

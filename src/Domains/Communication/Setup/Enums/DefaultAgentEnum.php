@@ -8,6 +8,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 use Kanvas\Intelligence\Enums\AgentEnum;
 
 /**
@@ -24,7 +25,11 @@ enum DefaultAgentEnum: string
 
     public function of(Apps $app, Companies $company): ?Agent
     {
-        return self::named($app, $company, $this->value);
+        $chosen = $this === self::SALLY
+            ? new CompanySalesAgentLocatorService(app: $app, company: $company)->chosenAgent()
+            : null;
+
+        return $chosen ?? self::named($app, $company, $this->value);
     }
 
     /**

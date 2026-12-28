@@ -77,7 +77,10 @@ final class DispatchHarnessCodingTaskToolTest extends TestCase
     public function testAJobWhosePushWouldBeRefusedNeverStarts(): void
     {
         [$app, $company, $user] = $this->context();
-        Http::fake(['api.github.com/*' => Http::response(['permissions' => ['pull' => true, 'push' => false]])]);
+        Http::fake([
+            'api.github.com/*' => Http::response(['permissions' => ['pull' => true, 'push' => true]]),
+            'github.com/acme/api.git/info/refs*' => Http::response('', 403),
+        ]);
         $agent = $this->makeAgent($app, $company, $user);
         $agent->set(AgentCustomFieldEnum::GIT_TOKEN->value, 'read-only-token');
 

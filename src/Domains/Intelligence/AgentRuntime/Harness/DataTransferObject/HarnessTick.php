@@ -39,6 +39,10 @@ class HarnessTick extends Data
      *                                                         only — what a coding chat posts back. Null
      *                                                         when the turn said nothing, rather than
      *                                                         repeating the previous turn's answer
+     * @param HarnessUsage|null                $billedUsage    the part of `$usage` an API key pays for, when
+     *                                                         the rest ran on a subscription
+     * @param int|null                         $limitedUntil   unix seconds the model can be used again, when
+     *                                                         the turn ended because it reached its limit
      */
     public function __construct(
         public readonly HarnessStatusEnum $status,
@@ -57,6 +61,8 @@ class HarnessTick extends Data
         public readonly ?int $turnStartedAt = null,
         public readonly array $refusedCommands = [],
         public readonly array $runnableCommands = [],
+        public readonly ?HarnessUsage $billedUsage = null,
+        public readonly ?int $limitedUntil = null,
     ) {
     }
 

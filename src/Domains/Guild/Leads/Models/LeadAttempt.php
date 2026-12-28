@@ -46,4 +46,26 @@ class LeadAttempt extends BaseModel
     {
         return $this->leads_id !== null;
     }
+
+    /**
+     * What the customer sent, to be read by a model. An original kept by a CRM pull gives its parsed form
+     * when there is one: the XML says the same and costs more to read.
+     */
+    public function customerRequest(): mixed
+    {
+        $request = $this->request;
+
+        if (! is_array($request)) {
+            return $request;
+        }
+
+        if ($this->format !== null) {
+            return ($request['parsed'] ?? null) ?: ($request['raw'] ?? null);
+        }
+
+        // The receiver's key came in with the posted body and is no part of what the customer sent.
+        unset($request['public_key']);
+
+        return $request;
+    }
 }

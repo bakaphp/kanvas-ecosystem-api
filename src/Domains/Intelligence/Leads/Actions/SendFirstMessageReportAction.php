@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Leads\DataTransferObject\RunningResponseClock;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessage;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessageReport;
 use Kanvas\Intelligence\Notifications\Enums\NotificationTemplateEnum;
@@ -86,7 +87,9 @@ final class SendFirstMessageReportAction
             $this->app
         );
 
-        if ($rows->isEmpty() || $emails === []) {
+        $clocks = $report->clocksRunning;
+
+        if (($rows->isEmpty() && $clocks->isEmpty()) || $emails === []) {
             return [];
         }
 
@@ -99,10 +102,15 @@ final class SendFirstMessageReportAction
                 'days' => $report->days,
                 'sent' => $report->totalSent(),
                 'not_sent' => $rows->count(),
+                'to_review' => $report->totalToReview(),
                 'reasons' => $rows
                     ->countBy(fn (UnsentFirstMessage $row): string => $row->reason)
                     ->sortDesc()
-                    ->map(fn (int $count, string $reason): array => ['reason' => $reason, 'count' => $count])
+                    ->map(fn (int $count, string $reason): array => [
+                        'reason' => $reason,
+                        'count' => $count,
+                        'needs_review' => $rows->firstWhere('reason', $reason)->needsReview,
+                    ])
                     ->values()
                     ->all(),
                 'dealers' => $company === null ? $report->byDealer() : [],
@@ -114,13 +122,23 @@ final class SendFirstMessageReportAction
                     ])
                     ->all(),
                 'more' => max(0, $rows->count() - self::MAX_ROWS),
+                'clocks_stopped' => $report->totalClocksStopped(),
+                'clocks_not_stopped' => $clocks->count(),
+                'clocks' => $clocks
+                    ->take(self::MAX_ROWS)
+                    ->map(fn (RunningResponseClock $row): array => [
+                        ...$row->toArray(),
+                        'url' => $row->lead->adminUrl(),
+                    ])
+                    ->all(),
             ],
             ['mail'],
-            $company ?? $rows->first()->lead->company
+            $company ?? $report->companies()->first()
         );
         $notification->setSubject(sprintf(
-            'Leads with no first message: %d in the last %d days, %s',
+            'Leads with no first message: %d%s in the last %d days, %s',
             $rows->count(),
+            $clocks->isEmpty() ? '' : ', CRM clock not stopped: ' . $clocks->count(),
             $report->days,
             $company?->name ?? $this->app->name
         ));

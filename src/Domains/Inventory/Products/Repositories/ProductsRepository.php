@@ -7,7 +7,9 @@ namespace Kanvas\Inventory\Products\Repositories;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Traits\SearchableTrait;
+use Baka\Users\Contracts\UserInterface;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +24,22 @@ class ProductsRepository
     public static function getModel(): Model
     {
         return new Products();
+    }
+
+    public static function getByIdForWrite(
+        int $id,
+        CompanyInterface $company,
+        UserInterface $user,
+        ?AppInterface $app = null
+    ): Products {
+        /** @var Products $product */
+        $product = self::getById($id, $company, $app);
+
+        if (! $product->isWritableBy($user)) {
+            throw new AuthorizationException('You are not allowed to modify this product');
+        }
+
+        return $product;
     }
 
     public static function getBySourceKey(string $key, string $id): Products

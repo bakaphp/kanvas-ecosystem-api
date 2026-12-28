@@ -39,6 +39,7 @@ class DynamicSubAgentTool extends Tool
         private readonly ?string $threadId = null,
         private readonly ?Users $conversationHuman = null,
         private readonly bool $unattended = false,
+        private readonly bool $nobodyAsking = false,
     ) {
         $this->name = Str::snake($this->agentRecord->name);
         $this->description = $this->agentRecord->soul
@@ -89,6 +90,7 @@ class DynamicSubAgentTool extends Tool
         $agent->setOutsideContentTurn($this->outsideContent);
         $agent->setConversationHuman($this->conversationHuman);
         $agent->setUnattendedTurn($this->unattended);
+        $agent->setNobodyAsking($this->nobodyAsking);
         $agent->setSession($this->session);
         $agent->setCurrentLead($this->currentLead);
 

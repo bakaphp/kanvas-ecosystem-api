@@ -25,6 +25,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\Actions\WaitOnBackgroundJobAction;
 use Kanvas\NervousSystem\Plan\Actions\WaitOnDelegatedWorkAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
@@ -32,7 +33,7 @@ use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
-use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
+use Kanvas\NervousSystem\Project\Services\ProjectMemoryService;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -114,6 +115,7 @@ class RunTaskWorkerJob implements ShouldQueue
         }
 
         $startedAt = microtime(true);
+        $lastOutcomeId = $this->lastChildOutcomeId();
 
         try {
             $response = $inTheFactory
@@ -166,6 +168,16 @@ class RunTaskWorkerJob implements ShouldQueue
             return;
         }
 
+        // A job that ended while this turn was still answering: its outcome already queued the turn that reads it,
+        // and closing the task now would leave that result unread.
+        if ($this->lastChildOutcomeId() > $lastOutcomeId) {
+            return;
+        }
+
+        if (new WaitOnBackgroundJobAction($this->task, $this->workerSession())->execute()) {
+            return;
+        }
+
         // A worker that says it could not do the work must not close its own task. The people-audit
         // task returned "### Task Status Report: Blocked — the health report does not expose that
         // metric" and was still marked done; the orchestrator then reported the count as 0, because a
@@ -201,8 +213,12 @@ class RunTaskWorkerJob implements ShouldQueue
             durationMs: (int) ((microtime(true) - $startedAt) * 1000.0),
         );
 
-        $this->startNextInLine();
         $this->wakeOrchestratorIfUnbatched();
+    }
+
+    private function lastChildOutcomeId(): int
+    {
+        return (int) $this->task->childOutcomes()->useWritePdo()->max('id');
     }
 
     private function workInKanvas(Agent $agent, Users $owner): string
@@ -262,28 +278,6 @@ class RunTaskWorkerJob implements ShouldQueue
             $this->task->plan->getId(),
             $untried,
         );
-    }
-
-    /**
-     * A factory task that was assigned while this one ran has been waiting for it (`WakeAgentForTaskJob`);
-     * it starts now that this one is done. Only on done: a blocked task stops the line for the
-     * orchestrator to decide.
-     */
-    private function startNextInLine(): void
-    {
-        $next = $this->task->nextInLine();
-        $agent = $next?->agent;
-
-        if ($next === null || $agent === null) {
-            return;
-        }
-
-        // A Kanvas step after a factory step was held for it (WakeAgentForTaskJob), so it starts here too.
-        if (! $this->task->runsInFactory() && ! CodingChatSettingEnum::runsTaskInFactory($agent, $next->fullText())) {
-            return;
-        }
-
-        WakeAgentForTaskJob::dispatch($next);
     }
 
     /**
@@ -388,6 +382,7 @@ class RunTaskWorkerJob implements ShouldQueue
             . 'question, so do not ask one. The task\'s instructions count as the person\'s request.',
             'Task: ' . $this->task->title,
             Str::trimToNull((string) $this->task->description) !== null ? 'Detail: ' . $this->task->description : null,
+            new ProjectMemoryService()->promptBlock($plan->project),
             // Every factory task, whoever wrote it: the repository's own rules decide how a change is made and
             // proven, and a pull request opened on work nobody ran is the failure this prevents.
             'Before you change anything, read the repository\'s `CLAUDE.md` and its `specs/` (or `docs/`) and '
@@ -427,9 +422,9 @@ class RunTaskWorkerJob implements ShouldQueue
             . "You are resuming the ONE task you were working; its brief is above in this thread.\n\n"
             . "What just happened: %s\n\n"
             . 'Finish the task from here. If the delegated work completes it, report the result — what was '
-            . 'delivered and where (branch, pull request, file). If it did not, say what is still missing. '
-            . 'IF YOU CANNOT FINISH, START YOUR ANSWER WITH THE WORD BLOCKED, then say exactly what stopped you. '
-            . 'Do not start the same delegated work again.',
+            . 'delivered and where (branch, pull request, file). If something is still missing, do it now: with your '
+            . 'own tools, or by continuing that same job once. Never start the same work as a new job. '
+            . 'ONLY IF YOU CANNOT FINISH, START YOUR ANSWER WITH THE WORD BLOCKED, then say exactly what stopped you.',
             $this->task->getId(),
             $this->task->plan->getId(),
             $this->resumeFact,

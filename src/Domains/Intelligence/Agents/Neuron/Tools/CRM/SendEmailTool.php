@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\AttachesFilesToEmail;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\LimitsUnattendedOutreach;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\SendsEmailToPeople;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
@@ -25,6 +26,7 @@ use Throwable;
 class SendEmailTool extends Tool
 {
     use AttachesFilesToEmail;
+    use LimitsUnattendedOutreach;
     use ResolvesLeadForTool;
     use SendsEmailToPeople;
 
@@ -144,6 +146,12 @@ class SendEmailTool extends Tool
             ];
         }
 
+        $outreach = $this->unattendedOutreachTo($lead);
+        $refusal = $outreach?->refusal($body, $contact->value);
+        if ($refusal !== null) {
+            return ['status' => 'error', 'message' => $refusal];
+        }
+
         if ($this->normalizeIds($attachment_filesystem_ids) !== [] && ! $this->mayAttachFiles()) {
             return [
                 'status' => 'error',
@@ -216,6 +224,7 @@ class SendEmailTool extends Tool
                 . $this->emailAttachmentsLine($attachments),
             'agent-email',
         );
+        $outreach?->tellTheOwnerWhenDue();
 
         $attachedCount = (int) ($sent['attachments_count'] ?? 0);
         $note = 'Email sent and logged on the lead. Tell the person it is on the way, in one short line.'

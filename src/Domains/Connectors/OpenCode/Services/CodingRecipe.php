@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\OpenCode\Services;
 
-use Illuminate\Support\Str;
+use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\SshClient;
 
 /**
  * A repository's own recipe for running it, `.kanvas-setup/` on its base branch: `setup.sh` brings the
  * project and its services up, `test.sh` runs the tests, `allow.txt` lists the extra shell commands its
- * jobs may run (one opencode pattern per line).
+ * jobs may run (one opencode pattern per line), `review.md` is the review a job makes of its own work before
+ * it is pushed, with or without a `setup.sh`.
  *
- * Read from the MIRROR's base branch, never the checkout, so a job's own edits never change its allow-list.
+ * Read from the MIRROR's base branch, never the checkout, so a job's own edits never change its allow-list or its
+ * review.
  * The allow-list keeps an honest agent on the commands the repository expects; it is not a sandbox: `test.sh`
  * and the allowed interpreters run code the job wrote. The machine and the git token are the boundary.
  */
@@ -89,8 +91,10 @@ final readonly class CodingRecipe
      * @param list<string> $allow the recipe's own patterns, already filtered
      */
     public function __construct(
+        /** Whether there is a `setup.sh`: what opens the shell rules and the setup instructions. */
         public bool $exists,
         public array $allow = [],
+        public ?string $review = null,
     ) {
     }
 
@@ -107,17 +111,17 @@ final readonly class CodingRecipe
             30
         )) === 'yes';
 
-        if (! $exists) {
-            return self::none();
-        }
-
-        $allow = $client->exec(
+        $read = static fn (string $file): string => $client->exec(
             'git --git-dir=' . escapeshellarg($mirror) . ' show '
-            . escapeshellarg($baseBranch . ':' . self::DIRECTORY . '/allow.txt') . ' 2>/dev/null || true',
+            . escapeshellarg($baseBranch . ':' . self::DIRECTORY . '/' . $file) . ' 2>/dev/null || true',
             30
         );
 
-        return new self(true, self::patterns($allow));
+        return new self(
+            exists: $exists,
+            allow: $exists ? self::patterns($read('allow.txt')) : [],
+            review: Str::trimToNull($read('review.md')),
+        );
     }
 
     /**

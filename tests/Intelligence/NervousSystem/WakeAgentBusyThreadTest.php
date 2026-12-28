@@ -36,6 +36,7 @@ class WakeAgentBusyThreadTest extends TestCase
         $agent = $this->makeAgent();
         $agent->type->update(['handler' => BusyThreadNeuronAgentStub::class]);
         $plan = $this->makePlan([], $agent->refresh());
+        $this->makeTask($plan);
 
         $job = new WakeAgentForPlanJob($plan, WakeAgentForPlanJob::REASON_TASK_REOPENED, 'Task 1 was reset.');
         $queued = Mockery::mock(Job::class);

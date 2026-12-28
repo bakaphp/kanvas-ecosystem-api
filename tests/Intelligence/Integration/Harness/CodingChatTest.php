@@ -1263,8 +1263,7 @@ class CodingChatTest extends TestCase
         Queue::assertPushed(WakeAgentForTaskJob::class, fn (WakeAgentForTaskJob $job): bool => $job->task->is($planning));
     }
 
-    /** A plan with no factory work keeps starting its tasks as it always did. */
-    public function testAKanvasStepAfterAKanvasStepIsNotHeld(): void
+    public function testAKanvasStepAfterAKanvasStepWaitsOnItToo(): void
     {
         $first = $this->kanvasWorkerTask();
         $second = $this->makeTask($first->plan, sequence: 2);
@@ -1273,7 +1272,6 @@ class CodingChatTest extends TestCase
         $first->update(['sequence' => 1]);
 
         $this->assertTrue($second->refresh()->waitsOnEarlierTasks());
-        $this->assertFalse($second->waitsOnEarlierFactoryWork());
     }
 
     public function testABlockedDesignHoldsTheTicketsLogicBack(): void

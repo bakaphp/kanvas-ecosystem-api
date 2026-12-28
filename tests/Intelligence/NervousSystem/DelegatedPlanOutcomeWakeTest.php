@@ -433,7 +433,7 @@ final class DelegatedPlanOutcomeWakeTest extends TestCase
         Bus::assertNotDispatched(ReportStuckPlanJob::class);
     }
 
-    /** Factory work holds the steps after it, so a pending step behind a blocked one will never start. */
+    /** The same for a step behind blocked factory work. */
     public function testAStepHeldBehindBlockedFactoryWorkLeavesThePlanStuck(): void
     {
         Bus::fake();
@@ -456,8 +456,8 @@ final class DelegatedPlanOutcomeWakeTest extends TestCase
         Bus::assertDispatchedTimes(ReportStuckPlanJob::class, 1);
     }
 
-    /** A step worked in Kanvas is not held by another one, so it can still start. */
-    public function testAPendingStepBehindABlockedKanvasStepCanStillMove(): void
+    /** Every step waits for the one before it, so nothing on this plan can start either. */
+    public function testAPendingStepBehindABlockedKanvasStepLeavesThePlanStuck(): void
     {
         Bus::fake();
 
@@ -469,7 +469,7 @@ final class DelegatedPlanOutcomeWakeTest extends TestCase
 
         $this->block($this->taskOn($plan));
 
-        Bus::assertNotDispatched(ReportStuckPlanJob::class);
+        Bus::assertDispatchedTimes(ReportStuckPlanJob::class, 1);
     }
 
     /** The block came first and was not news while other work went on; the last of that work makes it news. */

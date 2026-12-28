@@ -11,10 +11,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\Github\Client as GitHubClient;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\HandoffJson;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
@@ -81,6 +84,15 @@ class AgentTaskSession extends BaseModel
 
     /** The plan-input key marking a repository setup job (`set_up_coding_repository`). */
     public const string SETUP = 'setup';
+
+    /** The plan-input key marking a job on a pull request no coding job opened. */
+    public const string ADOPTED_PULL_REQUEST = 'adopted_pull_request';
+
+    /** The plan-input key naming the branch the job starts from and its pull request merges into. */
+    public const string BASE_BRANCH = 'base_branch';
+
+    /** `credential_source` of a job that runs on a plan signed in on the machine, not on an API key. */
+    public const string SUBSCRIPTION = 'subscription';
 
     /** The line a factory task run ends its final reply with; without it a stopped turn is not a finish. */
     public const string RUN_FINISHED_MARKER = 'TASK COMPLETE';
@@ -149,6 +161,27 @@ class AgentTaskSession extends BaseModel
     public function isChat(): bool
     {
         return $this->chat_session_id !== null;
+    }
+
+    /**
+     * Someone else's pull request: the agent adds to it, and closing it stays theirs.
+     */
+    public function isOnAdoptedPullRequest(): bool
+    {
+        return (bool) (((array) $this->plan?->input)[self::ADOPTED_PULL_REQUEST] ?? false);
+    }
+
+    /**
+     * Null for a job dispatched before this was recorded: it works from the repository's own.
+     */
+    public function baseBranch(): ?string
+    {
+        return ((array) $this->plan?->input)[self::BASE_BRANCH] ?? null;
+    }
+
+    public function usesSubscription(): bool
+    {
+        return $this->credential_source === self::SUBSCRIPTION;
     }
 
     /**
@@ -274,9 +307,33 @@ class AgentTaskSession extends BaseModel
      */
     public function handoffData(): ?array
     {
-        $decoded = json_decode((string) $this->handoff, true);
+        return HandoffJson::decode((string) $this->handoff);
+    }
 
-        return is_array($decoded) ? $decoded : null;
+    /**
+     * What the run said about the tests it ran. Said either way, so work whose suite is red never reads as a
+     * clean finish.
+     */
+    public function testsReport(): ?string
+    {
+        $tests = $this->handoffData()['tests'] ?? null;
+
+        if (! is_array($tests) || ! array_key_exists('passed', $tests)) {
+            return null;
+        }
+
+        $summary = Str::trimToNull((string) ($tests['summary'] ?? ''));
+        $command = Str::trimToNull((string) ($tests['command'] ?? ''));
+        $verdict = match ($tests['passed']) {
+            true => '🧪 Tests passed',
+            false => '❌ Tests failing',
+            // A runner that is not installed, a suite that would not start: not a verdict on the change.
+            default => '⚠️ Tests could not run',
+        };
+
+        return $verdict
+            . ($summary !== null ? ': ' . $summary : '')
+            . ($command !== null ? ' (`' . $command . '`)' : '');
     }
 
     /**
@@ -311,6 +368,45 @@ class AgentTaskSession extends BaseModel
     public function isLive(): bool
     {
         return ! $this->harnessStatus()->isTerminal();
+    }
+
+    /**
+     * Another process ended the job while this one was working on its own copy of the row. Saving that copy
+     * would bring the job back to life.
+     */
+    public function endedElsewhere(): bool
+    {
+        $stored = self::query()->useWritePdo()->whereKey($this->getId())->value('status');
+
+        return $stored !== $this->status && in_array($stored, HarnessStatusEnum::terminalValues(), true);
+    }
+
+    /**
+     * Locked, so a cancel lands either before this and stops the turn, or after it and finds a turn to interrupt.
+     *
+     * @throws SessionEndedException
+     */
+    public function startTurn(string $externalSessionId): void
+    {
+        $this->getConnection()->transaction(function () use ($externalSessionId): void {
+            self::query()->whereKey($this->getId())->lockForUpdate()->first();
+            $this->assertNotEndedElsewhere();
+
+            $this->external_session_id = $externalSessionId;
+            $this->status = HarnessStatusEnum::RUNNING->value;
+            $this->touchHeartbeat();
+            $this->saveOrFail();
+        });
+    }
+
+    /**
+     * @throws SessionEndedException
+     */
+    public function assertNotEndedElsewhere(): void
+    {
+        if ($this->endedElsewhere()) {
+            throw new SessionEndedException('Session ' . $this->getId() . ' was ended while it was starting.');
+        }
     }
 
     /**
@@ -475,9 +571,7 @@ class AgentTaskSession extends BaseModel
      */
     public function pullRequestNumber(): ?int
     {
-        return preg_match('#/pull/(\d+)#', (string) $this->pull_request_url, $m) === 1
-            ? (int) $m[1]
-            : null;
+        return GitHubClient::pullRequestNumber($this->pull_request_url);
     }
 
     public function scopeForTask(Builder $query, int $taskId): Builder

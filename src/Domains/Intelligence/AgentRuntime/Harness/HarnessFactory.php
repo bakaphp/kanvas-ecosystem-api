@@ -173,9 +173,10 @@ class HarnessFactory
             );
         }
 
-        return new HttpHarnessTransport(
-            baseUrl: $session->endpoint,
-            password: (string) $session->server_password,
-        );
+        // Resolved through the container so a test can answer for the runtime.
+        return app(HttpHarnessTransport::class, [
+            'baseUrl' => $session->endpoint,
+            'password' => (string) $session->server_password,
+        ]);
     }
 }

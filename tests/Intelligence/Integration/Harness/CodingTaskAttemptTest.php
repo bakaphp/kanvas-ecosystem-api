@@ -19,8 +19,11 @@ use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\CreateAgentRunPlanAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Jobs\RunTaskWorkerJob;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
+use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\Users\Models\Users;
 use Override;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesTaskSessions;
@@ -111,6 +114,34 @@ class CodingTaskAttemptTest extends TestCase
         }
     }
 
+    /** The worker found nothing to code, so no job will ever be tried and the agent that asked decides. */
+    public function testTheAgentThatAskedCanBlockItOnceTheWorkerReportedBack(): void
+    {
+        $task = $this->engineerTask();
+        $asker = $this->askedBy($task);
+
+        $this->assertFalse($this->block($task, $asker)['success'] ?? null, 'nothing was reported yet');
+
+        new ReportStuckPlanJob($task->plan, $asker)->handle();
+
+        $this->assertFalse($this->block($task, $task->agent)['success'] ?? null, 'its worker still has to try');
+        $this->assertFalse($this->block($task, $this->makeAgent())['success'] ?? null, 'nobody else decides');
+        $this->assertSame(TaskStatusEnum::BLOCKED->value, $this->block($task, $asker)['status'] ?? null);
+    }
+
+    public function testAReportFromBeforeTheTaskWasSentBackDoesNotCount(): void
+    {
+        $task = $this->engineerTask();
+        $asker = $this->askedBy($task);
+        new ReportStuckPlanJob($task->plan, $asker)->handle();
+        $this->block($task, $asker);
+
+        $this->travel(5)->minutes();
+        new UpdateTaskStatusAction(task: $task->refresh(), newStatus: TaskStatusEnum::PENDING)->execute();
+
+        $this->assertNotNull(CodingTaskAttempt::missingReason($task->refresh(), $asker));
+    }
+
     public function testOtherAgentsAndTasksWithNoRepositoryAreLeftAlone(): void
     {
         $noRepository = $this->engineerTask(text: 'Write the weekly summary.');
@@ -178,6 +209,26 @@ class CodingTaskAttemptTest extends TestCase
         return $task->refresh();
     }
 
+    private function askedBy(Task $task): Agent
+    {
+        $asker = $this->makeAgent();
+        $project = new CreateProjectAction(ProjectData::from(
+            app(Apps::class),
+            static::$cachedUser,
+            static::$cachedUser->getCurrentCompany(),
+            [
+                'title' => 'Docs ' . fake()->unique()->lexify('?????'),
+                'agent_id' => $asker->getId(),
+            ],
+        ))->execute();
+        $task->plan->project_id = $project->getId();
+        $task->plan->created_by_agent_id = $asker->getId();
+        $task->plan->saveQuietly();
+        $task->plan->refresh();
+
+        return $asker;
+    }
+
     private function jobFor(Agent $agent, ?Task $parent = null): Task
     {
         $run = new CreateAgentRunPlanAction(
@@ -200,7 +251,7 @@ class CodingTaskAttemptTest extends TestCase
     /**
      * @return array<string, mixed>
      */
-    private function block(Task $task): array
+    private function block(Task $task, ?Agent $by = null): array
     {
         $user = static::$cachedUser;
 
@@ -208,6 +259,7 @@ class CodingTaskAttemptTest extends TestCase
             app(Apps::class),
             $user->getCurrentCompany(),
             $user,
+            $by,
         )(task_id: $task->getId(), status: 'blocked', blocked_reason: 'Permission denied: shell');
     }
 

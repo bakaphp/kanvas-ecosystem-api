@@ -22,6 +22,7 @@ use Kanvas\Intelligence\Agents\Helpers\ConversationUsageSqlHelper;
 use Kanvas\Intelligence\Agents\Jobs\DescribeMessageAttachmentsJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
+use Kanvas\Intelligence\Agents\Neuron\Middleware\ReadsThreadInboxMiddleware;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Chat\Enums\MessageRole;
@@ -335,7 +336,8 @@ class ConversationMessageStore extends KanvasMessageStore
 
         // A private turn (an injected wake instruction) hides only the user side; the reply stays visible.
         $isUserTurn = $role === MessageRole::USER->value;
-        $isPublic = $this->privateUserTurn && $isUserTurn ? 0 : 1;
+        $joined = ReadsThreadInboxMiddleware::joinedRunningTurn($message);
+        $isPublic = $this->privateUserTurn && $isUserTurn && ! $joined ? 0 : 1;
 
         $meta = $message->jsonSerialize();
         unset(
@@ -346,10 +348,15 @@ class ConversationMessageStore extends KanvasMessageStore
             $meta['tools'],
             $meta['__meta'][KanvasHistoryTrimmer::FOLDED_IDS],
             $meta['__meta'][SentAt::METADATA],
+            $meta['__meta'][ReadsThreadInboxMiddleware::JOINED_MEDIA],
         );
         $kind = ConversationMessageKindEnum::of($message);
 
-        $turnMedia = $isUserTurn ? $this->turnMedia : [];
+        $turnMedia = match (true) {
+            $joined => $message->getMetadata(ReadsThreadInboxMiddleware::JOINED_MEDIA),
+            $isUserTurn => $this->turnMedia,
+            default => [],
+        };
         $attachments = array_map(
             static fn (string $url): array => ['url' => $url, 'caption' => ''],
             array_values($turnMedia),

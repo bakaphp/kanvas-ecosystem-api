@@ -43,6 +43,8 @@ final class ReviewConversationAction
             conversation: $this->conversation,
             findings: [...$findings, ...$read['findings']],
             aiVerdict: $read['verdict'],
+            lesson: $read['lesson'],
+            model: $read['model'],
         );
     }
 }

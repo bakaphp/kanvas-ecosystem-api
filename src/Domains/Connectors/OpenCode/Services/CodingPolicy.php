@@ -33,6 +33,17 @@ class CodingPolicy
         - Run the repository's own tests and linters for the code you touched, when they exist.
         POLICY;
 
+    /** Sent with the repository's own review (`CodingRecipe::$review`) once the work is written. */
+    public const string REVIEW_REQUEST = <<<'REVIEW'
+        Your change is written. Before Kanvas pushes it, review it the way this repository asks, below. Look only at
+        your own change, fix what you find, and run the tests it touches again if you changed anything. Then end
+        your turn: the push follows.
+        REVIEW;
+
+    /** Added to the handoff request of a job that was reviewed. */
+    public const string REVIEW_HANDOFF = 'Also add "review": ["what the review found and you fixed"] to the object, '
+        . 'an empty array when it found nothing.';
+
     /**
      * Asked once at the end of a session and stored OUTSIDE the container, so the learning survives the
      * container, its volume, and the task itself.
@@ -41,14 +52,34 @@ class CodingPolicy
         The work is finished. Reply with ONLY a JSON object, no prose and no code fences:
 
         {"title": "the pull request title: what changed, in under 70 characters",
-         "done": ["what you actually changed"],
+         "why": "one or two sentences: what was missing or wrong, and what is better now",
+         "done": ["**Two or three words.** what you actually changed, and what it means for whoever uses it"],
          "remaining": ["what is left, if anything"],
          "decisions": [{"what": "the choice you made", "why": "the reason"}],
-         "gotchas": ["things the next agent on this repository should know"],
-         "tests": {"command": "what you ran", "passed": true, "summary": "e.g. 42 passed, or what failed"}}
+         "gotchas": ["a trap in this repository that a different task would hit too, and how to avoid it"],
+         "conventions": ["a rule of this repository that a review, a failed check or a correction taught you"],
+         "helped": ["a line of .kanvas/context.md that saved you time, copied word for word"],
+         "tests": {"command": "what you ran", "passed": true, "summary": "e.g. 42 passed, or what failed",
+                   "output": "the last lines it printed, copied exactly, 15 lines at most"}}
 
-        Keep every entry to one short sentence. Omit an array rather than padding it. Omit "tests" when you
-        ran none. "passed" is true, false when tests ran and failed, or null when they could not run at all
-        (a missing runner, a suite that would not start). Never report a failing run as passed.
+        Most of this becomes the pull request a person reads, so write it for someone who has not seen the code:
+        plain words, one or two short sentences per entry, one entry per change that matters, never one per
+        file. Omit an array rather than padding it. What this run did, checked or found is never a gotcha or a
+        convention.
+
+        Omit "tests" when you ran none. "passed" is true, false when tests ran and failed, or null when they
+        could not run at all (a missing runner, a suite that would not start). Never report a failing run as
+        passed.
         HANDOFF;
+
+    /** Asked of a run stopped at its limit. */
+    public const string STOPPED_RUN_REQUEST = <<<'STOPPED'
+        You were stopped at this job's limit. Do no more work and call no tools. Reply with ONLY a JSON object, no
+        prose and no code fences:
+
+        {"gotchas": ["what about this repository held you up, and what the next agent should do instead"]}
+
+        Three entries at most, one or two short sentences each, true for any task here and not only this one. An
+        empty array when nothing about the repository was the cause.
+        STOPPED;
 }
