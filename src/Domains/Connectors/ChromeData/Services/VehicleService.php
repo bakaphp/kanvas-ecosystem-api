@@ -178,7 +178,7 @@ class VehicleService
      */
     protected function parseEquipment(object $response, array $styles): array
     {
-        $styleIds = array_filter(array_map(fn (object $style): ?int => $style->id ?? null, $styles));
+        $styleIds = array_filter(array_map(fn (object $style): mixed => $style->id ?? null, $styles));
         $isCertain = fn (object $item): bool => array_diff($styleIds, (array) ($item->styleId ?? $styleIds)) === [];
         $equipment = ['Technical' => [], 'Safety' => [], 'Other' => [], 'Interior' => [], 'Exterior' => []];
 

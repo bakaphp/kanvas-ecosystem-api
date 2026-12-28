@@ -192,11 +192,15 @@ class Variants extends BaseModel implements EntityIntegrationInterface, ProductI
 
     public function defaultChannelPrice(): ?float
     {
-        $price = $this->channels
-            ->first(fn ($channel): bool => (bool) $channel->is_default && (bool) $channel->pivot?->is_published)
-            ?->pivot?->price;
+        $price = $this->publishedDefaultChannel()?->pivot?->price;
 
         return $price !== null ? (float) $price : null;
+    }
+
+    public function publishedDefaultChannel(): ?Channels
+    {
+        return $this->channels
+            ->first(fn ($channel): bool => (bool) $channel->is_default && (bool) $channel->pivot?->is_published);
     }
 
     private function flattenAttributeValue(mixed $value): string

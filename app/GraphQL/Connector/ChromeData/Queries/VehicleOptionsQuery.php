@@ -33,7 +33,7 @@ final class VehicleOptionsQuery
 
         return $variant === null
             ? []
-            : collect(VehicleOptionsService::forVin($app, $channel->company, (string) $variant->sku))
+            : collect(VehicleOptionsService::forVariant($variant))
                 ->map(fn (array $items, string $name): array => ['name' => $name, 'items' => $items])
                 ->values()
                 ->all();

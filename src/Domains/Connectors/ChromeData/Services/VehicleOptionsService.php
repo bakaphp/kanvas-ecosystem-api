@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\ChromeData\Services;
 
-use Baka\Contracts\AppInterface;
-use Baka\Contracts\CompanyInterface;
 use Kanvas\Connectors\ChromeData\Enums\ConfigurationEnum;
+use Kanvas\Inventory\Variants\Models\Variants;
 use Throwable;
 
 /**
@@ -18,14 +17,16 @@ final class VehicleOptionsService
     /**
      * @return array<string, list<string>> by heading
      */
-    public static function forVin(AppInterface $app, CompanyInterface $company, string $vin): array
+    public static function forVariant(Variants $variant): array
     {
-        if ($vin === '' || empty($company->get(ConfigurationEnum::ACCOUNT_NUMBER->value))) {
+        $vin = (string) $variant->sku;
+
+        if ($vin === '' || empty($variant->company->get(ConfigurationEnum::ACCOUNT_NUMBER->value))) {
             return [];
         }
 
         try {
-            return new VehicleService($app, $company)->getVehicleInfoByVin($vin)?->equipment ?? [];
+            return new VehicleService($variant->app, $variant->company)->getVehicleInfoByVin($vin)?->equipment ?? [];
         } catch (Throwable $exception) {
             report($exception);
 

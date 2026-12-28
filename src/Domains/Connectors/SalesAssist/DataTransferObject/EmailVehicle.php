@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\SalesAssist\DataTransferObject;
 
+use Baka\Support\Number;
 use Baka\Support\Str;
 use Kanvas\Filesystem\Enums\MediaTypeEnum;
 use Kanvas\Filesystem\Models\FilesystemEntities;
@@ -30,7 +31,6 @@ final readonly class EmailVehicle
         public ?string $engine,
         public ?string $transmission,
         public ?string $stockNumber,
-        public ?string $body,
         public ?string $comments,
         public ?string $link
     ) {
@@ -51,12 +51,11 @@ final readonly class EmailVehicle
         return new self(
             title: $text('make') !== null && $text('model') !== null ? $name : (string) $variant->name,
             photos: self::photosOf($variant),
-            mileage: $miles > 0 ? number_format($miles) . ' miles' : null,
+            mileage: $miles > 0 ? Number::format($miles) . ' miles' : null,
             color: $text('color'),
             engine: $text('engine'),
             transmission: $text('transmission'),
             stockNumber: $text('stock_number'),
-            body: $text('body'),
             comments: self::plainText((string) $variant->description),
             link: $link,
         );

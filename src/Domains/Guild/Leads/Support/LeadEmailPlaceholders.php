@@ -53,7 +53,7 @@ final class LeadEmailPlaceholders
             return $content;
         }
 
-        if ($text === '' && $content->attachments === []) {
+        if (self::isEmpty($text) && $content->attachments === []) {
             throw new NothingToSendException(
                 'The message only had vehicle placeholders, and there was no vehicle to fill them with'
             );
@@ -66,19 +66,40 @@ final class LeadEmailPlaceholders
 
     public static function isAllThereIs(string $text): bool
     {
-        return trim($text) !== '' && self::remove($text, []) === '';
+        return trim($text) !== '' && self::isEmpty(self::remove($text, []));
     }
 
     /**
+     * Only the gap each placeholder leaves is closed: the rest of the text keeps its own spacing.
+     *
      * @param list<string> $filled
      */
     private static function remove(string $text, array $filled): string
     {
-        $without = str_replace(array_diff(self::provider()?->placeholders() ?? [], $filled), '', $text);
+        $unfilled = array_diff(self::provider()?->placeholders() ?? [], $filled);
+        $any = implode('|', array_map(fn (string $placeholder): string => preg_quote($placeholder, '/'), $unfilled));
 
-        return $without === $text
-            ? $text
-            : trim((string) preg_replace(['/\n{3,}/', '/ {2,}/'], ["\n\n", ' '], $without));
+        if ($any === '' || preg_match("/{$any}/", $text) !== 1) {
+            return $text;
+        }
+
+        return trim((string) preg_replace_callback(
+            "/\\s*(?:(?:{$any})\\s*)+/",
+            fn (array $gap): string => match (preg_match_all('/\R/', $gap[0])) {
+                0 => ' ',
+                1 => "\n",
+                default => "\n\n",
+            },
+            $text
+        ));
+    }
+
+    /**
+     * A message written as HTML still has the tags that were around the placeholder.
+     */
+    private static function isEmpty(string $text): bool
+    {
+        return trim(strip_tags($text, '<img>')) === '';
     }
 
     /**

@@ -20,6 +20,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\Communication\DeliverConversationMessageAction;
 use Kanvas\Guild\Leads\Activities\DeliverHumanReplyActivity;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Social\Channels\Events\ChannelMessageUpdatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -403,6 +404,21 @@ final class PeopleContactMessageTest extends TestCase
         $this->assertStringStartsWith("Hi!\n\nCall me", $this->transport->sent[0]['text']);
         $this->assertStringNotContainsString('VEHICLE', $this->transport->sent[0]['text']);
         $this->assertSame([[], []], array_column($message->fresh()->message['email_blocks'], 'items'));
+    }
+
+    public function testAFirstTextOfAPlaceholderAndAPhotoStillCarriesTheOptOutClause(): void
+    {
+        $person = $this->personWithCellphone('+18095550841');
+        $this->leadOf($person);
+        $second = $this->contactOf($person, '+18095550842');
+        Queue::fake();
+        $message = $this->write($person, $second, '[SIMILAR VEHICLES]');
+        $message->addFileFromUrl('https://photos.example.com/car.jpg', 'car.jpg', $this->currentApp());
+
+        $this->runRule($message);
+
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertSame(SmsOptOutNoticeService::NOTICE, $this->transport->sent[0]['text']);
     }
 
     public function testATextOfNothingButPlaceholdersIsNotSentAsTheOptOutClauseAlone(): void

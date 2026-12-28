@@ -13,7 +13,6 @@ use Kanvas\Connectors\SalesAssist\PriceDisclosure\Services\VehiclePriceService;
 use Kanvas\Connectors\ShortIo\Services\ShortIoConfigurationService;
 use Kanvas\Guild\Leads\Contracts\LeadEmailBlocks;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Override;
 
@@ -42,7 +41,10 @@ final class VehicleEmailBlocks implements LeadEmailBlocks
     #[Override]
     public function blocksFor(Lead $lead, string $text): array
     {
-        $asked = array_filter($this->placeholders(), fn (string $placeholder): bool => str_contains($text, $placeholder));
+        $asked = array_filter(
+            $this->placeholders(),
+            fn (string $placeholder): bool => str_contains($text, $placeholder)
+        );
 
         if ($asked === []) {
             return [];
@@ -54,18 +56,20 @@ final class VehicleEmailBlocks implements LeadEmailBlocks
         $blocks = [];
 
         if ($variant !== null && in_array(self::REQUESTED_VEHICLE, $asked, true)) {
-            $requested = EmailVehicle::fromVariant($variant, $this->pageOf($lead, $variant));
+            $requested = EmailVehicle::fromVariant($variant, $this->pageOf($variant));
             $blocks[self::REQUESTED_VEHICLE] = [
                 'html' => $this->render('requested-vehicle', [
                     'vehicle' => $requested,
-                    'options' => VehicleOptionsService::forVin($lead->app, $lead->company, (string) $variant->sku),
+                    'options' => VehicleOptionsService::forVariant($variant),
                 ]),
                 'text' => $requested->summary(),
                 'items' => [$requested->item()],
             ];
         }
 
-        $similar = in_array(self::SIMILAR_VEHICLES, $asked, true) ? $this->similarVehicles($lead, $variant, $interest) : [];
+        $similar = in_array(self::SIMILAR_VEHICLES, $asked, true)
+            ? $this->similarVehicles($lead, $variant, $interest)
+            : [];
 
         if ($similar !== []) {
             $blocks[self::SIMILAR_VEHICLES] = [
@@ -93,12 +97,10 @@ final class VehicleEmailBlocks implements LeadEmailBlocks
      * The car's page on the customer site. It reads the dealer's default channel, so a car that is
      * not listed there has none.
      */
-    private function pageOf(Lead $lead, Variants $variant): ?string
+    private function pageOf(Variants $variant): ?string
     {
-        $site = ShortIoConfigurationService::linkPageBaseUrl($lead->app, $lead->company);
-        $channel = $variant->channels->first(
-            fn (Channels $channel): bool => (bool) $channel->is_default && (bool) $channel->pivot?->is_published
-        );
+        $site = ShortIoConfigurationService::linkPageBaseUrl($variant->app, $variant->company);
+        $channel = $variant->publishedDefaultChannel();
 
         return $site !== '' && $channel !== null && $variant->sku !== null
             ? $site . '/vehicle/' . rawurlencode($variant->sku) . '?dealer=' . $channel->uuid
@@ -124,15 +126,20 @@ final class VehicleEmailBlocks implements LeadEmailBlocks
             company: $lead->company
         )
             ->where('products_variants.is_published', true)
-            ->with('channels')
+            ->with(['attributes', 'channels'])
             ->orderByDesc('products_variants.id')
-            ->limit(self::SIMILAR_VEHICLES_READ)
             ->get()
+            ->filter(fn (Variants $variant): bool => $this->loadedValue($variant, 'body') !== null)
             ->sortBy(fn (Variants $variant): array => [
                 $variant->defaultChannelPrice() > 0 ? 0 : 1,
-                $wanted->year > 0 ? abs($wanted->year - (int) $variant->getAttributeBySlug('year')?->value) : 0,
+                $wanted->year > 0 ? abs($wanted->year - (int) $this->loadedValue($variant, 'year')) : 0,
             ])
-            ->first(fn (Variants $variant): bool => $variant->getAttributeBySlug('body') !== null);
+            ->first();
+    }
+
+    private function loadedValue(Variants $variant, string $slug): mixed
+    {
+        return $variant->getRelation('attributes')->firstWhere('slug', $slug)?->value;
     }
 
     /**
@@ -143,9 +150,9 @@ final class VehicleEmailBlocks implements LeadEmailBlocks
     private function similarVehicles(Lead $lead, ?Variants $requested, array $interest): array
     {
         $reference = $requested ?? $this->nearestOfTheSameModel($lead, $interest);
-        $body = $reference !== null ? EmailVehicle::fromVariant($reference)->body : null;
+        $body = $reference?->getAttributeBySlug('body')?->value;
 
-        if ($body === null) {
+        if (! is_string($body) || trim($body) === '') {
             return [];
         }
 
@@ -170,11 +177,14 @@ final class VehicleEmailBlocks implements LeadEmailBlocks
             ->selectRaw('ABS(listing.price - ?) as price_gap', [$price])
             ->when($price > 0, fn (Builder $query): Builder => $query->orderBy('price_gap'))
             ->orderByDesc('products_variants.id')
+            ->with('channels')
             ->limit(self::SIMILAR_VEHICLES_READ)
             ->get();
 
-        return $candidates->lazy()
-            ->map(fn (Variants $variant): EmailVehicle => EmailVehicle::fromVariant($variant, $this->pageOf($lead, $variant)))
+        // Listed from two warehouses, a vehicle comes once per listing.
+        return $candidates->unique('id')
+            ->lazy()
+            ->map(fn (Variants $variant): EmailVehicle => EmailVehicle::fromVariant($variant, $this->pageOf($variant)))
             ->filter(fn (EmailVehicle $vehicle): bool => $vehicle->photos !== [])
             ->take(self::SIMILAR_VEHICLES_SHOWN)
             ->values()

@@ -11,6 +11,8 @@ use Kanvas\Connectors\ChromeData\DataTransferObject\VehicleData;
 use Kanvas\Connectors\ChromeData\Enums\ConfigurationEnum;
 use Kanvas\Connectors\ChromeData\Services\VehicleService;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
+use ReflectionProperty;
 use Tests\TestCase;
 
 final class VehicleServiceTest extends TestCase
@@ -101,6 +103,7 @@ final class VehicleServiceTest extends TestCase
         $this->assertEquals('Gasoline', $result->engine->fuelType);
     }
 
+    #[Group('serial')]
     public function testTheEquipmentIsWhatEveryTrimTheVinFitsHas(): void
     {
         $app = app(Apps::class);
@@ -114,7 +117,7 @@ final class VehicleServiceTest extends TestCase
 
         $mockClient = Mockery::mock(Client::class);
         $mockClient->shouldReceive('describeVehicleByVin')->once()->andReturn((object) [
-            'style' => [(object) ['id' => 1], (object) ['id' => 2]],
+            'style' => [(object) ['id' => '1'], (object) ['id' => 2]],
             'standard' => [
                 $standard('MECHANICAL', '17.4 Gal. Fuel Tank', [1, 2]),
                 $standard('SAFETY-INTERIOR', 'Back-Up Camera', [1, 2]),
@@ -133,7 +136,7 @@ final class VehicleServiceTest extends TestCase
         ]);
 
         $service = new VehicleService($app);
-        new \ReflectionProperty($service, 'client')->setValue($service, $mockClient);
+        new ReflectionProperty($service, 'client')->setValue($service, $mockClient);
 
         $this->assertSame([
             'Technical' => ['17.4 Gal. Fuel Tank'],

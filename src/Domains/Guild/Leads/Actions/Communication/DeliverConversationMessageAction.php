@@ -147,7 +147,7 @@ final class DeliverConversationMessageAction
             $lead->setContactStatus(LeadGroupStatusEnum::CONTACTED);
         }
 
-        $body = $this->bodyToSend($medium, $content);
+        $body = $this->bodyToSend($medium, $content, $files->isNotEmpty());
 
         $sender = new SendMessageToLeadAction($lead)->inConversationOn($connection);
 
@@ -274,7 +274,7 @@ final class DeliverConversationMessageAction
             $result = $this->sendToPerson(
                 $people,
                 $recipient,
-                $this->bodyToSend($medium, $content),
+                $this->bodyToSend($medium, $content, $files->isNotEmpty()),
                 $title ?? Str::trimToNull($this->message->message['subject'] ?? null),
                 $files,
                 $connection
@@ -390,15 +390,7 @@ final class DeliverConversationMessageAction
 
         if ($outcome !== []) {
             // An accepted send is not pushed, and whoever has the conversation open still sees the placeholders.
-            $this->message->channels->each(fn (Channel $channel) => ChannelMessageUpdatedEvent::dispatch(
-                $this->message->id,
-                $this->message->slug,
-                $channel->id,
-                $channel->slug,
-                $channel->apps_id,
-                $channel->entity_namespace,
-                $channel->entity_id
-            ));
+            ChannelMessageUpdatedEvent::dispatchOnChannelsOf($this->message);
         }
     }
 
@@ -417,7 +409,7 @@ final class DeliverConversationMessageAction
      * The message as it leaves, marked as leaving: the first text of a conversation carries the
      * opt-out clause.
      */
-    private function bodyToSend(string $medium, string $content): string
+    private function bodyToSend(string $medium, string $content, bool $hasFiles): string
     {
         // A WhatsApp message written here comes back through the provider's webhook as our own;
         // the one that started it is hidden so the conversation shows it once.
@@ -428,8 +420,11 @@ final class DeliverConversationMessageAction
 
         $this->message->addTag('engagement');
 
-        // The clause alone is not a message: a text of nothing but placeholders is refused by the send.
-        return $medium === LeadCommunicationChannelEnum::SMS->value && ! LeadEmailPlaceholders::isAllThereIs($content)
+        // The clause alone is not a message: a text of nothing but placeholders is refused by the send,
+        // unless a file goes with it.
+        $leaves = $hasFiles || ! LeadEmailPlaceholders::isAllThereIs($content);
+
+        return $medium === LeadCommunicationChannelEnum::SMS->value && $leaves
             ? SmsOptOutNoticeService::appendIfFirstOutbound($this->channel, $content, $this->message)
             : $content;
     }

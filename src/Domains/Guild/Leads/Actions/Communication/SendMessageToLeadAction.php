@@ -772,7 +772,10 @@ class SendMessageToLeadAction
                 campaignRecipientId: $this->campaignRecipient?->getId(),
                 trackOpens: true,
                 important: $this->important,
-                blocks: array_map(fn (array $block): array => ['html' => $block['html'], 'text' => $block['text']], $blocks)
+                blocks: array_map(
+                    fn (array $block): array => ['html' => $block['html'], 'text' => $block['text']],
+                    $blocks
+                )
             ),
             fromAgent: $this->speakingAgent,
             signatureOwner: $this->signatureOwner,

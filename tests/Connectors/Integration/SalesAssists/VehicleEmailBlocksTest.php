@@ -234,6 +234,31 @@ final class VehicleEmailBlocksTest extends TestCase
         $this->assertSame(['Sentra', 'Civic', 'Corolla', 'Camry'], $this->similarModels($lead));
     }
 
+    public function testACarListedFromTwoWarehousesIsSuggestedOnce(): void
+    {
+        $lead = $this->lead($this->vehicle('C-Class', 12958));
+        $civic = $this->vehicle('Civic', 18998);
+        $this->vehicle('Corolla', 19998);
+
+        $listing = VariantsChannels::where('products_variants_id', $civic->getId())->firstOrFail();
+        $stock = VariantsWarehouses::findOrFail($listing->product_variants_warehouse_id);
+        $warehouse = Warehouses::findOrFail($stock->warehouses_id)->replicate(['uuid']);
+        $warehouse->forceFill(['name' => 'Second lot', 'is_default' => 0])->saveOrFail();
+        $secondStock = $stock->replicate()->forceFill(['warehouses_id' => $warehouse->getId()]);
+        $secondStock->saveOrFail();
+        VariantsChannels::create([
+            'product_variants_warehouse_id' => $secondStock->getId(),
+            'channels_id' => $listing->channels_id,
+            'products_variants_id' => $civic->getId(),
+            'warehouses_id' => $warehouse->getId(),
+            'price' => 18999,
+            'discounted_price' => 0,
+            'is_published' => 1,
+        ]);
+
+        $this->assertSame(['Civic', 'Corolla'], $this->similarModels($lead));
+    }
+
     public function testACarThatCannotBeSoldFromAPictureIsNotSuggested(): void
     {
         $lead = $this->lead($this->vehicle('C-Class', 12958));
