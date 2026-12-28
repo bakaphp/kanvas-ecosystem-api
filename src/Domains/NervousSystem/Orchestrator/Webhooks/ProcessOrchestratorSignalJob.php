@@ -108,7 +108,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
 
         // A meeting with a customer is about that customer as a whole, and one with a single project
         // (or none) has nothing to fan out across — route the signal whole.
-        if ($records !== [] || count($candidates) <= 1) {
+        if ($records !== [] || count($candidates) <= 1 || ! $signal->kind->coversSeveralTopics()) {
             return $this->route($signal, $candidates, $records);
         }
 
