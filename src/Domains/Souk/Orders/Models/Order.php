@@ -301,34 +301,6 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
     }
 
     /**
-     * An order worked by someone outside its company: the technician on it or, while nobody has taken
-     * it, the ones it was offered to.
-     */
-    public static function findWorkedBy(int $id, Users $user, Apps $app): ?self
-    {
-        $order = self::query()
-            ->fromApp($app)
-            ->notDeleted()
-            ->find($id);
-
-        return $order?->isWorkedBy($user) ? $order : null;
-    }
-
-    private function isWorkedBy(Users $user): bool
-    {
-        if (! $this->orderType?->isUpdatableAfterPayment()) {
-            return false;
-        }
-
-        $metadata = is_array($this->metadata) ? $this->metadata : [];
-        $case = $metadata['assistance_case'] ?? $metadata['data']['assistance_case'] ?? [];
-        $assignedId = (int) ($case['mechanic']['user_id'] ?? 0);
-        $workerIds = $assignedId > 0 ? [$assignedId] : (array) ($case['notified_mechanic_ids'] ?? []);
-
-        return in_array($user->getId(), array_map('intval', $workerIds), true);
-    }
-
-    /**
      * The orders this user may pay: the ones they can open, and any order of a company they are a
      * member of, because a corporate order is often opened by someone else.
      */

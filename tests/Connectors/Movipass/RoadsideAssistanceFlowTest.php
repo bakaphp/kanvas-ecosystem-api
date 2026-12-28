@@ -393,6 +393,35 @@ final class RoadsideAssistanceFlowTest extends TestCase
         $this->assertArrayNotHasKey('mechanic', $order->refresh()->metadata['assistance_case']);
     }
 
+    public function testRetryingAnAcceptThatRolledBackKeepsThePinOnTheCase(): void
+    {
+        Notification::fake();
+        $order = $this->paidOrderAwaitingOperator();
+        $this->setAssistanceCase($order, ['notified_mechanic_ids' => [$this->authUser->getId()]]);
+
+        OrderStatusTransitions::where('from_status_id', $this->statusId(MovipassOrderStatusEnum::PROVIDER_ASSIGNED))
+            ->where('to_status_id', $this->statusId(MovipassOrderStatusEnum::DISPATCHED))
+            ->delete();
+
+        try {
+            new AcceptOrderAssignmentAction($order, $this->authUser)->execute();
+            $this->fail('The accept reported success without dispatching the order');
+        } catch (ValidationException) {
+            $this->assertArrayNotHasKey('pin_hash', $order->refresh()->metadata['assistance_case']);
+        }
+
+        new SyncRoadsideAssistanceStatusesAction($this->apps)->execute();
+        $order = new AcceptOrderAssignmentAction($order, $this->authUser)->execute();
+
+        $assistanceCase = $order->refresh()->metadata['assistance_case'];
+        $this->assertNotEmpty($assistanceCase['pin']);
+        $this->assertSame($assistanceCase['pin'], (string) $order->get(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN->value));
+        $this->assertSame(
+            $assistanceCase['pin_hash'],
+            $order->get(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN_HASH->value)
+        );
+    }
+
     public function testOnlyMechanicsOfTheAppAreAvailable(): void
     {
         $outsider = Users::factory()->create();
