@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Sentry;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Sentry\Enums\ConfigurationEnum;
@@ -13,6 +14,7 @@ use Kanvas\Connectors\Sentry\SentrySignalAdapter;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Intelligence\NervousSystem\Orchestrator\Concerns\MakesMeetingRoutingFixtures;
 use Tests\TestCase;
 
@@ -63,6 +65,48 @@ class SentryHandlerTest extends TestCase
             (int) $company->get(ConfigurationEnum::DAILY_SIGNAL_CAP->value)
         );
         $this->assertSame(['webhook_url' => $receiver->getUrl()], $handler->persistedConfig());
+    }
+
+    #[Group('serial')]
+    public function testRollbackPreservesConnectedIntegration(): void
+    {
+        $migration = require database_path('migrations/Workflow/2026_12_21_100000_add_sentry_integration.php');
+        $migration->up();
+        $workflow = DB::connection('workflow');
+        $id = $workflow->table('integrations')->where('name', 'sentry')->where('apps_id', 0)->value('id');
+        $connection = [
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->freshCompany()->getId(),
+            'integrations_id' => $id,
+            'status_id' => $workflow->table('status')->where('apps_id', 0)->value('id'),
+            'region_id' => 0,
+        ];
+        $workflow->table('integration_companies')->insert($connection);
+
+        $migration->down();
+
+        $this->assertDatabaseHas('integrations', ['id' => $id], 'workflow');
+        $this->assertDatabaseHas('integration_companies', $connection, 'workflow');
+    }
+
+    public function testSetupRejectsAnInactiveReceiver(): void
+    {
+        $company = $this->freshCompany();
+        $receiver = $this->receiver($company);
+        $receiver->is_active = false;
+        $receiver->save();
+        $handler = $this->handler($company, ['client_secret' => 'placeholder']);
+
+        try {
+            $handler->setup();
+            $this->fail('Setup must reject an inactive receiver.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('Activate the company orchestrator receiver', $e->getMessage());
+        }
+
+        $this->assertFalse((bool) $receiver->refresh()->is_active);
+        $this->assertSame([], $handler->persistedConfig());
+        $this->assertNull($company->get(ConfigurationEnum::CLIENT_SECRET->value));
     }
 
     public function testSetupTakesALevelAndACap(): void

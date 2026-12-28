@@ -35,11 +35,17 @@ class SentryHandler extends BaseIntegration
         $minLevel = $this->minLevel();
         $dailyCap = $this->dailyCap();
 
-        $this->webhookUrl = new ResolveOrchestratorReceiverAction(
+        $receiver = new ResolveOrchestratorReceiverAction(
             $this->app,
             $this->company,
             SignalSourceEnum::SENTRY
-        )->execute()->getUrl();
+        )->execute();
+
+        if (! $receiver->is_active) {
+            throw new ValidationException('Activate the company orchestrator receiver before connecting Sentry.');
+        }
+
+        $this->webhookUrl = $receiver->getUrl();
 
         $this->company->setEncrypted(ConfigurationEnum::CLIENT_SECRET->value, $secret);
         $this->company->set(ConfigurationEnum::MIN_LEVEL->value, $minLevel->value);

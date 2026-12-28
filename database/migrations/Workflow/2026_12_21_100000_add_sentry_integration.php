@@ -48,6 +48,7 @@ return new class () extends Migration {
         DB::connection('workflow')->table('integrations')
             ->where('name', self::NAME)
             ->where('apps_id', 0)
+            ->whereNotIn('id', DB::connection('workflow')->table('integration_companies')->select('integrations_id'))
             ->delete();
     }
 };

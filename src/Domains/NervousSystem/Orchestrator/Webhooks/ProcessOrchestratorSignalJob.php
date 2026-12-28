@@ -29,6 +29,7 @@ use Kanvas\NervousSystem\Orchestrator\Signals\Actions\StoreSignalFileAction;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Project\Actions\IngestToProjectAction;
+use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectStatusEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
@@ -217,6 +218,10 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     private function decide(InboundSignal $signal, array $candidates, array $records = []): RoutingDecision
     {
         $decision = new RouteSignalAction($signal, $this->receiver->app)->execute($candidates, $records);
+
+        if ($signal->kind === ProjectIngestTypeEnum::ERROR_REPORT && $decision->outcome === RoutingOutcomeEnum::DROP) {
+            return RoutingDecision::triage($decision->confidence, $decision->reason);
+        }
 
         if ($this->internalOnly && $decision->outcome === RoutingOutcomeEnum::TRIAGE) {
             return RoutingDecision::drop(sprintf('Internal %s, no project match.', $signal->kind->noun()));

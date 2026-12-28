@@ -26,7 +26,7 @@ the orchestrator reaches the adapter through `nervous-system.signal_sources`, ne
    delivery is answered 401.
 4. The company needs open projects for the orchestrator to route to, ideally one per codebase with a
    title and objective that name the Sentry project, since the classifier matches on them. With no
-   confident match the report waits in the orchestrator's Inbox for a person, like any other signal.
+   confident match, even when there are no open projects, the report waits in the orchestrator's Inbox for a person.
 
 ## Settings
 
