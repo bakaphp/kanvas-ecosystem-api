@@ -64,7 +64,12 @@ class CreateLeadCampaignTool extends Tool
                 required: true,
                 items: new ToolProperty(name: 'person_id', type: PropertyType::INTEGER, description: 'A person id.'),
             ),
-            new ToolProperty(name: 'message', type: PropertyType::STRING, description: 'The message body to send to every recipient.', required: true),
+            new ToolProperty(
+                name: 'message',
+                type: PropertyType::STRING,
+                description: 'The message body. Tags such as {{ people.firstname }} are filled in for each recipient.',
+                required: true,
+            ),
             new ToolProperty(name: 'subject', type: PropertyType::STRING, description: 'Email subject line.', required: false),
             new ToolProperty(name: 'schedule_at', type: PropertyType::STRING, description: 'Optional future date-time (e.g. "2026-08-10 09:00") to schedule the send. Omit to send now.', required: false),
             new ToolProperty(

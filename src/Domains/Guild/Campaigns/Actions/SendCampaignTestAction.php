@@ -8,10 +8,9 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\DataTransferObject\CampaignAudience;
 use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Guild\Campaigns\Exceptions\CampaignTestNotSentException;
-use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
+use Kanvas\Guild\Campaigns\Support\CampaignComposer;
 use Kanvas\Guild\Customers\Actions\Communication\SendEmailToPeopleAction;
 use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Templates\Support\PlainData;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -37,34 +36,20 @@ class SendCampaignTestAction
             throw new ValidationException('A test send is for email campaigns.');
         }
 
+        CampaignComposer::assertTagsAreValid($this->draft);
+
         $audience = new ResolveCampaignAudienceAction($this->draft)->execute();
         $person = $audience->firstPerson();
         if ($person === null) {
             return ['person' => null, 'audience' => $audience];
         }
 
-        $row = $audience->eligible[0];
-        // A lead campaign's template can read the lead; the real send renders with it, so the test does too.
-        $lead = $this->draft->isForLeads() ? $audience->candidates->get((int) $row['lead_id']) : null;
-
         try {
-            new SendEmailToPeopleAction($person)->execute(
+            new SendEmailToPeopleAction($person)->sendComposed(
                 to: $this->to->email,
-                message: $this->draft->message,
-                subject: $this->draft->subject,
-                attachmentUrls: CampaignRecipient::mergeAttachmentUrls(
-                    $this->draft->attachmentUrls,
-                    $row['attachment_urls'] ?? [],
-                ),
-                templateName: $this->draft->templateName,
-                important: $this->draft->important,
+                content: new CampaignComposer($this->draft)->emailForFirst($audience),
                 fromAgent: $this->draft->agent,
                 signatureOwner: $this->draft->user,
-                variables: [
-                    ...($row['variables'] ?? []),
-                    ...($lead !== null ? ['lead' => PlainData::from($lead)] : []),
-                ],
-                trackOpens: false,
             );
         } catch (ValidationException $e) {
             throw new CampaignTestNotSentException('The test email could not be sent: ' . $e->getMessage());

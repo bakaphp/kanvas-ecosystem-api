@@ -6,6 +6,7 @@ namespace Kanvas\Guild\Campaigns\Actions;
 
 use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Guild\Campaigns\DataTransferObject\CampaignLaunch;
+use Kanvas\Guild\Campaigns\Support\CampaignComposer;
 
 class LaunchCampaignAction
 {
@@ -16,10 +17,14 @@ class LaunchCampaignAction
 
     public function execute(): CampaignLaunch
     {
+        CampaignComposer::assertTagsAreValid($this->draft);
+
         $audience = new ResolveCampaignAudienceAction($this->draft)->execute();
         if ($audience->isEmpty()) {
             return new CampaignLaunch(campaign: null, audience: $audience);
         }
+
+        new CampaignComposer($this->draft)->assertFillsInForFirst($audience);
 
         $draft = $this->draft;
         $campaign = new CreateBatchCampaignAction(

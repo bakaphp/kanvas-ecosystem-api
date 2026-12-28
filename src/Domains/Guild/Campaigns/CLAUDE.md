@@ -12,12 +12,12 @@ slot. `tests/Guild/Campaigns/` covers the job and the actions.
 | `create_people_campaign` (tool) | rows of `{person_id, variables, attachment_urls}`, plus a file matcher and `test_to` | each person gets something of their own |
 | `send_batch_message` (tool) | lead ids, email or SMS | a segment of leads |
 | `add_people_to_campaign` (tool) | people ids | append to a campaign still scheduled for the future |
-| GraphQL `leadCampaignAudience` / `createLeadCampaign` / `sendLeadCampaignTest` / `addPeopleToLeadCampaign` / `cancelLeadCampaign` | `LeadCampaignInput`: lead ids, or people ids and people rows, everything the tools take | the UI, admin only like the tools |
+| GraphQL `leadCampaignAudience` / `createLeadCampaign` / `leadCampaignPreview` / `sendLeadCampaignTest` / `addPeopleToLeadCampaign` / `cancelLeadCampaign` | `LeadCampaignInput`: lead ids, or people ids and people rows, everything the tools take | the UI, admin only like the tools |
 
 Each front builds a `CampaignDraft` and hands it to `ResolveCampaignAudienceAction` (every check, and who
 gets it: eligible, excluded with a reason, unmatched files; writes nothing), `LaunchCampaignAction`
-(resolve, then `CreateBatchCampaignAction`), `SendCampaignTestAction` or `AddPeopleToCampaignAction`. A
-new check goes in `ResolveCampaignAudienceAction`, never in a front. A template that does not exist
+(resolve, then `CreateBatchCampaignAction`), `PreviewCampaignEmailAction`, `SendCampaignTestAction` or
+`AddPeopleToCampaignAction`. A new check goes in `ResolveCampaignAudienceAction`, never in a front. A template that does not exist
 throws `CampaignTemplateNotFoundException`, so the tools can add "call create_template" for the model.
 
 Rules the resolver holds: leads or people, never both; people are email only, leads email or SMS;
@@ -122,6 +122,28 @@ version, so every edit asks again:
 - The content hash covers the template and its layout only. The subject and button live on the campaign and
   change only through this action, which always reopens the approval; a second writer would have to do the same.
 
+## Tags in the message and subject
+
+`{{ people.firstname }}` in `message` or `subject` is filled in per recipient by `CampaignComposer`, for email
+and SMS, and the filled-in text is what the history keeps. The job, the test send and `leadCampaignPreview` all
+compose there (`email()`), so they are the same email apart from open tracking; a new option goes in it, never
+in one of the three.
+
+- `TemplateSandbox::renderMessage()` throws on a tag it cannot read, where `render()` returns the source.
+  `assertTagsAreValid()` refuses it on preview, test and create, not in `ResolveCampaignAudienceAction`: the
+  UI counts the audience while the message is half typed. A tag can also compile and fail once filled in
+  (`people.firstname|date`), so create renders the first recipient too, and the job fills in both the message
+  and the subject before it sends: a failure after would lose the history of a text already gone.
+- A name nobody has prints blank; the preview returns it in `unknown_tags`. An empty date prints blank as well,
+  in messages only: saved templates keep Twig's "empty means now".
+- The email carries the text twice: `Content::$text` plain (history, the plain-text part) and
+  `EmailOptions::$html`, from `TemplateSandbox::renderMessageHtml()`. A value never passes through Markdown there:
+  people type their own names on public forms, and one written as a link would be a link in our email.
+- `campaignVariables` (`CampaignVariableService`) lists what an author can type. Custom field names come from the
+  company's newest 200 people; every name ever used is a scan of seconds on a large company.
+- The preview stops at the first eligible recipient (`ResolveCampaignAudienceAction::first()`), the one with the
+  lowest id, which is also the one the test uses.
+
 ## What a recipient row can carry
 
 - `attachment_urls` — this person's own files. The job sends the campaign's shared list first, then
@@ -172,7 +194,7 @@ passes it as `Tracking` on every channel, `SendEmailToPeopleAction` through `Ema
   not skipped during it.
 - Don't let `variables` reach the template unflattened: the sandbox gets arrays only, and
   `TemplateSandbox` refuses methods, so a model in `variables` would be a leak, not a feature.
-- Don't render the subject per recipient here; it is a plain string on the campaign.
+- Don't fill tags in `EmailComposer`: agent replies go through it too, and their text is not a template.
 
 ## Delivery — `ProcessCampaignJob`
 

@@ -136,7 +136,9 @@ input LeadCampaignInput {
     people: [LeadCampaignPersonInput!]
     "email (default) or sms. SMS goes to leads only."
     channel: String
+    "Tags are filled in for each recipient, as in message."
     subject: String
+    "Tags such as {{ people.firstname }} are filled in for each recipient; campaignVariables lists them."
     message: String!
     "A templates row name; omit for the default look. Email only."
     template_name: String
@@ -183,6 +185,26 @@ type LeadCampaignTest {
     audience: LeadCampaignAudience!
 }
 
+type LeadCampaignPreview {
+    subject: String!
+    html: String!
+    "The first person who would get it, whose details fill the email."
+    rendered_for: People!
+    "Tags in the message or subject that name nothing, usually a typo. They come out blank."
+    unknown_tags: [String!]!
+}
+
+type CampaignVariable {
+    "What to type, such as people.firstname."
+    name: String!
+    label: String!
+    example: String
+    "Can be used in the message and subject."
+    in_message: Boolean!
+    "Can be used in an email template."
+    in_template: Boolean!
+}
+
 type LeadCampaignAddResult {
     campaign: LeadCampaign!
     added: Int!
@@ -204,6 +226,16 @@ extend type Query @guardByAdmin {
     leadCampaignAudience(input: LeadCampaignInput!): LeadCampaignAudience!
         @field(
             resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\LeadCampaignAudienceQuery@audience"
+        )
+    "The email as its first eligible recipient would get it. Email only; sends and saves nothing."
+    leadCampaignPreview(input: LeadCampaignInput!): LeadCampaignPreview!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\LeadCampaignPreviewQuery@preview"
+        )
+    "What an author can use in a campaign. recipient_type: lead, people or user."
+    campaignVariables(recipient_type: String!): [CampaignVariable!]!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\CampaignVariablesQuery@variables"
         )
 }
 

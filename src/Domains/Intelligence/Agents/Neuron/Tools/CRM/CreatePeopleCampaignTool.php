@@ -68,7 +68,7 @@ class CreatePeopleCampaignTool extends Tool
             new ToolProperty(
                 name: 'message',
                 type: PropertyType::STRING,
-                description: 'The message body, available to the template as `content`.',
+                description: 'The message body, available to the template as `content`. Tags such as {{ people.firstname }} are filled in for each recipient.',
                 required: true,
             ),
             new ToolProperty(

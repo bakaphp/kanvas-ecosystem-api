@@ -157,7 +157,7 @@ final class EmailComposer
         $notification = new Blank(
             $this->template(),
             [
-                'content' => MarkdownEmailRenderer::toEmailHtml($this->content->text),
+                'content' => $this->textHtml(),
                 'lead' => $lead,
                 'people' => $people,
                 // Over the text and the person, under the sender's own keys: a campaign's
@@ -210,7 +210,7 @@ final class EmailComposer
     public function html(): string
     {
         if ($this->options->template === null) {
-            return self::writtenHtml($this->content->text, $this->signature());
+            return $this->textHtml() . ($this->signature()?->toHtml() ?? '');
         }
 
         return self::rendered(
@@ -232,14 +232,19 @@ final class EmailComposer
         }
     }
 
+    private function textHtml(): string
+    {
+        return $this->options->html ?? self::writtenHtml($this->content->text);
+    }
+
     public function plainText(): string
     {
         return self::writtenText($this->content->text, $this->signature());
     }
 
-    public static function writtenHtml(string $markdown, ?EmailSignature $signature = null): string
+    public static function writtenHtml(string $markdown): string
     {
-        return MarkdownEmailRenderer::toEmailHtml($markdown) . ($signature?->toHtml() ?? '');
+        return MarkdownEmailRenderer::toEmailHtml($markdown);
     }
 
     public static function writtenText(string $text, ?EmailSignature $signature = null): string

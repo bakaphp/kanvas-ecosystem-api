@@ -7,10 +7,12 @@ namespace Kanvas\Guild\Campaigns\Delivery;
 use Illuminate\Database\Eloquent\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Campaigns\Support\CampaignClaims;
+use Kanvas\Guild\Campaigns\Support\CampaignComposer;
 use Kanvas\Guild\Campaigns\Support\CampaignHeartbeat;
 use Kanvas\Guild\Customers\Actions\Communication\SendEmailToPeopleAction;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
@@ -31,6 +33,7 @@ final class LeadPeopleCampaignDelivery implements CampaignDelivery
     private readonly string $channel;
     private readonly Users $manager;
     private readonly ?Agent $agent;
+    private readonly CampaignComposer $composer;
 
     public function __construct(
         private readonly Campaign $campaign,
@@ -40,6 +43,7 @@ final class LeadPeopleCampaignDelivery implements CampaignDelivery
         $this->channel = $campaign->channel;
         $this->manager = Users::getById($campaign->users_id, $this->app);
         $this->agent = $this->resolveSendingAgent();
+        $this->composer = new CampaignComposer(CampaignDraft::forSending($campaign, $this->manager, $this->agent));
     }
 
     public function deliver(Collection $claimed): int
@@ -86,17 +90,19 @@ final class LeadPeopleCampaignDelivery implements CampaignDelivery
 
             $action = new SendMessageToLeadAction($lead)
                 ->withSignatureOwner($this->manager)
-                ->markedImportant((bool) $this->campaign->is_important)
                 ->forCampaignRecipient($recipient);
 
-            if ($this->campaign->template_name !== null) {
-                $action->withEmailTemplate($this->campaign->template_name);
+            if ($this->channel === 'email') {
+                $email = $this->composer->email($lead, slot: $recipient);
+                $action->withComposedEmail($email);
             }
+            $message = isset($email) ? $email->text : $this->composer->message($lead);
+            // Before the send: a subject that cannot be filled in must not fail a text already gone.
+            $subject = $this->composer->subject($lead);
 
             $sent = $action->execute(
                 channel: $this->channel,
-                message: $this->campaign->message,
-                title: $this->campaign->subject,
+                message: $message,
                 to: $to,
                 fromAgent: $this->agent,
             );
@@ -113,10 +119,10 @@ final class LeadPeopleCampaignDelivery implements CampaignDelivery
             }
 
             $this->markSent($recipient, $to);
-            $this->recordOutboundMessage($lead, $to, $sent);
+            $this->recordOutboundMessage($lead, $to, $message, $subject, $sent);
 
             new RecordLeadNoteAction($lead)->execute(
-                $this->noteBody(),
+                $this->noteBody($message, $subject),
                 'campaign',
                 $this->manager,
                 false,
@@ -146,26 +152,25 @@ final class LeadPeopleCampaignDelivery implements CampaignDelivery
                 return CampaignRecipientStatusEnum::SENDING;
             }
 
-            $sent = new SendEmailToPeopleAction($people)->execute(
+            $variables = $recipient->variables ?? [];
+            $email = $this->composer->email(
+                $people,
+                $variables,
+                $recipient->attachment_urls ?? [],
+                $recipient,
+            );
+            $subject = $this->composer->subject($people, $variables);
+            $sent = new SendEmailToPeopleAction($people)->sendComposed(
                 to: $to,
-                message: $this->campaign->message,
-                subject: $this->campaign->subject,
-                attachmentUrls: CampaignRecipient::mergeAttachmentUrls(
-                    $this->campaign->attachment_urls ?? [],
-                    $recipient->attachment_urls ?? [],
-                ),
-                templateName: $this->campaign->template_name,
-                important: (bool) $this->campaign->is_important,
+                content: $email,
                 fromAgent: $this->agent,
                 signatureOwner: $this->manager,
-                campaignRecipient: $recipient,
-                variables: $recipient->variables ?? [],
             );
             $this->markSent($recipient, $to);
-            $this->recordOutboundMessage($people, $to, $sent);
+            $this->recordOutboundMessage($people, $to, $email->text, $subject, $sent);
 
             new RecordPeopleNoteAction($people)->execute(
-                $this->noteBody(),
+                $this->noteBody($email->text, $subject),
                 'campaign',
                 $this->manager,
                 false,
@@ -199,23 +204,26 @@ final class LeadPeopleCampaignDelivery implements CampaignDelivery
         return CampaignRecipientStatusEnum::FAILED;
     }
 
-    private function noteBody(): string
+    private function noteBody(string $message, ?string $subject): string
     {
-        return $this->campaign->subject !== null
-            ? $this->campaign->subject . "\n\n" . $this->campaign->message
-            : $this->campaign->message;
+        return $subject !== null ? $subject . "\n\n" . $message : $message;
     }
 
-    private function recordOutboundMessage(Lead|People $entity, string $to, array $providerResponse): void
-    {
+    private function recordOutboundMessage(
+        Lead|People $entity,
+        string $to,
+        string $message,
+        ?string $subject,
+        array $providerResponse
+    ): void {
         try {
             new PersistOutboundMessageAction(
                 entity: $entity,
                 user: $this->manager,
                 channelType: $this->channel,
                 recipient: $to,
-                content: $this->campaign->message,
-                subject: $this->campaign->subject,
+                content: $message,
+                subject: $subject,
                 fromAi: false,
                 tag: 'campaign',
             )->execute($providerResponse);
