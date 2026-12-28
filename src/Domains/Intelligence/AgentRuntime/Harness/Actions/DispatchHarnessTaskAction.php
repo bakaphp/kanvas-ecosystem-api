@@ -412,7 +412,7 @@ class DispatchHarnessTaskAction
                 AgentTaskSession::PLAN_ONLY => $this->planOnly,
                 AgentTaskSession::SETUP => $this->setup,
                 AgentTaskSession::ADOPTED_PULL_REQUEST => $this->adoptsPullRequest(),
-                AgentTaskSession::BASE_BRANCH => $this->startingBase() ?? $repository?->baseBranch,
+                AgentTaskSession::BASE_BRANCH => $this->startingBase($repository),
             ]),
             // Carries where this was asked for, so the outcome is reported back into that conversation
             // rather than only onto a plan board nobody is subscribed to.
@@ -443,12 +443,12 @@ class DispatchHarnessTaskAction
         return $this->pullRequest?->branch ?? $this->continues?->branch ?? $this->retryOf?->branch;
     }
 
-    /**
-     * Null for the repository's own. A pull request keeps the one it was opened against.
-     */
-    private function startingBase(): ?string
+    private function startingBase(?CodingRepository $repository): ?string
     {
-        return $this->pullRequest?->baseBranch ?? $this->continues?->baseBranch() ?? $this->baseBranch;
+        return $this->pullRequest?->baseBranch
+            ?? $this->continues?->baseBranch()
+            ?? $this->baseBranch
+            ?? $repository?->baseBranch;
     }
 
     private function adoptsPullRequest(): bool
@@ -574,14 +574,8 @@ class DispatchHarnessTaskAction
             return;
         }
 
-        $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
-
-        // Without a token, or on another host, the checkout is what finds out.
-        if ($token === null || GitHubClient::tryNormalizeRepository($repository->cloneUrl) === null) {
-            return;
-        }
-
-        if (! new GitHubRepositoryService($token, $repository->cloneUrl)->hasBranch($this->baseBranch)) {
+        // Where GitHub cannot be asked, the checkout is what finds out.
+        if ($this->gitHub($repository)?->hasBranch($this->baseBranch) === false) {
             throw new ValidationException(
                 'The branch "' . $this->baseBranch . '" could not be found in ' . $repository->slug . '.'
             );
@@ -614,18 +608,24 @@ class DispatchHarnessTaskAction
             );
         }
 
-        $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
-
-        if ($token === null) {
-            return;
-        }
-
-        if (new GitHubRepositoryService($token, $repository->cloneUrl)->isReadOnly()) {
+        if ($this->gitHub($repository)?->isReadOnly()) {
             throw new ValidationException(
                 'The agent\'s git token can read ' . $repository->slug . ' but not push to it, so the work could not '
                 . 'be delivered. An admin gives that account write access, or sets another CODING_GIT_TOKEN.'
             );
         }
+    }
+
+    /**
+     * Null when GitHub cannot be asked: no token, or a repository on another host.
+     */
+    private function gitHub(CodingRepository $repository): ?GitHubRepositoryService
+    {
+        $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
+
+        return $token === null || GitHubClient::tryNormalizeRepository($repository->cloneUrl) === null
+            ? null
+            : new GitHubRepositoryService($token, $repository->cloneUrl);
     }
 
     /**
