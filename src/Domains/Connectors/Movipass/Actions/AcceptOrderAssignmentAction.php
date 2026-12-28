@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\Movipass\Actions;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Connectors\Movipass\Concerns\InteractsWithAssistanceCase;
 use Kanvas\Connectors\Movipass\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Movipass\Enums\MovipassOrderStatusEnum;
 use Kanvas\Connectors\Movipass\Events\AssistanceAssignedEvent;
@@ -16,6 +17,8 @@ use Kanvas\Users\Models\Users;
 
 class AcceptOrderAssignmentAction
 {
+    use InteractsWithAssistanceCase;
+
     public function __construct(
         protected readonly Order $order,
         protected readonly Users $mechanic,
@@ -35,9 +38,8 @@ class AcceptOrderAssignmentAction
 
             $metadata = $order->metadata ?? [];
             $assistanceCase = $metadata['assistance_case'] ?? ($metadata['data']['assistance_case'] ?? []);
-            $notifiedIds = $assistanceCase['notified_mechanic_ids'] ?? [];
 
-            if (! in_array($this->mechanic->getId(), $notifiedIds, true)) {
+            if (! $this->wasNotified($assistanceCase, $this->mechanic->getId())) {
                 throw new ValidationException('Mechanic was not notified of this order');
             }
 
@@ -57,33 +59,25 @@ class AcceptOrderAssignmentAction
             ];
             $order->saveQuietly();
 
-            $order->transitionToStatus(
-                $this->mechanic,
-                MovipassOrderStatusEnum::PROVIDER_ASSIGNED->slug(),
-            );
-
-            $order->refresh();
+            $this->transitionOrFail($order, $this->mechanic, MovipassOrderStatusEnum::PROVIDER_ASSIGNED);
             new GenerateRoadsideAssistancePinAction($order)->execute();
 
             $order->refresh();
-            $order->transitionToStatus(
-                $this->mechanic,
-                MovipassOrderStatusEnum::DISPATCHED->slug(),
-            );
+            $this->transitionOrFail($order, $this->mechanic, MovipassOrderStatusEnum::DISPATCHED);
 
             return $order;
         });
 
         AssistanceAssignedEvent::dispatch($order, $this->mechanic);
 
-        $this->mechanic->notify(new RoadsideAssistanceStatusNotification(
+        $this->notifySafely($this->mechanic, new RoadsideAssistanceStatusNotification(
             $order,
             'Order assigned',
             'You have been assigned to a roadside assistance order.',
             MovipassOrderStatusEnum::DISPATCHED->slug(),
         ));
 
-        $order->user->notify(new RoadsideAssistanceStatusNotification(
+        $this->notifySafely($order->user, new RoadsideAssistanceStatusNotification(
             $order,
             'Mechanic assigned',
             'A mechanic has been assigned to your order and is on the way.',

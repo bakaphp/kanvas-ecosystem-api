@@ -30,7 +30,7 @@ class NotifyAvailableMechanicsAction
         $metadata = $this->order->metadata ?? [];
         $assistanceCase = $metadata['assistance_case'] ?? ($metadata['data']['assistance_case'] ?? []);
 
-        $mechanics = $this->mechanics ?? new GetAvailableMechanicsAction($this->excludeIds)->execute();
+        $mechanics = $this->mechanics ?? new GetAvailableMechanicsAction($this->app, $this->excludeIds)->execute();
 
         if ($mechanics->isEmpty()) {
             throw new ValidationException('No available mechanics to notify for this order');

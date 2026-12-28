@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Movipass\Concerns;
 
+use Baka\Users\Contracts\UserInterface;
 use Kanvas\Connectors\Movipass\Enums\MovipassOrderStatusEnum;
 use Kanvas\Connectors\Movipass\Enums\RoadsideAdditionalChargeStatusEnum;
 use Kanvas\Connectors\Movipass\Notifications\RoadsideAssistanceStatusNotification;
@@ -30,6 +31,33 @@ trait InteractsWithAssistanceCase
     {
         if ((int) ($assistanceCase['mechanic']['user_id'] ?? 0) !== $technician->getId()) {
             throw new ValidationException('You are not assigned to this order');
+        }
+    }
+
+    /**
+     * The notified ids have been stored both as ints and as strings.
+     */
+    protected function wasNotified(array $assistanceCase, int $userId): bool
+    {
+        return in_array($userId, array_map('intval', (array) ($assistanceCase['notified_mechanic_ids'] ?? [])), true);
+    }
+
+    /**
+     * Order::transitionToStatus() swallows a missing or undeclared transition, so without this check
+     * the order stays where it was while the caller reports success.
+     */
+    protected function transitionOrFail(Order $order, UserInterface $user, MovipassOrderStatusEnum $status): void
+    {
+        $fromSlug = $order->orderStatus?->slug;
+
+        $order->transitionToStatus($user, $status->slug());
+        $order->refresh();
+
+        if ($order->orderStatus?->slug !== $status->slug()) {
+            throw new ValidationException(
+                'Order ' . $order->getId() . ' could not transition from ' . ($fromSlug ?? 'no status')
+                . ' to ' . $status->slug() . ': the transition is not configured for this order type'
+            );
         }
     }
 

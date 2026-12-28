@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\Movipass\Actions;
 use Baka\Support\Geo;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
+use Kanvas\Connectors\Movipass\Concerns\InteractsWithAssistanceCase;
 use Kanvas\Connectors\Movipass\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Movipass\Enums\MovipassOrderStatusEnum;
 use Kanvas\Connectors\Movipass\Events\AssistanceAssignedEvent;
@@ -17,6 +18,8 @@ use Kanvas\Users\Models\Users;
 
 class AssignMechanicToOrderAction
 {
+    use InteractsWithAssistanceCase;
+
     public function __construct(
         protected readonly Order $order,
         protected readonly UserInterface $user,
@@ -32,7 +35,7 @@ class AssignMechanicToOrderAction
         if ($this->mechanic !== null) {
             $mechanic = $this->mechanic;
         } else {
-            $mechanics = new GetAvailableMechanicsAction()->execute();
+            $mechanics = new GetAvailableMechanicsAction($this->order->app)->execute();
 
             if ($mechanics->isEmpty()) {
                 throw new ValidationException('No available mechanics for this order');
@@ -66,21 +69,21 @@ class AssignMechanicToOrderAction
         $this->order->saveQuietly();
         $this->order->set(CustomFieldEnum::ORDER_MECHANIC_USERS_ID->value, $mechanic->getId());
 
-        $this->transitionTo(MovipassOrderStatusEnum::PROVIDER_ASSIGNED);
+        $this->transitionOrFail($this->order, $this->user, MovipassOrderStatusEnum::PROVIDER_ASSIGNED);
         new GenerateRoadsideAssistancePinAction($this->order)->execute();
         $this->order->refresh();
-        $this->transitionTo(MovipassOrderStatusEnum::DISPATCHED);
+        $this->transitionOrFail($this->order, $this->user, MovipassOrderStatusEnum::DISPATCHED);
 
         AssistanceAssignedEvent::dispatch($this->order, $mechanic);
 
-        $mechanic->notify(new RoadsideAssistanceStatusNotification(
+        $this->notifySafely($mechanic, new RoadsideAssistanceStatusNotification(
             $this->order,
             'Order assigned',
             'You have been assigned to a roadside assistance order.',
             MovipassOrderStatusEnum::DISPATCHED->slug(),
         ));
 
-        $this->order->user->notify(new RoadsideAssistanceStatusNotification(
+        $this->notifySafely($this->order->user, new RoadsideAssistanceStatusNotification(
             $this->order,
             'Mechanic assigned',
             'A mechanic has been assigned to your order and is on the way.',
@@ -88,25 +91,6 @@ class AssignMechanicToOrderAction
         ));
 
         return $mechanic;
-    }
-
-    /**
-     * Order::transitionToStatus() swallows a missing or undeclared transition, so without this check
-     * the order stays in awaiting_operator while the assignment reports success.
-     */
-    protected function transitionTo(MovipassOrderStatusEnum $status): void
-    {
-        $fromSlug = $this->order->orderStatus?->slug;
-
-        $this->order->transitionToStatus($this->user, $status->slug());
-        $this->order->refresh();
-
-        if ($this->order->orderStatus?->slug !== $status->slug()) {
-            throw new ValidationException(
-                'Order ' . $this->order->getId() . ' could not transition from ' . ($fromSlug ?? 'no status')
-                . ' to ' . $status->slug() . ': the transition is not configured for this order type'
-            );
-        }
     }
 
     protected function selectBestMechanic($mechanics, array $assistanceCase): Users
