@@ -5,24 +5,28 @@ declare(strict_types=1);
 namespace Kanvas\Approvals\Services;
 
 use Illuminate\Auth\Access\AuthorizationException;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
 use Throwable;
 
 /**
- * "Is this person the company's owner or one of its admins" — the authority both the approver
- * self-assign override and approval-policy edits are gated on.
- *
- * Membership is checked before the role: `isAdmin()` reads Bouncer state that is app-scoped, so on its
- * own it would let an admin of one company act on another company's approvals.
+ * Bouncer roles are app-scoped, so membership must be checked before granting role-based access.
+ * Only owners and admins can edit approval policies or override approver assignment.
  */
 class CompanyAuthorityService
 {
     public const string OWNER = 'owner';
     public const string ADMIN = 'admin';
+    private const string CHANGE_SETTINGS = 'change its settings';
 
     public static function authorityOf(Companies $company, Users $user): ?string
+    {
+        return self::resolveAuthority($company, $user, allowManager: false);
+    }
+
+    private static function resolveAuthority(Companies $company, Users $user, bool $allowManager): ?string
     {
         if ($company->isOwner($user)) {
             return self::OWNER;
@@ -38,18 +42,29 @@ class CompanyAuthorityService
             return null;
         }
 
-        return $user->isAdmin() ? self::ADMIN : null;
+        if ($user->isAdmin()) {
+            return self::ADMIN;
+        }
+
+        if ($allowManager && $user->isAn(RolesEnums::MANAGER->value, RolesEnums::MANAGER_SINGULAR->value)) {
+            return 'manager';
+        }
+
+        return null;
     }
 
     /**
      * @throws AuthorizationException
      */
-    public static function assertOwnerOrAdmin(Companies $company, Users $user, string $doingWhat): string
+    public static function assertOwnerOrAdmin(Companies $company, ?Users $user, string $doingWhat): string
     {
-        $authority = self::authorityOf($company, $user);
+        // ProtectsSettings shares this assertion with policy edits. Only its exact operation admits managers.
+        $settings = $doingWhat === self::CHANGE_SETTINGS;
+        $authority = $user === null ? null : self::resolveAuthority($company, $user, allowManager: $settings);
 
         if ($authority === null) {
-            throw new AuthorizationException("Only the company's owner or an admin can {$doingWhat}.");
+            $roles = $settings ? 'owner, an admin or a manager' : 'owner or an admin';
+            throw new AuthorizationException("Only the company's {$roles} can {$doingWhat}.");
         }
 
         return $authority;
