@@ -173,6 +173,10 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   at once. `DispatchHarnessTaskAction::claim()` checks and records under one lock and refuses a second live job for
   the same task and repository or the same branch; a setup job runs alone on its repository. The tools answer
   `noop` with the running job's id, never a failure, or the agent blocks a task that is being worked.
+- **A job can work on anyone's open pull request** (`pull_request` on the dispatch tool). The session starts with
+  that branch and URL, so checkout and push need nothing special and no second pull request is opened. A fork, a
+  closed one, or a branch the agent may not push to is refused before the work, not after it. The plan input is
+  marked `adopted_pull_request`, which is what keeps the agent from closing it.
 - **Whoever follows a task sees its jobs.** `check_self_hosted_coding_job` is the coding agent's own; a PM reads
   `coding_jobs` on `get_nervous_system_task` / `read_plan_activity` (`DescribesCodingJobs`). Activity there is the
   agent's last message, not the heartbeat, which stays fresh while a step hangs.
