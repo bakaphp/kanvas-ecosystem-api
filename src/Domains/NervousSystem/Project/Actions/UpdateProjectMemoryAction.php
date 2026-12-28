@@ -10,6 +10,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
@@ -17,9 +18,6 @@ use Kanvas\NervousSystem\Project\Enums\ProjectMemoryTypeEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Project\Services\ProjectMemoryService;
 use Kanvas\Social\Messages\Models\Message;
-use Laravel\Ai\Responses\StructuredAgentResponse;
-
-use function Laravel\Ai\agent;
 
 /**
  * Folds the next closed plans into the project's living summary. The project carries the last plan it read, so a
@@ -152,8 +150,7 @@ class UpdateProjectMemoryAction
             ? AgentProviderService::llm($agent)
             : AgentProviderService::llmForApp($this->project->app);
 
-        /** @var StructuredAgentResponse $response */
-        $response = agent(
+        return StructuredRead::of(
             schema: fn ($schema): array => [
                 'where_we_are' => $schema->string()
                     ->description('Where the project stands today against its goal, in 2 to 4 sentences.')
@@ -183,13 +180,12 @@ class UpdateProjectMemoryAction
                     ->items($schema->string())
                     ->required(),
             ],
-        )->prompt(
+            app: $this->project->app,
+        )->promptOn(
+            $llm,
             $this->prompt($plans, $current),
-            provider: $llm->providers(),
             timeout: 220,
-        );
-
-        return $response->structured;
+        )->structured;
     }
 
     /**

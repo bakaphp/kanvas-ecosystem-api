@@ -118,6 +118,10 @@ class CodingJobOnExistingPullRequestTest extends TestCase
                 ['head' => ['ref' => 'development', 'repo' => ['full_name' => 'acme/api']]],
                 'is a base or protected branch',
             ],
+            'a branch GitHub does not answer for' => [
+                ['head' => ['ref' => 'unreadable', 'repo' => ['full_name' => 'acme/api']]],
+                'could not be read',
+            ],
             'a branch GitHub protects' => [
                 ['head' => ['ref' => '1.x', 'repo' => ['full_name' => 'acme/api']]],
                 'is protected on GitHub',
@@ -253,6 +257,7 @@ class CodingJobOnExistingPullRequestTest extends TestCase
             'api.github.com/repos/acme/api/issues/12/comments*' => Http::response([]),
             'api.github.com/repos/acme/api/commits/*' => Http::response(['state' => 'success', 'check_runs' => []]),
             'api.github.com/repos/acme/api/branches/1.x' => Http::response(['protected' => true]),
+            'api.github.com/repos/acme/api/branches/unreadable' => Http::response('', 502),
             'api.github.com/repos/acme/api/branches/*' => Http::response(['protected' => false]),
             'api.github.com/graphql' => Http::response([]),
             'api.github.com/repos/acme/api/pulls/12' => Http::response([

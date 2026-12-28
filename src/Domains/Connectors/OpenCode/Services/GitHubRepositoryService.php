@@ -149,11 +149,16 @@ class GitHubRepositoryService
         }
 
         $branch = (string) $pr['head']['ref'];
+        $details = $this->get('/repos/' . $repo . '/branches/' . $branch);
+
+        if ($details === null) {
+            throw new ValidationException('The branch of pull request ' . $number . ' could not be read.');
+        }
 
         return new ExistingPullRequest(
             url: (string) $pr['html_url'],
             branch: $branch,
-            isProtected: (bool) ($this->get('/repos/' . $repo . '/branches/' . $branch)['protected'] ?? false),
+            isProtected: (bool) ($details['protected'] ?? false),
         );
     }
 
