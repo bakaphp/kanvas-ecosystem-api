@@ -85,12 +85,12 @@ final class UpdateOrderActionPaidGuardTest extends TestCase
         }
     }
 
-    public function testPaidRoadsideOrderAcceptsItsProgressButNotWhatWasPaid(): void
+    public function testAPaidOrderOfAnUpdatableTypeAcceptsItsProgressButNotWhatWasPaid(): void
     {
-        $orderType = OrderTypes::firstOrCreate([
-            'name' => 'roadside_assistance',
-            'apps_id' => $this->kanvasApp->getId(),
-        ]);
+        $orderType = OrderTypes::updateOrCreate(
+            ['name' => 'worked_after_payment', 'apps_id' => $this->kanvasApp->getId()],
+            ['config' => [OrderTypes::UPDATABLE_AFTER_PAYMENT => true]]
+        );
         $order = $this->makeOrder([
             'payment_status' => PaymentStatusEnum::PAID->value,
             'order_types_id' => $orderType->getId(),

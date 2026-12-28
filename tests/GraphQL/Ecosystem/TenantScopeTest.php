@@ -527,9 +527,9 @@ final class TenantScopeTest extends TestCase
         $setCase($offered);
         $this->assertRefused($this->as($technician)->graphQL($update, ['id' => $order->getId()]));
 
-        $orderType = OrderTypes::withoutSyncingToSearch(fn () => OrderTypes::firstOrCreate(
-            ['apps_id' => $order->apps_id, 'name' => 'roadside_assistance'],
-            ['companies_id' => 0]
+        $orderType = OrderTypes::withoutSyncingToSearch(fn () => OrderTypes::updateOrCreate(
+            ['apps_id' => $order->apps_id, 'name' => 'worked_after_payment'],
+            ['companies_id' => 0, 'config' => [OrderTypes::UPDATABLE_AFTER_PAYMENT => true]]
         ));
         $order->updateQuietly(['order_types_id' => $orderType->getId()]);
         $status = $order->status;
