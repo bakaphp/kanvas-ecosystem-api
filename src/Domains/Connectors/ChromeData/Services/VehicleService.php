@@ -164,7 +164,46 @@ class VehicleService
             'basePrice' => $this->parsePrice($style?->basePrice ?? $response->basePrice ?? null),
             'styles' => array_map(fn ($s) => $this->parseStyle($s), $styles),
             'responseStatus' => $response->responseStatus?->responseCode ?? null,
+            'equipment' => $this->parseEquipment($response, $styles),
         ];
+    }
+
+    /**
+     * What came on the vehicle and the factory options installed on it. A VIN may fit several trims:
+     * only what all of them have is certain.
+     *
+     * @param list<object> $styles
+     *
+     * @return array<string, list<string>>
+     */
+    protected function parseEquipment(object $response, array $styles): array
+    {
+        $styleIds = array_filter(array_map(fn (object $style): ?int => $style->id ?? null, $styles));
+        $isCertain = fn (object $item): bool => array_diff($styleIds, (array) ($item->styleId ?? $styleIds)) === [];
+        $equipment = ['Technical' => [], 'Safety' => [], 'Other' => [], 'Interior' => [], 'Exterior' => []];
+
+        foreach (array_filter($this->toArray($response->standard ?? []), $isCertain) as $item) {
+            $header = strtoupper((string) ($item->header->_ ?? ''));
+            $group = match (true) {
+                str_contains($header, 'SAFETY') => 'Safety',
+                str_contains($header, 'MECHANICAL') => 'Technical',
+                str_contains($header, 'EXTERIOR') => 'Exterior',
+                str_contains($header, 'INTERIOR'), str_contains($header, 'ENTERTAINMENT') => 'Interior',
+                default => 'Other',
+            };
+            $equipment[$group][] = trim((string) ($item->description ?? ''));
+        }
+
+        foreach (array_filter($this->toArray($response->factoryOption ?? []), $isCertain) as $option) {
+            if (isset($option->installed)) {
+                $equipment['Other'][] = trim((string) (((array) ($option->description ?? []))[0] ?? ''));
+            }
+        }
+
+        return array_filter(array_map(
+            fn (array $items): array => array_values(array_unique(array_filter($items))),
+            $equipment
+        ));
     }
 
     /**
