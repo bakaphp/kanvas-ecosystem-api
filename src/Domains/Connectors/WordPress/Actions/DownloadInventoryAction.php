@@ -226,7 +226,7 @@ class DownloadInventoryAction
             'fuel_tank' => '',
             'body_style' => '',
             'description' => "{$condition} {$year} {$make} {$model} - {$vin}",
-            'features_kanvas' => '',
+            'features' => '',
         ];
     }
 
@@ -270,7 +270,7 @@ class DownloadInventoryAction
             'body_style' => $this->getSpecValue($specs, 'general', 'body')
                 ?: $this->getSpecValue($specs, 'general', 'cuerpo'),
             'description' => "{$condition} {$year} {$make} {$model} - {$stockNumber}",
-            'features_kanvas' => $this->extractEquipment($specs)['features_kanvas'],
+            'features' => $this->extractEquipment($specs)['features'],
         ];
     }
 
@@ -308,7 +308,7 @@ class DownloadInventoryAction
             'fuel_tank' => '',
             'body_style' => (string) ($vehicle['body'] ?? ''),
             'description' => "{$condition} {$year} {$make} {$model} - {$stockNumber}",
-            'features_kanvas' => '',
+            'features' => '',
         ];
     }
 
@@ -360,7 +360,7 @@ class DownloadInventoryAction
             'fuel_tank' => '',
             'body_style' => (string) ($vehicle['bodyStyle'] ?? ''),
             'description' => "{$condition} {$year} {$make} {$model} - {$stockNumber}",
-            'features_kanvas' => '',
+            'features' => '',
         ];
     }
 
@@ -546,7 +546,7 @@ class DownloadInventoryAction
             'image_url', 'reference_url', 'year', 'make', 'model',
             'mpg_city', 'mpg_hwy', 'engine', 'transmission', 'exterior_color',
             'horsepower', 'torque', 'drivetrain', 'cylinders', 'fuel_tank',
-            'body_style', 'description', 'features_kanvas',
+            'body_style', 'description', 'features',
         ];
 
         $baseName = $this->inventoryCatcherName ?? $this->dealerName;

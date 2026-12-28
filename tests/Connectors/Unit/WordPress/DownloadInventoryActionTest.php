@@ -33,7 +33,7 @@ final class DownloadInventoryActionTest extends TestCase
 
     public function testVehicleMapsToOrderedCsvColumns(): void
     {
-        $expected = self::HEADER . ",features_kanvas\n" . self::ROW . ',"' . self::FEATURES . "\"\n";
+        $expected = self::HEADER . ",features\n" . self::ROW . ',"' . self::FEATURES . "\"\n";
         $this->assertSame($expected, $this->download($this->fixture()['data']));
     }
 
@@ -48,7 +48,7 @@ final class DownloadInventoryActionTest extends TestCase
         [$header, $full, $empty] = explode("\n", $csv);
         $columns = str_getcsv($header, escape: '');
         $this->assertCount(25, $columns);
-        $this->assertSame('features_kanvas', $columns[24]);
+        $this->assertSame('features', $columns[24]);
         $this->assertSame(implode('|', $items), str_getcsv($full, escape: '')[24]);
         $this->assertSame('', str_getcsv($empty, escape: '')[24]);
     }
@@ -78,7 +78,7 @@ final class DownloadInventoryActionTest extends TestCase
     {
         $equipment = $this->action()->extractEquipment($this->fixture()['data'][0]['specifications']);
 
-        $this->assertSame(self::FEATURES, $equipment['features_kanvas']);
+        $this->assertSame(self::FEATURES, $equipment['features']);
         $this->assertSame(['USB/Audio', 'Bluetooth'], $equipment['categorias']['Entertainment']);
     }
 
@@ -90,7 +90,7 @@ final class DownloadInventoryActionTest extends TestCase
             'general' => ['Sedan'],
         ]);
 
-        $this->assertSame('AWD|Heated Seats', $equipment['features_kanvas']);
+        $this->assertSame('AWD|Heated Seats', $equipment['features']);
         $this->assertSame(['Heated Seats'], $equipment['categorias']['Miscellaneous']);
     }
 
@@ -110,7 +110,7 @@ final class DownloadInventoryActionTest extends TestCase
     {
         $equipment = $this->action()->extractEquipment([]);
 
-        $this->assertSame('', $equipment['features_kanvas']);
+        $this->assertSame('', $equipment['features']);
         $this->assertSame(0, $equipment['total_final']);
     }
 

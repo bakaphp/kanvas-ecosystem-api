@@ -28,7 +28,7 @@ final class EquipmentCleanerTest extends TestCase
 
         $this->assertSame([$limit, 'Bluetooth®', '0'], $items);
         $result = new EquipmentCleaner()->build(['exterior' => ['Power | Sunroof']]);
-        $this->assertSame('Power / Sunroof', $result['features_kanvas']);
+        $this->assertSame('Power / Sunroof', $result['features']);
     }
 
     public function testInlineCutPrecedesLengthDeduplicationAndClassification(): void
@@ -41,7 +41,7 @@ final class EquipmentCleanerTest extends TestCase
         ]]);
 
         $this->assertSame([$label], $result['categorias']['Interior']);
-        $this->assertSame('Bluetooth|' . $label, $result['features_kanvas']);
+        $this->assertSame('Bluetooth|' . $label, $result['features']);
     }
 
     public function testBuildDeduplicatesAcrossTabsAndSerializesByCategory(): void
@@ -58,7 +58,7 @@ final class EquipmentCleanerTest extends TestCase
         $this->assertSame(11, $result['total_crudo']);
         $this->assertSame(6, $result['total_final']);
         $this->assertSame(['Navigation'], $result['categorias']['Miscellaneous']);
-        $this->assertSame('Engine|ABS|Bluetooth|Sunroof|Heated Seats|Navigation', $result['features_kanvas']);
+        $this->assertSame('Engine|ABS|Bluetooth|Sunroof|Heated Seats|Navigation', $result['features']);
     }
 
     public function testOptionsDependOnCleanedEquipmentIncludingPackages(): void
@@ -68,9 +68,9 @@ final class EquipmentCleanerTest extends TestCase
             'interior' => [' ', str_repeat('x', 121)], 'Options' => ['ABS', 'abs'],
         ];
         $cleaner = new EquipmentCleaner();
-        $this->assertSame('ABS', $cleaner->build($tabs)['features_kanvas']);
+        $this->assertSame('ABS', $cleaner->build($tabs)['features']);
         $tabs['package'] = ['Winter'];
-        $this->assertSame('Winter', $cleaner->build($tabs)['features_kanvas']);
+        $this->assertSame('Winter', $cleaner->build($tabs)['features']);
     }
 
     public function testPackageTabWinsWithoutReplacingTheFirstSpelling(): void
@@ -86,7 +86,7 @@ final class EquipmentCleanerTest extends TestCase
             'total_crudo' => 0,
             'total_final' => 0,
             'categorias' => self::EMPTY_CATEGORIES,
-            'features_kanvas' => '',
+            'features' => '',
         ];
         $cleaner = new EquipmentCleaner();
         $this->assertSame($expected, $cleaner->build([]));
@@ -174,7 +174,7 @@ final class EquipmentCleanerTest extends TestCase
             $final = array_merge(...array_values($categories));
             $this->assertCount(63, $final);
             $this->assertSame(count($final), $result['total_final']);
-            $this->assertSame(implode('|', $final), $result['features_kanvas']);
+            $this->assertSame(implode('|', $final), $result['features']);
         }
     }
 

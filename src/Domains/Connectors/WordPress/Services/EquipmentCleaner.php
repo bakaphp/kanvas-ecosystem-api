@@ -55,7 +55,7 @@ class EquipmentCleaner
 
     /**
      * @param array<string, list<string>> $tabs
-     * @return array{total_crudo: int, total_final: int, categorias: array<string, list<string>>, features_kanvas: string}
+     * @return array{total_crudo: int, total_final: int, categorias: array<string, list<string>>, features: string}
      */
     public function build(array $tabs): array
     {
@@ -93,7 +93,7 @@ class EquipmentCleaner
             'total_crudo' => $this->countRawItems($tabs),
             'total_final' => count($final),
             'categorias' => $categories,
-            'features_kanvas' => implode('|', $final),
+            'features' => implode('|', $final),
         ];
     }
 
