@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Souk;
 
+use Illuminate\Testing\TestResponse;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Payments\Models\PaymentMethods;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
 use Kanvas\Souk\Payments\Models\Payments;
@@ -129,6 +132,134 @@ class OrderPaymentTest extends OrderBase
             ->where('payable_type', get_class($order))
             ->firstOrFail();
         $this->assertEquals(100.0, (float) $payment->amount);
+    }
+
+    public function testAnOrderCannotBePaidWithACardOfAnotherUser(): void
+    {
+        $order = $this->createOrderFromCart(metadata: ['data' => []], variantId: $this->variantId);
+        $card = $this->savedCard(Users::factory()->create());
+
+        $result = $this->payWithCard($order, $card);
+
+        $this->assertSame('error', $result['status']);
+        $this->assertSame('Payment method not found', $result['message']);
+        $this->assertSame(0, $order->payments()->count());
+    }
+
+    public function testAnOrderCannotBePaidWithADeletedCard(): void
+    {
+        $order = $this->createOrderFromCart(metadata: ['data' => []], variantId: $this->variantId);
+        $card = $this->savedCard(auth()->user(), ['is_deleted' => 1]);
+
+        $result = $this->payWithCard($order, $card);
+
+        $this->assertSame('error', $result['status']);
+        $this->assertSame('Payment method not found', $result['message']);
+        $this->assertSame(0, $order->payments()->count());
+    }
+
+    public function testAnOrderCanBePaidWithTheOwnCard(): void
+    {
+        $order = $this->createOrderFromCart(metadata: ['data' => []], variantId: $this->variantId);
+        $card = $this->savedCard(auth()->user());
+
+        $this->assertSame('success', $this->payWithCard($order, $card)['status']);
+        $this->assertSame($card->getId(), (int) $order->payments()->firstOrFail()->payment_methods_id);
+    }
+
+    public function testCheckoutMetadataCannotCarryACardOfAnotherUser(): void
+    {
+        $card = $this->savedCard(Users::factory()->create());
+
+        foreach ([[], ['payment_intent_id' => 'pi_' . uniqid()], ['payment_method_type' => 'cash']] as $extra) {
+            $this->checkoutWithCard($card, $extra)->assertGraphQLErrorMessage('Payment method not found');
+        }
+
+        $this->assertSame(0, Payments::where('payment_methods_id', $card->getId())->count());
+    }
+
+    public function testCheckoutMetadataCanCarryTheOwnCard(): void
+    {
+        $card = $this->savedCard(auth()->user());
+
+        $this->checkoutWithCard($card)->assertGraphQLErrorFree();
+
+        $this->assertSame(1, Payments::where('payment_methods_id', $card->getId())->count());
+    }
+
+    public function testCheckoutMetadataCannotSetThePaymentStatusOrAmount(): void
+    {
+        $card = $this->savedCard(auth()->user());
+
+        $this->checkoutWithCard($card, [
+            'status' => PaymentStatusEnum::PAID->value,
+            'amount' => 0.01,
+            'payment_intent_id' => 'pi_' . uniqid(),
+        ])->assertGraphQLErrorFree();
+
+        $payment = Payments::where('payment_methods_id', $card->getId())->firstOrFail();
+
+        $this->assertSame(PaymentStatusEnum::PENDING->value, $payment->status);
+        $this->assertSame($payment->payable->getTotalDueAmount(), (float) $payment->amount);
+        $this->assertNull($payment->payment_intent_id);
+        $this->assertFalse($payment->payable->isPaid());
+        $this->assertNotSame(PaymentStatusEnum::PAID->value, $payment->payable->payment_status);
+    }
+
+    private function savedCard(Users $owner, array $attributes = []): PaymentMethods
+    {
+        return PaymentMethods::create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $owner->getId(),
+            'payment_ending_numbers' => '1111',
+            'payment_methods_brand' => 'visa',
+            'expiration_date' => '2030-12',
+            'processor' => 'portal',
+            ...$attributes,
+        ]);
+    }
+
+    private function payWithCard(Order $order, PaymentMethods $card): array
+    {
+        return $this->graphQL('
+            mutation addPaymentToOrder($orderID: ID!, $input: PaymentInput!) {
+                addPaymentToOrder(orderID: $orderID, input: $input) {
+                    status
+                    message
+                }
+            }
+        ', [
+            'orderID' => $order->id,
+            'input' => [
+                'payment_methods_id' => $card->getId(),
+                'payment_method' => 'CARD',
+            ],
+        ], [], [
+            'X-Kanvas-Location' => $this->company->branch->uuid,
+        ])->json('data.addPaymentToOrder');
+    }
+
+    private function checkoutWithCard(PaymentMethods $card, array $data = []): TestResponse
+    {
+        return $this->graphQL('
+            mutation createOrderFromCart($input: OrderCartInput!) {
+                createOrderFromCart(input: $input) {
+                    order {
+                        id
+                    }
+                }
+            }
+        ', [
+            'input' => [
+                'cartId' => 0,
+                'metadata' => ['data' => ['payment_methods_id' => $card->getId(), ...$data]],
+                'customer' => ['email' => fake()->email()],
+                'items' => [['variant_id' => $this->variantId, 'quantity' => 1]],
+            ],
+        ], [], [
+            'X-Kanvas-Location' => $this->company->branch->uuid,
+        ]);
     }
 
     private function addCashPayment(Order $order): void
