@@ -162,7 +162,6 @@ class CodingRetryTest extends TestCase
         );
     }
 
-    /** The diff could not be read when the run ended, so it is judged later, with no tick to read. */
     public function test_tests_refused_only_for_sharing_a_line_still_get_a_retry(): void
     {
         [, $child, $session] = $this->delegatedCodingJob(branch: null, attributes: [
@@ -183,6 +182,7 @@ class CodingRetryTest extends TestCase
         $this->assertSame(2, AgentTaskSession::query()->forTask($child->getId())->count());
     }
 
+    /** The diff could not be read when the run ended, so it is judged later, with no tick to read. */
     public function test_a_refused_command_is_still_known_when_the_diff_is_read_later(): void
     {
         [, $child, $session] = $this->delegatedCodingJob(branch: null);
