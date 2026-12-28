@@ -6,21 +6,15 @@ namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Queue;
-use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
-use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RetryHarnessSessionAction;
-use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
-use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CloseHarnessPullRequestTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ContinueHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\DispatchHarnessCodingTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ReadHarnessPullRequestFeedbackTool;
-use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
-use Tests\Intelligence\Integration\Harness\Concerns\CreatesHarnessAgents;
+use Tests\Intelligence\Integration\Harness\Concerns\DispatchesCodingJobs;
 use Tests\TestCase;
 
 /**
@@ -29,50 +23,12 @@ use Tests\TestCase;
 #[Group('serial')]
 class CodingJobOnExistingPullRequestTest extends TestCase
 {
-    use CreatesHarnessAgents;
+    use DispatchesCodingJobs;
     use DatabaseTransactions;
 
     protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
 
     private const string PULL_REQUEST = 'https://github.com/acme/api/pull/12';
-
-    private mixed $endpoint = null;
-    private mixed $limit = null;
-    private Agent $agent;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        Queue::fake();
-        Http::preventStrayRequests();
-
-        [$app, $company, $user] = $this->context();
-        $this->endpoint = $app->get(ConfigurationEnum::STATIC_ENDPOINT->value);
-        $this->limit = $company->get(ConfigurationEnum::MAX_CONCURRENT_SESSIONS->value);
-        $app->del(ConfigurationEnum::STATIC_ENDPOINT->value);
-        $company->set(ConfigurationEnum::MAX_CONCURRENT_SESSIONS->value, 50);
-
-        $this->agent = $this->makeAgent($app, $company, $user);
-        $this->agent->set(AgentCustomFieldEnum::GIT_TOKEN->value, 'token');
-        $this->agent->set(AgentCustomFieldEnum::ALLOWED_REPOS->value, json_encode([
-            ['slug' => 'acme/api', 'url' => 'https://github.com/acme/api.git', 'base_branch' => 'development'],
-        ]));
-    }
-
-    protected function tearDown(): void
-    {
-        [$app, $company] = $this->context();
-        $settings = [
-            [$app, ConfigurationEnum::STATIC_ENDPOINT->value, $this->endpoint],
-            [$company, ConfigurationEnum::MAX_CONCURRENT_SESSIONS->value, $this->limit],
-        ];
-
-        foreach ($settings as [$holder, $key, $value]) {
-            $value === null ? $holder->del($key) : $holder->set($key, $value);
-        }
-
-        parent::tearDown();
-    }
 
     public function testTheJobStartsOnThePullRequestsOwnBranch(): void
     {
@@ -226,20 +182,11 @@ class CodingJobOnExistingPullRequestTest extends TestCase
 
     private function approvedPlan(): AgentTaskSession
     {
-        [, , $user] = $this->context();
-        $planned = $this->end($this->sessionOf(new DispatchHarnessCodingTaskTool($this->agent)(
+        return $this->approve(new DispatchHarnessCodingTaskTool($this->agent)(
             task: 'Plan the review fixes',
             plan_only: true,
             pull_request: self::PULL_REQUEST
-        )));
-        $planned->task->result = ['worker_summary' => 'Rename the method.'];
-        $planned->task->saveOrFail();
-        $planned->plan->status = PlanStatusEnum::ACTIVE->value;
-        $planned->plan->approved_by_user_id = $user->getId();
-        $planned->plan->approved_at = now();
-        $planned->plan->saveOrFail();
-
-        return $planned;
+        ));
     }
 
     /**
@@ -277,23 +224,5 @@ class CodingJobOnExistingPullRequestTest extends TestCase
     private function dispatch(string $link = self::PULL_REQUEST): array
     {
         return new DispatchHarnessCodingTaskTool($this->agent)(task: 'Fix the review', pull_request: $link);
-    }
-
-    /**
-     * @param array<string, mixed> $result
-     */
-    private function sessionOf(array $result): AgentTaskSession
-    {
-        $this->assertTrue($result['success'], (string) json_encode($result));
-
-        return AgentTaskSession::query()->forTask($result['job_id'])->latest('id')->firstOrFail();
-    }
-
-    private function end(AgentTaskSession $session): AgentTaskSession
-    {
-        $session->status = HarnessStatusEnum::COMPLETED->value;
-        $session->saveOrFail();
-
-        return $session;
     }
 }

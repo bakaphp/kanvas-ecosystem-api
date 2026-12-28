@@ -55,12 +55,21 @@ class PushSessionAction
         try {
             $repository = $this->repository();
 
+            // The push below guards only the branch this job merges into.
+            if ($repository !== null) {
+                PushSessionBranchAction::assertPushableBranch(
+                    $this->session->branch,
+                    $repository->baseBranch,
+                    $this->session->agent
+                );
+            }
+
             $result = new PushSessionBranchAction(
                 session: $this->session,
                 commitMessage: $this->commitMessage(),
                 protectedPaths: $repository?->protectedPaths ?? [],
                 remoteUrl: $repository?->cloneUrl,
-                baseBranch: $repository?->baseBranch ?? 'main',
+                baseBranch: $this->session->baseBranch() ?? $repository?->baseBranch ?? 'main',
             )->execute();
         } catch (Throwable $e) {
             // Reported rather than thrown: the session is already finished and its outcome recorded. A
@@ -99,7 +108,7 @@ class PushSessionAction
 
         $result = new GitHubRepositoryService($token, $repository->cloneUrl)->openFor(
             $branch,
-            $repository->baseBranch,
+            $this->session->baseBranch() ?? $repository->baseBranch,
             $this->title(),
             PullRequestDescription::for($this->session)
         );

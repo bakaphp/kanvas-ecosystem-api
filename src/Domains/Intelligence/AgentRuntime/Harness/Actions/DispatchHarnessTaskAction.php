@@ -127,6 +127,8 @@ class DispatchHarnessTaskAction
         private readonly ?string $model = null,
         /** Work on this pull request's branch, whoever opened it, instead of starting one of its own. */
         private readonly ?ExistingPullRequest $pullRequest = null,
+        /** Start from this branch and merge into it, instead of the repository's own base branch. */
+        private readonly ?string $baseBranch = null,
     ) {
     }
 
@@ -192,6 +194,7 @@ class DispatchHarnessTaskAction
         }
 
         $repository = $this->resolveRepository();
+        $this->assertBaseBranchExists($repository);
         $this->assertCanPush($repository);
         $attachmentIds = $this->resolveAttachmentIds();
         $session = $this->claim(
@@ -252,7 +255,12 @@ class DispatchHarnessTaskAction
             $this->assertCapacity();
 
             $task = $this->retryOf === null
-                ? $this->recordAsTask($brief, $attachmentIds, $origin)
+                ? $this->recordAsTask(
+                    $brief,
+                    $attachmentIds,
+                    $origin,
+                    $repository
+                )
                 : $this->taskToRetry($this->retryOf);
 
             return $this->newSession($task, $resolver)->setRelation('task', $task);
@@ -384,8 +392,12 @@ class DispatchHarnessTaskAction
     /**
      * @param list<int> $attachmentIds
      */
-    private function recordAsTask(string $brief, array $attachmentIds, DelegationOrigin $origin): Task
-    {
+    private function recordAsTask(
+        string $brief,
+        array $attachmentIds,
+        DelegationOrigin $origin,
+        ?CodingRepository $repository
+    ): Task {
         return new CreateAgentRunPlanAction(
             agent: $this->agent,
             brief: $brief,
@@ -400,6 +412,7 @@ class DispatchHarnessTaskAction
                 AgentTaskSession::PLAN_ONLY => $this->planOnly,
                 AgentTaskSession::SETUP => $this->setup,
                 AgentTaskSession::ADOPTED_PULL_REQUEST => $this->adoptsPullRequest(),
+                AgentTaskSession::BASE_BRANCH => $this->startingBase() ?? $repository?->baseBranch,
             ]),
             // Carries where this was asked for, so the outcome is reported back into that conversation
             // rather than only onto a plan board nobody is subscribed to.
@@ -428,6 +441,14 @@ class DispatchHarnessTaskAction
     private function startingBranch(): ?string
     {
         return $this->pullRequest?->branch ?? $this->continues?->branch ?? $this->retryOf?->branch;
+    }
+
+    /**
+     * Null for the repository's own. A pull request keeps the one it was opened against.
+     */
+    private function startingBase(): ?string
+    {
+        return $this->pullRequest?->baseBranch ?? $this->continues?->baseBranch() ?? $this->baseBranch;
     }
 
     private function adoptsPullRequest(): bool
@@ -545,6 +566,26 @@ class DispatchHarnessTaskAction
         }
 
         return new RepoAllowListService($this->agent)->resolveOrFail($slug);
+    }
+
+    private function assertBaseBranchExists(?CodingRepository $repository): void
+    {
+        if ($this->baseBranch === null || $this->pullRequest !== null || $repository === null) {
+            return;
+        }
+
+        $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
+
+        // Without a token, or on another host, the checkout is what finds out.
+        if ($token === null || GitHubClient::tryNormalizeRepository($repository->cloneUrl) === null) {
+            return;
+        }
+
+        if (! new GitHubRepositoryService($token, $repository->cloneUrl)->hasBranch($this->baseBranch)) {
+            throw new ValidationException(
+                'The branch "' . $this->baseBranch . '" could not be found in ' . $repository->slug . '.'
+            );
+        }
     }
 
     /**

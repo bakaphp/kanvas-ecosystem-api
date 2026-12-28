@@ -113,6 +113,22 @@ final readonly class ApprovedCodingPlan
         return AgentTaskSession::query()->forTask($this->planning->getId())->latest('id')->value('pull_request_url');
     }
 
+    /**
+     * The branch the plan was written from, so its build starts there too.
+     *
+     * @throws ValidationException when the caller names another one
+     */
+    public function baseBranch(?string $asked): ?string
+    {
+        $approved = ((array) $this->plan->input)[AgentTaskSession::BASE_BRANCH] ?? null;
+
+        if ($approved !== null && $asked !== null && $approved !== $asked) {
+            throw new ValidationException('The approved plan starts from ' . $approved . ', not ' . $asked . '.');
+        }
+
+        return $approved ?? $asked;
+    }
+
     public function brief(string $task): string
     {
         return trim($task) . "\n\n---\nThis plan was approved by " . $this->approver() . ' on '

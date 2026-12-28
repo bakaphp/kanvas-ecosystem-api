@@ -149,6 +149,8 @@ class ProvisionCodingSessionAction
 
     /**
      * Read after the worktree is prepared, because that is what fetches the mirror the recipe is read from.
+     * Always the repository's own base branch: a job may start from any branch, and that branch must not decide
+     * which commands run without asking.
      */
     private function recipe(SshClient $client, string $workspaceRoot): CodingRecipe
     {
@@ -200,7 +202,7 @@ class ProvisionCodingSessionAction
             client: $client,
             cloneUrl: $this->repository->cloneUrl,
             repoSlug: $this->repository->slug,
-            baseBranch: $this->repository->baseBranch,
+            baseBranch: $this->session->baseBranch() ?? $this->repository->baseBranch,
             branchPrefix: $this->repository->branchPrefix,
             root: $workspaceRoot,
             worktreeRoot: $worktreeRoot,
