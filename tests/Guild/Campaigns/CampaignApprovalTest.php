@@ -38,6 +38,8 @@ use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Campaigns\Notifications\CampaignNotification;
 use Kanvas\Guild\Campaigns\Support\CampaignContent;
 use Kanvas\Guild\Campaigns\Support\UserCampaignGate;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ApprovePendingItemTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Approvals\CheckApprovalStatusTool;
 use Kanvas\Notifications\Actions\EnsureMarketingNotificationTypeAction;
 use Kanvas\Templates\Models\Templates;
 use Kanvas\Users\Models\Users;
@@ -595,6 +597,35 @@ final class CampaignApprovalTest extends TestCase
         Event::assertListening(CampaignAudienceBuilt::class, RequestCampaignApprovalListener::class);
         Event::assertListening(CampaignPausedForContentChange::class, RequestCampaignApprovalListener::class);
         $this->assertSame('campaigns', new RequestCampaignApprovalListener()->queue);
+    }
+
+    public function testTheAgentCanSeeThatACampaignIsWaitingForApproval(): void
+    {
+        $campaign = $this->campaign(CampaignStatusEnum::PENDING_APPROVAL);
+        $this->addRow($campaign, $this->member());
+        $this->requestApproval($campaign);
+
+        $result = new CheckApprovalStatusTool()
+            ->withContext($this->tenant, $this->sender, $this->approver())
+            ->__invoke('user_campaign', $campaign->getId());
+
+        $this->assertTrue($result['found']);
+        $this->assertSame('pending', $result['status']);
+        $this->assertSame([$this->approver()->email], $result['awaiting']);
+    }
+
+    public function testTheApprovingToolDoesNotReachACampaignByItsType(): void
+    {
+        $campaign = $this->campaign(CampaignStatusEnum::PENDING_APPROVAL);
+        $this->addRow($campaign, $this->member());
+        $request = $this->requestApproval($campaign);
+
+        $result = new ApprovePendingItemTool()
+            ->withContext($this->tenant, $this->sender, $this->approver())
+            ->__invoke('user_campaign', $campaign->getId());
+
+        $this->assertFalse($result['approved']);
+        $this->assertSame(ApprovalStatusEnum::PENDING, $request->refresh()->status);
     }
 
     private function approver(): Users

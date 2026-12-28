@@ -21,10 +21,11 @@ class UpdateTemplateTool extends Tool
     protected string $name = 'update_template';
 
     protected ?string $description = 'Change the HTML (or subject/title) of a template you previously created — use this when a '
-        . 'rendered PDF does not look right and you want to fix the markup. Only templates you created can '
+        . 'rendered PDF or a test email does not look right and you want to fix the markup. Only templates you created can '
         . 'be updated: on any other one the call is refused and NOTHING changes, so report it as blocked '
         . 'rather than as updated. Pass the template_id returned by create_template. The body is Twig '
-        . '({{ entity.name }}, {% if %}, {% for %}; no functions or method calls), same as create_template.';
+        . '({{ entity.name }}, {% if %}, {% for %}; no functions or method calls), same as create_template. '
+        . 'Changing a template whose campaign is already approved stops that campaign until it is approved again.';
 
     /**
      * @return array<int, ToolProperty>

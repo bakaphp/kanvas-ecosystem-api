@@ -15,6 +15,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendBatchMessageTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendEmailTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendPersonEmailTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendEmailToUserTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Templates\CreateTemplateTool;
 use NeuronAI\Tools\ToolInterface;
 use ReflectionClass;
 use Tests\TestCase;
@@ -72,6 +73,14 @@ final class UserCampaignToolDescriptionsTest extends TestCase
             $this->assertIsString($defaults['description']);
             $this->assertNotSame('', $defaults['description']);
         }
+    }
+
+    public function testTheTemplateToolSaysWhatACampaignTemplateNeeds(): void
+    {
+        $description = new CreateTemplateTool()->getDescription();
+
+        $this->assertStringContainsString('{{ unsubscribe_url }}', $description);
+        $this->assertStringContainsString('{{ recipient.firstname }}', $description);
     }
 
     private function campaignTools(): array
