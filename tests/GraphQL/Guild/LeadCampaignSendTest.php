@@ -614,11 +614,18 @@ class LeadCampaignSendTest extends TestCase
             'subject' => '{{ subjct }}',
             'message' => '{{ Saludo }} {{ people.first_name }} {{ people.middlename }} {{ people.dob }} '
                 . "{{ people.custom_fields.{$field} }} {{ people.custom_fields.nobody_has_this }} "
+                . '{{ people.custom_fields["Owner\'s name"] }} '
                 . '{{ lead.title }} {{ company.name }}',
         ]]), 'leadCampaignPreview');
 
         $this->assertEqualsCanonicalizing(
-            ['subjct', 'people.first_name', 'people.custom_fields.nobody_has_this', 'lead.title'],
+            [
+                'subjct',
+                'people.first_name',
+                'people.custom_fields.nobody_has_this',
+                "people.custom_fields['Owner\\'s name']",
+                'lead.title',
+            ],
             $preview['unknown_tags']
         );
     }
@@ -643,6 +650,24 @@ class LeadCampaignSendTest extends TestCase
         }
 
         $this->assertSame($before, Campaign::query()->where('companies_id', $company->getId())->count());
+        Queue::assertNotPushed(ProcessCampaignJob::class);
+    }
+
+    public function testCreateRefusesAMessageThatComesOutEmpty(): void
+    {
+        Queue::fake();
+        $company = $this->company();
+        $person = $this->person($company, 'blank-' . uniqid() . '@example.com');
+        $person->middlename = null;
+        $person->saveOrFail();
+
+        $response = $this->graphQL(self::CREATE, ['input' => [
+            'people_ids' => [$person->getId()],
+            'message' => '{{ people.middlename }}',
+        ]]);
+
+        $this->assertStringContainsString('empty for this recipient', $this->errorOf($response));
+        $this->assertFalse(Campaign::query()->where('companies_id', $company->getId())->exists());
         Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 

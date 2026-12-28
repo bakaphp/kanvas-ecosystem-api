@@ -76,15 +76,8 @@ class BuildCampaignAudienceJob implements ShouldQueue
             AudienceCriteria::from($this->criteria),
         );
 
-        try {
-            new UserCampaignGate($app)->assertWithinSizeCap($audience->preview()->eligible);
-        } catch (ValidationException $exception) {
-            $this->refuse($campaign, $exception->getMessage());
-
-            return;
-        }
-
-        if (! $this->clearInterruptedBuild($campaign)) {
+        if ($this->refusedForSize($campaign, $audience->preview()->eligible)
+            || ! $this->clearInterruptedBuild($campaign)) {
             return;
         }
 
@@ -196,11 +189,7 @@ class BuildCampaignAudienceJob implements ShouldQueue
         }
 
         // Counted again on the rows themselves: people can register between the preview and the build.
-        try {
-            new UserCampaignGate($campaign->app)->assertWithinSizeCap($pending);
-        } catch (ValidationException $exception) {
-            $this->refuse($campaign, $exception->getMessage());
-
+        if ($this->refusedForSize($campaign, $pending)) {
             return;
         }
 
@@ -213,6 +202,19 @@ class BuildCampaignAudienceJob implements ShouldQueue
         if ($changed === 1) {
             CampaignAudienceBuilt::dispatch($campaign->refresh());
         }
+    }
+
+    private function refusedForSize(Campaign $campaign, int $eligible): bool
+    {
+        try {
+            new UserCampaignGate($campaign->app)->assertWithinSizeCap($eligible);
+        } catch (ValidationException $exception) {
+            $this->refuse($campaign, $exception->getMessage());
+
+            return true;
+        }
+
+        return false;
     }
 
     private function refuse(Campaign $campaign, string $message, array $counts = []): void

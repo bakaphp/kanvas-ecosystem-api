@@ -24,7 +24,7 @@ final readonly class CampaignVariable
     {
         $name = array_shift($path);
         foreach ($path as $key) {
-            $name .= preg_match('/^[A-Za-z_]\w*$/', $key) === 1 ? ".{$key}" : "['{$key}']";
+            $name .= preg_match('/^[A-Za-z_]\w*$/', $key) === 1 ? ".{$key}" : "['" . addcslashes($key, "\\'") . "']";
         }
 
         return $name;

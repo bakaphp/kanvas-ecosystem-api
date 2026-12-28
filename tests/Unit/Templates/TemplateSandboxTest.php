@@ -196,6 +196,15 @@ final class TemplateSandboxTest extends TestCaseUnit
         $this->assertSame('<p><b >Hi</b></p>', TemplateSandbox::renderMessageHtml('<p><b {{ v }}>Hi</b></p>', $extra));
     }
 
+    public function testAValueIsDroppedFromAnAttributeThatRunsCode(): void
+    {
+        foreach (['onclick="{{ v }}"', "OnClick='go({{ v }})'", 'onclick={{ v }}', 'srcdoc="{{ v }}"'] as $written) {
+            $html = TemplateSandbox::renderMessageHtml("<p><b {$written}>Hi</b></p>", ['v' => 'alert(1)']);
+
+            $this->assertSame('<p><b >Hi</b></p>', $html, $written);
+        }
+    }
+
     public function testAnEmptyDateIsBlankInAMessageOnly(): void
     {
         $tag = '{{ dob|date("Y-m-d") }}|{{ dob|date_modify("+1 day")|date("Y-m-d") }}';

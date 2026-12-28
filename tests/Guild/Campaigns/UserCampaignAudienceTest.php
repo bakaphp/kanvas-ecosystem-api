@@ -480,7 +480,10 @@ final class UserCampaignAudienceTest extends TestCase
 
         $this->runBuild($campaign);
 
-        $rows = CampaignRecipient::query()->where('lead_campaigns_id', $campaign->getId())->get()->keyBy('recipient_id');
+        $rows = CampaignRecipient::query()
+            ->where('lead_campaigns_id', $campaign->getId())
+            ->get()
+            ->keyBy('recipient_id');
         $this->assertSame($address, $rows[$moved->getId()]->destination);
         $this->assertFalse($rows->has($left->getId()));
     }

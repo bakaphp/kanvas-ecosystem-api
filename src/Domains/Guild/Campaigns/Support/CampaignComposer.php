@@ -43,10 +43,11 @@ final readonly class CampaignComposer
      */
     public function assertFillsInForFirst(CampaignAudience $audience): void
     {
-        $context = $this->contextForFirst($audience);
+        $recipient = $audience->firstRecipient();
+        $variables = $audience->eligible[0]['variables'] ?? [];
 
-        TemplateSandbox::renderMessage($this->draft->message, $context);
-        TemplateSandbox::renderMessage((string) $this->draft->subject, $context);
+        $this->message($recipient, $variables);
+        $this->subject($recipient, $variables);
     }
 
     /**

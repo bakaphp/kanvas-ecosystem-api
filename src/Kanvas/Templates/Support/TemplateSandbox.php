@@ -185,6 +185,11 @@ class TemplateSandbox
                     return $attribute;
                 }
 
+                // Escaping cannot make a value safe where the browser runs or parses what the attribute holds.
+                if (preg_match('/^(on.*|srcdoc)$/i', $name) === 1) {
+                    return '';
+                }
+
                 $value = strtr(html_entity_decode(trim($written, '"\''), ENT_QUOTES | ENT_HTML5, 'UTF-8'), $values);
                 if (! in_array(strtolower($name), self::ADDRESS_ATTRIBUTES, true)) {
                     return $name . '="' . self::escapeHtml(Str::squish($value)) . '"';

@@ -900,7 +900,10 @@ final class UserCampaignDeliveryTest extends TestCase
         Event::listen('eloquent.retrieved: ' . Users::class, function (Users $read) use ($user, &$isMoved): void {
             if (! $isMoved && $read->getId() === $user->getId()) {
                 $isMoved = true;
-                Users::query()->toBase()->where('id', $user->getId())->update(['email' => 'moved-' . uniqid() . '@example.com']);
+                Users::query()
+                    ->toBase()
+                    ->where('id', $user->getId())
+                    ->update(['email' => 'moved-' . uniqid() . '@example.com']);
             }
         });
 
@@ -917,7 +920,7 @@ final class UserCampaignDeliveryTest extends TestCase
         $campaign = $this->campaign();
         $user = $this->member();
         $this->addRow($campaign, $user, CampaignRecipientStatusEnum::SENT);
-        new CancelCampaignAction(Campaign::query()->findOrFail($campaign->getId()))->execute();
+        new CancelCampaignAction(Campaign::getById($campaign->getId(), $this->tenant))->execute();
         $this->assertSame(CampaignStatusEnum::SENDING->value, $campaign->status);
 
         $this->assertResendRefused($campaign, $user);
