@@ -183,6 +183,12 @@ class Handoff extends BaseModel
         return $this->hasMany(HandoffUser::class, 'handoff_id')->where('is_deleted', 0);
     }
 
+    /** The lead owner it was generated for. */
+    public function owner(): BelongsTo
+    {
+        return $this->belongsTo(Users::class, 'users_id');
+    }
+
     public function generatedByAgent(): BelongsTo
     {
         return $this->belongsTo(Agent::class, 'generated_by_agent_id');

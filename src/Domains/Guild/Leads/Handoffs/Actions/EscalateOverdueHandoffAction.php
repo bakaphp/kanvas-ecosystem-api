@@ -6,6 +6,7 @@ namespace Kanvas\Guild\Leads\Handoffs\Actions;
 
 use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Handoffs\Notifications\HandoffOverdueNotification;
+use Kanvas\Guild\Leads\Handoffs\Services\HandoffSettingService;
 use Kanvas\Notifications\Services\CompanyNameNotificationService;
 use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Users\Models\Users;
@@ -100,9 +101,6 @@ class EscalateOverdueHandoffAction
 
     private function alertsAreOn(): bool
     {
-        $lead = $this->handoff->lead;
-        $configured = $lead->company->get(self::ALERT_SETTING) ?? $lead->app->get(self::ALERT_SETTING);
-
-        return $configured === null || (bool) $configured;
+        return HandoffSettingService::isOn($this->handoff->lead, self::ALERT_SETTING, default: true);
     }
 }

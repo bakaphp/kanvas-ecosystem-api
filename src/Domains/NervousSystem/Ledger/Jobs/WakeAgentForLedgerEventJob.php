@@ -27,8 +27,8 @@ use Throwable;
  * can be switched off while the wake waits in the queue.
  *
  * A classifier agent is handed the record the event is about and its answer is written on the
- * ledger (`ledger.agent.evaluated`); nothing acts on that answer. An agent of another type is only
- * recorded as woken. Whatever runs here must stay inside `LedgerWakeScope::during()`.
+ * ledger (`ledger.agent.evaluated`); nothing here acts on that answer, a listener of that event
+ * may. An agent of another type is only recorded as woken. Whatever runs here must stay inside `LedgerWakeScope::during()`.
  */
 class WakeAgentForLedgerEventJob implements ShouldQueue
 {
@@ -99,7 +99,7 @@ class WakeAgentForLedgerEventJob implements ShouldQueue
     }
 
     /**
-     * Observation only: the agent's answer is written on the ledger and nothing acts on it.
+     * The agent's answer is only written on the ledger: what a domain does with it is its listener's.
      */
     private function evaluate(Event $event, ?string $instruction): void
     {

@@ -33,7 +33,7 @@ use Override;
     role: 'Classifier',
     requires: [
         'The fields to answer with, described in the output section of its role, or a base prompt named in its '
-            . 'config as `classification` (note_rank, sentiment or lead_score).',
+            . 'config as `classification` (note_rank, sentiment, lead_score or handoff).',
     ],
 )]
 class ClassifierAgent extends BaseKanvasAgent implements AnswersAsTool

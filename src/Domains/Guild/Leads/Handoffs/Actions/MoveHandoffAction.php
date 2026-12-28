@@ -24,12 +24,14 @@ class MoveHandoffAction
 
     /**
      * @param Users|null $by nobody when the system moves it (a closed lead, an agent's verdict)
+     * @param int|null $messageId the message that shows the move, when one does
      */
     public function __construct(
         protected readonly Handoff $handoff,
         protected readonly HandoffStageKindEnum $to,
         protected readonly ?Users $by = null,
         protected readonly ?string $reason = null,
+        protected readonly ?int $messageId = null,
     ) {
     }
 
@@ -95,6 +97,7 @@ class MoveHandoffAction
                 'resolution_timing' => $this->handoff->resolution_timing?->value,
                 'late_by_minutes' => $this->handoff->late_by_minutes,
                 'reason' => $reason,
+                'message_id' => $this->messageId,
             ],
             actorType: $this->by !== null ? 'User' : 'System',
             actorId: $this->by?->getId(),

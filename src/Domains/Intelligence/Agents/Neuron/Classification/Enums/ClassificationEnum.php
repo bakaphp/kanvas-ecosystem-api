@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Classification\Enums;
 
+use Kanvas\Intelligence\Agents\Neuron\Classification\Prompts\HandoffPrompt;
 use Kanvas\Intelligence\Agents\Neuron\Classification\Prompts\LeadScorePrompt;
 use Kanvas\Intelligence\Agents\Neuron\Classification\Prompts\NoteRankPrompt;
 use Kanvas\Intelligence\Agents\Neuron\Classification\Prompts\SentimentPrompt;
@@ -20,6 +21,7 @@ enum ClassificationEnum: string
     case NOTE_RANK = 'note_rank';
     case SENTIMENT = 'sentiment';
     case LEAD_SCORE = 'lead_score';
+    case HANDOFF = 'handoff';
 
     /**
      * The criteria the classification ships with, by role section. Whatever the agent's own role
@@ -39,6 +41,11 @@ enum ClassificationEnum: string
                 'background' => LeadScorePrompt::BACKGROUND,
                 'steps' => LeadScorePrompt::STEPS,
                 'output' => LeadScorePrompt::OUTPUT,
+            ],
+            self::HANDOFF => [
+                'background' => HandoffPrompt::BACKGROUND,
+                'steps' => HandoffPrompt::STEPS,
+                'output' => HandoffPrompt::OUTPUT,
             ],
             self::SENTIMENT => [
                 'background' => SentimentPrompt::BACKGROUND,
