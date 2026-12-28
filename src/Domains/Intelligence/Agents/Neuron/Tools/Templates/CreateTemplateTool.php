@@ -22,7 +22,11 @@ class CreateTemplateTool extends Tool
 
     protected ?string $description = 'Create a reusable HTML template (Twig syntax, e.g. {{ entity.name }}, {% if entity.email %}...{% endif %}, '
         . '{% for item in entity.items %}...{% endfor %}; no functions or method calls) that can '
-        . 'later be rendered to a PDF and attached to a record with generate_template_pdf. Give it a unique '
+        . 'later be rendered to a PDF and attached to a record with generate_template_pdf, or sent as an email. '
+        . 'A template for an email campaign to the app\'s registered users has no entity: it prints '
+        . '{{ recipient.firstname }}, {{ recipient.lastname }}, {{ campaign.cta_url }}, {{ campaign.cta_label }} '
+        . 'and {{ campaign.preheader }}, and MUST link to {{ unsubscribe_url }} or the campaign is refused. '
+        . 'The first name can be empty, so write a greeting that works without it. Give it a unique '
         . 'name you will reuse. The template belongs to you — only you can update or delete it afterwards. '
         . 'THIS is where the HTML goes: put the full markup in the `html` argument and never repeat it in '
         . 'your reply. Once it is stored, report what you built and name the template — that is the '
@@ -45,7 +49,8 @@ class CreateTemplateTool extends Tool
                 name: 'html',
                 type: PropertyType::STRING,
                 description: 'The HTML body of the template. Twig expressions like {{ entity.firstname }} are '
-                    . 'rendered against the record the PDF is attached to.',
+                    . 'rendered against the record the PDF is attached to; an email campaign to the app\'s '
+                    . 'registered users has recipient, campaign and unsubscribe_url instead.',
                 required: true,
             ),
             new ToolProperty(
