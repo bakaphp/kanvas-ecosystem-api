@@ -66,7 +66,7 @@ final class RepairOverwrittenVehicleTagsTest extends TestCase
 
         $found = $this->find($vehicle);
 
-        $this->assertSame(OverwrittenVehicleVerdictEnum::RESTORE, $found->verdict());
+        $this->assertSame(OverwrittenVehicleVerdictEnum::WRONG, $found->verdict());
         $this->assertTrue($found->rechargedOtherTag());
         $this->assertSame('611931', $found->ownerTag);
         $this->assertSame('02060203', $found->currentTag);
@@ -83,14 +83,14 @@ final class RepairOverwrittenVehicleTagsTest extends TestCase
         $this->assertSame(OverwrittenVehicleVerdictEnum::OK, $this->find($vehicle)->verdict());
     }
 
-    public function testWithoutOrdersAPlatelessSlugIsClearedAndASlugWithAPlateIsOk(): void
+    public function testWithoutOrdersAPlatelessSlugIsWrongAndASlugWithAPlateIsOk(): void
     {
         $plateless = $this->vehicle('Kia_2021_' . uniqid() . '_', '1079401');
         $withPlate = $this->vehicle('Kia_2021_' . uniqid() . '_A035434', '1079402');
         $this->overwrite($plateless, '9999991');
         $this->overwrite($withPlate, '9999992');
 
-        $this->assertSame(OverwrittenVehicleVerdictEnum::CLEAR, $this->find($plateless)->verdict());
+        $this->assertSame(OverwrittenVehicleVerdictEnum::WRONG, $this->find($plateless)->verdict());
         $this->assertFalse($this->find($plateless)->rechargedOtherTag());
         $this->assertSame(OverwrittenVehicleVerdictEnum::OK, $this->find($withPlate)->verdict());
     }
@@ -108,11 +108,12 @@ final class RepairOverwrittenVehicleTagsTest extends TestCase
         $this->assertNull($found);
     }
 
-    public function testDryRunWritesNothingAndApplyRestoresOrClearsOnlyTheWrongTags(): void
+    public function testDryRunWritesNothingAndApplyClearsTheTagAndItsBalanceDataOfTheWrongOnes(): void
     {
-        $restorable = $this->vehicle('Toyota_2019_' . uniqid() . '_', '611931');
-        $this->order($restorable, '611931', Carbon::now()->subDay(), 500);
-        $this->overwrite($restorable, '02060203');
+        $known = $this->vehicle('Toyota_2019_' . uniqid() . '_', '611931');
+        $this->order($known, '611931', Carbon::now()->subDay(), 500);
+        $this->overwrite($known, '02060203');
+        $known->addAttribute('tag_balance', '400');
         $unknown = $this->vehicle('Kia_2021_' . uniqid() . '_', '1079401');
         $this->overwrite($unknown, '9999991');
         $ok = $this->vehicle('Toyota_2007_' . uniqid() . '_', '01065699');
@@ -123,17 +124,19 @@ final class RepairOverwrittenVehicleTagsTest extends TestCase
 
         $this->artisan('kanvas-movipass:repair-overwritten-vehicle-tags', $arguments)->assertSuccessful();
 
-        $this->assertSame('02060203', $this->find($restorable)->currentTag);
-        $this->assertSame('9999991', $this->find($unknown)->currentTag);
+        $this->assertSame('02060203', $this->tagOf($known));
+        $this->assertSame('400', $this->attributeOf($known, 'tag-balance'));
 
         $this->artisan('kanvas-movipass:repair-overwritten-vehicle-tags', [...$arguments, '--apply' => true])
             ->assertSuccessful();
 
-        $this->assertSame('611931', $this->tagOf($restorable));
+        $this->assertNull($this->tagOf($known));
+        $this->assertNull($this->attributeOf($known, 'tag-balance'));
         $this->assertNull($this->tagOf($unknown));
         $this->assertSame('01065699', $this->tagOf($ok));
-        $this->assertNull($this->findOrNull($restorable));
+        $this->assertNull($this->findOrNull($known));
         $this->assertNull($this->findOrNull($unknown));
+        $this->assertSame($this->owner->getId(), (int) $known->variants()->first()->users_id);
 
         $unknown->refresh()->addAttribute('tag_number', '00001079401');
 
@@ -159,7 +162,7 @@ final class RepairOverwrittenVehicleTagsTest extends TestCase
         $this->assertSame($this->writer->getId(), $found->writerId);
         $this->assertSame('1012303', $found->currentTag);
         $this->assertSame('01282032', $found->ownerTag);
-        $this->assertSame(OverwrittenVehicleVerdictEnum::RESTORE, $found->verdict());
+        $this->assertSame(OverwrittenVehicleVerdictEnum::WRONG, $found->verdict());
     }
 
     public function testASecondApplyLeavesARepairedVehicleAlone(): void
@@ -256,11 +259,16 @@ final class RepairOverwrittenVehicleTagsTest extends TestCase
 
     private function tagOf(Products $vehicle): ?string
     {
+        return $this->attributeOf($vehicle, 'tag-number');
+    }
+
+    private function attributeOf(Products $vehicle, string $slug): ?string
+    {
         $value = DB::connection('inventory')->table('products_attributes as pa')
             ->join('attributes as a', 'a.id', '=', 'pa.attributes_id')
             ->where('pa.products_id', $vehicle->getId())
             ->where('pa.is_deleted', 0)
-            ->where('a.slug', 'tag-number')
+            ->where('a.slug', $slug)
             ->value('pa.value');
 
         $decoded = json_decode((string) $value, true);
