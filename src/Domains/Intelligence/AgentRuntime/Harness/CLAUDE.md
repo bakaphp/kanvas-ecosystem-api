@@ -163,6 +163,12 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   or runs out (time, cost, silence, unreachable, unanswered) never loses it: every path that gives up on a run asks
   `DeliverUnreviewedWorkAction` first, which pushes it with "Review not completed" in the pull request.
   A person's cancel still discards it. Not for plan, run-only or attended jobs, nor an empty diff.
+- **What a repository taught a job outlives it** (`coding_repository_memories`, given to the next job in
+  `.kanvas/context.md`, so it follows the repository to any machine). A finished job's handoff carries `gotchas`
+  and `conventions` (what a review or a failed check taught it); `ExtractSessionMemoriesAction` splits them without a
+  model call. `decisions` explain one change and stay in its pull request. `helped` names the given lessons the job
+  used, which is what ranks them. A job stopped at its time or cost limit writes no handoff, so
+  `LearnFromStoppedRunAction` asks it what held it up before it is closed, and keeps the answer as memories only.
 - **One piece of work, one job.** An assignment and a comment each wake the agent, so two turns can be on one task
   at once. `DispatchHarnessTaskAction::claim()` checks and records under one lock and refuses a second live job for
   the same task and repository or the same branch; a setup job runs alone on its repository. The tools answer

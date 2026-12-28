@@ -30,6 +30,8 @@ class ExtractSessionMemoriesAction
 
     public function __construct(
         private readonly AgentTaskSession $session,
+        /** What a run without a handoff said instead. */
+        private readonly ?string $report = null,
     ) {
     }
 
@@ -39,7 +41,7 @@ class ExtractSessionMemoriesAction
     public function execute(): array
     {
         $repoSlug = Str::trimToNull($this->session->repo_slug);
-        $handoff = Str::trimToNull((string) $this->session->handoff);
+        $handoff = Str::trimToNull($this->report ?? (string) $this->session->handoff);
 
         // Without a repository there is nothing for a memory to be *about* — a lesson from an anonymous
         // scratch directory has nowhere useful to apply.
@@ -47,8 +49,14 @@ class ExtractSessionMemoriesAction
             return [];
         }
 
-        $claims = $this->dedupe($this->claimsFrom($handoff));
+        $report = HandoffJson::decode($handoff) ?? [];
+        $claims = $this->dedupe($this->claimsFrom($report));
         $stored = [];
+
+        // Counted, never stored: agents reword a lesson they report again, so being used is what ranks it.
+        foreach (array_slice($this->strings($report['helped'] ?? null), 0, self::MAX_PER_SESSION) as $line) {
+            $this->bumpExisting($repoSlug, CodingRepositoryMemory::hashFor($line));
+        }
 
         foreach (array_slice($claims, 0, self::MAX_PER_SESSION) as $claim) {
             $memory = $this->remember($repoSlug, $claim['category'], $claim['content']);
@@ -88,16 +96,13 @@ class ExtractSessionMemoriesAction
     }
 
     /**
+     * Decisions stay in the pull request: they explain one change, and a rule that outlives it is a convention.
+     *
+     * @param array<string, mixed> $decoded
      * @return list<array{category: MemoryCategoryEnum, content: string}>
      */
-    private function claimsFrom(string $handoff): array
+    private function claimsFrom(array $decoded): array
     {
-        $decoded = HandoffJson::decode($handoff);
-
-        if ($decoded === null) {
-            return [];
-        }
-
         $claims = [];
 
         foreach ($this->strings($decoded['gotchas'] ?? null) as $text) {
@@ -110,12 +115,6 @@ class ExtractSessionMemoriesAction
 
         foreach ($this->strings($decoded['conventions'] ?? null) as $text) {
             $claims[] = ['category' => MemoryCategoryEnum::CONVENTION, 'content' => $text];
-        }
-
-        // Decisions carry their reasoning, and the reasoning is the part worth keeping: "we did X"
-        // without "because Y" reads as an instruction to the next agent rather than as context.
-        foreach ($this->decisions($decoded['decisions'] ?? null) as $text) {
-            $claims[] = ['category' => MemoryCategoryEnum::DECISION, 'content' => $text];
         }
 
         return $claims;
@@ -146,41 +145,6 @@ class ExtractSessionMemoriesAction
             if ($text !== null && mb_strlen($text) >= self::MIN_LENGTH) {
                 $texts[] = $text;
             }
-        }
-
-        return $texts;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function decisions(mixed $value): array
-    {
-        if (! is_array($value)) {
-            return [];
-        }
-
-        $texts = [];
-
-        foreach ($value as $entry) {
-            if (is_string($entry)) {
-                $texts = [...$texts, ...$this->strings($entry)];
-
-                continue;
-            }
-
-            if (! is_array($entry)) {
-                continue;
-            }
-
-            $what = Str::trimToNull((string) ($entry['what'] ?? ''));
-            $why = Str::trimToNull((string) ($entry['why'] ?? ''));
-
-            if ($what === null) {
-                continue;
-            }
-
-            $texts[] = $why === null ? $what : $what . ' — ' . $why;
         }
 
         return $texts;

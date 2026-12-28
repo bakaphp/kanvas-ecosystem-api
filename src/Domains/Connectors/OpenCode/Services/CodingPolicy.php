@@ -56,16 +56,30 @@ class CodingPolicy
          "done": ["**Two or three words.** what you actually changed, and what it means for whoever uses it"],
          "remaining": ["what is left, if anything"],
          "decisions": [{"what": "the choice you made", "why": "the reason"}],
-         "gotchas": ["things the next agent on this repository should know"],
+         "gotchas": ["a trap in this repository that a different task would hit too, and how to avoid it"],
+         "conventions": ["a rule of this repository that a review, a failed check or a correction taught you"],
+         "helped": ["a line of .kanvas/context.md that saved you time, copied word for word"],
          "tests": {"command": "what you ran", "passed": true, "summary": "e.g. 42 passed, or what failed",
                    "output": "the last lines it printed, copied exactly, 15 lines at most"}}
 
         Most of this becomes the pull request a person reads, so write it for someone who has not seen the code:
         plain words, one or two short sentences per entry, one entry per change that matters, never one per
-        file. Omit an array rather than padding it.
+        file. Omit an array rather than padding it. What this run did, checked or found is never a gotcha or a
+        convention.
 
         Omit "tests" when you ran none. "passed" is true, false when tests ran and failed, or null when they
         could not run at all (a missing runner, a suite that would not start). Never report a failing run as
         passed.
         HANDOFF;
+
+    /** Asked of a run stopped at its limit. */
+    public const string STOPPED_RUN_REQUEST = <<<'STOPPED'
+        You were stopped at this job's limit. Do no more work and call no tools. Reply with ONLY a JSON object, no
+        prose and no code fences:
+
+        {"gotchas": ["what about this repository held you up, and what the next agent should do instead"]}
+
+        Three entries at most, one or two short sentences each, true for any task here and not only this one. An
+        empty array when nothing about the repository was the cause.
+        STOPPED;
 }

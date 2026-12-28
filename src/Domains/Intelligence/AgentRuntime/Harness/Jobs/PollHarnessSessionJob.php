@@ -25,6 +25,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverSessionFilesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverUnreviewedWorkAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\LearnFromStoppedRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatProgressAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestSessionExtensionAction;
@@ -358,6 +359,13 @@ class PollHarnessSessionJob implements ShouldQueue
         if (new RequestSessionExtensionAction($session, $limit, $postMortem)->execute() !== null) {
             $this->pollAgain($session, $this->attempt);
 
+            return;
+        }
+
+        new LearnFromStoppedRunAction($session, $tick)->execute();
+
+        // The answer can take a minute, and a job cancelled meanwhile is already closed and announced.
+        if ($session->endedElsewhere()) {
             return;
         }
 
