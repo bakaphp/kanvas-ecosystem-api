@@ -15,6 +15,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretFiles;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
+use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
  * Commits a finished session's work and pushes its branch — from the HOST, never the container.
@@ -76,7 +77,7 @@ class PushSessionBranchAction
             );
         }
 
-        $this->assertPushableBranch($branch);
+        self::assertPushableBranch($branch, $this->baseBranch, $this->session->agent);
 
         $machine = $this->session->machine;
 
@@ -113,9 +114,10 @@ class PushSessionBranchAction
      *
      * Checked here rather than only where the branch is named, because this is the boundary: the name
      * comes from a tenant-configurable prefix and the session row is a database value. Deleting an
-     * unwanted branch is easy; an unwanted trunk push is not.
+     * unwanted branch is easy; an unwanted trunk push is not. A job on a branch it was given asks this
+     * before it starts as well.
      */
-    private function assertPushableBranch(string $branch): void
+    public static function assertPushableBranch(string $branch, string $baseBranch, ?Agent $agent): void
     {
         // Anything git would accept but a human would not recognise as a branch — a ref path, an
         // option-looking name — has no business here, whatever the agent is allowed to push to.
@@ -123,13 +125,13 @@ class PushSessionBranchAction
             throw new ValidationException('Refusing to push: "' . $branch . '" is not a valid branch name.');
         }
 
-        if ($this->trunkPushAllowed()) {
+        if (self::trunkPushAllowed($agent)) {
             return;
         }
 
         $normalised = mb_strtolower(trim($branch, "/ \t\n\r\0\x0B"));
 
-        if ($normalised === mb_strtolower($this->baseBranch) || in_array($normalised, TaskDirectives::PROTECTED_BRANCHES, true)) {
+        if (in_array($normalised, [mb_strtolower($baseBranch), ...TaskDirectives::PROTECTED_BRANCHES], true)) {
             throw new ValidationException(
                 'Refusing to push: "' . $branch . '" is a base or protected branch, and this agent is not '
                 . 'allowed to push to one. Set ' . AgentCustomFieldEnum::ALLOW_TRUNK_PUSH->value
@@ -138,10 +140,10 @@ class PushSessionBranchAction
         }
     }
 
-    private function trunkPushAllowed(): bool
+    private static function trunkPushAllowed(?Agent $agent): bool
     {
         return filter_var(
-            (string) $this->session->agent?->get(AgentCustomFieldEnum::ALLOW_TRUNK_PUSH->value),
+            (string) $agent?->get(AgentCustomFieldEnum::ALLOW_TRUNK_PUSH->value),
             FILTER_VALIDATE_BOOLEAN
         );
     }

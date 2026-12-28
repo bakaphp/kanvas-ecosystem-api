@@ -105,6 +105,14 @@ final readonly class ApprovedCodingPlan
         return $approved;
     }
 
+    /**
+     * The pull request the plan was written on, so its build lands there too.
+     */
+    public function pullRequest(): ?string
+    {
+        return AgentTaskSession::query()->forTask($this->planning->getId())->latest('id')->value('pull_request_url');
+    }
+
     public function brief(string $task): string
     {
         return trim($task) . "\n\n---\nThis plan was approved by " . $this->approver() . ' on '

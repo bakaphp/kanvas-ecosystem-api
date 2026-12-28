@@ -11,8 +11,10 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\Github\Client as GitHubClient;
 use Kanvas\Connectors\OpenCode\Actions\ProvisionCodingSessionAction;
+use Kanvas\Connectors\OpenCode\Actions\PushSessionBranchAction;
 use Kanvas\Connectors\OpenCode\Actions\StopCodingSessionRuntimeAction;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
+use Kanvas\Connectors\OpenCode\DataTransferObject\ExistingPullRequest;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Connectors\OpenCode\Services\CodingModelResolver;
@@ -123,6 +125,8 @@ class DispatchHarnessTaskAction
         private readonly ?int $forTaskId = null,
         /** One of the agent's own models, for this job only (`CodingModelResolver::selectableModels()`). */
         private readonly ?string $model = null,
+        /** Work on this pull request's branch, whoever opened it, instead of starting one of its own. */
+        private readonly ?ExistingPullRequest $pullRequest = null,
     ) {
     }
 
@@ -281,7 +285,7 @@ class DispatchHarnessTaskAction
                         fn (Builder $job): Builder => $job->where('parent_task_id', $task->getId())
                     ))
                     ->when(
-                        $this->continues?->branch,
+                        $this->startingBranch(),
                         fn (Builder $q, string $branch): Builder => $q->orWhere('branch', $branch)
                     )
             ))
@@ -395,6 +399,7 @@ class DispatchHarnessTaskAction
                 'reference_slugs' => $this->referenceSlugs,
                 AgentTaskSession::PLAN_ONLY => $this->planOnly,
                 AgentTaskSession::SETUP => $this->setup,
+                AgentTaskSession::ADOPTED_PULL_REQUEST => $this->adoptsPullRequest(),
             ]),
             // Carries where this was asked for, so the outcome is reported back into that conversation
             // rather than only onto a plan board nobody is subscribed to.
@@ -414,6 +419,24 @@ class DispatchHarnessTaskAction
         }
 
         return $task;
+    }
+
+    /**
+     * Null for new work, which gets a branch of its own at checkout. A retry keeps the first run's, or a
+     * follow-up would be redone from the base branch.
+     */
+    private function startingBranch(): ?string
+    {
+        return $this->pullRequest?->branch ?? $this->continues?->branch ?? $this->retryOf?->branch;
+    }
+
+    private function adoptsPullRequest(): bool
+    {
+        $before = $this->pullRequest === null
+            ? $this->continues
+            : AgentTaskSession::forPullRequest($this->pullRequest->url, $this->agent->app, $this->agent->company);
+
+        return $before?->isOnAdoptedPullRequest() ?? $this->pullRequest !== null;
     }
 
     private function launchBrief(string $brief): string
@@ -453,11 +476,11 @@ class DispatchHarnessTaskAction
             }
         }
 
-        if ($this->continues !== null) {
-            $session->branch = $this->continues->branch;
-            $session->pull_request_url = $this->continues->pull_request_url;
-            $session->continues_session_id = $this->continues->getId();
-        }
+        $session->branch = $this->startingBranch();
+        $session->pull_request_url = $this->pullRequest?->url
+            ?? $this->continues?->pull_request_url
+            ?? $this->retryOf?->pull_request_url;
+        $session->continues_session_id = $this->continues?->getId();
         $session->credential_source = match (true) {
             $resolver->usesSubscription() => AgentTaskSession::SUBSCRIPTION,
             $company->get(ConfigurationEnum::PROVIDER_API_KEY->value) !== null => 'company_byok',
@@ -530,9 +553,29 @@ class DispatchHarnessTaskAction
     private function assertCanPush(?CodingRepository $repository): void
     {
         $willPush = $this->expectsChanges && ! $this->planOnly && $this->retryOf === null;
+
+        if (! $willPush || $repository === null) {
+            return;
+        }
+
+        if ($this->pullRequest?->isProtected) {
+            throw new ValidationException(
+                'The branch of that pull request, "' . $this->pullRequest->branch . '", is protected on GitHub, so '
+                . 'nothing can be pushed to it.'
+            );
+        }
+
+        if ($this->pullRequest !== null) {
+            PushSessionBranchAction::assertPushableBranch(
+                $this->pullRequest->branch,
+                $repository->baseBranch,
+                $this->agent
+            );
+        }
+
         $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
 
-        if (! $willPush || $repository === null || $token === null) {
+        if ($token === null) {
             return;
         }
 
