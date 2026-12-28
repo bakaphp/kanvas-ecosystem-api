@@ -98,6 +98,14 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
                 required: false,
             ),
             new ToolProperty(
+                name: 'base_branch',
+                type: PropertyType::STRING,
+                description: 'The branch to start from and open the pull request against, when the person named one, '
+                    . 'for example "1.x" for a production hotfix. Leave it out for the repository\'s usual branch, '
+                    . 'and with pull_request.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'references',
                 type: PropertyType::STRING,
                 description: 'Other repositories to READ while doing this work, comma separated — for '
@@ -173,7 +181,8 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
         ?int $approved_plan_of = null,
         ?int $for_task = null,
         ?string $model = null,
-        ?string $pull_request = null
+        ?string $pull_request = null,
+        ?string $base_branch = null
     ): array {
         // A model fills an optional id it has no value for with 0.
         $forTask = $for_task ?: null;
@@ -188,12 +197,14 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
         $planOnly = (bool) $plan_only;
         $expectsChanges = $expects_changes ?? true;
         $pullRequestUrl = Str::trimToNull($pull_request);
+        $baseBranch = Str::trimToNull($base_branch);
 
         try {
             $approved = $approved_plan_of !== null && ! $planOnly
                 ? ApprovedCodingPlan::forJob($this->agent, $approved_plan_of)
                 : null;
             $repository = $approved !== null ? $approved->repository($pullRequestUrl ?? $repository) : $repository;
+            $baseBranch = $approved !== null ? $approved->baseBranch($baseBranch) : $baseBranch;
         } catch (ValidationException $e) {
             return $this->denied(
                 $e->getMessage(),
@@ -231,6 +242,7 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
             forTaskId: $forTask,
             model: Str::trimToNull($model),
             pullRequest: $existing,
+            baseBranch: $baseBranch,
         )->execute();
 
         try {
@@ -265,6 +277,7 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
                 'job_id' => $record->getId(),
                 'session' => $session?->uuid,
                 'pull_request' => $existing?->url,
+                'base_branch' => $record->plan?->input[AgentTaskSession::BASE_BRANCH] ?? null,
             ]),
             guidance: ($planOnly
                 ? 'The plan is being written in the background; it is posted to the person when it is ready. '

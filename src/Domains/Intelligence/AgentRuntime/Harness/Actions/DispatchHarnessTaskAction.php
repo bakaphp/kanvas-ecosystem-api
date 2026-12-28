@@ -127,6 +127,8 @@ class DispatchHarnessTaskAction
         private readonly ?string $model = null,
         /** Work on this pull request's branch, whoever opened it, instead of starting one of its own. */
         private readonly ?ExistingPullRequest $pullRequest = null,
+        /** Start from this branch and merge into it, instead of the repository's own base branch. */
+        private readonly ?string $baseBranch = null,
     ) {
     }
 
@@ -192,6 +194,7 @@ class DispatchHarnessTaskAction
         }
 
         $repository = $this->resolveRepository();
+        $this->assertBaseBranchExists($repository);
         $this->assertCanPush($repository);
         $attachmentIds = $this->resolveAttachmentIds();
         $session = $this->claim(
@@ -252,7 +255,12 @@ class DispatchHarnessTaskAction
             $this->assertCapacity();
 
             $task = $this->retryOf === null
-                ? $this->recordAsTask($brief, $attachmentIds, $origin)
+                ? $this->recordAsTask(
+                    $brief,
+                    $attachmentIds,
+                    $origin,
+                    $repository
+                )
                 : $this->taskToRetry($this->retryOf);
 
             return $this->newSession($task, $resolver)->setRelation('task', $task);
@@ -384,8 +392,12 @@ class DispatchHarnessTaskAction
     /**
      * @param list<int> $attachmentIds
      */
-    private function recordAsTask(string $brief, array $attachmentIds, DelegationOrigin $origin): Task
-    {
+    private function recordAsTask(
+        string $brief,
+        array $attachmentIds,
+        DelegationOrigin $origin,
+        ?CodingRepository $repository
+    ): Task {
         return new CreateAgentRunPlanAction(
             agent: $this->agent,
             brief: $brief,
@@ -400,6 +412,7 @@ class DispatchHarnessTaskAction
                 AgentTaskSession::PLAN_ONLY => $this->planOnly,
                 AgentTaskSession::SETUP => $this->setup,
                 AgentTaskSession::ADOPTED_PULL_REQUEST => $this->adoptsPullRequest(),
+                AgentTaskSession::BASE_BRANCH => $this->startingBase($repository),
             ]),
             // Carries where this was asked for, so the outcome is reported back into that conversation
             // rather than only onto a plan board nobody is subscribed to.
@@ -428,6 +441,14 @@ class DispatchHarnessTaskAction
     private function startingBranch(): ?string
     {
         return $this->pullRequest?->branch ?? $this->continues?->branch ?? $this->retryOf?->branch;
+    }
+
+    private function startingBase(?CodingRepository $repository): ?string
+    {
+        return $this->pullRequest?->baseBranch
+            ?? $this->continues?->baseBranch()
+            ?? $this->baseBranch
+            ?? $repository?->baseBranch;
     }
 
     private function adoptsPullRequest(): bool
@@ -547,6 +568,20 @@ class DispatchHarnessTaskAction
         return new RepoAllowListService($this->agent)->resolveOrFail($slug);
     }
 
+    private function assertBaseBranchExists(?CodingRepository $repository): void
+    {
+        if ($this->baseBranch === null || $this->pullRequest !== null || $repository === null) {
+            return;
+        }
+
+        // Where GitHub cannot be asked, the checkout is what finds out.
+        if ($this->gitHub($repository)?->hasBranch($this->baseBranch) === false) {
+            throw new ValidationException(
+                'The branch "' . $this->baseBranch . '" could not be found in ' . $repository->slug . '.'
+            );
+        }
+    }
+
     /**
      * Before the work, not after it: a job whose push is going to be refused spends its whole run first.
      */
@@ -573,18 +608,24 @@ class DispatchHarnessTaskAction
             );
         }
 
-        $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
-
-        if ($token === null) {
-            return;
-        }
-
-        if (new GitHubRepositoryService($token, $repository->cloneUrl)->isReadOnly()) {
+        if ($this->gitHub($repository)?->isReadOnly()) {
             throw new ValidationException(
                 'The agent\'s git token can read ' . $repository->slug . ' but not push to it, so the work could not '
                 . 'be delivered. An admin gives that account write access, or sets another CODING_GIT_TOKEN.'
             );
         }
+    }
+
+    /**
+     * Null when GitHub cannot be asked: no token, or a repository on another host.
+     */
+    private function gitHub(CodingRepository $repository): ?GitHubRepositoryService
+    {
+        $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
+
+        return $token === null || GitHubClient::tryNormalizeRepository($repository->cloneUrl) === null
+            ? null
+            : new GitHubRepositoryService($token, $repository->cloneUrl);
     }
 
     /**
