@@ -29,8 +29,7 @@ class AssignMechanicToOrderAction
 
     public function execute(): Users
     {
-        $metadata = $this->order->metadata ?? [];
-        $assistanceCase = $metadata['assistance_case'] ?? ($metadata['data']['assistance_case'] ?? []);
+        $assistanceCase = $this->assistanceCaseFrom($this->order);
 
         if ($this->mechanic !== null) {
             $mechanic = $this->mechanic;
@@ -58,15 +57,7 @@ class AssignMechanicToOrderAction
             $assistanceCase['pending_user_confirmation'],
         );
 
-        $this->order->metadata = [
-            ...$metadata,
-            'assistance_case' => $assistanceCase,
-            'data' => [
-                ...($metadata['data'] ?? []),
-                'assistance_case' => $assistanceCase,
-            ],
-        ];
-        $this->order->saveQuietly();
+        $this->saveAssistanceCase($this->order, $assistanceCase);
         $this->order->set(CustomFieldEnum::ORDER_MECHANIC_USERS_ID->value, $mechanic->getId());
 
         $this->transitionOrFail($this->order, $this->user, MovipassOrderStatusEnum::PROVIDER_ASSIGNED);
@@ -118,27 +109,5 @@ class AssignMechanicToOrderAction
                 );
             })
             ->first();
-    }
-
-    protected function buildMechanicBlock(Users $mechanic, array $existingData = []): array
-    {
-        $lat = $mechanic->get(CustomFieldEnum::MECHANIC_LAT->value);
-        $lng = $mechanic->get(CustomFieldEnum::MECHANIC_LNG->value);
-        $profileLocation = $lat !== null && $lng !== null ? ['lat' => (float) $lat, 'lng' => (float) $lng] : null;
-
-        $rawVehicleInfo = $mechanic->get(CustomFieldEnum::MECHANIC_VEHICLE_INFO->value);
-        $vehicleInfo = is_array($rawVehicleInfo) ? $rawVehicleInfo : json_decode((string) ($rawVehicleInfo ?? ''), true);
-
-        return [
-            'user_id' => $mechanic->getId(),
-            'uuid' => $mechanic->uuid,
-            'name' => trim($mechanic->firstname . ' ' . $mechanic->lastname),
-            'phone' => $mechanic->phone_number ?? null,
-            'email' => $mechanic->email,
-            'company_id' => $mechanic->default_company,
-            'company_name' => $mechanic->getCurrentCompany()?->name ?? null,
-            'location' => (is_array($existingData['location'] ?? null) ? $existingData['location'] : null) ?? $profileLocation,
-            'vehicle_info' => (is_array($existingData['vehicle_info'] ?? null) ? $existingData['vehicle_info'] : null) ?? ($vehicleInfo ?: null),
-        ];
     }
 }
