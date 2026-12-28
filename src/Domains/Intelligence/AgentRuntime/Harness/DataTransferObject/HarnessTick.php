@@ -31,10 +31,18 @@ class HarnessTick extends Data
      *                                                         the agent has taken one
      * @param int|null                         $turnStartedAt  unix seconds the current turn's first message
      *                                                         was written
+     * @param list<string>                     $refusedCommands shell commands of the current turn that the
+     *                                                         runtime's permissions refused
+     * @param list<string>                     $runnableCommands allowed commands refused only because they shared
+     *                                                         a line with a refused one
      * @param string|null                      $turnReply      the agent's last text in the CURRENT turn
      *                                                         only — what a coding chat posts back. Null
      *                                                         when the turn said nothing, rather than
      *                                                         repeating the previous turn's answer
+     * @param HarnessUsage|null                $billedUsage    the part of `$usage` an API key pays for, when
+     *                                                         the rest ran on a subscription
+     * @param int|null                         $limitedUntil   unix seconds the model can be used again, when
+     *                                                         the turn ended because it reached its limit
      */
     public function __construct(
         public readonly HarnessStatusEnum $status,
@@ -51,6 +59,10 @@ class HarnessTick extends Data
         public readonly ?string $turnReply = null,
         public readonly ?string $activity = null,
         public readonly ?int $turnStartedAt = null,
+        public readonly array $refusedCommands = [],
+        public readonly array $runnableCommands = [],
+        public readonly ?HarnessUsage $billedUsage = null,
+        public readonly ?int $limitedUntil = null,
     ) {
     }
 

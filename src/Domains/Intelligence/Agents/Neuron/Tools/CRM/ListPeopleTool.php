@@ -8,6 +8,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ExtractsPersonContacts;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Agents\Support\TeamMemberFlags;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -94,6 +95,8 @@ class ListPeopleTool extends Tool
             ->limit($limit)
             ->get(['id', 'firstname', 'lastname', 'name', 'people_types_id', 'companies_id']);
 
+        $teamMembers = new TeamMemberFlags($this->app);
+
         return [
             'count' => $people->count(),
             'people' => $people->map(fn (People $person): array => [
@@ -107,6 +110,7 @@ class ListPeopleTool extends Tool
                 // them to tell which relationship answers the question asked.
                 'tags' => $person->tags->pluck('name')->all(),
                 ...$this->tenantLabel($person),
+                ...$teamMembers->for($person),
             ])->all(),
         ];
     }

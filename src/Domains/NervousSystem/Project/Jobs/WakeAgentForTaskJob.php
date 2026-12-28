@@ -11,11 +11,15 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Carbon;
 use Kanvas\Connectors\ClaudeAgent\Actions\StartHostedTaskSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
+use Kanvas\NervousSystem\Plan\Actions\WaitOnBackgroundJobAction;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Jobs\RunTaskWorkerJob;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Actions\PostProjectMessageAction;
@@ -37,6 +41,9 @@ class WakeAgentForTaskJob implements ShouldQueue
     use KanvasJobsTrait;
     use Queueable;
     use SerializesModels;
+
+    /** A wake that meets this task's overlap lock is dropped, so one that starts a held task comes after it. */
+    public const int RESTART_DELAY_SECONDS = 5;
 
     public function __construct(
         public readonly Task $task,
@@ -80,9 +87,10 @@ class WakeAgentForTaskJob implements ShouldQueue
             return;
         }
 
-        // The factory worker that finishes the step ahead starts this one (RunTaskWorkerJob).
-        if ($this->task->waitsOnEarlierFactoryWork()) {
-            $this->recordQueued();
+        // Started now, it would find nothing to read: the step ahead has not produced it yet. A task already
+        // under way was sent back on purpose, so it runs.
+        if ($this->task->status === TaskStatusEnum::PENDING->value && $this->task->waitsOnEarlierTasks()) {
+            $this->hold();
 
             return;
         }
@@ -127,6 +135,13 @@ class WakeAgentForTaskJob implements ShouldQueue
             payload: $basePayload,
             durationMs: $durationMs,
         );
+
+        new WaitOnBackgroundJobAction($this->task, $session)->execute();
+
+        // Only for its own task: the plan's other pending ones may be with agents still on their turn.
+        if ($this->task->refresh()->status === TaskStatusEnum::PENDING->value) {
+            ReportStuckPlanJob::scheduleIfLeftIdle($plan, $agent, $response);
+        }
 
         $reply = new PostProjectMessageAction(
             project: $project,
@@ -228,7 +243,7 @@ class WakeAgentForTaskJob implements ShouldQueue
     /**
      * Once per task: a task already finished, or already waiting on its factory run, is not handed over
      * a second time when it is assigned again. A task assigned before the ones ahead of it are done
-     * waits its turn: the worker that finishes the task before it starts it (`RunTaskWorkerJob`), so a
+     * waits its turn: the task before it starts it when it ends (`StartHeldTasksAction`), so a
      * ticket's design, logic and ship steps never run at once on their shared branch.
      */
     private function handToTheFactory(): void
@@ -238,7 +253,7 @@ class WakeAgentForTaskJob implements ShouldQueue
         }
 
         if ($this->task->waitsOnEarlierTasks()) {
-            $this->recordQueued();
+            $this->hold();
 
             return;
         }
@@ -246,12 +261,20 @@ class WakeAgentForTaskJob implements ShouldQueue
         RunTaskWorkerJob::dispatch($this->task);
     }
 
-    private function recordQueued(): void
+    private function hold(): void
     {
+        $this->task->queued_at = Carbon::now();
+        $this->task->saveQuietly();
+
         $this->task->emitLedgerEvent('plan.task.queued', payload: [
             'task_id' => $this->task->getId(),
             'plan_id' => $this->task->plan_id,
             'sequence' => (int) $this->task->sequence,
         ]);
+
+        // The step ahead ended between the check and the mark, so its end started nobody.
+        if (! $this->task->waitsOnEarlierTasks() && $this->task->claimQueued()) {
+            self::dispatch($this->task)->delay(self::RESTART_DELAY_SECONDS);
+        }
     }
 }

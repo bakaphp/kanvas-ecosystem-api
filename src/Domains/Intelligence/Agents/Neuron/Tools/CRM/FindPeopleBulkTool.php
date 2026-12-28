@@ -39,7 +39,8 @@ class FindPeopleBulkTool extends Tool
         . 'long it is (never retype rows from a file, and never rely on the part of a large file you can '
         . 'see). Each value is matched as what it is: an email or a phone number exactly, anything else as '
         . 'a name. Returns one row per value, in the order given, each with found=true/false and any '
-        . 'matching person_id, email, phone and organization.';
+        . 'matching person_id, email, phone and organization. A match with team_member: true is someone who '
+        . 'works at the company.';
 
     /**
      * @return array<int, ToolProperty>

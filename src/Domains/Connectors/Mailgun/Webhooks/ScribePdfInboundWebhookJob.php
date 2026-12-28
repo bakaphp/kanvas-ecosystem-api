@@ -20,6 +20,7 @@ use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Jobs\ProcessWebhookJob;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Override;
 use Throwable;
 
@@ -52,6 +53,15 @@ use Throwable;
 class ScribePdfInboundWebhookJob extends ProcessWebhookJob
 {
     private const array PO_EXTENSIONS = ['csv', 'tsv', 'xlsx', 'xls', 'ods', 'jpg', 'jpeg', 'png', 'webp', 'heic'];
+
+    public function __construct(ReceiverWebhookCall $webhookRequest)
+    {
+        parent::__construct($webhookRequest);
+
+        if (AccountingInboxService::inboxOf($this->receiver) === ScribeInboxEnum::CUSTOMER_PO) {
+            $this->onQueue('scribe-pdf-ingest');
+        }
+    }
 
     #[Override]
     public static function capturesFiles(): bool

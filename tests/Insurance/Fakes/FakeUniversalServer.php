@@ -42,6 +42,8 @@ class FakeUniversalServer extends UniversalSegurosService
 
     public bool $refuseEmission = false;
 
+    public bool $refuseInvoicing = false;
+
     public bool $outage = false;
 
     public const array PERIODS = [
@@ -193,6 +195,11 @@ class FakeUniversalServer extends UniversalSegurosService
     public function invoicePolicy(PaymentInformation $payment): array
     {
         $this->calls[] = 'invoicePolicy';
+
+        if ($this->refuseInvoicing) {
+            throw new ValidationException('Server error: 500 Internal Server Error');
+        }
+
         $this->invoices[] = $payment->toArray();
 
         return [];

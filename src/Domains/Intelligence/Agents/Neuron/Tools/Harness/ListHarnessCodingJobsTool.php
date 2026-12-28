@@ -72,6 +72,7 @@ class ListHarnessCodingJobsTool extends Tool implements RequiresSystemAgent
             ->fromApp($this->agent->app)
             ->fromCompany($this->agent->company)
             ->where('agent_id', $this->agent->getId())
+            ->with('machine')
             ->orderByDesc('id');
 
         if ($only_running === true) {
@@ -99,6 +100,7 @@ class ListHarnessCodingJobsTool extends Tool implements RequiresSystemAgent
                 'waiting_on_a_human' => $session->harnessStatus()->isWaitingOnAHuman(),
                 'seconds_since_activity' => $session->secondsSinceHeartbeat(),
                 'estimated_cost_usd' => $session->estimated_cost,
+                'runs_on' => $session->runsOn(),
                 'branch' => $session->branch,
                 'pull_request' => $session->pull_request_url,
                 'summary' => $session->task?->title,

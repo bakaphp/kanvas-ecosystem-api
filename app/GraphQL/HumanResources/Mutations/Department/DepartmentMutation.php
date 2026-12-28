@@ -35,6 +35,7 @@ class DepartmentMutation
                 description: $input['description'] ?? null,
                 parent: $parent,
                 companiesBranchesId: isset($input['companies_branches_id']) ? (int) $input['companies_branches_id'] : null,
+                dailyBudget: $input['daily_budget'] ?? null,
             ),
         )->execute();
     }
@@ -63,6 +64,10 @@ class DepartmentMutation
                 description: $input['description'] ?? $department->description,
                 parent: $parent,
                 companiesBranchesId: $department->companies_branches_id,
+                // An explicit null removes the limit.
+                dailyBudget: array_key_exists('daily_budget', $input)
+                    ? $input['daily_budget']
+                    : ($department->daily_budget !== null ? (float) $department->daily_budget : null),
             ),
         )->execute();
     }

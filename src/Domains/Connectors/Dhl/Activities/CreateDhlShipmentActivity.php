@@ -45,7 +45,7 @@ class CreateDhlShipmentActivity extends KanvasActivity implements WorkflowActivi
                 try {
                     return new CreateDhlShipmentAction($order)->execute();
                 } catch (DhlBookingException $exception) {
-                    return $this->failBooking($order, $exception);
+                    return $this->failBooking($order, $exception, $additionalParams['from_status'] ?? null);
                 } catch (Throwable $exception) {
                     report($exception);
 
@@ -56,8 +56,18 @@ class CreateDhlShipmentActivity extends KanvasActivity implements WorkflowActivi
         );
     }
 
-    private function failBooking(Model $order, DhlBookingException $exception): array
+    private function failBooking(Model $order, DhlBookingException $exception, ?string $fromStatus = null): array
     {
+        $revertedTo = null;
+
+        if (! $exception->mayExistAtDhl()) {
+            $revertedTo = $fromStatus ?? DeliveryOrderStatusEnum::CONFIRMED->value;
+
+            if (! $order->revertToStatus($order->company->user, $revertedTo)) {
+                $revertedTo = null;
+            }
+        }
+
         new SendOrderEmailsAction(
             $order,
             self::OWNER_FAILURE_TEMPLATE,
@@ -68,6 +78,7 @@ class CreateDhlShipmentActivity extends KanvasActivity implements WorkflowActivi
         return $this->failWorkflow([
             'order' => $order->getId(),
             'message' => $exception->getMessage(),
+            'reverted_to' => $revertedTo,
         ]);
     }
 }

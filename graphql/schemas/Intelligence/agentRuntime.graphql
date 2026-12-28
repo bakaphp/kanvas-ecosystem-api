@@ -88,6 +88,11 @@ extend type Mutation @guardByAdmin {
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\AgentRuntime\\AgentMachineMutation@ping"
         )
+    "Cuts off a machine enrolled through kanvas-agent: its token stops working and the agent exits."
+    agentRuntimeRevokeMachine(machine_id: ID!): AgentMachineType!
+        @field(
+            resolver: "App\\GraphQL\\Intelligence\\Mutations\\AgentRuntime\\AgentMachineMutation@revoke"
+        )
 }
 
 extend type Mutation @guard {

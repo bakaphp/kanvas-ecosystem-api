@@ -22,6 +22,8 @@ final readonly class ProjectContextBundle
         public array $recentMessages,
         /** @var array<int, array<string, mixed>> */
         public array $recentEvents,
+        /** The living summary: what outlives the plans and messages above. */
+        public ?string $memory = null,
     ) {
     }
 
@@ -32,6 +34,7 @@ final readonly class ProjectContextBundle
     {
         return [
             'project' => $this->project,
+            'memory' => $this->memory,
             'members' => $this->members,
             'plans' => $this->plans,
             'recent_messages' => $this->recentMessages,

@@ -58,7 +58,8 @@ class DiscountManagementMutation
             is_active: $request['input']['is_active'] ?? true,
             usage_limit: isset($request['input']['usage_limit']) ? (int) $request['input']['usage_limit'] : null,
             is_one_per_customer: $request['input']['is_one_per_customer'] ?? false,
-            conditions: $conditions
+            conditions: $conditions,
+            free_shipping_rule_id: $this->freeShippingRuleId($request['input'], null)
         );
 
         return new CreateDiscountAction($app, $company, $data)->execute();
@@ -105,10 +106,20 @@ class DiscountManagementMutation
             is_active: $request['input']['is_active'] ?? $discount->is_active,
             usage_limit: isset($request['input']['usage_limit']) ? (int) $request['input']['usage_limit'] : $discount->usage_limit,
             is_one_per_customer: $request['input']['is_one_per_customer'] ?? $discount->is_one_per_customer,
-            conditions: $conditions
+            conditions: $conditions,
+            free_shipping_rule_id: $this->freeShippingRuleId($request['input'], $discount->free_shipping_rule_id)
         );
 
         return new UpdateDiscountAction($discount, $data)->execute();
+    }
+
+    private function freeShippingRuleId(array $input, ?int $current): ?int
+    {
+        if (! array_key_exists('free_shipping_rule_id', $input)) {
+            return $current;
+        }
+
+        return $input['free_shipping_rule_id'] === null ? null : (int) $input['free_shipping_rule_id'];
     }
 
     /**

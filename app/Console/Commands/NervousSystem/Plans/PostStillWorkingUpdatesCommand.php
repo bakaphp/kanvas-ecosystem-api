@@ -20,7 +20,7 @@ class PostStillWorkingUpdatesCommand extends Command
 {
     protected $signature = 'kanvas:nervous-system:post-still-working-updates';
 
-    protected $description = 'Tell a chat that has been silent for three minutes that the work it asked for is still running.';
+    protected $description = 'Tell a chat that has been silent for ten minutes that the work it asked for is still running.';
 
     public function handle(): int
     {

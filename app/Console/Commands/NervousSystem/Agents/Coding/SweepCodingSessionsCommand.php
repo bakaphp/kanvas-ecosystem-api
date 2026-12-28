@@ -9,6 +9,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverUnreviewedWorkAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
@@ -151,13 +152,17 @@ class SweepCodingSessionsCommand extends Command
             return;
         }
 
-        HarnessFactory::interrupt($session);
-
-        $session->status = HarnessStatusEnum::CANCELLED->value;
-        $session->error_message = $reason;
-        $session->saveOrFail();
-
         try {
+            if (new DeliverUnreviewedWorkAction($session, $reason)->execute()) {
+                return;
+            }
+
+            HarnessFactory::interrupt($session);
+
+            $session->status = HarnessStatusEnum::CANCELLED->value;
+            $session->error_message = $reason;
+            $session->saveOrFail();
+
             new FinalizeHarnessSessionAction($session, failureReason: $reason, silence: true)->execute();
         } catch (Throwable $e) {
             report($e);

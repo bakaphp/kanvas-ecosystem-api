@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Integration\Harness\Concerns;
 
+use Kanvas\Approvals\Enums\ApprovalTriggerEnum;
+use Kanvas\Approvals\Models\ApprovalPolicy;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestPushApprovalAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Approvals\CodingPushApprovalHandler;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
@@ -75,6 +79,25 @@ trait CreatesTaskSessions
         // The token counters are database defaults; the poller always reads a session back from the
         // row, so the finalizer never sees them unset the way a freshly built fixture has them.
         return [$parent, $child, $session->refresh()];
+    }
+
+    /** Finished work then waits for a person to approve its push, instead of going to a machine. */
+    protected function requirePushApproval(Task $task): ApprovalPolicy
+    {
+        return ApprovalPolicy::create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $task->companies_id,
+            'system_modules_id' => $task->approvalSystemModuleId(),
+            'approval_type' => RequestPushApprovalAction::APPROVAL_TYPE,
+            'handler' => CodingPushApprovalHandler::class,
+            'steps' => [[
+                'step' => 1,
+                'resolver' => 'explicit_users',
+                'config' => ['users_id' => [static::$cachedUser->getId()]],
+                'required_approvals' => 1,
+            ]],
+            'trigger' => ApprovalTriggerEnum::MANUAL,
+        ]);
     }
 
     protected function diff(): HarnessDiff

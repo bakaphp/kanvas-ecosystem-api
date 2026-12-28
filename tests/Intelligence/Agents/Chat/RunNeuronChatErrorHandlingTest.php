@@ -29,6 +29,7 @@ use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Chat\Messages\Usage;
 use NeuronAI\Exceptions\RunInFlightException;
+use NeuronAI\Exceptions\ToolRunsExceededException;
 use NeuronAI\Providers\ProviderResponse;
 use NeuronAI\Workflow\WorkflowStatus;
 use Override;
@@ -384,6 +385,20 @@ class RunNeuronChatErrorHandlingTest extends TestCase
         $this->assertStringContainsString('a tool I do not have', $response);
         $this->assertStringNotContainsString('narrow it down', $response);
         $this->assertStringNotContainsString('nutrition_totals', $response);
+    }
+
+    /**
+     * The reply names the tool that ran out, which may be a screenshot, and says the work can carry on.
+     */
+    public function testASpentToolBudgetNamesTheToolInsteadOfBlamingALookup(): void
+    {
+        $response = $this->runChatWithThrowingHandler(
+            new ToolRunsExceededException('Tool computer_screenshot has been executed too many times - 10')
+        );
+
+        $this->assertStringContainsString('I used computer_screenshot as many times as one turn allows', $response);
+        $this->assertStringContainsString('Ask me to carry on', $response);
+        $this->assertStringNotContainsString('same lookup', $response);
     }
 
     /** Same fault, whichever provider reports it — 408 Bedrock timeout, 429 rate limit, 529 Anthropic overloaded, 5xx. */

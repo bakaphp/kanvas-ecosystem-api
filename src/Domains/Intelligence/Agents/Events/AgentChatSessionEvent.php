@@ -24,9 +24,13 @@ abstract class AgentChatSessionEvent implements ShouldBroadcastNow
     use InteractsWithSockets;
     use SerializesModels;
 
+    /**
+     * @param list<string> $requestIds The aiAgentUserChat requests that will get no answer.
+     */
     public function __construct(
         protected Agent $agent,
         protected string $sessionId,
+        protected array $requestIds = [],
     ) {
     }
 
@@ -46,6 +50,7 @@ abstract class AgentChatSessionEvent implements ShouldBroadcastNow
             'agent_id' => $this->agent->getId(),
             'agent_name' => $this->agent->name,
             'session_id' => $this->sessionId,
+            'request_ids' => $this->requestIds,
         ];
     }
 

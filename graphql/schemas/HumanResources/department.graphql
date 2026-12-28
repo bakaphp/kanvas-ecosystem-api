@@ -6,6 +6,8 @@ type HrDepartment {
     code: String
     outcome_line: String
     description: String
+    "Dollars a day its agents may spend; null is no limit."
+    daily_budget: Float
     parent: HrDepartment @belongsTo(relation: "parent")
     children: [HrDepartment!]! @hasMany(relation: "children")
     employees: [HrEmployee!]! @hasMany(relation: "employees")
@@ -22,6 +24,7 @@ input HrDepartmentInput {
     outcome_line: String
     description: String
     companies_branches_id: ID
+    daily_budget: Float @rules(apply: ["nullable", "numeric", "min:0.01"])
 }
 
 input UpdateHrDepartmentInput {
@@ -30,6 +33,7 @@ input UpdateHrDepartmentInput {
     code: String
     outcome_line: String
     description: String
+    daily_budget: Float @rules(apply: ["nullable", "numeric", "min:0.01"])
 }
 
 extend type Mutation @guardByAdmin {

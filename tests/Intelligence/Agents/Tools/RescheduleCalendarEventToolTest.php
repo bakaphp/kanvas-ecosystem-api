@@ -97,6 +97,8 @@ class RescheduleCalendarEventToolTest extends TestCase
             end_datetime: '2026-06-20 10:30',
         );
         $this->assertSame('success', $created['status'], json_encode($created));
+        // The day in words, so the agent confirms it instead of working out the weekday.
+        $this->assertSame('Saturday, June 20 at 10:00 AM', $created['booked_time_spoken']);
         $eventUuid = $created['event']['uuid'];
 
         $rescheduled = $this->withTenant(new RescheduleCalendarEventTool())->__invoke(
@@ -106,6 +108,7 @@ class RescheduleCalendarEventToolTest extends TestCase
             end_datetime: '2026-06-21 14:30',
         );
         $this->assertSame('success', $rescheduled['status'], json_encode($rescheduled));
+        $this->assertSame('Sunday, June 21 at 2:00 PM', $rescheduled['booked_time_spoken']);
         // Same event — moved in place, not a new one.
         $this->assertSame($created['event']['id'], $rescheduled['event']['id']);
 
@@ -222,6 +225,7 @@ class RescheduleCalendarEventToolTest extends TestCase
         $again = $this->book($lead, 'Appraisal Visit', '2026-06-20 16:00');
 
         $this->assertSame('noop', $again['outcome'], json_encode($again));
+        $this->assertSame('Saturday, June 20 at 4:00 PM', $again['booked_time_spoken']);
         $this->assertSame($first['event']['id'], $again['event']['id']);
         $this->assertCount(1, $this->ownerBusy($app, $company, $lead));
         $this->assertSame(1, $this->appointmentsOf($lead));

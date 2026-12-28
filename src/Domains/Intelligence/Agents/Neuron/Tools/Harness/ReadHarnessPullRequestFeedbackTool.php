@@ -21,14 +21,7 @@ use Override;
 use Throwable;
 
 /**
- * Reads what happened to a job's pull request after it left: the review, and whether CI passed.
- *
- * The missing half of the loop. Kanvas knows what the agent did and nothing about what anyone thought
- * of it, so the agent could only ever report "pushed" — a teammate that hands in work and never looks
- * at the comments.
- *
- * Reports the checks alongside the comments deliberately. Given only the comments, an agent will
- * cheerfully address the feedback on a branch whose tests are red and call it done.
+ * Include CI alongside review feedback so the agent cannot mistake addressed comments for passing checks.
  */
 #[AgentTool(name: 'Read Coding Pull Request Feedback', category: 'coding', readOnly: true)]
 class ReadHarnessPullRequestFeedbackTool extends Tool implements RequiresSystemAgent
@@ -39,9 +32,8 @@ class ReadHarnessPullRequestFeedbackTool extends Tool implements RequiresSystemA
     protected string $name = 'read_coding_pull_request_feedback';
 
     protected ?string $description = 'Read the pull request a coding job produced: whether it is open, merged or '
-        . 'closed, whether its checks passed, and every review comment on it. Use it when asked '
-        . 'how a job landed, or before continuing one — then pass what the reviewer asked for to '
-        . 'continue_self_hosted_coding_job.';
+        . 'closed, whether its checks passed, review summaries and comments. Use it when asked '
+        . 'how a job landed, or before continuing one.';
 
     public function __construct(
         private readonly Agent $agent,
@@ -113,10 +105,8 @@ class ReadHarnessPullRequestFeedbackTool extends Tool implements RequiresSystemA
 
         return $this->ok(
             ['job_id' => $job_id, 'url' => $url, ...$feedback],
-            guidance: $feedback['comments'] === []
-                ? 'No comments yet — say so rather than inventing feedback.'
-                : 'Report the comments as written and attribute them. To act on them, use '
-                    . 'continue_self_hosted_coding_job on this job id so the same branch is updated.'
+            guidance: $feedback['notice'] . ' Attribute feedback and report any limits. '
+                . 'If asked to act, pass only verified changes to continue_self_hosted_coding_job on this job id.'
         );
     }
 }

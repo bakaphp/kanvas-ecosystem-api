@@ -57,10 +57,12 @@ class BlockOutcomeDeliveryService
     /**
      * The handing-off agent is about to answer, so the fallback waits for it. False when the cycle is
      * not current or was already answered: a reservation never reopens a delivered block.
+     *
+     * @param bool $blockedByIt that agent blocked the plan itself, in the turn that is about to answer
      */
-    public function reserveForCreator(string $cycleId): bool
+    public function reserveForCreator(string $cycleId, bool $blockedByIt = false): bool
     {
-        return $this->locked(function () use ($cycleId): bool {
+        return $this->locked(function () use ($cycleId, $blockedByIt): bool {
             $cycle = $this->read();
 
             if (($cycle['id'] ?? null) !== $cycleId || $cycle['state'] === self::DELIVERED) {
@@ -76,10 +78,26 @@ class BlockOutcomeDeliveryService
                 ...$cycle,
                 'state' => self::PENDING,
                 'deadline' => Carbon::now()->addMinutes(self::PENDING_MINUTES)->getTimestamp(),
+                'blocked_by_creator' => $blockedByIt,
             ]);
 
             return true;
         });
+    }
+
+    /**
+     * The block the creator made in its own turn and still has to tell. A block somebody else made while
+     * that turn ran has a wake of its own, and the turn's reply knows nothing about it.
+     */
+    public function cycleBlockedByItsCreator(): ?string
+    {
+        $cycle = $this->read();
+        $id = $cycle['id'] ?? null;
+
+        return $id !== null
+            && ($cycle['blocked_by_creator'] ?? false)
+            && $this->creatorIsPending($id)
+            && $this->isCurrent($id) ? $id : null;
     }
 
     public function releaseReservation(string $cycleId): void
@@ -168,7 +186,7 @@ class BlockOutcomeDeliveryService
     }
 
     /**
-     * @return array{id?: string, state?: string, deadline?: int|null}
+     * @return array{id?: string, state?: string, deadline?: int|null, blocked_by_creator?: bool}
      */
     private function read(): array
     {
@@ -178,7 +196,7 @@ class BlockOutcomeDeliveryService
     }
 
     /**
-     * @param array{id: string, state: string, deadline: int|null} $cycle
+     * @param array{id: string, state: string, deadline: int|null, blocked_by_creator?: bool} $cycle
      */
     private function write(array $cycle): void
     {

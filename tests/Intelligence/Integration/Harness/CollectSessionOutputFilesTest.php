@@ -40,16 +40,23 @@ class CollectSessionOutputFilesTest extends TestCase
     public function testABrowserJobCollectsFromKanvasOutUnderItsWorkspace(): void
     {
         $dir = self::WORKSPACE . '/.kanvas/out';
-        $ssh = new FakeCodingSshClient(['find ' => $dir . "/brokers.csv\0" . $dir . '/report.md']);
+        $ssh = new FakeCodingSshClient([
+            'find ' => $dir . "/brokers.csv\0" . $dir . "/report.md\0" . $dir . '/tour.mp4',
+        ]);
         $ssh->files[$dir . '/brokers.csv'] = 'a,b,c';
         $ssh->files[$dir . '/report.md'] = '# done';
+        $ssh->files[$dir . '/tour.mp4'] = 'video';
 
         $stored = $this->collect($ssh, $this->browserJob())->execute();
 
-        $this->assertSame(['brokers.csv', 'report.md'], array_map(static fn (Filesystem $f): string => $f->name, $stored));
+        $this->assertSame(
+            ['brokers.csv', 'report.md', 'tour.mp4'],
+            array_map(static fn (Filesystem $f): string => $f->name, $stored)
+        );
         $find = $ssh->commandStartingWith('find ');
         $this->assertStringContainsString(escapeshellarg($dir), $find);
         $this->assertStringContainsString('-print0', $find);
+        $this->assertStringContainsString("-name '*.mp4'", $find);
     }
 
     public function testAFactoryChatCollectsFromItsCheckoutDataPath(): void

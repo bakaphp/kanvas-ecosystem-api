@@ -8,8 +8,10 @@ use Baka\Support\Str;
 use Kanvas\Filesystem\Models\Filesystem;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\IReader;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Smalot\PdfParser\Parser;
 use Throwable;
 use ZipArchive;
@@ -87,7 +89,7 @@ final class FileTextExtractor
     private const array SPREADSHEET_EXTENSIONS = ['xlsx', 'xls', 'ods'];
 
     /** Past this a spreadsheet is a data feed, not something an agent reads into a prompt. */
-    private const int MAX_SPREADSHEET_ROWS = 2000;
+    public const int MAX_SPREADSHEET_ROWS = 2000;
 
     /**
      * Load cost is per cell, so columns need a bound as much as rows do: measured at 2000 rows, 100
@@ -222,13 +224,11 @@ final class FileTextExtractor
     }
 
     /**
-     * The first sheet that holds data, as rows of cell text, under the same bounds as {@see extract()}:
-     * the read filter and the row and column caps apply before anything is loaded. Empty when the bytes are
-     * not a spreadsheet this class reads.
+     * Every sheet with data, bounded like {@see extract()}; `partial` marks one not read completely.
      *
-     * @return list<list<string|null>>
+     * @return list<array{name: string, rows: list<list<string|null>>, partial: bool}>
      */
-    public function firstSheetRows(string $bytes, string $extension): array
+    public function sheetRows(string $bytes, string $extension): array
     {
         if (! self::isSpreadsheet($extension)) {
             return [];
@@ -244,26 +244,95 @@ final class FileTextExtractor
             file_put_contents($path, $bytes);
             [$book, $sheets] = $this->loadBoundedBook($path, $extension);
 
+            $read = [];
+
             foreach ($book->getAllSheets() as $sheet) {
-                if (($sheets[$sheet->getTitle()]['read'] ?? 0) === 0) {
+                $bounds = $sheets[$sheet->getTitle()] ?? ['rows' => 0, 'read' => 0];
+
+                if ($bounds['rows'] === 0) {
                     continue;
                 }
 
-                return array_map(
-                    static fn (array $row): array => array_map(
-                        static fn ($cell): ?string => $cell === null ? null : trim((string) $cell),
-                        array_values($row),
-                    ),
-                    $sheet->toArray(formatData: true),
-                );
+                $rows = [];
+                $partial = true;
+
+                try {
+                    $rows = $bounds['read'] === 0 ? [] : $this->cellText($sheet);
+                    $partial = $bounds['rows'] > $bounds['read'] && $this->hasDataPastCut(
+                        $path,
+                        $extension,
+                        $sheet->getTitle(),
+                        $bounds['read'],
+                        $bounds['rows']
+                    );
+                } catch (Throwable $e) {
+                    report($e);
+                }
+
+                $read[] = ['name' => $sheet->getTitle(), 'rows' => $rows, 'partial' => $partial];
             }
 
-            return [];
+            return $read;
         } catch (Throwable) {
             return [];
         } finally {
             @unlink($path);
         }
+    }
+
+    /**
+     * @return list<list<string|null>>
+     */
+    private function cellText(Worksheet $sheet): array
+    {
+        return array_map(
+            static fn (array $row): array => array_map(
+                static fn ($cell): ?string => $cell === null ? null : trim((string) $cell),
+                array_values($row),
+            ),
+            $sheet->toArray(formatData: true),
+        );
+    }
+
+    /** Formatting can stretch a range past the data; a tail longer than the budget counts as data unchecked. */
+    private function hasDataPastCut(
+        string $path,
+        string $extension,
+        string $name,
+        int $read,
+        int $rows
+    ): bool {
+        if ($rows - $read > self::MAX_SPREADSHEET_ROWS) {
+            return true;
+        }
+
+        $reader = $this->spreadsheetReader($extension);
+        $reader->setReadDataOnly(true);
+        $reader->setReadEmptyCells(false);
+        $reader->setLoadSheetsOnly($name);
+        $reader->setReadFilter(new class ($read, self::MAX_SPREADSHEET_COLUMNS) implements IReadFilter {
+            public function __construct(
+                private readonly int $read,
+                private readonly int $maxColumns,
+            ) {
+            }
+
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                return $row > $this->read && Coordinate::columnIndexFromString($columnAddress) <= $this->maxColumns;
+            }
+        });
+
+        return $reader->load($path)->getSheetByName($name)?->getCellCollection()->getCoordinates() !== [];
+    }
+
+    private function spreadsheetReader(string $extension): IReader
+    {
+        return IOFactory::createReader(match ($extension) {
+            'xls' => 'Xls',
+            'ods' => 'Ods',
+            default => 'Xlsx',
+        });
     }
 
     /** Split from {@see extract()} so the per-format parsing is reachable without a network fetch. */
@@ -520,11 +589,7 @@ final class FileTextExtractor
         // NOT setReadDataOnly: that drops the number formats, and without them a date cell is
         // read as its raw serial (46265, not 2026-08-31) whatever toArray is asked to format.
         // The row and column caps below are what bound the cost of parsing styles.
-        $reader = IOFactory::createReader(match ($extension) {
-            'xls' => 'Xls',
-            'ods' => 'Ods',
-            default => 'Xlsx',
-        });
+        $reader = $this->spreadsheetReader($extension);
 
         $sheets = $this->sheetBudgets($reader->listWorksheetInfo($path));
 

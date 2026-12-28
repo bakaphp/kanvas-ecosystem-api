@@ -41,6 +41,11 @@ class DiscountType extends BaseModel
         return $this->name === DiscountTypeEnum::AUTO_APPLIED_CREDIT->label();
     }
 
+    public function isFreeShipping(): bool
+    {
+        return $this->name === DiscountTypeEnum::FREE_SHIPPING->label();
+    }
+
     #[Override]
     protected static function newFactory()
     {

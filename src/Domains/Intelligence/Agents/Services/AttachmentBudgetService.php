@@ -39,7 +39,7 @@ final class AttachmentBudgetService
 
     /**
      * Charge an attachment against the budget. False means it does not fit and must be skipped —
-     * the source is remembered so {@see skippedNote()} can tell the model what it is not seeing.
+     * the source is remembered so {@see takeSkippedNote()} can tell the model what it is not seeing.
      */
     public function admits(string $source, int $bytes): bool
     {
@@ -70,8 +70,9 @@ final class AttachmentBudgetService
     /**
      * Silence would leave the model answering as though it had read every attachment — the same
      * failure AttachmentFetchService::unavailableNote() exists to prevent for an unreadable one.
+     * Each skipped file is named once, on the message that brought it.
      */
-    public function skippedNote(): ?string
+    public function takeSkippedNote(): ?string
     {
         if ($this->skipped === []) {
             return null;
@@ -84,6 +85,7 @@ final class AttachmentBudgetService
             ),
             $this->skipped,
         );
+        $this->skipped = [];
 
         return sprintf(
             '[%d attachment(s) were too large to include in this message and are not visible to you: %s. '

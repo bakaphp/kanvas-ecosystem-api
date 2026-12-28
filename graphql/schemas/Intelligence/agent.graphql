@@ -229,12 +229,17 @@ type UserChatResponse {
     status: String!
     """
     Broadcast channel to subscribe to for this session, e.g. `agent-chat-141-11569-<uuid>`.
-    Events: `agent.chat.response` and `agent.chat.failed`. Always use this value — the name is
+    Events: `agent.chat.response`, `agent.chat.failed` and `agent.chat.cancelled`. Always use this value — the name is
     keyed on the AGENT's tenant, which for a global agent is not the caller's company.
     """
     broadcast_channel: String!
     "True when this turn's pieces will be streamed on `broadcast_channel`; false when only the final reply will arrive."
     streaming: Boolean!
+    """
+    This message's id. Messages sent while the agent works are answered together, so every event that
+    ends a turn lists in `request_ids` all the messages it covers.
+    """
+    request_id: String!
 }
 
 extend type Mutation @guard {

@@ -7,6 +7,7 @@ namespace Tests\Connectors\NetSuite;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\NetSuite\Enums\ConfigurationEnum;
 use Kanvas\Connectors\NetSuite\Enums\CustomFieldEnum;
 use Kanvas\Connectors\NetSuite\Services\NetSuiteQuoteService;
 use Kanvas\Inventory\Products\Factories\ProductFactory;
@@ -110,6 +111,38 @@ class NetSuiteQuoteServiceTest extends TestCase
         $this->assertSame('4', $this->service()->location($item), 'Without a warehouse the first row decides.');
     }
 
+    public function testThePoNumberTravelsInTheMemoUntilTheAccountTakesItInItsOwnField(): void
+    {
+        $setting = ConfigurationEnum::NET_SUITE_QUOTE_SEND_PO_NUMBER->value;
+        $order = new Order();
+        $order->setRelation('app', $this->kanvasApp);
+        $order->order_number = 'KO-' . uniqid();
+        $order->metadata = ['poNumber' => 'PO-77120'];
+
+        $noted = new Order();
+        $noted->metadata = ['poNumber' => 'PO-77120'];
+        $noted->customer_note = 'Deliver before noon';
+
+        $this->kanvasApp->del($setting);
+
+        try {
+            $this->assertNull($this->service()->poNumberField($order), 'A quote form may refuse the field.');
+            $this->assertSame('Quote created from PO#PO-77120', $this->service()->memo($order));
+            $this->assertSame('PO#PO-77120 - Deliver before noon', $this->service()->memo($noted));
+
+            $this->kanvasApp->set($setting, true);
+
+            $this->assertSame('PO-77120', $this->service()->poNumberField($order));
+            $this->assertSame('Deliver before noon', $this->service()->memo($noted));
+
+            $order->metadata = ['poNumber' => ' '];
+            $this->assertNull($this->service()->poNumberField($order));
+            $this->assertSame('Quote created from Order NO.:' . $order->order_number, $this->service()->memo($order));
+        } finally {
+            $this->kanvasApp->del($setting);
+        }
+    }
+
     private function warehouse(string $name, string $location): Warehouses
     {
         $warehouse = new CreateWarehouseAction(
@@ -138,6 +171,16 @@ class NetSuiteQuoteServiceTest extends TestCase
             public function location(OrderItem $item): string
             {
                 return $this->locationFor($item);
+            }
+
+            public function poNumberField(Order $order): ?string
+            {
+                return $this->poNumberFieldFor($order);
+            }
+
+            public function memo(Order $order): string
+            {
+                return $this->memoFor($order);
             }
         };
     }

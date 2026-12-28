@@ -39,7 +39,7 @@ trait ResolvesPositionAndDepartmentForTool
         /** @var Department|null $department */
         $department = Department::query()
             ->fromApp($this->app)
-            ->fromCompany($this->company)
+            ->fromCompany($this->company->getId())
             ->notDeleted()
             ->where('name', $name)
             ->first();

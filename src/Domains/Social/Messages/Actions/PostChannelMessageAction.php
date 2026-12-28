@@ -44,6 +44,7 @@ class PostChannelMessageAction
         private readonly ?string $template = null,
         private readonly mixed $templatesPlura = null,
         private readonly int $languagesId = 0,
+        private readonly ?string $slug = null,
     ) {
     }
 
@@ -71,6 +72,7 @@ class PostChannelMessageAction
                 parent_id: $this->parentId,
                 tags: $this->tags,
                 files: $this->files,
+                slug: $this->slug,
             ),
         );
         $createMessage->runWorkflow = $this->runWorkflow;

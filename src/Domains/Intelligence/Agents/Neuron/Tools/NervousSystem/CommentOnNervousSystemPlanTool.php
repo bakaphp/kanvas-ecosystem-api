@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesPlanForTool;
+use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Models\Plan as PlanModel;
+use Kanvas\NervousSystem\Plan\Support\MentionHandle;
 use Kanvas\Social\Messages\Models\Message;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -113,6 +116,9 @@ class CommentOnNervousSystemPlanTool extends Tool
             ];
         }
 
+        // Read before posting: the comment itself can use the last mention, and that one is delivered.
+        $mentionsAreStopped = AgentConversationBudget::isSpent($plan->socialChannels->first());
+
         try {
             $message = new PostPlanActivityMessageAction(
                 $plan,
@@ -129,7 +135,53 @@ class CommentOnNervousSystemPlanTool extends Tool
             'message_id' => $message?->getId(),
             'posted' => $message !== null,
             'in_reply_to' => $replyTo?->getId(),
+            ...($message !== null ? $this->whoWasNotTold($plan, $comment, $mentionsAreStopped) : []),
         ];
+    }
+
+    /**
+     * An agent that reads "posted" as "asked" waits for an answer nobody was asked for.
+     *
+     * @return array<string, string>
+     */
+    private function whoWasNotTold(PlanModel $plan, string $comment, bool $mentionsAreStopped): array
+    {
+        $assignee = $plan->agent;
+
+        if ($mentionsAreStopped && $this->namesAnAgent($plan, $comment)) {
+            return ['note' => sprintf(
+                'Saved as a note, but NO agent was woken: the agents on this plan used up their %d mentions with '
+                    . 'nothing finished in between. The project manager can clear that with resume_agent_mentions '
+                    . 'and mention the agent again in a new comment.',
+                AgentConversationBudget::MAX_HOPS,
+            )];
+        }
+
+        if ($assignee === null
+            || (int) $assignee->user_id === (int) $this->user->getId()
+            || MentionHandle::isNamedIn($comment, $assignee->user, $this->app)
+        ) {
+            return [];
+        }
+
+        $handle = MentionHandle::forUser($assignee->user, $this->app);
+
+        return ['note' => sprintf(
+            'Saved on the plan as a note. %s, who works this plan, was NOT notified and will not answer it. If you '
+                . 'need an answer or an action, %s.',
+            $assignee->name,
+            $handle !== null
+                ? 'comment again and write @' . $handle . ' in the text'
+                : 'give it a task with assign_nervous_system_task; it has no handle to mention',
+        )];
+    }
+
+    private function namesAnAgent(PlanModel $plan, string $comment): bool
+    {
+        return collect([$plan->agent, $plan->project?->pmAgent])
+            ->concat($plan->project?->members()->with('agent.user')->get()->pluck('agent') ?? [])
+            ->filter()
+            ->contains(fn (Agent $agent): bool => MentionHandle::isNamedIn($comment, $agent->user, $this->app));
     }
 
     /**
