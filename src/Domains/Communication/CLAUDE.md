@@ -143,6 +143,14 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   template: ..., leadId: ..., trackOpens: true))`. Ids and scalars only — it is stored on the request.
   Without a `template` the text goes out as written (an agent's own mailbox); with one it is placed
   in the company's email template.
+- `EmailOptions(blocks: ['[PLACEHOLDER]' => ['html' => ..., 'text' => ...]])` puts a built part (vehicle
+  cards) where the text has the placeholder. `EmailComposer` swaps it after the Markdown step; the
+  HTML must hold no line break, because company templates run `nl2br` over it. A lead's come from the
+  `LeadEmailBlocks` named in `config/communication.php`, and `SendMessageToPeopleAction::deliver()`
+  takes out every placeholder nothing filled, on any channel. An agent's reply and
+  `communicationSend` go straight to the facade, so neither fills nor removes one.
+  What each placeholder became is kept on the message as `email_blocks` (`[{placeholder, items:
+  [{title, photo, photos}]}]`, no items when it was left out), for a client to draw in the conversation.
 - `file: false` (sync only) is for a caller that files the message itself and links the delivery to
   it afterwards with `LinkDeliveryMessageAction` — the lead send does. Everyone else lets the
   ledger file it.

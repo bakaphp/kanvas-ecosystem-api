@@ -157,7 +157,7 @@ final class EmailComposer
         $notification = new Blank(
             $this->template(),
             [
-                'content' => MarkdownEmailRenderer::toEmailHtml($this->content->text),
+                'content' => $this->htmlWithBlocks(MarkdownEmailRenderer::toEmailHtml($this->content->text)),
                 'lead' => $lead,
                 'people' => $people,
                 // Over the text and the person, under the sender's own keys: a campaign's
@@ -210,7 +210,7 @@ final class EmailComposer
     public function html(): string
     {
         if ($this->options->template === null) {
-            return self::writtenHtml($this->content->text, $this->signature());
+            return $this->htmlWithBlocks(self::writtenHtml($this->content->text, $this->signature()));
         }
 
         return self::rendered(
@@ -234,7 +234,26 @@ final class EmailComposer
 
     public function plainText(): string
     {
-        return self::writtenText($this->content->text, $this->signature());
+        return strtr(
+            self::writtenText($this->content->text, $this->signature()),
+            array_map(static fn (array $block): string => $block['text'], $this->options->blocks)
+        );
+    }
+
+    /**
+     * After the Markdown step, which returns anything that already holds HTML as it is and would drop
+     * the line breaks of the text around the block.
+     */
+    private function htmlWithBlocks(string $html): string
+    {
+        $replacements = [];
+
+        foreach ($this->options->blocks as $placeholder => $block) {
+            $replacements['<p>' . $placeholder . '</p>'] = $block['html'];
+            $replacements[$placeholder] = $block['html'];
+        }
+
+        return strtr($html, $replacements);
     }
 
     public static function writtenHtml(string $markdown, ?EmailSignature $signature = null): string

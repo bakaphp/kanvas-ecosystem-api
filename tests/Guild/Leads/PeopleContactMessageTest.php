@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Guild\Leads;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
@@ -19,6 +20,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\Communication\DeliverConversationMessageAction;
 use Kanvas\Guild\Leads\Activities\DeliverHumanReplyActivity;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Social\Channels\Events\ChannelMessageUpdatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
@@ -27,6 +29,7 @@ use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Communication\Fixtures\FakeLeadEmailBlocks;
 use Tests\Communication\Fixtures\FakeTransport;
 use Tests\TestCase;
 
@@ -346,6 +349,81 @@ final class PeopleContactMessageTest extends TestCase
         $this->assertFalse($again['delivered']);
         $this->assertCount(1, $this->transport->sent, 'a second run reaches them once');
         $this->assertSame(0, $person->leads()->count());
+    }
+
+    public function testAnEmailAboutALeadLeavesWithTheVehicleItsPlaceholderAsksFor(): void
+    {
+        $this->defaultConnection(ChannelTypeEnum::EMAIL, 'fake', 'sales-0837@example.com');
+        $person = $this->personWithCellphone('+18095550837');
+        $lead = $this->leadOf($person);
+        $email = $this->contactOf($person, 'buyer-0837@example.com', ContactTypeEnum::EMAIL);
+        config(['communication.lead_email_blocks' => FakeLeadEmailBlocks::class]);
+        Queue::fake();
+
+        $message = new CreatePeopleConversationMessageAction($person, $this->currentApp(), auth()->user())->execute(
+            channel: ChannelTypeEnum::EMAIL,
+            contactId: (int) $email->getId(),
+            text: "Hi\n\n[FILLED]\n\n[UNFILLED]",
+            lead: $lead,
+            subject: 'Your vehicle'
+        );
+        Event::fake([ChannelMessageUpdatedEvent::class]);
+
+        [, $result] = $this->runRule($message);
+        $this->assertArrayNotHasKey('block_items', $result['result']);
+
+        $sent = $this->transport->sent[0]['content'];
+        $this->assertSame("Hi\n\n[FILLED]", $sent->text);
+        $this->assertSame(['[FILLED]' => ['html' => '<b>' . $lead->getId() . '</b>', 'text' => 'car']], $sent->email->blocks);
+
+        $filed = $message->fresh()->message;
+        $this->assertSame("Hi\n\n[FILLED]\n\n[UNFILLED]", $filed['content'], 'the conversation keeps what was written');
+        $this->assertEquals([
+            ['placeholder' => '[FILLED]', 'items' => [['title' => 'car', 'photo' => 'https://example.com/car.jpg']]],
+            ['placeholder' => '[UNFILLED]', 'items' => []],
+        ], $filed['email_blocks'], 'and what each placeholder became');
+        $this->assertSame('accepted', $filed['delivery']['status'] ?? null);
+        Event::assertDispatched(
+            ChannelMessageUpdatedEvent::class,
+            fn (ChannelMessageUpdatedEvent $event): bool => $event->broadcastWith()['id'] === $message->getId()
+        );
+    }
+
+    public function testATextNeverShowsAVehiclePlaceholder(): void
+    {
+        $person = $this->personWithCellphone('+18095550831');
+        $this->leadOf($person);
+        $second = $this->contactOf($person, '+18095550832');
+        Queue::fake();
+        $message = $this->write($person, $second, "Hi!\n\n[REQUESTED VEHICLE]\n\n[SIMILAR VEHICLES]\n\nCall me");
+
+        $this->runRule($message);
+
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertStringStartsWith("Hi!\n\nCall me", $this->transport->sent[0]['text']);
+        $this->assertStringNotContainsString('VEHICLE', $this->transport->sent[0]['text']);
+        $this->assertSame([[], []], array_column($message->fresh()->message['email_blocks'], 'items'));
+    }
+
+    public function testATextOfNothingButPlaceholdersIsNotSentAsTheOptOutClauseAlone(): void
+    {
+        foreach ([true, false] as $hasLead) {
+            $person = $this->personWithCellphone($hasLead ? '+18095550833' : '+18095550834');
+            $second = $this->contactOf($person, $hasLead ? '+18095550835' : '+18095550836');
+
+            if ($hasLead) {
+                $this->leadOf($person);
+            }
+
+            Queue::fake();
+
+            [, $result] = $this->runRule($this->write($person, $second, '[SIMILAR VEHICLES]'));
+
+            $this->assertFalse($result['delivered']);
+            $this->assertStringContainsString('no vehicle to fill them with', json_encode($result));
+        }
+
+        $this->assertSame([], $this->transport->sent);
     }
 
     public function testAnEmailReachesAPersonWithNoLeadUnderItsSubject(): void
