@@ -19,10 +19,12 @@ use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
 
+#[Group('serial')]
 final class RetryCampaignActionTest extends TestCase
 {
     use BuildsCommunicationFixtures;
