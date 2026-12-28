@@ -12,6 +12,7 @@ use Kanvas\Intelligence\Agents\Neuron\Commerce\ShoppingAssistantAgent;
 use Kanvas\Intelligence\Agents\Neuron\Machines\OperatorAgent;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
@@ -25,7 +26,6 @@ use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Project\Services\ProjectContextService;
 use Kanvas\NervousSystem\Project\Services\ProjectMemoryService;
 use Laravel\Ai\Prompts\AgentPrompt;
-use Laravel\Ai\StructuredAnonymousAgent;
 use ReflectionMethod;
 use Tests\Intelligence\NervousSystem\Concerns\BuildsProjectBoard;
 use Tests\TestCase;
@@ -63,7 +63,7 @@ final class ProjectMemoryTest extends TestCase
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'The form posts to the lead receiver.');
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             $this->answer('Research is done.', ['Use the lead receiver, because it needs no backend.']),
             $this->answer('The page is live.', ['Use the lead receiver, because it needs no backend.']),
         ]);
@@ -79,7 +79,7 @@ final class ProjectMemoryTest extends TestCase
         $this->assertSame(1, $this->posted($project, ProjectMemoryTypeEnum::DECISION));
         $this->assertSame(['project-' . $project->getId()], $second->tags()->pluck('name')->all());
 
-        StructuredAnonymousAgent::assertPrompted(
+        StructuredRead::assertPrompted(
             fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Page built in PR 12.')
                 && str_contains($prompt->prompt, 'Research is done.')
                 && ! str_contains($prompt->prompt, 'The form posts to the lead receiver.')
@@ -90,7 +90,7 @@ final class ProjectMemoryTest extends TestCase
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Launch is in March.');
-        StructuredAnonymousAgent::fake([$this->answer('Launch is in March.'), $this->answer('Launch is in April.')]);
+        StructuredRead::fake([$this->answer('Launch is in March.'), $this->answer('Launch is in April.')]);
         $summary = new UpdateProjectMemoryAction($project)->execute();
 
         $summary->message = [...$summary->getMessage(), 'content' => 'Launch moved to April.'];
@@ -101,7 +101,7 @@ final class ProjectMemoryTest extends TestCase
         $this->closedPlan($project, 'Copy', 'Copy written.');
         new UpdateProjectMemoryAction($project)->execute();
 
-        StructuredAnonymousAgent::assertPrompted(
+        StructuredRead::assertPrompted(
             fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Launch moved to April.')
         );
     }
@@ -110,7 +110,7 @@ final class ProjectMemoryTest extends TestCase
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Research result.');
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             $this->answer('Wrong from the start.', ['Launch in March.']),
             $this->answer('Written again.', ['Launch in March.']),
         ]);
@@ -123,7 +123,7 @@ final class ProjectMemoryTest extends TestCase
         $this->assertTrue($summary->is($again));
         $this->assertStringContainsString('Written again.', new ProjectMemoryService()->text($project));
         $this->assertSame(0, $this->posted($project, ProjectMemoryTypeEnum::DECISION));
-        StructuredAnonymousAgent::assertNotPrompted(
+        StructuredRead::assertNotPrompted(
             fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Wrong from the start.')
         );
     }
@@ -132,7 +132,7 @@ final class ProjectMemoryTest extends TestCase
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Research result.');
-        StructuredAnonymousAgent::fake(fn (): array => $this->answer('Going well.'));
+        StructuredRead::fake(fn (): array => $this->answer('Going well.'));
         new UpdateProjectMemoryAction($project)->execute();
 
         // What the API stores when a person edits it: the content alone.
@@ -153,7 +153,7 @@ final class ProjectMemoryTest extends TestCase
         $this->assertNull(new UpdateProjectMemoryAction($project)->execute());
 
         foreach (range(1, 7) as $number) {
-            StructuredAnonymousAgent::assertPrompted(
+            StructuredRead::assertPrompted(
                 fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, "Result number {$number}.")
             );
         }
@@ -164,7 +164,7 @@ final class ProjectMemoryTest extends TestCase
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Research result.');
         $asked = 0;
-        StructuredAnonymousAgent::fake(function () use ($project, &$asked): array {
+        StructuredRead::fake(function () use ($project, &$asked): array {
             if (++$asked === 2) {
                 $summary = new ProjectMemoryService()->summary($project);
                 $summary->message = [...$summary->getMessage(), 'content' => 'Launch moved to April.'];
@@ -184,7 +184,7 @@ final class ProjectMemoryTest extends TestCase
         new UpdateProjectMemoryAction($project)->execute();
         $this->assertStringContainsString('Answer 3.', new ProjectMemoryService()->text($project));
         $this->assertSame(2, $this->posted($project, ProjectMemoryTypeEnum::DECISION));
-        StructuredAnonymousAgent::assertPrompted(
+        StructuredRead::assertPrompted(
             fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Launch moved to April.')
         );
     }
@@ -194,17 +194,17 @@ final class ProjectMemoryTest extends TestCase
         $project = $this->makeProject('Quiet');
         $this->planUnderProject($project, 'Still open');
         $this->planUnderProject($project, 'Dropped before any work', status: PlanStatusEnum::CANCELLED);
-        StructuredAnonymousAgent::fake()->preventStrayPrompts();
+        StructuredRead::fake()->preventStrayPrompts();
 
         $this->assertNull(new UpdateProjectMemoryAction($project)->execute());
-        StructuredAnonymousAgent::assertNeverPrompted();
+        StructuredRead::assertNeverPrompted();
     }
 
     public function testAFailedUpdateKeepsTheSummaryIsShownAndIsCaughtUpNextTime(): void
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Research result.');
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             $this->answer('Research is done.'),
             $this->answer(''),
             $this->answer('All caught up.'),
@@ -228,7 +228,7 @@ final class ProjectMemoryTest extends TestCase
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Research result.');
-        StructuredAnonymousAgent::fake([$this->answer('The form posts to the receiver.')]);
+        StructuredRead::fake([$this->answer('The form posts to the receiver.')]);
         new UpdateProjectMemoryAction($project)->execute();
 
         $bundle = new ProjectContextService()->buildContextBundle($project)->toArray();
@@ -243,7 +243,7 @@ final class ProjectMemoryTest extends TestCase
     {
         $project = $this->makeProject('Landing page');
         $this->closedPlan($project, 'Research', 'Research result.');
-        StructuredAnonymousAgent::fake([$this->answer('The form posts to the receiver.')]);
+        StructuredRead::fake([$this->answer('The form posts to the receiver.')]);
         new UpdateProjectMemoryAction($project)->execute();
         $plan = $this->planUnderProject($project, 'Build');
 

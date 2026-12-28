@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\Github\Client as GitHubClient;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
@@ -84,6 +85,12 @@ class AgentTaskSession extends BaseModel
     /** The plan-input key marking a repository setup job (`set_up_coding_repository`). */
     public const string SETUP = 'setup';
 
+    /** The plan-input key marking a job on a pull request no coding job opened. */
+    public const string ADOPTED_PULL_REQUEST = 'adopted_pull_request';
+
+    /** The plan-input key naming the branch the job starts from and its pull request merges into. */
+    public const string BASE_BRANCH = 'base_branch';
+
     /** `credential_source` of a job that runs on a plan signed in on the machine, not on an API key. */
     public const string SUBSCRIPTION = 'subscription';
 
@@ -154,6 +161,22 @@ class AgentTaskSession extends BaseModel
     public function isChat(): bool
     {
         return $this->chat_session_id !== null;
+    }
+
+    /**
+     * Someone else's pull request: the agent adds to it, and closing it stays theirs.
+     */
+    public function isOnAdoptedPullRequest(): bool
+    {
+        return (bool) (((array) $this->plan?->input)[self::ADOPTED_PULL_REQUEST] ?? false);
+    }
+
+    /**
+     * Null for a job dispatched before this was recorded: it works from the repository's own.
+     */
+    public function baseBranch(): ?string
+    {
+        return ((array) $this->plan?->input)[self::BASE_BRANCH] ?? null;
     }
 
     public function usesSubscription(): bool
@@ -548,9 +571,7 @@ class AgentTaskSession extends BaseModel
      */
     public function pullRequestNumber(): ?int
     {
-        return preg_match('#/pull/(\d+)#', (string) $this->pull_request_url, $m) === 1
-            ? (int) $m[1]
-            : null;
+        return GitHubClient::pullRequestNumber($this->pull_request_url);
     }
 
     public function scopeForTask(Builder $query, int $taskId): Builder

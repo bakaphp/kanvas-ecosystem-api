@@ -24,6 +24,7 @@ use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\StructuredAnonymousAgent;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Intelligence\NervousSystem\Orchestrator\Concerns\MakesMeetingRoutingFixtures;
 use Tests\TestCase;
 
@@ -196,6 +197,50 @@ class ProcessOrchestratorSignalJobTest extends TestCase
 
         $this->assertSame('routed', $result['status']);
         $this->assertSame((int) $acme->id, (int) $result['project_id']);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testUnmatchedErrorReportWaitsInInbox(bool $hasCandidate): void
+    {
+        $app = app(Apps::class);
+        $company = $this->freshCompany();
+        $user = $this->testUser();
+        $inbox = $this->makeProject(
+            $app,
+            $company,
+            $user,
+            'Inbox'
+        );
+        $receiver = $this->orchestratorReceiver(
+            $app,
+            $company,
+            $user,
+            [
+                'signal_source' => 'sentry',
+                'inbox_project_id' => $inbox->getId(),
+                'orchestrator_agent_id' => $inbox->agent_id,
+            ]
+        );
+        if ($hasCandidate) {
+            $this->makeProject(
+                $app,
+                $company,
+                $user,
+                'Acme'
+            );
+            StructuredAnonymousAgent::fake([['candidate' => 'none', 'confidence' => 0.0, 'reason' => 'No match.']]);
+        }
+
+        $payload = ['action' => 'created', 'data' => ['issue' => ['id' => '123', 'title' => 'Unknown error']]];
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
+
+        $this->assertSame('triage', $result['status']);
+        $this->assertNull($result['suggested_project_id']);
+        $message = Message::getById($result['approval_message_id'], $app);
+        $this->assertTrue($message->channels->contains($inbox->defaultChannel));
+        $this->assertTrue($message->isLocked());
+        $this->assertSame('error_report', $message->message['approval']['context']['ingest_type']);
     }
 
     public function testDropsWhenClassifierReturnsNoProject(): void

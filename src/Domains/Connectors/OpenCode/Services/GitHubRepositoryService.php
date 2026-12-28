@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\OpenCode\Services;
 use Baka\Support\Str;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\Github\Client as GitHubClient;
+use Kanvas\Connectors\OpenCode\DataTransferObject\ExistingPullRequest;
 use Kanvas\Exceptions\ValidationException;
 use Throwable;
 
@@ -118,6 +119,61 @@ class GitHubRepositoryService
         return is_array($first)
             ? ['url' => (string) $first['html_url'], 'number' => (int) $first['number']]
             : null;
+    }
+
+    /**
+     * Anyone's pull request, ready to take more commits.
+     *
+     * @throws ValidationException when its branch cannot take them, saying why
+     */
+    public function existingPullRequest(int $number): ExistingPullRequest
+    {
+        $repo = $this->repo();
+        $pr = $repo === null ? null : $this->get('/repos/' . $repo . '/pulls/' . $number);
+
+        if ($pr === null) {
+            throw new ValidationException('Pull request ' . $number . ' could not be read.');
+        }
+
+        if (($pr['state'] ?? null) !== 'open') {
+            throw new ValidationException('Pull request ' . $number . ' is no longer open.');
+        }
+
+        // Null when the fork was deleted.
+        $headRepo = (string) ($pr['head']['repo']['full_name'] ?? '');
+
+        if (strcasecmp($headRepo, (string) $pr['base']['repo']['full_name']) !== 0) {
+            throw new ValidationException(
+                'Pull request ' . $number . ' comes from a fork, so its branch cannot be pushed to from here.'
+            );
+        }
+
+        $branch = (string) $pr['head']['ref'];
+        $details = $this->branch($branch);
+
+        if ($details === null) {
+            throw new ValidationException('The branch of pull request ' . $number . ' could not be read.');
+        }
+
+        return new ExistingPullRequest(
+            url: (string) $pr['html_url'],
+            branch: $branch,
+            baseBranch: (string) $pr['base']['ref'],
+            isProtected: (bool) ($details['protected'] ?? false),
+        );
+    }
+
+    public function hasBranch(string $branch): bool
+    {
+        return ($this->branch($branch)['name'] ?? null) === $branch;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function branch(string $name): ?array
+    {
+        return $this->get('/repos/' . $this->repo() . '/branches/' . rawurlencode($name));
     }
 
     /**

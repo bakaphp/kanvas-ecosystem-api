@@ -5,15 +5,12 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Facades\Queue;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
-use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RetryHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CodingJobAlreadyRunningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
-use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\DispatchHarnessCodingTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetUpHarnessCodingRepositoryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\GetNervousSystemTaskTool;
@@ -23,7 +20,7 @@ use Kanvas\NervousSystem\Plan\Actions\CreateAgentRunPlanAction;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use PHPUnit\Framework\Attributes\Group;
-use Tests\Intelligence\Integration\Harness\Concerns\CreatesHarnessAgents;
+use Tests\Intelligence\Integration\Harness\Concerns\DispatchesCodingJobs;
 use Tests\TestCase;
 
 /**
@@ -32,49 +29,25 @@ use Tests\TestCase;
 #[Group('serial')]
 class CodingDoubleStartTest extends TestCase
 {
-    use CreatesHarnessAgents;
     use DatabaseTransactions;
+    use DispatchesCodingJobs {
+        setUp as private setUpOneRepository;
+    }
 
     protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
 
     private const string REPO = 'acme/api';
     private const string OTHER_REPO = 'acme/console';
 
-    private mixed $endpoint = null;
-    private mixed $limit = null;
-    private Agent $agent;
-
     protected function setUp(): void
     {
-        parent::setUp();
-        Queue::fake();
+        $this->setUpOneRepository();
 
-        [$app, $company, $user] = $this->context();
-        $this->endpoint = $app->get(ConfigurationEnum::STATIC_ENDPOINT->value);
-        $this->limit = $company->get(ConfigurationEnum::MAX_CONCURRENT_SESSIONS->value);
-        $app->del(ConfigurationEnum::STATIC_ENDPOINT->value);
-        $company->set(ConfigurationEnum::MAX_CONCURRENT_SESSIONS->value, 50);
-
-        $this->agent = $this->makeAgent($app, $company, $user);
+        $this->agent->del(AgentCustomFieldEnum::GIT_TOKEN->value);
         $this->agent->set(AgentCustomFieldEnum::ALLOWED_REPOS->value, json_encode(array_map(
             static fn (string $repo): array => ['slug' => $repo, 'url' => 'https://github.com/' . $repo . '.git'],
             [self::REPO, self::OTHER_REPO],
         )));
-    }
-
-    protected function tearDown(): void
-    {
-        [$app, $company] = $this->context();
-        $settings = [
-            [$app, ConfigurationEnum::STATIC_ENDPOINT->value, $this->endpoint],
-            [$company, ConfigurationEnum::MAX_CONCURRENT_SESSIONS->value, $this->limit],
-        ];
-
-        foreach ($settings as [$holder, $key, $value]) {
-            $value === null ? $holder->del($key) : $holder->set($key, $value);
-        }
-
-        parent::tearDown();
     }
 
     public function testASecondJobForTheSameTaskAndRepositoryIsRefused(): void

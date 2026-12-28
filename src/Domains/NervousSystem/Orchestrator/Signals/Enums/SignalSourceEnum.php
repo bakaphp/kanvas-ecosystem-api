@@ -25,6 +25,7 @@ enum SignalSourceEnum: string
     case PLAIN_TRANSCRIPT = 'plain_transcript';
     case TRANSCRIPT = 'transcript';
     case GRANOLA = 'granola';
+    case SENTRY = 'sentry';
 
     public function adapter(): SignalSourceAdapter
     {
@@ -57,8 +58,8 @@ enum SignalSourceEnum: string
 
     /**
      * Ingest is single-source per receiver, but a shared endpoint sometimes receives a format that
-     * doesn't match its configured source (e.g. a WebVTT body on a `read_ai` receiver). Adapters are
-     * pure parsers with no side effects, so before giving up we probe them: try the preferred source
+     * doesn't match its configured source (e.g. a WebVTT body on a `read_ai` receiver). For transcripts
+     * we probe other formats before giving up: try the preferred source
      * first (respecting config), then every other adapter, and return the first that actually extracts
      * content. Each adapter yields content only for its own format, so mismatches fall through to empty.
      * Returns null when no adapter can parse the payload. The returned signal's `source` reflects the
@@ -88,6 +89,11 @@ enum SignalSourceEnum: string
             $signal = $adapter->parse($payload, $source === $preferred ? $company : null);
             if (trim($signal->content) !== '') {
                 return $signal;
+            }
+
+            // A skipped issue must not be reinterpreted as a transcript.
+            if ($preferred === self::SENTRY) {
+                return null;
             }
         }
 

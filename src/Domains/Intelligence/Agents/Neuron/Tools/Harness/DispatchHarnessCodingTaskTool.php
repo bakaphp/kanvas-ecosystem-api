@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
 use Baka\Support\Str;
+use Kanvas\Connectors\Github\Client as GitHubClient;
+use Kanvas\Connectors\OpenCode\Concerns\ResolvesCodingRepositoryForTool;
+use Kanvas\Connectors\OpenCode\DataTransferObject\ExistingPullRequest;
+use Kanvas\Connectors\OpenCode\DataTransferObject\ResolvedCodingRepository;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
@@ -36,6 +40,7 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
     use ReportsInternalDispatchFailure;
     use ReportsRunningJob;
     use ReportsToolOutcome;
+    use ResolvesCodingRepositoryForTool;
     use SplitsReferenceSlugs;
     // Distinct briefs are distinct work; without this every dispatch in a turn shares one budget.
     use TrackByInputs;
@@ -83,6 +88,22 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
                     . 'from elsewhere — a document, a file, a diff — belongs pasted in here as text, never '
                     . 'referenced as somewhere to go and fetch.',
                 required: true,
+            ),
+            new ToolProperty(
+                name: 'pull_request',
+                type: PropertyType::STRING,
+                description: 'The link of an open pull request to work on, whoever opened it: review fixes, a '
+                    . 'failed check, more work. The job starts from its branch and pushes there, and no second '
+                    . 'pull request is opened. Leave it out for new work.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'base_branch',
+                type: PropertyType::STRING,
+                description: 'The branch to start from and open the pull request against, when the person named one, '
+                    . 'for example "1.x" for a production hotfix. Leave it out for the repository\'s usual branch, '
+                    . 'and with pull_request.',
+                required: false,
             ),
             new ToolProperty(
                 name: 'references',
@@ -159,7 +180,9 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
         ?bool $plan_only = null,
         ?int $approved_plan_of = null,
         ?int $for_task = null,
-        ?string $model = null
+        ?string $model = null,
+        ?string $pull_request = null,
+        ?string $base_branch = null
     ): array {
         // A model fills an optional id it has no value for with 0.
         $forTask = $for_task ?: null;
@@ -173,12 +196,15 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
 
         $planOnly = (bool) $plan_only;
         $expectsChanges = $expects_changes ?? true;
+        $pullRequestUrl = Str::trimToNull($pull_request);
+        $baseBranch = Str::trimToNull($base_branch);
 
         try {
             $approved = $approved_plan_of !== null && ! $planOnly
                 ? ApprovedCodingPlan::forJob($this->agent, $approved_plan_of)
                 : null;
-            $repository = $approved !== null ? $approved->repository($repository) : $repository;
+            $repository = $approved !== null ? $approved->repository($pullRequestUrl ?? $repository) : $repository;
+            $baseBranch = $approved !== null ? $approved->baseBranch($baseBranch) : $baseBranch;
         } catch (ValidationException $e) {
             return $this->denied(
                 $e->getMessage(),
@@ -196,10 +222,17 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
             );
         }
 
+        $pullRequestUrl = $approved?->pullRequest() ?? $pullRequestUrl;
+        $existing = $pullRequestUrl !== null ? $this->existingPullRequest($pullRequestUrl) : null;
+
+        if (is_array($existing)) {
+            return $existing;
+        }
+
         $dispatch = fn (): Task => new DispatchHarnessTaskAction(
             agent: $this->agent,
             task: $approved?->brief($task) ?? $task,
-            repoSlug: $repository,
+            repoSlug: $pullRequestUrl ?? $repository,
             requestedBy: $this->requestedBy,
             session: $this->session,
             referenceSlugs: $this->splitReferenceSlugs($references),
@@ -208,6 +241,8 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
             planOnly: $planOnly,
             forTaskId: $forTask,
             model: Str::trimToNull($model),
+            pullRequest: $existing,
+            baseBranch: $baseBranch,
         )->execute();
 
         try {
@@ -238,16 +273,49 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
         $session = AgentTaskSession::query()->useWritePdo()->forTask($record->getId())->latest('id')->first();
 
         return $this->ok(
-            [
+            array_filter([
                 'job_id' => $record->getId(),
                 'session' => $session?->uuid,
-            ],
+                'pull_request' => $existing?->url,
+                'base_branch' => $record->plan?->input[AgentTaskSession::BASE_BRANCH] ?? null,
+            ]),
             guidance: ($planOnly
                 ? 'The plan is being written in the background; it is posted to the person when it is ready. '
                 : 'The job is running in the background. ')
                 . 'Use check_self_hosted_coding_job with this job_id; it advances between turns, so checking '
                 . 'twice in one turn tells you nothing new.'
         );
+    }
+
+    /**
+     * @return ExistingPullRequest|array<string, mixed> the pull request, or a refusal to return verbatim
+     */
+    private function existingPullRequest(string $url): ExistingPullRequest|array
+    {
+        $number = GitHubClient::pullRequestNumber($url);
+
+        if ($number === null) {
+            return $this->invalidArgs(
+                '"' . $url . '" is not a pull request link.',
+                guidance: 'Pass the whole link, https://github.com/owner/name/pull/123. Nothing was started.'
+            );
+        }
+
+        $resolved = $this->resolveCodingRepository($this->agent, $url);
+
+        if (! $resolved instanceof ResolvedCodingRepository) {
+            return $resolved;
+        }
+
+        try {
+            return $resolved->github->existingPullRequest($number);
+        } catch (ValidationException $e) {
+            return $this->failed(
+                $e->getMessage(),
+                guidance: 'Nothing was started. Say so and ask how to go on; never open a second pull request for '
+                    . 'the same work instead.'
+            );
+        }
     }
 
     private function plansFirstAlways(): bool
