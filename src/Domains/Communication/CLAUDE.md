@@ -203,7 +203,8 @@ when the company has no default connection for email — a connected provider al
 - `EmailComposer` turns a delivery into the email (subject, template, signature, copies) for every
   email transport. A transport only decides how it leaves; never compose in one.
 - The signature is built by `CompanyEmailSignature` from the company's own name, address, phone and
-  website, for the person named in `signatureUserId`; when the email asks for `companySignature`, the
+  website, for the person named in `signatureUserId` (their own `phone_number` is the phone shown, the
+  company's only when they have none); when the email asks for `companySignature`, the
   company's agent user (`ai-agent-user-id`, a member of the company) signs for the agents and the
   template gets `signature = false`, so a template must gate its own sign-off on `signature`. A company with several
   lots keeps the `email_signature` setting (a map of lots keyed by tag slug, plus `default`): the lot

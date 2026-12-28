@@ -169,6 +169,49 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
         );
     }
 
+    public function testAPersonSigningTheirOwnEmailShowsTheirPhoneBeforeTheCompanys(): void
+    {
+        $withPhone = $this->signer(phone: '+1 (207) 555-0199');
+
+        foreach ([[self::LOTS, ['toyota']], [self::LOTS, []], [null, []]] as [$setting, $tags]) {
+            $signature = CompanyEmailSignature::for($this->company($setting), $withPhone, $tags, signerPhoneFirst: true);
+
+            $this->assertSame(['207-555-0199'], $signature->phones);
+        }
+
+        $this->assertStringContainsString(
+            'href="tel:2075550199"',
+            CompanyEmailSignature::for($this->company(null), $withPhone, signerPhoneFirst: true)->toHtml()
+        );
+    }
+
+    public function testAPersonWithNoPhoneShowsTheCompanys(): void
+    {
+        foreach ([null, '', '   '] as $phone) {
+            $signer = $this->signer(phone: $phone);
+
+            $this->assertSame(
+                ['207-555-0111'],
+                CompanyEmailSignature::for($this->company(self::LOTS), $signer, ['toyota'], signerPhoneFirst: true)->phones
+            );
+            $this->assertSame(
+                ['207-555-0100'],
+                CompanyEmailSignature::for($this->company(null), $signer, signerPhoneFirst: true)->phones
+            );
+        }
+    }
+
+    public function testTheAgentsSignerKeepsTheCompanysPhone(): void
+    {
+        $signature = CompanyEmailSignature::for(
+            $this->company(self::LOTS),
+            $this->signer(phone: '207-555-0199'),
+            ['toyota']
+        );
+
+        $this->assertSame(['207-555-0111'], $signature->phones);
+    }
+
     private function company(mixed $setting): Companies
     {
         $company = Mockery::mock(Companies::class)->makePartial();
@@ -186,7 +229,7 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
         return $company;
     }
 
-    private function signer(?string $signoff = 'Cheers,', ?string $photoUrl = null): Users
+    private function signer(?string $signoff = 'Cheers,', ?string $photoUrl = null, ?string $phone = null): Users
     {
         $photo = null;
 
@@ -197,7 +240,8 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
             $photo->setRelation('filesystem', $file);
         }
 
-        $user = Mockery::mock(Users::class);
+        $user = Mockery::mock(Users::class)->makePartial();
+        $user->setRawAttributes(['phone_number' => $phone]);
         $user->shouldReceive('get')->with(CompanyEmailSignature::SIGNOFF_SETTING)->andReturn($signoff);
         $user->shouldReceive('get')->with(CompanyEmailSignature::TITLE_SETTING)->andReturn('Internet Sales');
         $user->shouldReceive('fullName')->andReturn('Jane Rep');
