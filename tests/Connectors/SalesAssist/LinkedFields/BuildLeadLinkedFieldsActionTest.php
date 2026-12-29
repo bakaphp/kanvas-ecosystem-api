@@ -44,6 +44,30 @@ final class BuildLeadLinkedFieldsActionTest extends TestCase
         $this->assertSame($lead->company->name, $fields['company.name']);
     }
 
+    public function testTheLeadOwnerIsTheCrmsSalesRepOrElseTheOwner(): void
+    {
+        $lead = $this->makeLead();
+        $this->assertSame(
+            auth()->user()->fullName(),
+            new BuildLeadLinkedFieldsAction($lead)->execute()['lead.owner']
+        );
+
+        $lead->set(VinSolutionCustomFieldEnum::LEAD_SALES_REP->value, 'Rita Rep');
+        $this->assertSame('Rita Rep', new BuildLeadLinkedFieldsAction($lead)->execute()['lead.owner']);
+
+        $lead->set(VinSolutionCustomFieldEnum::LEAD_SALES_REP->value, '');
+        $this->assertSame('', new BuildLeadLinkedFieldsAction($lead)->execute()['lead.owner']);
+    }
+
+    public function testTheLeadOwnerIsBlankWithoutAnOwner(): void
+    {
+        $lead = $this->makeLead();
+        $lead->leads_owner_id = 0;
+        $lead->saveQuietly();
+
+        $this->assertSame('', new BuildLeadLinkedFieldsAction($lead->refresh())->execute()['lead.owner']);
+    }
+
     public function testTheContactShownIsThePersonsHighestPriorityOne(): void
     {
         $lead = $this->makeLead();

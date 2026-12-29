@@ -101,7 +101,7 @@ final class LeadDealerTeamTest extends TestCaseUnit
         $agent = $this->mappedUser($company, 42);
         $member = ['UserId' => 42, 'FullName' => ' Bea Agent ', 'RoleName' => 'BD Agent'];
         $lead = $this->lead($company, [
-            ['UserId' => 41, 'RoleName' => 'Sales Rep'],
+            ['UserId' => 41, 'FullName' => ' Rita Rep ', 'RoleName' => 'Sales Rep'],
             $member,
             $member,
         ]);
@@ -109,8 +109,9 @@ final class LeadDealerTeamTest extends TestCaseUnit
         $this->assertSame($rep->getId(), $lead->leads_owner_id);
         $this->assertSame([
             CustomFieldEnum::LEADS->value => 123,
-            CustomFieldEnum::LEAD_BD_AGENT->value => 'Bea Agent',
             CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value => $agent->getId(),
+            CustomFieldEnum::LEAD_BD_AGENT->value => 'Bea Agent',
+            CustomFieldEnum::LEAD_SALES_REP->value => 'Rita Rep',
         ], $lead->custom_fields);
         $this->assertCount(1, $lead->followers);
         $this->assertTrue($agent->is($lead->followers[0]));
@@ -138,7 +139,11 @@ final class LeadDealerTeamTest extends TestCaseUnit
     {
         $company = $this->company();
         $lead = $this->lead($company, []);
-        $this->assertSame([CustomFieldEnum::LEADS->value => 123], $lead->custom_fields);
+        $this->assertSame([
+            CustomFieldEnum::LEADS->value => 123,
+            CustomFieldEnum::LEAD_BD_AGENT->value => '',
+            CustomFieldEnum::LEAD_SALES_REP->value => '',
+        ], $lead->custom_fields);
         $this->assertSame([], $lead->followers);
 
         $deleted = $this->mappedUser($company, 42);
@@ -149,6 +154,7 @@ final class LeadDealerTeamTest extends TestCaseUnit
             $this->assertSame([
                 CustomFieldEnum::LEADS->value => 123,
                 CustomFieldEnum::LEAD_BD_AGENT->value => 'Bea Agent',
+                CustomFieldEnum::LEAD_SALES_REP->value => '',
             ], $lead->custom_fields);
             $this->assertSame([], $lead->followers);
         }

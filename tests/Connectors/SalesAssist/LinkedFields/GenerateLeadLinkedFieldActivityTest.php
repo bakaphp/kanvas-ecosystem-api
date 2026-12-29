@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\SalesAssist\Activities\GenerateLeadLinkedFieldActivity;
 use Kanvas\Connectors\SalesAssist\LinkedFields\Actions\SaveLeadLinkedFieldsAction;
+use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as VinSolutionCustomFieldEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use Spatie\Activitylog\Models\Activity;
@@ -53,6 +54,19 @@ final class GenerateLeadLinkedFieldActivityTest extends TestCase
         $this->assertSame(1, $this->logRows($lead)->count());
         $this->assertSame('Ana Maria Diaz', $fields['contact.name']);
         $this->assertSame('PO 12', $fields['contact.address.po_box']);
+    }
+
+    public function testABdAgentRemovedInTheCrmIsClearedFromTheSavedFields(): void
+    {
+        $this->registerInternalIntegration();
+        $lead = $this->makeLead();
+        $lead->set(VinSolutionCustomFieldEnum::LEAD_BD_AGENT->value, 'Bea Agent');
+        $this->runActivity($lead);
+        $this->assertSame('Bea Agent', $this->savedFields($lead)['lead.bd-agent']);
+
+        $lead->set(VinSolutionCustomFieldEnum::LEAD_BD_AGENT->value, '');
+        $this->runActivity($lead->refresh());
+        $this->assertSame('', $this->savedFields($lead)['lead.bd-agent']);
     }
 
     private function runActivity(Lead $lead): array

@@ -27,6 +27,9 @@ class LeadFields extends FieldSection
             'lead.salesman' => $this->salesman(),
             'lead.deal.date' => now()->format('m/d/Y H:i:s'),
             'lead.manager' => $lead->get(VinSolutionCustomFieldEnum::LEAD_MANAGER->value),
+            // Blank, never null: a null keeps the name saved before.
+            'lead.owner' => $this->owner(),
+            'lead.bd-agent' => (string) $lead->get(VinSolutionCustomFieldEnum::LEAD_BD_AGENT->value),
             'lead.referral' => $this->referral(),
             'lead.external.id' => (string) (
                 $lead->get(VinSolutionCustomFieldEnum::LEADS->value)
@@ -49,6 +52,18 @@ class LeadFields extends FieldSection
         $user = $lead->owner ?? $lead->user;
 
         return $user !== null ? ($user->fullName() ?: (string) $lead->user?->fullName()) : 'N/A';
+    }
+
+    /**
+     * The sales rep the CRM pull saved, blank included: the owner of a pulled lead can be whoever pulled it.
+     * Without one, the lead's owner.
+     */
+    private function owner(): string
+    {
+        $lead = $this->source->lead;
+
+        return (string) ($lead->get(VinSolutionCustomFieldEnum::LEAD_SALES_REP->value)
+            ?? $lead->owner?->fullName());
     }
 
     private function coBuyer(): ?People

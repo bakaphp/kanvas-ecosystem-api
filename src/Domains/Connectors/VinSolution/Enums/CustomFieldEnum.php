@@ -22,6 +22,10 @@ enum CustomFieldEnum: string
      */
     case LEAD_BD_AGENT = 'VIN_SOLUTION_LEAD_BD_AGENT';
     case LEAD_BD_AGENT_USER_ID = 'VIN_SOLUTION_LEAD_BD_AGENT_USER_ID';
+    /**
+     * The Sales Rep's name from the same team; the lead's owner can be whoever pulled it.
+     */
+    case LEAD_SALES_REP = 'VIN_SOLUTION_LEAD_SALES_REP';
     case LEADS_SOURCE_ID = 'VIN_SOLUTION_LEADS_SOURCE_ID';
     case LEADS_PAGINATION = 'VIN_SOLUTION_LEADS_PAGINATION';
     case OVERDUE_KEYWORD = 'overdue';

@@ -130,12 +130,16 @@ class Lead extends DataTransferObjectLead
         return [
             'leads_owner_id' => $ownerId,
             'followers' => $agent && $agent->getId() !== $ownerId ? [$agent] : [],
-            'custom_fields' => array_filter([
-                CustomFieldEnum::LEADS->value => $leadId,
-                CustomFieldEnum::LEAD_MANAGER->value => self::getManagerName($dealerTeam),
-                CustomFieldEnum::LEAD_BD_AGENT->value => self::getBdAgentName($dealerTeam),
-                CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value => $agent?->getId(),
-            ]),
+            'custom_fields' => [
+                ...array_filter([
+                    CustomFieldEnum::LEADS->value => $leadId,
+                    CustomFieldEnum::LEAD_MANAGER->value => self::getManagerName($dealerTeam),
+                    CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value => $agent?->getId(),
+                ]),
+                // Saved blank when nobody has the role, so a removed name does not stay on the lead.
+                CustomFieldEnum::LEAD_BD_AGENT->value => self::getBdAgentName($dealerTeam) ?? '',
+                CustomFieldEnum::LEAD_SALES_REP->value => self::teamMemberName($dealerTeam, 'Sales Rep') ?? '',
+            ],
         ];
     }
 
