@@ -31,6 +31,7 @@ use Kanvas\Intelligence\FollowUp\Enums\FollowUpFailureReasonEnum;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpOutcomeKindEnum;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpTypeEnum;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpValueEnum;
+use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Knowledge\Events\KnowledgeIndexRequested;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
@@ -354,14 +355,23 @@ class FollowUpLeadActionTest extends TestCase
         $this->assertSame('handed_off', $event->payload['reason'] ?? null);
     }
 
-    // ─────────────────────────────────────────────────────────────────────
-    // Gate 2: AI mode manual (human takeover) → ai_mode_manual (skip)
-    // ─────────────────────────────────────────────────────────────────────
-    public function testSkipsWhenLeadAiModeIsManual(): void
+    public function testAModePickedByHandPausesFollowUpUnlessItIsFullOn(): void
     {
         $lead = $this->seedLeadWithStageConfig($this->defaultStageConfig());
         $lead->set(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value, true);
+        $eligibility = new LeadFollowUpEligibilityService();
 
+        $lead->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::FULL_ON->value);
+        $this->assertNull($eligibility->pausedReason($lead));
+
+        $lead->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::SUPPORT->value);
+        $this->assertSame('ai_mode_manual', $eligibility->pausedReason($lead));
+
+        $lead->set(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value, false);
+        $this->assertNull($eligibility->pausedReason($lead), 'Support nobody picked is a default, not a takeover.');
+        $lead->set(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value, true);
+
+        $lead->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::IDLE->value);
         $outcome = new FollowUpLeadAction(
             app: $this->testApp,
             company: $this->company,
@@ -370,8 +380,8 @@ class FollowUpLeadActionTest extends TestCase
         )->execute();
 
         $this->assertSame(FollowUpOutcomeKindEnum::SKIPPED, $outcome->kind);
-        $this->assertSame('ai_mode_manual', $outcome->reason);
-        $this->assertFalse($lead->isFollowUpExhausted(), 'Manual mode is pausable, not exhausting.');
+        $this->assertSame('ai_mode_off', $outcome->reason);
+        $this->assertFalse($lead->isFollowUpExhausted(), 'Off is pausable, not exhausting.');
     }
 
     public function testMissingAiFollowUpFieldAllowsFollowUp(): void

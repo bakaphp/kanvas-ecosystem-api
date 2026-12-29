@@ -253,7 +253,7 @@ class FollowUpLeadPlanActionTest extends TestCase
         $this->assertSame($question->getId(), $lead->refresh()->getLastFollowUpPlan()->approvalMessageId);
     }
 
-    public function testAnApprovalOnALeadInManualModeNamesThePause(): void
+    public function testAnApprovalOnALeadWithTheAiOffNamesThePause(): void
     {
         $lead = $this->seedLead(stageConfig: [
             'follow_up' => [
@@ -270,13 +270,14 @@ class FollowUpLeadPlanActionTest extends TestCase
         $this->followUp($lead);
         $lead->refresh();
         $lead->set(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value, true);
+        $lead->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::IDLE->value);
 
         $yes = new SetLeadFollowUpEnabledTool()
             ->withContext($this->testApp, $this->company, $this->user)
             ->__invoke(lead_id: $lead->getId(), enabled: true);
 
         $this->assertSame(LeadFollowUpPlanService::APPROVAL_APPROVED, $yes['stage_follow_up_approval']);
-        $this->assertSame('ai_mode_manual', $yes['regular_follow_up_blocked_by']);
+        $this->assertSame('ai_mode_off', $yes['regular_follow_up_blocked_by']);
     }
 
     public function testACancelledPlanHandsBackToTheStageFollowUpWithoutAsking(): void

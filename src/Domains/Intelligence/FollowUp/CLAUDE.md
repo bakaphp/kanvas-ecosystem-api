@@ -102,7 +102,8 @@ This check applies even to forced runs; enabling it does not override a disabled
 lead type. `lead_has_follow_up` is the legacy mirror written by the trigger.
 
 The lead's resolved AI mode (`Lead::isAiMuted()`, key `ai_mode`) also gates: IDLE or
-OFF skips with `ai_mode_off`, pausable like `ai_mode_manual`. This is the same mute
+OFF skips with `ai_mode_off`, pausable. Full On picked by hand leaves follow-up running; any other mode
+picked by hand (Support) means a person is on the lead and skips with `ai_mode_manual`. This is the same mute
 every channel responder and `AgentReachOutAction` honour; the follow-up agent is not
 allowed to speak for a lead whose AI is off.
 
@@ -120,7 +121,7 @@ on the `status` integer column: no app code writes it (758k of 759k local rows s
 
 A dealer CRM without webhooks never tells us a lead was closed or sold, so the action asks it —
 **after every free gate has passed** (stage config, `ai_follow_up`, lead type, open status,
-exhaustion, hand-off, manual, mute, reachable channel, `too_soon`, session, template) and right
+exhaustion, hand-off, mute, reachable channel, `too_soon`, session, template) and right
 before the agent call. CRM calls are billed per request (Elead), so a lead that would skip anyway
 must never cost one. `FollowUpLeadAction::syncLeadSource()` runs
 `SyncLeadSourceBeforeFollowUpAction` and then re-runs the three gates a pull can flip (open
@@ -226,9 +227,10 @@ filed on the channel it went through, `after-follow-up` workflow, `lead.follow_u
   lead-type continued-follow-up default and `lead_follow_up_start_date`. Those are admin config for the
   automatic follow-up; a plan is a person's explicit instruction for one lead.
 - **What a plan keeps:** the lead's follow-up toggle (`ai_follow_up`, the UI switch, **the master
-  switch**: off pauses the plan, on resumes it), `hasOpenLeadStatus`, the AI mute (`ai_mode_off`,
-  `ai_mode_manual`), the agent's active flag, opt-outs and `do_not_contact`, hand-off, the CRM pull before the send. Setting a plan
-  on a lead whose toggle is off turns the toggle on; the tool asks the person once before doing that.
+  switch**: off pauses the plan, on resumes it), `hasOpenLeadStatus`, the AI mode (`ai_mode_off`, `ai_mode_manual`),
+  the agent's active flag, opt-outs and `do_not_contact`, hand-off, the CRM pull before the send. Setting a plan
+  on a lead whose toggle is off turns the toggle on; the tool asks the person before doing that. A lead
+  already handed off is refused, since hand-off ends a plan at its first pass.
 - **Timing.** First touch at `start_at` (default: the next hourly pass), then one interval after the
   previous touch (`tooSoonReason`). Work hours are honoured for plans only, and only when the company
   has `work_hours` configured: with none, `CompanyWorkHoursTool` answers "after hours" around the clock.
@@ -301,8 +303,13 @@ filed on the channel it went through, `after-follow-up` workflow, `lead.follow_u
   manual triggers through `TriggerLeadIntelligenceAction`, so `off` pins IDLE and turns follow-up off
   in one call, and `full_on` takes it back. The only other tool matching those words is
   `mark_person_do_not_contact`, which opts the person out of every channel and cannot be undone from
-  a chat. A hand-picked mode pauses the stage follow-up (`ai_mode_manual`), `full_on` included, so
-  the tool returns `follow_up_paused_reason` for the agent to report.
+  a chat. The tool returns `follow_up_paused_reason` (`ai_mode_off`, `ai_mode_manual`, `handed_off`) for the agent to report.
+- **A running plan is never ended or paused without a yes.** The four tools that change a lead run
+  through `Neuron/Tools/Concerns/ChangesLeads`: replacing or cancelling a plan, or switching follow-up
+  off or the AI to Support or Off over one, answers `confirmation_required` with who set the plan and how many messages went
+  out, whoever set it. The yes is bound to that plan (`set_at`), so one set while the question waited is
+  asked about again. The same call takes `lead_ids` (25 at most) for one yes over many leads, and returns
+  `changed` and `not_changed` with the reason for each. The lead view's own switches do not ask.
 - **UI.** `Lead.followUpPlan` (read only, `LeadFollowUpPlanService::status()`): channel, `prompt` (or
   `message` on an older fixed-text plan; exactly one is set), cadence,
   attempts sent / max, next due, `paused_reason`, `done_reason`. No mutation yet; the toggle and the chat
@@ -333,7 +340,7 @@ deletes the row. While it is set and `ai_follow_up` is on (`hasManualFollowUp()`
 the lead-type default no longer hold the lead back, like a plan: an old lead someone switched on after
 the follow-up release is followed up. Without the pin the date governs. The fan-out finds pinned leads
 by the row's name alone (`leadIdsWithField()`), which is why "off" deletes it instead of writing false.
-Everything else still applies: open status, mute, `ai_mode_manual`, exhaustion, hand-off.
+Everything else still applies: open status, mute, exhaustion, hand-off.
 
 `should_respond: false` + `advance_stage: false` from the LLM is treated as a **transient SKIP**, not a terminal exhaustion. The next cron tick re-evaluates the lead. The skip emits `lead.follow_up.skipped` with `reason: 'agent: <text>'` for ledger visibility — no `exhausted_at` set, no operator reset required.
 
@@ -450,7 +457,7 @@ Required config per stage:
 
 ### What the infra does NOT do today
 
-**"Always advance every calendar day, send or no send."** The advance gate is coupled to `count >= max_retries`, and `count` only bumps on a successful send. A lead that misses Day 1's send (work hours, AI manual mode, agent declined) will NOT auto-tick to Day 2 the next morning — it'll wait in Day 1 until a send actually happens.
+**"Always advance every calendar day, send or no send."** The advance gate is coupled to `count >= max_retries`, and `count` only bumps on a successful send. A lead that misses Day 1's send (work hours, AI off, agent declined) will NOT auto-tick to Day 2 the next morning — it'll wait in Day 1 until a send actually happens.
 
 If a tenant needs pure calendar-driven walking regardless of message outcome, that's a separate cron/command (~50 lines): iterate drip-enabled leads at midnight, bump `pipeline_stage_id` based on `stage_entered_at + N days`. Not in v1.
 

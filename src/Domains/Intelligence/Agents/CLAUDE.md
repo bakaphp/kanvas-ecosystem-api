@@ -746,10 +746,12 @@ gets the record the conversation is on from the agent (`conversationRecord()`, t
 lead belongs to another person it answers `confirmation_required` with both names and acts only on a
 later turn where the person says yes (`RequiresTurnConfirmation`, bound to the lead, its customer and the action). A
 lead of the same person is never asked about, a tool with no conversation record acts as before, and a
-customer-facing agent is refused outright with no names. On it today: `set_lead_follow_up_plan`,
-`cancel_lead_follow_up_plan`, `set_lead_follow_up_enabled`, `send_lead_sms`, `send_lead_email`. A new
-tool that writes on a lead or messages its customer calls `confirmLeadOutsideConversation()` after its
-other checks. `LeadOutsideConversationConfirmationTest`.
+customer-facing agent is refused outright with no names. On it today: `send_lead_sms`, `send_lead_email`,
+and through `ChangesLeads` (one question that also covers a running follow-up plan and many leads, see
+[`FollowUp/CLAUDE.md`](../FollowUp/CLAUDE.md)) `set_lead_follow_up_plan`, `cancel_lead_follow_up_plan`,
+`set_lead_follow_up_enabled` and `set_lead_ai_mode`. A new tool that messages a lead's customer calls
+`confirmLeadOutsideConversation()` after its other checks; one that changes a lead uses `changeLeads()`.
+Pass `stopsSomething: true` when the action itself cancels or stops, or "yes, cancel it" reads as a no. `LeadOutsideConversationConfirmationTest`.
 
 ### Which email tool — each one has exactly one kind of recipient
 

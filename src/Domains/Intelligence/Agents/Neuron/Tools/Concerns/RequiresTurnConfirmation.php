@@ -17,11 +17,15 @@ trait RequiresTurnConfirmation
 
     abstract protected function confirmingUserId(): int;
 
+    /**
+     * @param bool $stopsSomething the action itself cancels or switches something off, so "yes, cancel it" agrees
+     */
     protected function requireConfirmation(
         string $action,
         array $arguments,
         ?string $confirmationToken,
         string $summary,
+        bool $stopsSomething = false,
     ): ?array {
         if (! $this->hasTurnContext()) {
             return $this->denied(
@@ -33,7 +37,12 @@ trait RequiresTurnConfirmation
         $tokens = new ToolConfirmationTokens();
         $tool = $this->getName() . ':' . $action;
 
-        $refusal = $this->personDidNotAgree($tokens, $tool, $arguments);
+        $refusal = $this->personDidNotAgree(
+            $tokens,
+            $tool,
+            $arguments,
+            $stopsSomething,
+        );
 
         if ($refusal !== null) {
             return $refusal;
@@ -99,8 +108,12 @@ trait RequiresTurnConfirmation
      *
      * @return array<string, mixed>|null
      */
-    private function personDidNotAgree(ToolConfirmationTokens $tokens, string $tool, array $arguments): ?array
-    {
+    private function personDidNotAgree(
+        ToolConfirmationTokens $tokens,
+        string $tool,
+        array $arguments,
+        bool $stopsSomething,
+    ): ?array {
         $shownIn = $tokens->previewedIn(
             $this->turnThreadId,
             $this->confirmingUserId(),
@@ -112,7 +125,7 @@ trait RequiresTurnConfirmation
             return null;
         }
 
-        $reply = ConfirmationReplyEnum::read($this->personSaid);
+        $reply = ConfirmationReplyEnum::read($this->personSaid, $stopsSomething);
 
         if ($reply === ConfirmationReplyEnum::YES) {
             return null;

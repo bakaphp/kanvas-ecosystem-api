@@ -35,6 +35,7 @@ use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
+use Kanvas\Intelligence\Agents\Neuron\Tools\FollowUp\SetLeadFollowUpPlanTool;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Actions\SetLeadFollowUpPlanAction;
@@ -573,6 +574,11 @@ final class PeopleAiStateTest extends TestCase
             setAt: now(),
             setByUsersId: auth()->id(),
         );
+
+        $refused = new SetLeadFollowUpPlanTool()
+            ->withContext($other->app, $other->company, auth()->user())
+            ->__invoke(channel: 'sms', prompt: 'Checking in', lead_id: $other->getId());
+        $this->assertSame('not_current_lead', $refused['reason'], json_encode($refused));
 
         $this->expectException(InvalidArgumentException::class);
         new SetLeadFollowUpPlanAction($other, $plan, auth()->user())->execute();

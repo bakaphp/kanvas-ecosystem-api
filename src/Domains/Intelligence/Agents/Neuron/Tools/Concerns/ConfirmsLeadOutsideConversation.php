@@ -35,9 +35,9 @@ trait ConfirmsLeadOutsideConversation
         return new ToolProperty(
             name: 'confirmation_token',
             type: PropertyType::STRING,
-            description: 'Only for a lead of another customer than this conversation: the first call does nothing and '
-                . 'answers confirmation_required. Once the person says yes in a new message, call again with the '
-                . 'token it returned, or empty if you no longer have it.',
+            description: 'Only after a call answered confirmation_required, which did nothing. Once the person says yes '
+                . 'in a new message, call again with the same arguments and the token it returned, or empty if you '
+                . 'no longer have it.',
             required: false,
         );
     }
@@ -50,15 +50,13 @@ trait ConfirmsLeadOutsideConversation
      */
     protected function confirmLeadOutsideConversation(Lead $lead, ?string $confirmationToken, string $action): ?array
     {
-        if ($this->conversationRecord === null || $this->isConversationsCustomer($lead)) {
+        if (! $this->isOutsideConversation($lead)) {
             return null;
         }
 
-        if ($this->isCustomerSurface()) {
-            return $this->denied(
-                "Lead {$lead->getId()} belongs to another customer than this conversation, so nothing was done.",
-                ['lead_id' => $lead->getId()],
-            );
+        $refusal = $this->refuseOutsideLeadToCustomer($lead);
+        if ($refusal !== null) {
+            return $refusal;
         }
 
         $payload = [
@@ -92,15 +90,34 @@ trait ConfirmsLeadOutsideConversation
         return (int) $this->guardedActor()?->getId();
     }
 
-    private function isConversationsCustomer(Lead $lead): bool
+    /**
+     * @return array<string, mixed>|null
+     */
+    protected function refuseOutsideLeadToCustomer(Lead $lead): ?array
     {
+        if (! $this->isCustomerSurface() || ! $this->isOutsideConversation($lead)) {
+            return null;
+        }
+
+        return $this->denied(
+            "Lead {$lead->getId()} belongs to another customer than this conversation, so nothing was done.",
+            ['lead_id' => $lead->getId()],
+        );
+    }
+
+    protected function isOutsideConversation(Lead $lead): bool
+    {
+        if ($this->conversationRecord === null) {
+            return false;
+        }
+
         if ($this->conversationRecord instanceof Lead && $this->conversationRecord->is($lead)) {
-            return true;
+            return false;
         }
 
         $person = $this->conversationPerson();
 
-        return $person !== null && (int) $lead->people_id === $person->getId();
+        return $person === null || (int) $lead->people_id !== $person->getId();
     }
 
     private function conversationPerson(): ?People

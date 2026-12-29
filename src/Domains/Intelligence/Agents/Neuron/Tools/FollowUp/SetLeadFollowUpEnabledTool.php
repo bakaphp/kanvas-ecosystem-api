@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\FollowUp;
 
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsLeadOwnerForTool;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ChangesLeads;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpPlanService;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
@@ -28,15 +27,13 @@ use Override;
 #[AgentTool(name: 'Set Lead Follow-up Enabled', category: 'crm')]
 class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
 {
-    use ConfirmsLeadOutsideConversation;
-    use GuardsLeadOwnerForTool;
+    use ChangesLeads;
     use ReportsToolOutcome;
-    use ResolvesLeadForTool;
     use TrackByInputs;
 
     protected string $name = 'set_lead_follow_up_enabled';
 
-    protected ?string $description = 'Switch automatic follow-up on or off for one lead, the same switch as the toggle in the '
+    protected ?string $description = 'Switch automatic follow-up on or off for one or several leads, the same switch as the toggle in the '
         . 'lead view. Off stops the stage follow-up and pauses any follow-up plan on the lead; on resumes them. '
         . 'Use it when a person says "stop following up with this lead" or "turn follow-up back on". It is also how a person '
         . 'answers the question asked when their follow-up plan sent all its messages: true when they want the regular '
@@ -49,12 +46,7 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
     protected function properties(): array
     {
         return [
-            new ToolProperty(
-                name: 'lead_id',
-                type: PropertyType::INTEGER,
-                description: 'The lead to switch.',
-                required: true,
-            ),
+            ...$this->leadProperties(),
             new ToolProperty(
                 name: 'enabled',
                 type: PropertyType::BOOLEAN,
@@ -68,37 +60,64 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(int $lead_id, bool $enabled, ?string $confirmation_token = null): array
-    {
+    public function __invoke(
+        bool $enabled,
+        ?int $lead_id = null,
+        ?string $lead_ids = null,
+        ?string $confirmation_token = null,
+    ): array {
         if (! $this->hasTenantContext()) {
             return $this->tenantContextMissingError('follow-up switch');
         }
 
-        $lead = $this->resolveLeadOrError($lead_id);
-        if (is_array($lead)) {
-            return $lead;
-        }
+        $eligibility = new LeadFollowUpEligibilityService();
 
-        $refusal = $this->requireLeadOwnerOrAdminOrError($lead, 'switch its follow-up');
-        if ($refusal !== null) {
-            return $refusal;
-        }
-
-        $unconfirmed = $this->confirmLeadOutsideConversation(
-            $lead,
-            $confirmation_token,
-            $enabled ? 'switch its follow-up on' : 'switch its follow-up off',
+        return $this->changeLeads(
+            leadId: $lead_id,
+            leadIds: $lead_ids,
+            confirmationToken: $confirmation_token,
+            action: $enabled ? 'switch its follow-up on' : 'switch its follow-up off',
+            planEffect: $enabled ? null : 'paused',
+            // A plan already paused by the switch has nothing left to ask about.
+            refuse: fn (Lead $lead): ?array => ! $enabled
+                && $lead->getFollowUpPlan() !== null
+                && $eligibility->aiFollowUpDisabled($lead)
+                    ? $this->alreadySwitched($lead, $enabled)
+                    : null,
+            change: fn (Lead $lead): array => $this->switchFollowUp($lead, $enabled),
         );
-        if ($unconfirmed !== null) {
-            return $unconfirmed;
-        }
+    }
 
-        $payload = [
+    /**
+     * @return array<string, mixed>
+     */
+    private function alreadySwitched(Lead $lead, bool $enabled, bool $awaitedApproval = false): array
+    {
+        return $this->noop($this->switchPayload($lead, $enabled), guidance: match (true) {
+            $awaitedApproval => 'Follow-up was already on for this lead; the person\'s yes is recorded.',
+            $enabled => 'Follow-up was already on for this lead.',
+            default => 'Follow-up was already off for this lead.',
+        });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function switchPayload(Lead $lead, bool $enabled): array
+    {
+        return [
             'lead_id' => $lead->getId(),
             'enabled' => $enabled,
             'plan_active' => $lead->getFollowUpPlan() !== null,
         ];
+    }
 
+    /**
+     * @return array<string, mixed>
+     */
+    private function switchFollowUp(Lead $lead, bool $enabled): array
+    {
+        $payload = $this->switchPayload($lead, $enabled);
         $actorId = ($this->actingHuman() ?? $this->user)->getId();
         $plans = new LeadFollowUpPlanService();
 
@@ -115,11 +134,7 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
 
         $currentlyEnabled = ! $eligibility->aiFollowUpDisabled($lead);
         if ($currentlyEnabled === $enabled) {
-            return $this->noop($payload, guidance: match (true) {
-                $awaitedApproval => 'Follow-up was already on for this lead; the person\'s yes is recorded.',
-                $enabled => 'Follow-up was already on for this lead.',
-                default => 'Follow-up was already off for this lead.',
-            });
+            return $this->alreadySwitched($lead, $enabled, $awaitedApproval);
         }
 
         $trigger = $enabled ? TriggersEnum::FOLLOW_UP_ON : TriggersEnum::FOLLOW_UP_OFF;
@@ -133,7 +148,7 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
 
         if ($awaitedApproval) {
             // On is not the same as sending: a plan can run on a stage with no follow-up of its own,
-            // and switching follow-up on does not lift manual mode.
+            // and switching follow-up on does not lift a hand-picked Support or Off.
             $lead->refresh();
             $blockedBy = $eligibility->skipReason($lead, $eligibility->configFor($lead)) ?? $eligibility->pausedReason($lead);
 
