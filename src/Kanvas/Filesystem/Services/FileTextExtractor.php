@@ -6,9 +6,10 @@ namespace Kanvas\Filesystem\Services;
 
 use Baka\Support\Str;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Support\Excel\Biff2Reader;
+use Kanvas\Filesystem\Support\Excel\SpreadsheetReaderFactory;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
-use PhpOffice\PhpSpreadsheet\Reader\IReader;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
@@ -215,7 +216,7 @@ final class FileTextExtractor
     public function formatOf(string $bytes): ?string
     {
         return self::extensionForMimeType(FilesystemServices::detectMimeTypeFromBytes($bytes))
-            ?? $this->containerFormat($bytes);
+            ?? (Biff2Reader::matches($bytes) ? 'xls' : $this->containerFormat($bytes));
     }
 
     public static function isSpreadsheet(string $format): bool
@@ -306,7 +307,7 @@ final class FileTextExtractor
             return true;
         }
 
-        $reader = $this->spreadsheetReader($extension);
+        $reader = SpreadsheetReaderFactory::make($path, $extension);
         $reader->setReadDataOnly(true);
         $reader->setReadEmptyCells(false);
         $reader->setLoadSheetsOnly($name);
@@ -324,15 +325,6 @@ final class FileTextExtractor
         });
 
         return $reader->load($path)->getSheetByName($name)?->getCellCollection()->getCoordinates() !== [];
-    }
-
-    private function spreadsheetReader(string $extension): IReader
-    {
-        return IOFactory::createReader(match ($extension) {
-            'xls' => 'Xls',
-            'ods' => 'Ods',
-            default => 'Xlsx',
-        });
     }
 
     /** Split from {@see extract()} so the per-format parsing is reachable without a network fetch. */
@@ -601,7 +593,7 @@ final class FileTextExtractor
         // NOT setReadDataOnly: that drops the number formats, and without them a date cell is
         // read as its raw serial (46265, not 2026-08-31) whatever toArray is asked to format.
         // The row and column caps below are what bound the cost of parsing styles.
-        $reader = $this->spreadsheetReader($extension);
+        $reader = SpreadsheetReaderFactory::make($path, $extension);
 
         $sheets = $this->sheetBudgets($reader->listWorksheetInfo($path));
 

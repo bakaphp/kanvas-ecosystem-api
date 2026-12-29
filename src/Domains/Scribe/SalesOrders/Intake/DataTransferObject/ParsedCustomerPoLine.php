@@ -28,7 +28,13 @@ final readonly class ParsedCustomerPoLine
         public ?float $unitPrice = null,
         public ?float $lineTotal = null,
         public bool $readable = true,
+        public ?string $poNumber = null,
     ) {
+    }
+
+    public function atPosition(int $position): self
+    {
+        return self::fromArray([...$this->toArray(), 'position' => $position]);
     }
 
     /**
@@ -79,6 +85,7 @@ final readonly class ParsedCustomerPoLine
             unitPrice: $number('unit_price'),
             lineTotal: $number('line_total'),
             readable: (bool) ($line['readable'] ?? true),
+            poNumber: $line['po_number'] ?? null,
         );
     }
 
@@ -99,6 +106,7 @@ final readonly class ParsedCustomerPoLine
             'unit_price' => $this->unitPrice,
             'line_total' => $this->lineTotal,
             'readable' => $this->readable,
+            'po_number' => $this->poNumber,
         ];
     }
 }
