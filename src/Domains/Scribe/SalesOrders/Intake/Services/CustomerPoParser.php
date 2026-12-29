@@ -403,7 +403,10 @@ class CustomerPoParser
             );
         }
 
-        $lines = $this->linesFromRows($rows, $mapping, array_map('strval', $skipPatterns));
+        $read = $this->linesFromRows($rows, $mapping, array_map('strval', $skipPatterns));
+        $lines = $this->askedLines($read, $mapping['quantity']);
+        $leftOut = count($read) - count($lines);
+        $formNote = $leftOut > 0 ? ["{$leftOut} rows with no quantity were left out, as on an order form."] : [];
         $problem = $this->unreadableTableReason($lines);
 
         if ($problem !== null) {
@@ -412,7 +415,7 @@ class CustomerPoParser
                 $format,
                 $header,
                 $lines,
-                [$problem],
+                [$problem, ...$formNote],
                 $mapping,
             );
         }
@@ -425,7 +428,7 @@ class CustomerPoParser
                 $format,
                 $header,
                 $lines,
-                $warnings,
+                [...$warnings, ...$formNote],
                 $mapping,
             );
         }
@@ -446,7 +449,7 @@ class CustomerPoParser
             $format,
             $header,
             $lines,
-            $warnings,
+            [...$warnings, ...$formNote],
             $mapping,
             $layout?->getId(),
         );
@@ -517,6 +520,55 @@ class CustomerPoParser
     }
 
     /**
+     * An order form lists the whole catalog: where most rows of a PO are empty or zero, those were not asked for.
+     *
+     * @param list<ParsedCustomerPoLine> $lines
+     * @return list<ParsedCustomerPoLine>
+     */
+    private function askedLines(array $lines, string $quantityColumn): array
+    {
+        $asked = [];
+
+        foreach ($this->byPoNumber($lines) as $number => $order) {
+            $filled = array_filter($order, function (ParsedCustomerPoLine $line) use ($quantityColumn): bool {
+                $text = $this->cleanText(FilesystemRowMapper::resolveText($quantityColumn, $line->raw));
+
+                return $text !== null && MappedCsvService::number($text) !== 0.0;
+            });
+            $isForm = $filled !== [] && 1 - count($filled) / count($order) > self::MAX_UNREADABLE_RATE;
+
+            // A line above the first PO number may outlive every row that named it.
+            $kept = $isForm && $number !== ''
+                ? array_map(
+                    static fn (ParsedCustomerPoLine $line): ParsedCustomerPoLine => $line->onPo((string) $number),
+                    $filled
+                )
+                : ($isForm ? $filled : $order);
+
+            array_push($asked, ...array_values($kept));
+        }
+
+        if (count($asked) === count($lines)) {
+            return $lines;
+        }
+
+        return $this->numbered($asked);
+    }
+
+    /**
+     * @param list<ParsedCustomerPoLine> $lines
+     * @return list<ParsedCustomerPoLine>
+     */
+    private function numbered(array $lines): array
+    {
+        return array_map(
+            static fn (ParsedCustomerPoLine $line, int $index): ParsedCustomerPoLine => $line->atPosition($index + 1),
+            $lines,
+            array_keys($lines)
+        );
+    }
+
+    /**
      * A table is unreadable only when every PO in it is; each is judged again once they are split.
      *
      * @param list<ParsedCustomerPoLine> $lines
@@ -560,12 +612,7 @@ class CustomerPoParser
         $split = [];
 
         foreach ($orders as $number => $lines) {
-            $order = $po->forPoNumber((string) $number, array_map(
-                static fn (ParsedCustomerPoLine $line, int $index): ParsedCustomerPoLine
-                    => $line->atPosition($index + 1),
-                $lines,
-                array_keys($lines)
-            ));
+            $order = $po->forPoNumber((string) $number, $this->numbered($lines));
             $problem = count($orders) > 1 ? $this->unreadableReason($lines) : null;
             $split[] = $problem === null ? $order : $order->asUnreadable($problem);
         }
@@ -1428,8 +1475,8 @@ class CustomerPoParser
         $unreadable = count(array_filter($lines, fn (ParsedCustomerPoLine $line): bool => ! $line->readable));
 
         return $unreadable / count($lines) > self::MAX_UNREADABLE_RATE
-            ? "{$unreadable} of " . count($lines) . ' lines have no readable quantity (formulas such as #VALUE!?). '
-                . 'Ask for the file again with the values in it.'
+            ? "{$unreadable} of " . count($lines) . ' lines have no readable quantity (empty, zero, or a formula '
+                . 'such as #VALUE!). Ask for the file again with the quantities in it.'
             : null;
     }
 

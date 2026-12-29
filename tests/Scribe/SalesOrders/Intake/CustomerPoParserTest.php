@@ -417,6 +417,71 @@ CSV));
         );
     }
 
+    public function testOnlyTheFilledRowsOfAnOrderFormAreTheOrder(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes(
+            "UPC,SKU,QTY\n,WIDGET-1,\n,WIDGET-2,3\n,WIDGET-3,0\n,WIDGET-4,\n,WIDGET-5,#VALUE!\n"
+            . ",WIDGET-6,\n,WIDGET-7,24\n,WIDGET-8,"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-2', 'WIDGET-5', 'WIDGET-7'], array_column($po->lines, 'sku'));
+        $this->assertSame([1, 2, 3], array_column($po->lines, 'position'));
+        $this->assertFalse($po->lines[1]->readable, 'A broken formula is a quantity asked for, not an empty row.');
+        $this->assertContains('5 rows with no quantity were left out, as on an order form.', $po->warnings);
+    }
+
+    public function testAFewEmptyQuantitiesStayOnThePoForAPerson(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes("UPC,SKU,QTY\n,WIDGET-1,3\n,WIDGET-2,24\n,WIDGET-3,");
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(3, $po->lines);
+        $this->assertFalse($po->lines[2]->readable);
+    }
+
+    public function testEachPoOfAFormIsJudgedOnItsOwnRows(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes(
+            "PO#,UPC,Qty\n100,4511338002490,4\n100,4511338002483,\n100,4511338002506,\n101,4511338008225,"
+        );
+
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame(CustomerPoParseStatusEnum::UNREADABLE, $po->others[0]->status);
+    }
+
+    public function testALineAboveTheFirstPoNumberStaysOnItWhenEveryNumberedRowIsEmpty(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes(
+            "PO#,UPC,Qty\n,4511338002490,4\n100,4511338002483,\n,4511338002506,\n101,4511338008225,6"
+        );
+
+        $this->assertSame('100', $po->poNumber);
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testADoubtfulOrderFormStillSaysHowManyRowsWereLeftOut(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+        StructuredRead::fake([['lines' => []]]);
+
+        $po = $this->parser()->parseBytes("UPC,SKU,QTY\n123,WIDGET-1,3\n456,WIDGET-2,\n789,WIDGET-3,");
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertContains('2 rows with no quantity were left out, as on an order form.', $po->warnings);
+    }
+
     public function testASheetWithOtherColumnsIsLeftOutAndSaidSo(): void
     {
         $this->fakeColumnMap(self::SHEET_MAP);

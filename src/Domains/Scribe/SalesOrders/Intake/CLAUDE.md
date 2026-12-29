@@ -339,6 +339,10 @@ only makes the client order. A NetSuite sales order made from the quote updates 
 
   Never add a per-customer parser.
 
+  An order form lists the whole catalog and the customer fills in a few rows: when most rows of a PO have an
+  empty or zero quantity and some are filled, only the filled ones are the order, and a warning counts the rest.
+  A formula error (`#VALUE!`) is never empty, so it still waits for a person.
+
   In a workbook the PO is the first sheet with item lines (up to five are tried), and what sits on the sheets
   before it is read with its header. Later sheets with the same column titles continue it, and an exact copy is
   ignored; one with other columns is left out, with a warning. The order is made with a doubt for a person when
