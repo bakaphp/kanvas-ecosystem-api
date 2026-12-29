@@ -22,6 +22,7 @@ use Kanvas\Connectors\Elead\Entities\SalesActivities;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Actions\PushNoteToLeadAction;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as EnumsCustomFieldEnum;
+use Kanvas\Event\Events\Services\ResourceAppointmentService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
@@ -166,6 +167,16 @@ class SendDelayMessageCommand extends Command
             return;
         }
 
+        $reasonNotToSend = $this->reasonNotToSend($lead, $company);
+        if ($reasonNotToSend !== null) {
+            $message->setUnlock();
+            $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
+            $lead->set(AgentReachOutConfigEnum::REASON->value, $reasonNotToSend);
+            $this->info('Lead ID ' . $lead->getId() . ' no longer needs a first message: ' . $reasonNotToSend);
+
+            return;
+        }
+
         $messageContent = $isDelayedAgentReachOut
             ? (string) ($message->message['content'] ?? '')
             : (string) ($lead->get(LeadsEnumsConfigurationEnum::FIRST_MESSAGE->value) ?? '');
@@ -181,6 +192,28 @@ class SendDelayMessageCommand extends Command
         }
 
         $this->sendDelayedMessage($lead, $message, $messageContent);
+    }
+
+    /**
+     * What happened on the lead while its first message was held. The text and the email of one first
+     * message are held apart, so the one that left first is not an answer that stops the other.
+     */
+    private function reasonNotToSend(Lead $lead, Companies $company): ?string
+    {
+        $answer = (array) $lead->get(LeadsEnumsConfigurationEnum::FIRST_ANSWER->value);
+
+        if ($answer !== []) {
+            $answeredWith = Message::query()->find((int) ($answer['message_id'] ?? 0));
+
+            return $answeredWith?->hasTag(['first-message']) ? null : 'answered_before_delay';
+        }
+
+        return match (true) {
+            $lead->isConnectedOnCrm() => 'answered_before_delay',
+            ResourceAppointmentService::upcoming($lead, $company->getTimezoneOrUtc())->isNotEmpty()
+                => 'appointment_booked_before_delay',
+            default => null,
+        };
     }
 
     protected function hasBeenContactedBySalesAgent(Lead $lead, Companies $company): bool
