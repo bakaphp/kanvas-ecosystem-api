@@ -60,7 +60,7 @@ final class FirstMessageCommandsTest extends TestCase
 
         $output = $this->reportCommand();
 
-        $this->assertStringContainsString((string) $lead->getId(), $output);
+        $this->assertMatchesRegularExpression('/\|\h*❌ not sent\h*\|\h*' . $lead->getId() . '\h*\|/', $output);
         $this->assertStringContainsString('NOT sent: 1', $output);
         $this->assertStringContainsString('❌ not sent', $output);
         $this->assertStringNotContainsString('✅', $output);
@@ -76,7 +76,7 @@ final class FirstMessageCommandsTest extends TestCase
         $output = $this->reportCommand(['--email' => 'typed@example.com']);
 
         $this->assertStringContainsString('NOT sent: 0', $output);
-        $this->assertStringNotContainsString((string) $lead->getId(), $output);
+        $this->assertDoesNotMatchRegularExpression('/\|\s*' . $lead->getId() . '\s*\|/', $output);
         $this->assertSame([], $this->emailed());
     }
 
