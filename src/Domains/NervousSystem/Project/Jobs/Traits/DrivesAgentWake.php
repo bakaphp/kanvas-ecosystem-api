@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
+use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Exceptions\RunInFlightException;
@@ -40,6 +41,7 @@ trait DrivesAgentWake
      * @param array<int, object> $tools board tools injected for this run only
      * @param list<string> $images image URLs the model takes natively
      * @param list<string> $documents non-image attachment URLs (PDF, audio, text) sent natively
+     * @param Plan|null $answersAskerOf the plan whose asker the caller posts the reply to
      *
      * @return array{0: string, 1: int} the agent's response and the elapsed milliseconds
      */
@@ -56,6 +58,7 @@ trait DrivesAgentWake
         array $documents = [],
         bool $unattended = true,
         ?Users $conversationHuman = null,
+        ?Plan $answersAskerOf = null,
     ): ?array {
         $startedAt = microtime(true);
 
@@ -78,6 +81,7 @@ trait DrivesAgentWake
                 fallbackOnFailure: false,
                 unattended: $unattended,
                 conversationHuman: $conversationHuman,
+                answersAskerOf: $answersAskerOf,
             )->execute();
         } catch (RunInFlightException $e) {
             // Another turn is alive on this thread: not a failed wake, one that runs once the thread

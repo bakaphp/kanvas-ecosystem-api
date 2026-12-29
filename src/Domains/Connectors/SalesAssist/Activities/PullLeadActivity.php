@@ -19,14 +19,13 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Reynolds\Actions\FindLeadCandidatesAction;
 use Kanvas\Connectors\Reynolds\Enums\ConfigurationEnum as ReynoldsConfigurationEnum;
 use Kanvas\Connectors\Reynolds\Enums\CustomFieldEnum as ReynoldsCustomFieldEnum;
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Actions\PullLeadAction as ActionsPullLeadAction;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as EnumsCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Services\ContactRejectionService;
 use Kanvas\Guild\Customers\Actions\CreateLeadSocialChannelsAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
-use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 use Kanvas\Intelligence\Triggers\Actions\ApplyLeadClosingStatusAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Workflow\Attributes\WorkflowAction;
@@ -158,24 +157,19 @@ class PullLeadActivity extends KanvasActivity implements WorkflowActivityInterfa
 
         try {
             if ($resolvedLead instanceof Lead) {
-                $agentName = $company->get(SalesAssistConfigurationEnum::AGENT_NAME->value)
-                    ?? SalesAssistConfigurationEnum::DEFAULT_AGENT_NAME;
-                $agent = Agent::where('name', $agentName)
-                    ->fromApp($app)
-                    ->fromCompany($company)
-                    ->notDeleted()
-                    ->firstOrFail();
+                $agent = new CompanySalesAgentLocatorService($app, $company)->conversationAgent();
 
                 new CreateLeadSocialChannelsAction(
                     $resolvedLead,
                     $app,
                     $params,
-                    $agent->getId(),
+                    $agent?->getId(),
                 )->execute();
 
                 new ApplyLeadClosingStatusAction($resolvedLead)->execute();
 
-                if ($resolvedLead->get('ai_mode') == null) {
+                // With no agent to write to the customer, there is nothing to trigger.
+                if ($agent !== null && $resolvedLead->getAiModeValue() == null) {
                     $resolvedLead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
                 }
             }

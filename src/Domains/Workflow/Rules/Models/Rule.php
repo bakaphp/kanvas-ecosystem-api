@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Log;
 use Kanvas\AdminLinks\Enums\AdminLinkSectionEnum;
 use Kanvas\AdminLinks\Traits\HasAdminLink;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Concerns\HidesOtherCompanies;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\SystemModules\Models\SystemModules;
@@ -38,6 +39,7 @@ use Throwable;
 class Rule extends BaseModel
 {
     use HasAdminLink;
+    use HidesOtherCompanies;
     use DynamicSearchableTrait {
         search as public traitSearch;
     }

@@ -27,10 +27,10 @@ class AllProductsPublishedOnChannel
         ResolveInfo $resolveInfo
     ): Builder {
         $channelUuid = $args['id'];
-        $channel = Channels::getByUuid($channelUuid);
+        $app = app(Apps::class);
+        $channel = Channels::getByUuid($channelUuid, $app);
         $variants = new ModelsVariants();
         $variantsChannel = new VariantsChannels();
-        $app = app(Apps::class);
         $companyBranch = app(CompaniesBranches::class);
         $region = Regions::getDefault($companyBranch->company, $app);
 

@@ -6,16 +6,13 @@ namespace Kanvas\Connectors\SalesAssist\Actions;
 
 use Carbon\Carbon;
 use Exception;
-use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Companies\Services\CompanyManagerService;
 use Kanvas\Connectors\Intellicheck\Services\IdVerificationService;
 use Kanvas\Connectors\SalesAssist\Services\DriverLicenseVerificationService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadParticipant;
-use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Models\Users;
 
 class ProcessLeadDriverLicenseVerificationAction
@@ -58,7 +55,7 @@ class ProcessLeadDriverLicenseVerificationAction
                 );
                 $this->getService()->setIdVerificationReport($this->idVerificationReport);
 
-                $idVerificationData = $this->mapReportToIdVerificationData($this->idVerificationReport);
+                $idVerificationData = IdVerificationService::toIdVerificationField($this->idVerificationReport);
 
                 $this->lead->set('id_verification', $idVerificationData);
             }
@@ -112,18 +109,6 @@ class ProcessLeadDriverLicenseVerificationAction
                     $this->lead->people,
                     $driverLicenseData,
                     $idVerificationData
-                );
-            }
-
-            // Notification + PDF only need the intellicheck report — they're
-            // independent of having driver-license images on the lead.
-            if ($this->intellicheckResponse !== null && $this->idVerificationReport !== null) {
-                $this->sendVerificationNotification($this->lead, $this->lead->people);
-                $this->getService()->generateIdVerificationPdf(
-                    $this->lead,
-                    $this->lead->people,
-                    $this->idVerificationReport,
-                    $this->intellicheckResponse
                 );
             }
 
@@ -279,7 +264,7 @@ class ProcessLeadDriverLicenseVerificationAction
             $idVerificationData = $participant['id_verification'] ?? [];
 
             if (! empty($idVerificationReport)) {
-                $idVerificationData = $this->mapReportToIdVerificationData($idVerificationReport);
+                $idVerificationData = IdVerificationService::toIdVerificationField($idVerificationReport);
             }
 
             $currentScanOption = $lead->company->get('id_verification') ?? 'intelicheck';
@@ -295,16 +280,6 @@ class ProcessLeadDriverLicenseVerificationAction
             $message = $engagement->message;
 
             $this->getService()->processDriverLicenseImages($message, $participant['driver_license_images'], $isIdValid, $isExpired);
-
-            if (! empty($idVerificationReport) && isset($participant['intellicheckResponse'])) {
-                $this->getService()->generateIdVerificationPdf(
-                    $lead,
-                    $people,
-                    $idVerificationReport,
-                    $participant['intellicheckResponse'],
-                    $message
-                );
-            }
 
             $results[] = [
                 'people_id' => $people->id,
@@ -361,7 +336,7 @@ class ProcessLeadDriverLicenseVerificationAction
                 $people->name,
                 true
             );
-            $idVerificationData = $this->mapReportToIdVerificationData($idVerificationReport);
+            $idVerificationData = IdVerificationService::toIdVerificationField($idVerificationReport);
         }
 
         $currentScanOption = $lead->company->get('id_verification') ?? 'intelicheck';
@@ -389,16 +364,6 @@ class ProcessLeadDriverLicenseVerificationAction
             $isExpired
         );
 
-        if (! empty($idVerificationReport) && is_array($intellicheckResponse)) {
-            $this->getService()->generateIdVerificationPdf(
-                $lead,
-                $people,
-                $idVerificationReport,
-                $intellicheckResponse,
-                $message
-            );
-        }
-
         // Critical: clear the participant's temp fields so a re-run doesn't reprocess them.
         $people->del('driver_license_images');
         $people->del('get_docs_drivers_license');
@@ -411,22 +376,6 @@ class ProcessLeadDriverLicenseVerificationAction
             'id_valid' => $isIdValid,
             'id_expired' => $isExpired,
             'participant_name' => $people->name,
-        ];
-    }
-
-    protected function mapReportToIdVerificationData(array $report): array
-    {
-        $passed = in_array($report['status'] ?? null, ['green', 'flag'], true);
-
-        return [
-            'intelicheck' => $passed,
-            'status' => $report['status'],
-            'message' => $report['message'],
-            'scandit' => $passed,
-            'expired' => ($report['status'] ?? null) === 'flag',
-            'ocMatch' => $report['ocMatch'] ?? false,
-            'intellicheck_workflow_response' => $report['status'] === 'green' ? 'passed' : $report['status'],
-            'intellicheckResponse' => $report['status'] === 'green' ? 'passed' : $report['status'],
         ];
     }
 
@@ -474,28 +423,6 @@ class ProcessLeadDriverLicenseVerificationAction
         }
 
         return $isExpired;
-    }
-
-    protected function sendVerificationNotification(Lead $lead, People $people): void
-    {
-        $usersToNotify = new CompanyManagerService($lead->company, $lead->app)->getManagers();
-        $notification = new Blank(
-            'id-verification-report',
-            [
-                'message' => $this->idVerificationReport['message'],
-                'status' => $this->idVerificationReport['status'],
-                'flags' => $this->idVerificationReport['flags'],
-                'failures' => $this->idVerificationReport['failures'],
-                'results' => $this->idVerificationReport['results'],
-                'isShowRoom' => true,
-                'verificationData' => $this->intellicheckResponse,
-            ],
-            ['mail'],
-            $lead,
-        );
-
-        $notification->setSubject($people->name . ' - ID Verification Report');
-        Notification::send($usersToNotify, $notification);
     }
 
     protected function cleanupTemporaryData(Lead $lead): void

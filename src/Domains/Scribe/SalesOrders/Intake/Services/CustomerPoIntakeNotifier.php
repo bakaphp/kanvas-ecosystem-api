@@ -98,6 +98,22 @@ class CustomerPoIntakeNotifier
             $recipient,
             $log->from_email,
         );
+
+        foreach ((array) ($log->inbound_metadata[RouteCustomerPoAction::OTHER_ORDERS] ?? []) as $other) {
+            $order = SalesOrder::query()
+                ->whereKey($other['sales_order_id'])
+                ->where('companies_id', $log->companies_id)
+                ->first();
+
+            if ($order !== null) {
+                $this->intake(
+                    new CustomerPoIntakeResult(outcome: $other['outcome'], salesOrder: $order),
+                    Companies::getById((int) $log->companies_id),
+                    $recipient,
+                    $log->from_email,
+                );
+            }
+        }
     }
 
     public function quoteFailed(SalesOrder $salesOrder, string $error): void
@@ -108,11 +124,21 @@ class CustomerPoIntakeNotifier
             return;
         }
 
+        $orderLinked = $salesOrder->order_id !== null;
+
         $this->send($recipient, new CustomerPoIntakeNotification(
             seller: $salesOrder->company,
             kind: CustomerPoIntakeNotification::QUOTE_FAILED,
-            headline: "The quote for {$salesOrder->order_number} was refused by the ERP",
-            details: [$error, 'The client order exists; once the cause is fixed, the quote can be sent again.'],
+            headline: $orderLinked
+                ? "The quote for {$salesOrder->order_number} was not sent"
+                : "The order for {$salesOrder->order_number} was not completed",
+            details: [
+                $error,
+                $orderLinked
+                    ? 'The client order exists; once the cause is fixed, the quote can be sent again.'
+                    : 'The client order was not made or not linked, and nothing reached the ERP; '
+                        . 'once the cause is fixed, send it again.',
+            ],
             link: CustomerPoConfigurationEnum::reviewUrlFor($salesOrder),
         ));
     }

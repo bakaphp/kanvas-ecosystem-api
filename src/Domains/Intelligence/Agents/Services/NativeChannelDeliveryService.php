@@ -84,7 +84,7 @@ class NativeChannelDeliveryService
      *                                     `slack:{team}:{channel}:{thread_ts}` — taken verbatim, since
      *                                     the ids are case-sensitive and the slug is lowercased
      */
-    private static function slackTargetFromCanalId(?string $canalId): array
+    public static function slackTargetFromCanalId(?string $canalId): array
     {
         if ($canalId === null || ! str_starts_with($canalId, 'slack:')) {
             return ['', ''];

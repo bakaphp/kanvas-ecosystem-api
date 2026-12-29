@@ -21,7 +21,7 @@ use Override;
  * The window and the search flatten a channel into a list; the answer to "why did that happen" is
  * usually in the replies under one message, which that list interleaves with everything else.
  */
-#[AgentTool(name: 'Read Thread', category: 'social')]
+#[AgentTool(name: 'Read Thread', category: 'social', readOnly: true)]
 class ReadThreadTool extends Tool
 {
     use GuardsRepeatCalls;

@@ -7,14 +7,17 @@ namespace Kanvas\NervousSystem\Capability\Models;
 use Baka\Casts\Json;
 use Baka\Traits\KanvasModelTrait;
 use Baka\Traits\UuidTrait;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Kanvas\Approvals\Traits\HasApprovals;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Capability\Enums\McpAsyncJobStatusEnum;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\Workflow\Models\Integrations;
 use Override;
 
@@ -43,10 +46,12 @@ use Override;
  * @property int $consecutive_errors
  * @property Carbon|null $expires_at
  * @property Carbon|null $completed_at
+ * @property Carbon|null $resumed_at
  */
 class McpAsyncJob extends Model
 {
     use EmitsLedgerEventsForEntity;
+    use HasApprovals;
     use KanvasModelTrait;
     use UuidTrait;
 
@@ -54,6 +59,14 @@ class McpAsyncJob extends Model
 
     /** Str::limit's default "..." reads as the vendor's own ellipsis; the agent has to know it was cut. */
     public const string TRUNCATION_MARKER = ' […output truncated by Kanvas: ask for the file instead…]';
+
+    /** The external id of a call a person has to approve first: the prefix plus a hash of its arguments. */
+    public const string APPROVAL_PREFIX = 'approval-';
+
+    /** Kanvas losing sight of a job says nothing about the job: it may be finished, and paid for. */
+    private const string CHECK_ONCE = 'It may have finished since: check it once with the server\'s status tool and '
+        . 'use the result if it is there. Without that result this work is not done: report it blocked, with the '
+        . 'job id, and do not start the same job again.';
 
     protected $connection = 'intelligence';
 
@@ -77,7 +90,25 @@ class McpAsyncJob extends Model
             'artifacts' => Json::class,
             'expires_at' => 'datetime',
             'completed_at' => 'datetime',
+            'resumed_at' => 'datetime',
         ];
+    }
+
+    /** Opened by the gate itself; no #[Override], the trait method is concrete. */
+    protected static function approvalUsesLifecycleTriggers(): bool
+    {
+        return false;
+    }
+
+    /** What the approver reads first: who wants to do what, and where. */
+    public function getNameAttribute(): string
+    {
+        return sprintf(
+            '%s: %s on %s',
+            $this->agent?->name ?? 'An agent',
+            Str::headline($this->start_tool),
+            Str::headline(Str::before((string) $this->integration?->name, '_mcp')),
+        );
     }
 
     public function agent(): BelongsTo
@@ -104,6 +135,92 @@ class McpAsyncJob extends Model
             ->first();
 
         return $session;
+    }
+
+    /** The task whose own conversation started this job, if one did. */
+    public function task(): ?Task
+    {
+        $session = $this->resolveSession();
+
+        return $session?->entity_namespace === Task::class
+            ? Task::query()->whereKey($session->entity_id)->where('is_deleted', 0)->first()
+            : null;
+    }
+
+    /** Still running, or ended with nobody told yet. */
+    public function scopeUnanswered(Builder $query): Builder
+    {
+        return $query->whereNull('resumed_at');
+    }
+
+    public function scopeOpen(Builder $query): Builder
+    {
+        return $query
+            ->where('expires_at', '>', now())
+            ->whereIn('status', [
+                McpAsyncJobStatusEnum::RUNNING->value,
+                McpAsyncJobStatusEnum::AWAITING_APPROVAL->value,
+            ]);
+    }
+
+    /**
+     * The tasks whose own conversation is waiting on a call, as a subquery.
+     *
+     * @return Builder<Session>
+     */
+    public static function openTaskIds(): Builder
+    {
+        return Session::query()
+            ->where('entity_namespace', Task::class)
+            ->whereIn('uuid', self::query()->open()->select('session_uuid'))
+            ->select('entity_id');
+    }
+
+    public static function openFor(Task $task): ?self
+    {
+        $sessions = Session::query()
+            ->where('entity_namespace', Task::class)
+            ->where('entity_id', $task->getId())
+            ->select('uuid');
+
+        /** @var self|null */
+        return self::query()
+            ->open()
+            ->whereIn('session_uuid', $sessions)
+            ->latest('id')
+            ->first();
+    }
+
+    /** One caller wins, so the agent hears a result once. */
+    public function claimResume(): bool
+    {
+        return self::query()->whereKey($this->getKey())->unanswered()->update(['resumed_at' => Carbon::now()]) === 1;
+    }
+
+    /** One worker runs an approved call: a second run could publish or spend twice. */
+    public function claimApprovedRun(): bool
+    {
+        $claimed = self::query()
+            ->whereKey($this->getKey())
+            ->where('status', McpAsyncJobStatusEnum::AWAITING_APPROVAL->value)
+            ->update(['status' => McpAsyncJobStatusEnum::RUNNING->value]) === 1;
+
+        $this->refresh();
+
+        return $claimed;
+    }
+
+    public function awaitsApproval(): bool
+    {
+        return $this->status === McpAsyncJobStatusEnum::AWAITING_APPROVAL->value;
+    }
+
+    /** Why the task that started this is parked, as its board shows it. */
+    public function waitReason(): string
+    {
+        return $this->awaitsApproval()
+            ? sprintf('Waiting for a person to approve: %s.', $this->start_tool)
+            : sprintf('Waiting on a background job: %s (%s).', $this->start_tool, $this->external_id);
     }
 
     public function isRunning(): bool
@@ -135,11 +252,14 @@ class McpAsyncJob extends Model
     /** Without "do not start the job again" a model re-runs the task it was waiting on. */
     public function resumeInstruction(): string
     {
-        $header = sprintf(
-            '[Background job update] The `%s` job %s you started earlier in this conversation',
-            $this->start_tool,
-            $this->external_id
-        );
+        $isApproval = str_starts_with($this->external_id, self::APPROVAL_PREFIX);
+        $header = $isApproval
+            ? sprintf('[Approval update] The `%s` call you asked a person to approve', $this->start_tool)
+            : sprintf(
+                '[Background job update] The `%s` job %s you started earlier in this conversation',
+                $this->start_tool,
+                $this->external_id
+            );
 
         return match (McpAsyncJobStatusEnum::from($this->status)) {
             McpAsyncJobStatusEnum::COMPLETED => $header . sprintf(
@@ -150,11 +270,15 @@ class McpAsyncJob extends Model
                 $this->artifactsNote()
             ),
             McpAsyncJobStatusEnum::TIMED_OUT => $header . ' was still running when Kanvas stopped waiting for it. '
-                . 'Tell the user it did not finish in time and that they can check the live view or ask you '
-                . 'to look at it again.',
+                . self::CHECK_ONCE,
             McpAsyncJobStatusEnum::FAILED => $header . ' could not be followed to the end: '
-                . ($this->last_error ?? 'the status check kept failing') . '. Tell the user it failed and why.',
+                . ($this->last_error ?? 'the status check kept failing') . '. '
+                . ($isApproval ? 'Tell the user it failed and why.' : self::CHECK_ONCE),
+            McpAsyncJobStatusEnum::DECLINED => $header . ' was not approved, so nothing ran: '
+                . ($this->last_error ?? 'no reason was given') . '. Do not ask for the same call again. Find '
+                . 'another way within the request, or finish without it and say so.',
             McpAsyncJobStatusEnum::RUNNING => $header . ' is still running.',
+            McpAsyncJobStatusEnum::AWAITING_APPROVAL => $header . ' has no answer yet.',
         };
     }
 

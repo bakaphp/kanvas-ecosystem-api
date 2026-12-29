@@ -7,6 +7,7 @@ namespace Tests\GraphQL\Souk;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Orders\Models\OrderItem;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
 use Wearepixel\Cart\CartCondition;
 
@@ -88,12 +89,11 @@ class OrderProviderShippingTest extends ShippingOrderBase
 
             return $cards;
         });
-        $ordersBefore = Order::query()->count();
-
         $response = $this->placeOrderFromCart();
 
         $this->assertSame('Selected shipping service is no longer available', $response->json('errors.0.message'));
-        $this->assertSame($ordersBefore, Order::query()->count());
+        // Scoped to this test's own variant: a global count races the suite's other workers placing orders.
+        $this->assertSame(0, OrderItem::query()->where('variant_id', $this->variantId)->count());
     }
 
     public function testProviderOrderMergesShippingIntoJsonStringMetadata(): void

@@ -8,6 +8,7 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Collection;
+use InvalidArgumentException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
@@ -26,6 +27,8 @@ use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasOpenAILike;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasOpenAIResponses;
 use Kanvas\Intelligence\Agents\Support\KanvasLlm;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Laravel\Ai\Ai;
+use LogicException;
 use NeuronAI\HttpClient\Guzzle\GuzzleHttpClient;
 use NeuronAI\Providers\AIProviderInterface;
 
@@ -310,7 +313,7 @@ class AgentProviderService
         $provider = AgentLlmProviderEnum::tryFrom(strtolower((string) (
             Str::trimToNull((string) $app->get(AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_PROVIDER->value))
             ?? $app->get(ConfigurationEnum::AI_PROVIDER->value)
-        ))) ?? AgentLlmProviderEnum::GEMINI;
+        ))) ?? self::defaultProvider();
 
         $model = Str::trimToNull((string) $app->get(AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_MODEL->value))
             ?? match ($provider) {
@@ -357,7 +360,7 @@ class AgentProviderService
      */
     public static function bedrockModelFor(Agent $agent, ?string $candidate): string
     {
-        return self::bedrockModel($candidate)
+        return self::nonGeminiModel($candidate)
             ?? self::modelFrom(
                 [
                     'provider' => AgentLlmProviderEnum::BEDROCK->value,
@@ -386,9 +389,26 @@ class AgentProviderService
     }
 
     /**
+     * The platform default provider (defaultProvider()) on the app's key, whatever the app's own provider.
+     */
+    /** One of the tenant's LLM configs with no Agent row, a task's model choice applying as in llmForApp(). */
+    public static function llmForConfig(AgentLlmConfig $config, Apps $app, ?string $model = null): KanvasLlm
+    {
+        return self::llmFrom(self::sourceFromConfig($config), $app, $model);
+    }
+
+    public static function defaultLlmForApp(Apps $app, ?string $model = null): KanvasLlm
+    {
+        $source = self::namedSource(self::defaultProvider()->value, null);
+
+        return self::withAppFallback(self::llmFrom($source, $app, $model), $app);
+    }
+
+    /**
      * What reads a document line by line: Claude Sonnet on Bedrock unless the app names another provider
      * (`ConfigurationEnum::DOCUMENT_READ_PROVIDER`, `default` for the app's own), then the app's fallback.
      * With no Bedrock key to call it with, the app's own provider reads, as if the setting said `default`.
+     * An app that chose no provider and has no Bedrock key reads on Gemini, not on the Bedrock default.
      */
     public static function documentReadLlm(Apps $app, ?string $model = null): KanvasLlm
     {
@@ -397,14 +417,25 @@ class AgentProviderService
             ?? Str::trimToNull((string) $app->get(ConfigurationEnum::DOCUMENT_READ_MODEL->value));
 
         if ($setting === self::APP_PROVIDER || ($setting === null && ! self::hasBedrockKey($app))) {
-            return self::llmForApp($app, $model);
+            $llm = self::llmForApp($app, $model);
+            $onTheBedrockDefaultWithNoKey = $llm->name === AgentLlmProviderEnum::BEDROCK
+                && Str::trimToNull((string) $app->get(ConfigurationEnum::AI_PROVIDER->value)) === null
+                && ! self::hasBedrockKey($app);
+
+            if (! $onTheBedrockDefaultWithNoKey) {
+                return $llm;
+            }
+
+            // The app chose no provider, and the Bedrock default it inherited has no key to call it with.
+            $setting = AgentLlmProviderEnum::GEMINI->value;
+            $model = self::isGeminiModel($model) ? $model : null;
         }
 
         $provider = AgentLlmProviderEnum::tryFrom((string) $setting) ?? AgentLlmProviderEnum::BEDROCK;
         // Named, because the app's own model belongs to the app's provider: a Bedrock id must not reach Gemini,
         // and on Bedrock an id of another provider would resolve to the app's cheaper default.
         $model = match ($provider) {
-            AgentLlmProviderEnum::BEDROCK => self::bedrockModel($model) ?? BedrockClientService::DOCUMENT_READ_MODEL,
+            AgentLlmProviderEnum::BEDROCK => self::nonGeminiModel($model) ?? BedrockClientService::DOCUMENT_READ_MODEL,
             AgentLlmProviderEnum::GEMINI => $model ?? self::geminiModel($app),
             default => $model,
         };
@@ -434,7 +465,7 @@ class AgentProviderService
     }
 
     /**
-     * The provider an agent resolves to, defaulting to the app/Gemini fallback
+     * The provider an agent resolves to, defaulting to the platform default
      * when nothing explicit is configured. Shared so the Laravel runtime falls
      * back the same way this (Neuron) service does instead of resolving to null.
      */
@@ -500,9 +531,7 @@ class AgentProviderService
 
         return new KanvasLlm(
             name: $provider,
-            model: $provider === AgentLlmProviderEnum::BEDROCK
-                ? self::bedrockModel($model) ?? self::modelFrom($source, $app)
-                : $model ?? self::modelFrom($source, $app),
+            model: self::taskModel($provider, $model) ?? self::modelFrom($source, $app),
             key: self::tenantKey($source, $app, $provider),
             baseUri: $usesBaseUri ? Str::trimToNull((string) $baseUri) : null,
             region: Str::trimToNull((string) ($source['parameters']['region'] ?? '')),
@@ -590,30 +619,63 @@ class AgentProviderService
     private static function providerFrom(array $source): AgentLlmProviderEnum
     {
         return AgentLlmProviderEnum::tryFrom((string) ($source['provider'] ?? ''))
-            ?? AgentLlmProviderEnum::GEMINI;
+            ?? self::defaultProvider();
     }
 
     /**
+     * What an app with no `kanvas-intelligence-ai-provider` of its own runs on: laravel/ai's `ai.default`,
+     * so a Neuron agent and a one-shot call with no provider agree. Bedrock unless AI_DEFAULT_PROVIDER is
+     * gemini.
+     */
+    public static function defaultProvider(): AgentLlmProviderEnum
+    {
+        $provider = AgentLlmProviderEnum::tryFrom(strtolower((string) config('ai.default')));
+
+        // Only these two have a platform key and a default model to run on with nothing configured.
+        return $provider === AgentLlmProviderEnum::GEMINI ? $provider : AgentLlmProviderEnum::BEDROCK;
+    }
+
+    /**
+     * The app's model belongs to the app's provider: an agent on another one (a selected config, a
+     * fallback) must not inherit it. Gemini takes only a Gemini id whatever the app's provider says, so a
+     * Bedrock model saved on the Bedrock default is not sent to Gemini when the default goes back to it.
+     *
      * @param array{provider: ?string, model: ?string} $source
      */
     private static function modelFrom(array $source, Apps $app): string
     {
-        if (self::providerFrom($source) === AgentLlmProviderEnum::BEDROCK) {
-            // The app's model belongs to the app's provider: a Bedrock agent in an app on another one
-            // (a selected config, a fallback) must not inherit it.
-            $appProvider = AgentLlmProviderEnum::tryFrom((string) $app->get(ConfigurationEnum::AI_PROVIDER->value));
-            $appModel = $appProvider === AgentLlmProviderEnum::BEDROCK
-                ? $app->get(ConfigurationEnum::AI_PROVIDER_MODEL->value)
-                : null;
+        $provider = self::providerFrom($source);
+        $appModel = Str::trimToNull((string) $app->get(ConfigurationEnum::AI_PROVIDER_MODEL->value));
+        $appModelFits = $provider === AgentLlmProviderEnum::GEMINI
+            ? self::isGeminiModel($appModel)
+            : self::providerFrom(['provider' => $app->get(ConfigurationEnum::AI_PROVIDER->value)]) === $provider;
+        $appModel = $appModelFits ? $appModel : null;
 
-            return self::bedrockModel($source['model'] ?? null)
-                ?? self::bedrockModel($appModel)
+        if ($provider === AgentLlmProviderEnum::BEDROCK) {
+            return self::nonGeminiModel($source['model'] ?? null)
+                ?? self::nonGeminiModel($appModel)
                 ?? BedrockClientService::defaultModel();
         }
 
         return (string) ($source['model']
-            ?? $app->get(ConfigurationEnum::AI_PROVIDER_MODEL->value)
+            ?? $appModel
+            ?? ($provider === AgentLlmProviderEnum::GEMINI ? null : self::labDefaultModel($provider))
             ?? self::geminiModel($app));
+    }
+
+    /** An OpenAI-compatible endpoint has no default of its own: it needs its model set. */
+    private static function labDefaultModel(AgentLlmProviderEnum $provider): ?string
+    {
+        try {
+            return Ai::textProvider($provider->lab()->value)->defaultTextModel();
+        } catch (InvalidArgumentException|LogicException) {
+            return null;
+        }
+    }
+
+    private static function isGeminiModel(?string $model): bool
+    {
+        return str_starts_with((string) $model, 'gemini');
     }
 
     private static function geminiModel(Apps $app): string
@@ -622,13 +684,22 @@ class AgentProviderService
     }
 
     /**
-     * Stale Gemini ids cannot resolve on Bedrock; treat them as absent so the next model source wins.
+     * A task's own model choice. The cheap model a task names is a Gemini id (LIGHT_GEMINI_MODEL), and only
+     * Gemini serves it: on any other provider it is absent and the provider's own model runs.
      */
-    private static function bedrockModel(mixed $model): ?string
+    private static function taskModel(AgentLlmProviderEnum $provider, ?string $model): ?string
+    {
+        return $provider === AgentLlmProviderEnum::GEMINI ? $model : self::nonGeminiModel($model);
+    }
+
+    /**
+     * Stale Gemini ids cannot resolve on another provider; treat them as absent so the next model source wins.
+     */
+    private static function nonGeminiModel(mixed $model): ?string
     {
         $model = is_string($model) ? Str::trimToNull($model) : null;
 
-        return $model === null || str_starts_with($model, 'gemini')
+        return $model === null || self::isGeminiModel($model)
             ? null
             : $model;
     }

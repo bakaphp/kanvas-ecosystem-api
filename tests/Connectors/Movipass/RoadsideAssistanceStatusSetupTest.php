@@ -46,6 +46,17 @@ final class RoadsideAssistanceStatusSetupTest extends TestCase
         $this->assertSame($this->expectedTransitionCount(), $this->activeTransitions()->count());
     }
 
+    public function testAnExistingOrderTypeBecomesUpdatableAfterPaymentAndKeepsItsConfig(): void
+    {
+        $this->orderType()->updateQuietly(['config' => ['expirable' => true]]);
+        $this->assertFalse($this->orderType()->isUpdatableAfterPayment());
+
+        $this->sync();
+
+        $this->assertTrue($this->orderType()->isUpdatableAfterPayment());
+        $this->assertTrue($this->orderType()->isExpirable());
+    }
+
     public function testADeletedStatusAndTransitionAreRestoredNotDuplicated(): void
     {
         $status = $this->orderStatus(MovipassOrderStatusEnum::ON_SITE);

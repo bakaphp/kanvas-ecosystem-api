@@ -78,6 +78,11 @@ class OrderTransitionHistory extends BaseModel
         return $this->belongsTo(Users::class, 'ended_by', 'id');
     }
 
+    public function scopeReadableByCurrentUser(Builder $query): Builder
+    {
+        return $query->whereHas('order', fn (Builder $order) => $order->readableBy(auth()->user()));
+    }
+
     /**
      * Get the paid payment for this order transition.
      */

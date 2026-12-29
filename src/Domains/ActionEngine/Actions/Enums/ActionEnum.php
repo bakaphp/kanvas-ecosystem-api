@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\ActionEngine\Actions\Enums;
 
+use Kanvas\ActionEngine\Enums\ActionStatusEnum;
+
 enum ActionEnum: string
 {
     case CONTENT = 'dealer-content';
@@ -70,4 +72,21 @@ enum ActionEnum: string
     case REFER_ME = 'refer-me';
     case MESSAGE_VIDEO = 'message-video';
     case SYNC = 'sync';
+
+    /**
+     * A submitted co-signer, credit app, or get-docs carrying a driver's license (form slot 3) is
+     * the set the SalesAssist extension offers to import into the CRM from a banner.
+     */
+    public static function isReadyToImport(array $message): bool
+    {
+        if (($message['status'] ?? null) !== ActionStatusEnum::SUBMITTED->value) {
+            return false;
+        }
+
+        return match ($message['verb'] ?? null) {
+            self::CO_SIGNER->value, self::CREDIT_APP->value => true,
+            self::GET_DOCS->value => isset($message['data'][3]),
+            default => false,
+        };
+    }
 }

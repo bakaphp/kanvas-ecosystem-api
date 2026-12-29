@@ -115,6 +115,28 @@ class IdVerificationService
         ];
     }
 
+    /**
+     * The `id_verification` custom field written on a lead and its people from a `processVerificationData()`
+     * report. CRM pushes and the frontend badge read these keys.
+     */
+    public static function toIdVerificationField(array $report): array
+    {
+        $status = $report['status'] ?? null;
+        $passed = in_array($status, ['green', 'flag'], true);
+        $workflowResponse = $status === 'green' ? 'passed' : $status;
+
+        return [
+            'intelicheck' => $passed,
+            'status' => $status,
+            'message' => $report['message'] ?? null,
+            'scandit' => $passed,
+            'expired' => $status === 'flag',
+            'ocMatch' => $report['ocMatch'] ?? false,
+            'intellicheck_workflow_response' => $workflowResponse,
+            'intellicheckResponse' => $workflowResponse,
+        ];
+    }
+
     public static function processVerificationData(
         array $verificationData,
         string $name,

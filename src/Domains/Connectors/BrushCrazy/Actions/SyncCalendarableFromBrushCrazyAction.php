@@ -9,6 +9,7 @@ use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Kanvas\Connectors\BrushCrazy\Client;
 use Kanvas\Connectors\BrushCrazy\Concerns\SyncsAttachedPhotos;
@@ -30,6 +31,7 @@ use Kanvas\Event\Events\Models\EventStatus;
 use Kanvas\Event\Events\Models\EventType;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Events\Models\EventVersionDate;
+use Kanvas\Event\Events\Models\EventVersionParticipant;
 use Kanvas\Event\Facilitators\Models\EventVersionFacilitator;
 use Kanvas\Event\Facilitators\Models\Facilitator;
 use Kanvas\Event\Themes\Models\Theme;
@@ -257,6 +259,92 @@ class SyncCalendarableFromBrushCrazyAction
     }
 
     /**
+     * A grouped class without a painting is grouped by its name, so a rename at the source points
+     * it at another Event. Its version is found by slug and source id, which a rename leaves alone,
+     * and moved there with its bookings and its site link (the site links the version's uuid).
+     * Matching on the Event as well left the old row live under the old name beside a new one.
+     *
+     * Two rows for one class are what that left behind. The one under this Event is kept: the id map
+     * resolves the newer row, so registrations synced since point at it. The others are retired.
+     */
+    protected function versionToUpdate(Event $event, string $slug, int $bcId): ?EventVersion
+    {
+        $rows = EventVersion::withTrashed()
+            ->where('apps_id', $this->app->getId())
+            ->where('companies_id', $this->context->companyId())
+            ->where('slug', $slug)
+            ->where('version', $bcId)
+            ->orderBy('id')
+            ->get();
+
+        $keeper = $rows->firstWhere('event_id', $event->getId()) ?? $rows->first();
+
+        foreach ($rows as $row) {
+            if ($row->isNot($keeper)) {
+                $this->retireDuplicateVersion($row);
+            }
+        }
+
+        return $keeper;
+    }
+
+    /**
+     * A duplicate with participants holds registrations or site bookings that must be moved by hand,
+     * so it is reported and left. Otherwise it gives up the class's key, so the id map resolves the
+     * kept row only, and its slug, so it never takes the kept row's place under an Event again.
+     */
+    protected function retireDuplicateVersion(EventVersion $version): void
+    {
+        $hasParticipants = EventVersionParticipant::withTrashed()
+            ->where('event_version_id', $version->getId())
+            ->where('is_deleted', 0)
+            ->exists();
+
+        if ($hasParticipants) {
+            Log::warning('BrushCrazy: a renamed class left a duplicate version with participants', [
+                'company_id' => $this->context->companyId(),
+                'event_version_id' => $version->getId(),
+                'slug' => $version->slug,
+            ]);
+
+            return;
+        }
+
+        $version->del(CustomFieldEnum::BRUSHCRAZY_CALENDARABLE_KEY->value);
+        $version->slug = $version->slug . '-retired-' . $version->getId();
+        $version->is_deleted = true;
+        $version->saveQuietly();
+        $this->recordMirrorDeletion($version);
+
+        $this->retireEventLeftEmpty((int) $version->event_id);
+    }
+
+    /**
+     * An Event a rename left without a live class would still be listed under the old name.
+     */
+    protected function retireEventLeftEmpty(int $eventId): void
+    {
+        $hasLiveVersion = EventVersion::withTrashed()
+            ->where('event_id', $eventId)
+            ->where('is_deleted', 0)
+            ->exists();
+
+        if ($hasLiveVersion) {
+            return;
+        }
+
+        $event = Event::withTrashed()->where('id', $eventId)->first();
+
+        if ($event === null || $event->is_deleted) {
+            return;
+        }
+
+        $event->is_deleted = true;
+        $event->saveQuietly();
+        $this->recordMirrorDeletion($event);
+    }
+
+    /**
      * A version's metadata is shared: the mirror writes its own keys, and the site writes others
      * (`brushcrazy_booking`, the ticket variants a class sells). Replacing the whole column would
      * drop the site's keys and turn booking off for that class, so the mirror's keys are laid over
@@ -301,12 +389,24 @@ class SyncCalendarableFromBrushCrazyAction
             $attributes['price_per_ticket'] = $pricePerTicket;
         }
 
+        $existing = $this->versionToUpdate(
+            $event,
+            $attributes['slug'],
+            (int) $attributes['version']
+        );
+
         $version = $this->upsertMirrored(
             EventVersion::class,
-            ['event_id' => $event->getId(), 'version' => $attributes['version']],
+            $existing !== null
+                ? ['id' => $existing->getId()]
+                : ['event_id' => $event->getId(), 'version' => $attributes['version']],
             $attributes,
             $insertOnly
         );
+
+        if ($existing !== null && (int) $existing->event_id !== $event->getId()) {
+            $this->retireEventLeftEmpty((int) $existing->event_id);
+        }
 
         $this->writeMirroredFields($version, [
             CustomFieldEnum::BRUSHCRAZY_CALENDARABLE_KEY->value => $morph->key($mapped['version']['version']),

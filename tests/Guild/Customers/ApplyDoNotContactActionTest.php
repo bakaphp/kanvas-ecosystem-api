@@ -5,22 +5,26 @@ declare(strict_types=1);
 namespace Tests\Guild\Customers;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Actions\Communication\ApplyDoNotContactAction;
 use Kanvas\Guild\Customers\Actions\Communication\ProcessInboundConsentAction;
+use Kanvas\Guild\Customers\DataTransferObject\ConsentOutcome;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ConsentMatchEnum;
 use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Observers\ContactObserver;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\Outreach\ResolveLeadChannelPreferencesAction;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ChannelConfig;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\FollowUpConfig;
@@ -32,7 +36,9 @@ use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\SystemModules\Models\SystemModules;
+use RuntimeException;
 use Tests\TestCase;
+use Workflow\WorkflowStub;
 
 final class ApplyDoNotContactActionTest extends TestCase
 {
@@ -78,7 +84,7 @@ final class ApplyDoNotContactActionTest extends TestCase
         $this->assertSame(
             0,
             $people->contacts()->where('is_opt_out', 0)->count(),
-            'a stop request is person-wide: no contact of any type may remain deliverable.',
+            'do-not-contact is person-wide: no contact of any type may remain deliverable.',
         );
 
         $this->assertTrue((bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
@@ -194,8 +200,8 @@ final class ApplyDoNotContactActionTest extends TestCase
 
     /**
      * "cancel" is an FCC keyword and is honored, but it is also how someone cancels an appointment.
-     * The opt-out it triggers is person-wide and the customer cannot undo it, so the tier — and the
-     * review prompt it puts on the lead note — is the only way a wrong call gets found.
+     * The tier — and the review prompt it puts on the lead note — is the only way a wrong call gets
+     * found.
      */
     public function test_an_ambiguous_keyword_stops_but_is_recorded_for_review(): void
     {
@@ -258,32 +264,243 @@ final class ApplyDoNotContactActionTest extends TestCase
     }
 
     /**
-     * The point of the whole feature: STOP arrives on one channel and every other channel goes quiet.
+     * The number is saved twice, as it often is, and both rows have to go. The email carries the same
+     * digits, which must not be read as that number.
      */
-    public function test_stop_on_sms_blocks_whatsapp_and_email_sends(): void
+    public function test_stop_on_sms_opts_out_that_number_and_nothing_else(): void
     {
+        Notification::fake();
         $people = $this->seedPeople();
-        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550113');
-        $this->seedContact($people, ContactTypeEnum::EMAIL, 'blocked@example.com');
+        $cellphone = $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550113');
+        $sameNumber = $this->seedContact($people, ContactTypeEnum::PHONE, '8095550113');
+        $otherNumber = $this->seedContact($people, ContactTypeEnum::PHONE, '+18095550199');
+        $email = $this->seedContact($people, ContactTypeEnum::EMAIL, 'open8095550113@example.com');
         $lead = $this->seedLead($people);
 
-        new ProcessInboundConsentAction(
-            people: $people,
-            sourceChannel: LeadCommunicationChannelEnum::SMS->value,
-            body: 'STOP',
-            lead: $lead,
-        )->execute();
+        $outcome = $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550113'
+        );
+
+        $this->assertTrue($outcome->applied);
+        $this->assertTrue($outcome->shouldHaltAgentTurn());
+        $this->assertSame(2, $outcome->contactsOptedOut);
+        $this->assertTrue($cellphone->refresh()->isOptedOut());
+        $this->assertTrue($sameNumber->refresh()->isOptedOut());
+        $this->assertFalse($otherNumber->refresh()->isOptedOut());
+        $this->assertFalse($email->refresh()->isOptedOut());
+        $this->assertFalse((bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertFalse((bool) $lead->refresh()->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
 
         foreach ([
             LeadCommunicationChannelEnum::SMS->value,
             LeadCommunicationChannelEnum::WHATSAPP->value,
-            LeadCommunicationChannelEnum::EMAIL->value,
         ] as $channel) {
-            $result = new SendMessageToLeadAction($lead->refresh())->execute($channel, 'Still there?');
+            $result = new SendMessageToLeadAction($lead)->execute($channel, 'Still there?');
 
-            $this->assertFalse($result['success'], $channel . ' send should not succeed after a stop request.');
-            $this->assertSame('opted_out', $result['classification'], $channel . ' should classify as opted_out.');
+            $this->assertSame('opted_out', $result['classification'], $channel . ' goes to the stopped number.');
         }
+
+        $result = new SendMessageToLeadAction($lead)->execute(
+            LeadCommunicationChannelEnum::EMAIL->value,
+            'Your quote is ready.',
+        );
+        $this->assertNotSame('opted_out', $result['classification'] ?? null, 'email was never stopped.');
+    }
+
+    public function test_an_email_unsubscribe_leaves_the_phone_open(): void
+    {
+        $people = $this->seedPeople();
+        $phone = $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550124');
+        $email = $this->seedContact($people, ContactTypeEnum::EMAIL, 'leaving@example.com');
+
+        new ProcessInboundConsentAction(
+            people: $people,
+            sourceChannel: LeadCommunicationChannelEnum::EMAIL->value,
+            body: 'Unsubscribe',
+            contactValue: 'Leaving@Example.com',
+        )->execute();
+
+        $this->assertTrue($email->refresh()->isOptedOut());
+        $this->assertFalse($phone->refresh()->isOptedOut());
+    }
+
+    public function test_a_second_stop_from_the_same_number_is_not_applied_again(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550125');
+        $lead = $this->seedLead($people);
+
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550125'
+        );
+        $second = $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550125'
+        );
+
+        $this->assertTrue($second->alreadyOptedOut);
+        $this->assertFalse($second->applied, 'a repeat must not send a second acknowledgement.');
+        $this->assertTrue($second->shouldHaltAgentTurn());
+    }
+
+    /**
+     * A stop request is never dropped: with no contact to narrow it to, the person is silenced.
+     */
+    public function test_a_stop_from_an_unknown_address_is_person_wide(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550126');
+        $lead = $this->seedLead($people);
+
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550127'
+        );
+
+        $this->assertTrue((bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertSame(0, $people->contacts()->where('is_opt_out', 0)->count());
+    }
+
+    public function test_start_reopens_the_number_that_stopped(): void
+    {
+        $people = $this->seedPeople();
+        $phone = $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550128');
+        $email = $this->seedContact($people, ContactTypeEnum::EMAIL, 'crm-opt-out@example.com');
+        $email->opOut();
+        $lead = $this->seedLead($people);
+
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550128'
+        );
+        $lead->set(ConsentConfigurationEnum::CONFIRMATION_SENT_AT->value, 'sent');
+        $outcome = $this->receive(
+            $people,
+            $lead,
+            'START',
+            '+18095550128'
+        );
+
+        $this->assertTrue($outcome->applied);
+        $this->assertFalse($phone->refresh()->isOptedOut());
+        $this->assertTrue($email->refresh()->isOptedOut(), 'they never reopened the email.');
+        $this->assertNull($lead->refresh()->get(ConsentConfigurationEnum::CONFIRMATION_SENT_AT->value));
+    }
+
+    public function test_a_voice_call_never_dials_the_number_that_stopped(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550130');
+        $lead = $this->seedLead($people);
+
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550130'
+        );
+
+        $result = new SendMessageToLeadAction($lead->refresh())->execute(
+            LeadCommunicationChannelEnum::VOICE->value,
+            'Ask about the visit',
+        );
+        $this->assertSame('validation_failed', $result['classification']);
+
+        $this->seedContact($people, ContactTypeEnum::PHONE, '+18095550131');
+        $this->assertSame('18095550131', $people->phoneToCall(), 'their other number is still open.');
+    }
+
+    /** A new lead can add the stopped number again under the other phone type, as an open row. */
+    public function test_a_stopped_number_saved_again_as_an_open_row_is_not_dialed(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550132');
+
+        $this->receive(
+            $people,
+            $this->seedLead($people),
+            'STOP',
+            '+18095550132'
+        );
+        $this->seedContact($people, ContactTypeEnum::PHONE, '8095550132');
+
+        $this->assertNull($people->phoneToCall());
+    }
+
+    public function test_first_outreach_skips_the_channel_they_stopped(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550129');
+        $this->seedContact($people, ContactTypeEnum::EMAIL, 'reachable@example.com');
+        $lead = $this->seedLead($people);
+        $offered = fn (): array => array_column(
+            new ResolveLeadChannelPreferencesAction($lead->refresh())->execute(),
+            'channel_type'
+        );
+        $this->assertSame(['sms', 'email'], $offered());
+
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550129'
+        );
+
+        $this->assertSame(['email'], $offered());
+    }
+
+    public function test_a_contact_saved_rule_that_throws_does_not_break_the_save(): void
+    {
+        Exceptions::fake();
+        $wasEnabled = $this->company->get('ai');
+        $this->company->set('ai', 1);
+        $contact = new class () extends Contact {
+            public function fireWorkflow(
+                string $event,
+                bool $async = true,
+                array $params = []
+            ): ?WorkflowStub {
+                throw new RuntimeException('rule failed');
+            }
+        };
+        $contact->setRelation('people', $this->seedPeople());
+
+        try {
+            new ContactObserver()->updated($contact);
+        } finally {
+            $wasEnabled === null ? $this->company->del('ai') : $this->company->set('ai', $wasEnabled);
+        }
+
+        Exceptions::assertReported(RuntimeException::class);
+    }
+
+    public function test_a_stop_for_every_channel_is_person_wide_even_from_a_known_number(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550133');
+        $email = $this->seedContact($people, ContactTypeEnum::EMAIL, 'everything@example.com');
+
+        $this->receive(
+            $people,
+            $this->seedLead($people),
+            'Do not contact me on any channel',
+            '+18095550133'
+        );
+
+        $this->assertTrue((bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertTrue($email->refresh()->isOptedOut());
     }
 
     /**
@@ -507,6 +724,21 @@ final class ApplyDoNotContactActionTest extends TestCase
             respectLeadOptOuts: true,
             writeSystemMessageOnStageChange: false,
         );
+    }
+
+    private function receive(
+        People $people,
+        Lead $lead,
+        string $body,
+        string $from
+    ): ConsentOutcome {
+        return new ProcessInboundConsentAction(
+            people: $people,
+            sourceChannel: LeadCommunicationChannelEnum::SMS->value,
+            body: $body,
+            lead: $lead,
+            contactValue: $from,
+        )->execute();
     }
 
     private function optOutControlNotes(Lead $lead): int

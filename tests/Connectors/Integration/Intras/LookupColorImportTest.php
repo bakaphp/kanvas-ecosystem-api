@@ -12,6 +12,7 @@ use Kanvas\Connectors\Intras\Actions\PullLookupDataFromIntrasAction;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventClass;
+use Kanvas\Event\Participants\Models\ParticipantType;
 use Kanvas\Event\Support\Setup;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Connectors\Integration\Intras\Concerns\UsesSipgoScratchSchema;
@@ -88,6 +89,27 @@ final class LookupColorImportTest extends TestCase
 
         $this->assertNull($this->eventCategory()->getCustomField(CustomFieldEnum::COLOR->value));
         $this->assertSame('#3f6fb0', $this->eventClass()->get(CustomFieldEnum::COLOR->value));
+    }
+
+    public function testOnlyTheParticipationTypesCountAsAttendance(): void
+    {
+        $this->sipgo()->table('inscriptions_types')->insert([
+            ['id' => 1, 'name' => 'CONFIRMADO PLAN'],
+            ['id' => 3, 'name' => 'INTERESADO EVENTO'],
+        ]);
+
+        $this->pull();
+
+        $this->assertTrue($this->participantType('CONFIRMADO PLAN')->counts_as_attendance);
+        $this->assertFalse($this->participantType('INTERESADO EVENTO')->counts_as_attendance);
+    }
+
+    private function participantType(string $name): ParticipantType
+    {
+        return ParticipantType::fromApp($this->kanvasApp)
+            ->fromCompany($this->company)
+            ->where('name', $name)
+            ->firstOrFail();
     }
 
     private function pull(): void

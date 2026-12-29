@@ -113,12 +113,8 @@ class CreateEngagementAction
         return DB::transaction(function () {
             $this->createCompanyActionVisitor();
 
-            $channel = $this->createOrGetChannel();
             $message = $this->createMessage();
-
-            if ($channel) {
-                $channel->addMessage($message, $this->user);
-            }
+            $channel = $this->addToChannel($message);
 
             $engagement = $this->createEngagement($message);
             $newLink = $this->generateNewEngagementUrl($engagement);
@@ -515,12 +511,20 @@ class CreateEngagementAction
         }
     }
 
-    protected function createOrGetChannel(): ModelsChannel
+    protected function addToChannel(Message $message): ModelsChannel
     {
         if ($this->leadHooks !== null) {
-            return $this->leadHooks->channel();
+            return $this->leadHooks->addToChannel($message, $this->user, $this->people);
         }
 
+        $channel = $this->createReferenceChannel();
+        $channel->addMessage($message, $this->user);
+
+        return $channel;
+    }
+
+    protected function createReferenceChannel(): ModelsChannel
+    {
         $slug = Str::sanitizeChannelName(
             EngagementReferenceMap::aliasFor($this->reference) . '-' . $this->reference->getEngagementChannelSlug()
         );

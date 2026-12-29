@@ -40,6 +40,8 @@ class DeleteTaskAction
             task: $this->task,
         );
 
+        new StartHeldTasksAction($this->task->plan, $this->task)->execute();
+
         return true;
     }
 }

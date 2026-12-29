@@ -506,28 +506,21 @@ class CardNetProcessor implements PaymentProcessorInterface, TokenizationProcess
     {
         try {
             $customerId = $this->getOrCreateCustomerId($user, $cardDetails);
-
             $cardNumber = preg_replace('/\s+/', '', $cardDetails['number'] ?? '');
+            $tokenResponse = $this->requestToken($user, $cardDetails, $customerId);
 
-            $cardDetail = new CardDetail(
-                email: $user->email,
-                pan: $cardNumber,
-                cvv: $cardDetails['cvv'] ?? $cardDetails['cvc'] ?? '',
-                expiration: $this->normalizeExpiration(
-                    $cardDetails['expiration_date'] ?? $cardDetails['expiration'] ?? ''
-                ),
-                titular: trim(
-                    ($cardDetails['firstname'] ?? '') . ' ' . ($cardDetails['lastname'] ?? '')
-                ) ?: ($cardDetails['cardholder_name'] ?? ''),
-                customerId: $customerId,
-            );
-
-            $tokenResponse = $this->service->tokenizeDirect($cardDetail);
+            if ($this->rejectsCustomer($tokenResponse)) {
+                $customerId = $this->createCustomer($user, $cardDetails);
+                $tokenResponse = $this->requestToken($user, $cardDetails, $customerId);
+            }
 
             $token = (string) ($tokenResponse['TokenId'] ?? '');
 
             if (empty($token)) {
-                $errorMessage = $tokenResponse['Error']['Message'] ?? 'CardNet tokenization failed — no token returned.';
+                $errorMessage = $tokenResponse['Error']['Message']
+                    ?? $tokenResponse['Errors'][0]['Message']
+                    ?? $tokenResponse['Description']
+                    ?? 'CardNet tokenization failed — no token returned.';
 
                 return new TokenizeResult(
                     success: false,
@@ -697,6 +690,11 @@ class CardNetProcessor implements PaymentProcessorInterface, TokenizationProcess
             return $customerId;
         }
 
+        return $this->createCustomer($user, $cardDetails);
+    }
+
+    private function createCustomer(UserInterface $user, array $cardDetails): int
+    {
         $customerResponse = $this->service->createCustomer(
             email: $user->email,
             firstName: $cardDetails['firstname'] ?? null,
@@ -713,6 +711,43 @@ class CardNetProcessor implements PaymentProcessorInterface, TokenizationProcess
         $user->set(CustomFieldEnum::CUSTOMER_ID->value, $customerId);
 
         return $customerId;
+    }
+
+    private function requestToken(UserInterface $user, array $cardDetails, int $customerId): array
+    {
+        $cardDetail = new CardDetail(
+            email: $user->email,
+            pan: preg_replace('/\s+/', '', $cardDetails['number'] ?? ''),
+            cvv: $cardDetails['cvv'] ?? $cardDetails['cvc'] ?? '',
+            expiration: $this->normalizeExpiration(
+                $cardDetails['expiration_date'] ?? $cardDetails['expiration'] ?? ''
+            ),
+            titular: trim(
+                ($cardDetails['firstname'] ?? '') . ' ' . ($cardDetails['lastname'] ?? '')
+            ) ?: ($cardDetails['cardholder_name'] ?? ''),
+            customerId: $customerId,
+        );
+
+        try {
+            return $this->service->tokenizeDirect($cardDetail);
+        } catch (CardNetException $e) {
+            $response = $e->responseBody + ['Description' => $e->getMessage()];
+
+            if ($this->rejectsCustomer($response)) {
+                return $response;
+            }
+
+            throw $e;
+        }
+    }
+
+    private function rejectsCustomer(array $response): bool
+    {
+        $error = $response['Error'] ?? $response['Errors'][0] ?? $response;
+        $message = strtolower((string) ($error['Message'] ?? $response['Description'] ?? ''));
+
+        return ($error['ErrorCode'] ?? null) === 'TK011'
+            || str_contains($message, 'not assigned to the specified private key');
     }
 
     private function buildPurchaseRequest(Payments $payment, Order $order, bool $capture = true): CardNetPurchaseRequest

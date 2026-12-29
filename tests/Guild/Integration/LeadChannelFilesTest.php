@@ -14,6 +14,7 @@ use Kanvas\ActionEngine\Pipelines\Models\Pipeline;
 use Kanvas\ActionEngine\Pipelines\Models\PipelineStage;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
+use Kanvas\Connectors\SalesAssist\Services\DriverLicenseVerificationService;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Guild\Customers\Models\People;
@@ -32,6 +33,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use PHPUnit\Framework\Attributes\Group;
+use Tests\Guild\Concerns\RemovesLeadChannels;
 use Tests\TestCase;
 
 /**
@@ -42,6 +44,7 @@ use Tests\TestCase;
 final class LeadChannelFilesTest extends TestCase
 {
     use DatabaseTransactions;
+    use RemovesLeadChannels;
 
     protected $connectionsToTransact = [null, 'crm', 'social', 'action_engine'];
 
@@ -137,6 +140,25 @@ final class LeadChannelFilesTest extends TestCase
 
         $this->assertSame('ID Verification', $group['action']);
         $this->assertCount(1, $group['files']);
+    }
+
+    /**
+     * This service reads the uuid channel only, so a scan filed on "the lead's first channel" is lost
+     * on a lead whose contact channel is older.
+     */
+    public function testTheShowroomIdCheckIsFiledOnTheChannelThisServiceReads(): void
+    {
+        $lead = $this->makeLead();
+        $this->removeChannels($lead);
+        $contactChannel = $this->makeChannel($lead, 'email-jane-dot-doe-at-example-dot-com');
+
+        $engagement = new DriverLicenseVerificationService(app(Apps::class), $lead->company, auth()->user())
+            ->createEngagement($lead, $lead->people);
+
+        $engagementChannel = $lead->socialChannels()->where('slug', (string) $lead->uuid)->firstOrFail();
+
+        $this->assertTrue($engagementChannel->messages()->whereKey($engagement->message_id)->exists());
+        $this->assertFalse($contactChannel->messages()->whereKey($engagement->message_id)->exists());
     }
 
     public function testMainBuyerEngagementHasNoParticipantSuffix(): void

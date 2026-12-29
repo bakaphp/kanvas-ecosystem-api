@@ -25,6 +25,24 @@ final class RemoteMcpToolkitTest extends McpTestCase
         $this->assertContains('fake__createJiraIssue', $names);
     }
 
+    public function testAToolBlockedAfterTheListWasCachedIsNotOffered(): void
+    {
+        $integration = $this->makeIntegration();
+        $tool = $this->makeMcpTool($integration);
+        $agent = $this->makeAgent();
+        $this->connectAgent($agent, $tool);
+
+        $integration->metadata = [...$integration->metadata, 'exclude' => ['createJiraIssue']];
+        $integration->saveOrFail();
+
+        $names = array_map(
+            fn ($tool): string => $tool->getName(),
+            new RemoteMcpToolkit($agent, $tool->refresh())->tools()
+        );
+
+        $this->assertSame(['fake__searchJiraIssuesUsingJql'], $names);
+    }
+
     public function testAToolAddedAtRuntimeSitsBesideTheServersOwn(): void
     {
         $tool = $this->makeMcpTool($this->makeIntegration());

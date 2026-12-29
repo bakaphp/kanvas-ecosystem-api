@@ -125,44 +125,49 @@ class AttachInsuranceQuoteActivity extends KanvasActivity implements WorkflowAct
             return $this->failInvalid($order, $e->getMessage());
         }
 
-        return $this->executeIntegration(
-            entity: $order,
-            app: $app,
-            integration: $verified->provider->integration(),
-            additionalParams: $params,
-            integrationOperation: function ($order, $app, $integrationCompany, $additionalParams) use ($verified, $data) {
-                try {
-                    $quote = new ConfirmQuoteWithInsurerAction(
-                        $verified->provider,
-                        (string) $data->quoteNumber,
-                        (string) $verified->plan->external_code,
-                        $data->quoteRequest($verified->provider),
-                        InsuranceRequestId::for('insurance-order-' . $order->getId())
-                    )->execute();
-                    $verified->assertPriceMatches($quote);
-                } catch (InsuranceValidationException $e) {
-                    return $this->failInvalid($order, $e->getMessage());
-                } catch (ValidationException $e) {
-                    return $this->failInvalid($order, self::INSURER_REJECTED, $e->getMessage());
-                }
+        try {
+            return $this->executeIntegration(
+                entity: $order,
+                app: $app,
+                integration: $verified->provider->integration(),
+                additionalParams: $params,
+                throwException: true,
+                integrationOperation: function ($order, $app, $integrationCompany, $additionalParams) use ($verified, $data) {
+                    try {
+                        $quote = new ConfirmQuoteWithInsurerAction(
+                            $verified->provider,
+                            (string) $data->quoteNumber,
+                            (string) $verified->plan->external_code,
+                            $data->quoteRequest($verified->provider),
+                            InsuranceRequestId::for('insurance-order-' . $order->getId())
+                        )->execute();
+                        $verified->assertPriceMatches($quote);
+                    } catch (InsuranceValidationException $e) {
+                        return $this->failInvalid($order, $e->getMessage());
+                    } catch (ValidationException $e) {
+                        return $this->failInvalid($order, self::INSURER_REJECTED, $e->getMessage());
+                    }
 
-                $this->stampValidated(
-                    $order,
-                    $verified,
-                    $data,
-                    $quote
-                );
+                    $this->stampValidated(
+                        $order,
+                        $verified,
+                        $data,
+                        $quote
+                    );
 
-                return [
-                    'order' => $order->getId(),
-                    'status' => 'success',
-                    'provider' => $verified->provider->name(),
-                    'quoteNumber' => $quote->quoteNumber,
-                    'total' => $quote->total,
-                ];
-            },
-            company: $order->company,
-        );
+                    return [
+                        'order' => $order->getId(),
+                        'status' => 'success',
+                        'provider' => $verified->provider->name(),
+                        'quoteNumber' => $quote->quoteNumber,
+                        'total' => $quote->total,
+                    ];
+                },
+                company: $order->company,
+            );
+        } catch (Throwable $e) {
+            return $this->failUnexpected($order, $e, reported: true);
+        }
     }
 
     private function stampValidated(
@@ -180,7 +185,7 @@ class AttachInsuranceQuoteActivity extends KanvasActivity implements WorkflowAct
         )->execute();
 
         $order->set(InsuranceCustomFieldEnum::PLAN_ID->value, (string) $verified->plan->getId());
-        $order->metadata = InsuranceOrderMetadata::apply($order->metadata, $quote->quoteNumber, $data->customer);
+        $order->metadata = InsuranceOrderMetadata::apply($order->metadata, (string) $data->quoteNumber, $data->customer);
         $order->saveQuietly();
     }
 
@@ -230,9 +235,11 @@ class AttachInsuranceQuoteActivity extends KanvasActivity implements WorkflowAct
         return is_array($order->metadata) && ! empty($order->metadata['insurance']);
     }
 
-    private function failUnexpected(Model $order, Throwable $e): array
+    private function failUnexpected(Model $order, Throwable $e, bool $reported = false): array
     {
-        report($e);
+        if (! $reported) {
+            report($e);
+        }
 
         $order->set(InsuranceCustomFieldEnum::FAILURE_REASON->value, self::UNAVAILABLE);
         new RecordInsuranceStatusAction($order, InsuranceStatusEnum::FAILED)->execute();

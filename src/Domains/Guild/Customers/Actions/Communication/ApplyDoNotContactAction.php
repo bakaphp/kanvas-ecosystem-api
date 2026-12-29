@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Actions\Communication;
 
-use Baka\Support\Str;
 use Illuminate\Support\Carbon;
-use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
+use Kanvas\Guild\Customers\Actions\UpdatePeopleAiStateAction;
+use Kanvas\Guild\Customers\Concerns\RecordsOptOutNotes;
 use Kanvas\Guild\Customers\DataTransferObject\ConsentOutcome;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ConsentMatchEnum;
 use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
 use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Guild\Customers\Services\ConsentKeywordService;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Actions\HandOffAction;
@@ -22,17 +22,18 @@ use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Throwable;
 
 /**
- * Person-wide do-not-contact: the single place that honors a stop request, whichever channel or
- * caller detected it.
+ * Person-wide do-not-contact: every contact, every lead and the AI. For a request about the whole
+ * person (the `stop_contact` and `mark_person_do_not_contact` tools, a HubSpot privacy deletion) and
+ * for a STOP whose sender is not one of the person's contacts.
  *
- * Scope is deliberately the whole person, not the channel they used and not the lead they used.
- * The FCC's revoke-all rule (one channel's revocation binding every channel) lands 2027-01-31, and
- * WhatsApp's Business Policy already requires honoring requests made "on or off WhatsApp" — so a
- * STOP over SMS silences email and WhatsApp too. `People` is apps_id + companies_id scoped, so this
- * stays tenant-bounded by construction: opting out at one dealer does not opt out at another.
+ * A STOP from a known address, an email unsubscribe or a rep's switch on one contact goes through
+ * OptOutContactAction instead. `People` is apps_id + companies_id scoped, so opting out at one dealer
+ * does not opt out at another.
  */
 final class ApplyDoNotContactAction
 {
+    use RecordsOptOutNotes;
+
     public function __construct(
         private readonly People $people,
         private readonly string $sourceChannel,
@@ -63,7 +64,7 @@ final class ApplyDoNotContactAction
 
         // The audit trail runs after the flags and is individually best-effort: it reaches other
         // services, and none of them failing is a reason to leave the person still contactable.
-        $this->recordNotes($contactsOptedOut, $leadsFlagged);
+        $this->recordOptOutNotes($this->noteBody($contactsOptedOut, $leadsFlagged));
         $this->notifyTeam();
         $this->emitLedgerEvent($contactsOptedOut, $leadsFlagged);
 
@@ -98,18 +99,25 @@ final class ApplyDoNotContactAction
         $contactsOptedOut = $this->people->optOutContactsOfTypes();
 
         $leadsFlagged = 0;
+        $ownsAiState = new PeopleAiStateService()->isEnabled($this->people->app, $this->people->company);
 
         // The person-level flag above is what protects leads created AFTER this point; this loop
         // covers the ones that already exist, since every outbound guard reads the lead.
         foreach ($this->people->leads()->fromApp($this->people->app)->get() as $lead) {
             try {
-                if ($this->flagLead($lead)) {
+                if ($this->flagLead($lead, $ownsAiState)) {
                     $leadsFlagged++;
                 }
             } catch (Throwable $e) {
                 // One lead failing must not leave the remaining ones contactable.
                 report($e);
             }
+        }
+
+        // The mode getters mute through the consent flag only for a person who has a state, so one
+        // never enrolled gets theirs here. Last and rescued: the flags above already block every send.
+        if ($ownsAiState) {
+            rescue(fn () => new UpdatePeopleAiStateAction($this->people)->execute());
         }
 
         return [$contactsOptedOut, $leadsFlagged];
@@ -119,7 +127,7 @@ final class ApplyDoNotContactAction
      * Returns whether the lead was newly flagged. An already-flagged lead keeps its original stamp
      * but is still silenced and noted: its AI may have been turned back on since.
      */
-    private function flagLead(Lead $lead): bool
+    private function flagLead(Lead $lead, bool $ownsAiState): bool
     {
         $isNewlyFlagged = ! (bool) $lead->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value);
 
@@ -128,6 +136,12 @@ final class ApplyDoNotContactAction
         }
 
         new RecordLeadNoteAction($lead)->recordAiControl('Opt Out');
+
+        // A person who owns their AI settings is muted by the mode getters reading the consent flag,
+        // so their saved choice is left alone and comes back as it was on a re-subscribe.
+        if ($ownsAiState) {
+            return $isNewlyFlagged;
+        }
 
         // AI_MODE alone does not hold: resolveAiMode() lets the lead-type config outrank the stored
         // mode unless the manual flag is set, so a muted lead would quietly start replying again.
@@ -147,31 +161,6 @@ final class ApplyDoNotContactAction
 
         if ($reason !== null) {
             $entity->set(ConsentConfigurationEnum::DO_NOT_CONTACT_REASON->value, $reason);
-        }
-    }
-
-    /**
-     * The reason as it goes into the audit trail — a custom field on the person and on every one of
-     * their leads, plus a lead note. Clamped here rather than only at the inbound boundary because
-     * every caller writes to those same places; `stop_contact` passes whatever the model wrote.
-     */
-    private function storedReason(): ?string
-    {
-        return Str::trimToNull(Str::limit((string) $this->reason, ConsentKeywordService::MAX_REASON_LENGTH));
-    }
-
-    private function recordNotes(int $contactsOptedOut, int $leadsFlagged): void
-    {
-        $body = $this->noteBody($contactsOptedOut, $leadsFlagged);
-
-        try {
-            new RecordPeopleNoteAction($this->people)->execute($body, 'opt-out');
-
-            if ($this->lead !== null) {
-                new RecordLeadNoteAction($this->lead)->execute($body, 'opt-out');
-            }
-        } catch (Throwable $e) {
-            report($e);
         }
     }
 

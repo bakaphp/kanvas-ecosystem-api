@@ -130,13 +130,39 @@ final class SmsTransportTest extends TestCase
         $this->assertSame(1, $transport->lookups, 'the second text is refused on the mark, not on another lookup');
     }
 
-    public function testOnlyARefusedNonFixedVoipNumberIsMarked(): void
+    public function testAFixedVoipNumberRefusedOnceBorrowsTheNonFixedVoipMark(): void
     {
         $delivery = $this->queuedDelivery();
         $people = $delivery->request->people;
-        $this->messages->shouldReceive('create')->once()->andReturn((object) ['sid' => 'SM-voip']);
+        $this->messages->shouldNotReceive('create');
+        $this->line = (object) [
+            'valid' => true,
+            'lineTypeIntelligence' => ['type' => 'fixedVoip', 'carrier_name' => 'Comcast'],
+            'lineStatus' => ['status' => 'active'],
+        ];
+        $transport = $this->transport();
+
+        $first = $transport->send($delivery, Content::text('Hello'));
+
+        $this->assertSame('voip_without_sms', $first->errorCode);
+        $this->assertSame('VOIP without SMS', $first->error);
+        $this->assertTrue($people->isPhoneNonFixedVoip('+18095550199'));
+        $this->assertFalse($people->isPhoneLandline('+18095550199'));
+
+        $again = $transport->send($delivery, Content::text('Hello'));
+
+        $this->assertSame('non_fixed_voip', $again->errorCode);
+        $this->assertSame('Non Fixed Voip', $again->error);
+        $this->assertSame(1, $transport->lookups, 'the second text is refused on the mark, not on another lookup');
+    }
+
+    public function testAVoipNumberOnAnAllowedCarrierIsNotMarked(): void
+    {
+        $delivery = $this->queuedDelivery();
+        $people = $delivery->request->people;
+        $this->messages->shouldReceive('create')->twice()->andReturn((object) ['sid' => 'SM-voip']);
         $lines = [
-            ['type' => 'fixedVoip', 'carrier_name' => 'Comcast'],
+            ['type' => 'fixedVoip', 'carrier_name' => 'Onvoy, LLC'],
             ['type' => 'nonFixedVoip', 'carrier_name' => 'Bandwidth.com CLEC, LLC - IL'],
         ];
 

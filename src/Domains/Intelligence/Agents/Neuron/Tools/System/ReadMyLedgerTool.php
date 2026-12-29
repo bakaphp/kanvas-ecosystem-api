@@ -16,7 +16,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'Read My Ledger', category: 'ecosystem')]
+#[AgentTool(name: 'Read My Ledger', category: 'ecosystem', readOnly: true)]
 class ReadMyLedgerTool extends Tool
 {
     protected string $name = 'read_my_ledger';

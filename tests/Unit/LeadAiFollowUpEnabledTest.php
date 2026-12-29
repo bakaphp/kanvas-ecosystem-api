@@ -41,6 +41,7 @@ final class LeadAiFollowUpEnabledTest extends TestCase
 
         foreach ($cases as [$stored, $expected]) {
             $lead = Mockery::mock(Lead::class)->makePartial();
+            $lead->shouldReceive('peopleAiState')->andReturn(null);
             $lead->shouldReceive('get')->with(IntelligenceModeEnum::AI_FOLLOW_UP->value)->once()->andReturn($stored);
 
             $this->assertSame($expected, $lead->isAiFollowUpEnabled(), json_encode($stored));

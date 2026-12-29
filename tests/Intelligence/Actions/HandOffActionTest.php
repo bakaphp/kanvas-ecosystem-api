@@ -110,6 +110,24 @@ class HandOffActionTest extends TestCase
         $this->assertTrue($result['success']);
     }
 
+    public function testTheClaimRowRecordsWhyAndToWhom(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+
+        new HandOffAction($lead, app(Apps::class), [
+            'handoff_type' => 'human',
+            'reason_code' => 'price_disclosure',
+            'conversation_summary' => '  Customer wants financing options.  ',
+        ])->execute();
+
+        $row = LeadHandOffNotification::query()->where('leads_id', $lead->getKey())->sole();
+
+        $this->assertSame('price_disclosure', $row->reason);
+        $this->assertSame('Customer wants financing options.', $row->summary);
+        $this->assertSame($lead->owner?->getKey() ?? $lead->users_id, $row->assigned_users_id);
+    }
+
     public function testHandOffDeduplication(): void
     {
         Notification::fake();

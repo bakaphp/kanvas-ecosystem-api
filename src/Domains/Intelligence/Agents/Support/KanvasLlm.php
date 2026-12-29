@@ -53,7 +53,7 @@ final readonly class KanvasLlm
     {
         $own = $this->ownConfig();
 
-        return $own === [] ? $this->name->lab() : Ai::build($this->buildConfig($own))->name();
+        return $own === [] ? $this->name->lab() : Ai::build(self::providerConfig($this->name->lab(), $own))->name();
     }
 
     /**
@@ -95,7 +95,7 @@ final readonly class KanvasLlm
             return $name;
         }
 
-        $config = $this->buildConfig($this->ownConfig());
+        $config = self::providerConfig($this->name->lab(), $this->ownConfig());
 
         return Ai::build([
             ...$config,
@@ -115,15 +115,22 @@ final readonly class KanvasLlm
     }
 
     /**
+     * The laravel/ai provider block: the platform's, with the tenant's own key, URL and region over it.
+     *
      * @param array<string, string> $own
      * @return array<string, mixed>
      */
-    private function buildConfig(array $own): array
+    public static function providerConfig(Lab $lab, array $own): array
     {
-        $lab = $this->name->lab();
+        $platform = (array) config("ai.providers.{$lab->value}");
+
+        // The platform's key is for the platform's endpoint, never for a URL the tenant chose.
+        if (isset($own['url']) && ! isset($own['key'])) {
+            unset($platform['key']);
+        }
 
         return [
-            ...(array) config("ai.providers.{$lab->value}"),
+            ...$platform,
             'driver' => $lab->value,
             ...$own,
         ];

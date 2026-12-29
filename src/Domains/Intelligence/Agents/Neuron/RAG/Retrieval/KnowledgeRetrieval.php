@@ -48,7 +48,8 @@ class KnowledgeRetrieval implements RetrievalInterface
             return [];
         }
 
-        if (! KnowledgeComponents::knowledgeEnabled($this->app)) {
+        // Switched on for an app with no Typesense key, the store cannot be built and the turn would die.
+        if (! KnowledgeComponents::knowledgeEnabled($this->app) || ! KnowledgeComponents::isAvailable($this->app)) {
             return [];
         }
 

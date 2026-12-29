@@ -389,6 +389,85 @@ class CreditAppTest extends TestCase
     }
 
     /**
+     * Real submission shape from a dealer whose business form asks the officer for no income, no
+     * home address and offers "Employed" as the status. PII replaced with synthetic values.
+     */
+    public function testBusinessFormWithoutOfficerIncomeUsesTheBusinessAnnualIncome(): void
+    {
+        $creditApp = CreditApp::fromMessage($this->buildMessageFromPayload($this->shortBusinessPayload()));
+        $employment = $creditApp->personalInformation['CurrentEmploymentInformation'];
+
+        $this->assertSame(75000.0, $employment['Income']);
+        $this->assertSame('Annual', $employment['IncomeType']);
+        $this->assertSame('Employed', $employment['EmploymentStatusType']);
+        $this->assertSame('', $creditApp->address[0]['StreetAddress']);
+    }
+
+    public function testBusinessFormCarriesTheCompanyNameAndANoteWithoutTheAccountNumber(): void
+    {
+        $creditApp = CreditApp::fromMessage($this->buildMessageFromPayload($this->shortBusinessPayload()));
+
+        $this->assertSame('Fixture Moments LLC', $creditApp->companyName);
+        $this->assertSame(
+            "Business Credit App details\nBusiness: Fixture Moments LLC\nContact: Test Customer\nTitle: CEO"
+                . "\nOpen date: 7-December-2026\nBusiness phone: 5555550100\nGross annual income: 75000"
+                . "\nBank: Fixture Bank\nAccount type: Checking\nBank officer: Test Officer"
+                . "\nBank phone: 5555550102",
+            $creditApp->businessNote
+        );
+        $this->assertStringNotContainsString('000111222333', (string) $creditApp->businessNote);
+    }
+
+    public function testPersonalCreditAppHasNoCompanyNameOrBusinessNote(): void
+    {
+        $creditApp = CreditApp::fromMessage($this->buildMessageFromPayload($this->basePayload()));
+
+        $this->assertNull($creditApp->companyName);
+        $this->assertNull($creditApp->businessNote);
+    }
+
+    protected function shortBusinessPayload(): array
+    {
+        return [
+            'visitor_id' => '00000000-0000-0000-0000-000000000000',
+            'verb' => 'business-credit-app',
+            'status' => 'submitted',
+            'data' => [
+                'form' => [
+                    'personal' => [
+                        'business_name' => 'Fixture Moments LLC',
+                        'first_name' => 'Test',
+                        'last_name' => 'Customer',
+                        'title' => 'CEO',
+                        'open_date' => '7-December-2026',
+                        'phone' => '5555550100',
+                        'gross_income' => '75000',
+                    ],
+                    'bank' => [
+                        'account_type' => 'Checking',
+                        'account_number' => '000111222333',
+                        'name' => 'Fixture Bank',
+                        'officer_contact_name' => 'Test Officer',
+                        'phone_number' => '5555550102',
+                    ],
+                    'cojoint' => [
+                        'first_name' => 'Test',
+                        'last_name' => 'Customer',
+                        'mobile_number' => '5555550100',
+                        'time_at_address' => '7.0',
+                        'employment_status' => 'Employed',
+                        'current_employment_title' => 'Finance Director',
+                        'current_employer' => 'Fixture Auto Group',
+                        'current_employer_phone' => '5555550101',
+                        'years_at_current_employment' => '6.0',
+                        'other_income' => null,
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
      * Mirrors a production business-credit-app submission: the company under `personal`, the
      * officer flattened under `cojoint`. PII replaced with synthetic values.
      */

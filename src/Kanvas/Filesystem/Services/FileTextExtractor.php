@@ -8,8 +8,10 @@ use Baka\Support\Str;
 use Kanvas\Filesystem\Models\Filesystem;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\IReader;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Smalot\PdfParser\Parser;
 use Throwable;
 use ZipArchive;
@@ -82,10 +84,12 @@ final class FileTextExtractor
 
     private const array WORD_EXTENSIONS = ['docx'];
 
+    private const array PRESENTATION_EXTENSIONS = ['pptx'];
+
     private const array SPREADSHEET_EXTENSIONS = ['xlsx', 'xls', 'ods'];
 
     /** Past this a spreadsheet is a data feed, not something an agent reads into a prompt. */
-    private const int MAX_SPREADSHEET_ROWS = 2000;
+    public const int MAX_SPREADSHEET_ROWS = 2000;
 
     /**
      * Load cost is per cell, so columns need a bound as much as rows do: measured at 2000 rows, 100
@@ -120,6 +124,7 @@ final class FileTextExtractor
             ...self::JSON_EXTENSIONS,
             ...self::PDF_EXTENSIONS,
             ...self::WORD_EXTENSIONS,
+            ...self::PRESENTATION_EXTENSIONS,
             ...self::SPREADSHEET_EXTENSIONS,
         ];
     }
@@ -139,6 +144,7 @@ final class FileTextExtractor
         $exact = [
             'application/pdf' => 'pdf',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
             'application/vnd.ms-excel' => 'xls',
             'application/vnd.oasis.opendocument.spreadsheet' => 'ods',
@@ -218,13 +224,11 @@ final class FileTextExtractor
     }
 
     /**
-     * The first sheet that holds data, as rows of cell text, under the same bounds as {@see extract()}:
-     * the read filter and the row and column caps apply before anything is loaded. Empty when the bytes are
-     * not a spreadsheet this class reads.
+     * Every sheet with data, bounded like {@see extract()}; `partial` marks one not read completely.
      *
-     * @return list<list<string|null>>
+     * @return list<array{name: string, rows: list<list<string|null>>, partial: bool}>
      */
-    public function firstSheetRows(string $bytes, string $extension): array
+    public function sheetRows(string $bytes, string $extension): array
     {
         if (! self::isSpreadsheet($extension)) {
             return [];
@@ -240,26 +244,95 @@ final class FileTextExtractor
             file_put_contents($path, $bytes);
             [$book, $sheets] = $this->loadBoundedBook($path, $extension);
 
+            $read = [];
+
             foreach ($book->getAllSheets() as $sheet) {
-                if (($sheets[$sheet->getTitle()]['read'] ?? 0) === 0) {
+                $bounds = $sheets[$sheet->getTitle()] ?? ['rows' => 0, 'read' => 0];
+
+                if ($bounds['rows'] === 0) {
                     continue;
                 }
 
-                return array_map(
-                    static fn (array $row): array => array_map(
-                        static fn ($cell): ?string => $cell === null ? null : trim((string) $cell),
-                        array_values($row),
-                    ),
-                    $sheet->toArray(formatData: true),
-                );
+                $rows = [];
+                $partial = true;
+
+                try {
+                    $rows = $bounds['read'] === 0 ? [] : $this->cellText($sheet);
+                    $partial = $bounds['rows'] > $bounds['read'] && $this->hasDataPastCut(
+                        $path,
+                        $extension,
+                        $sheet->getTitle(),
+                        $bounds['read'],
+                        $bounds['rows']
+                    );
+                } catch (Throwable $e) {
+                    report($e);
+                }
+
+                $read[] = ['name' => $sheet->getTitle(), 'rows' => $rows, 'partial' => $partial];
             }
 
-            return [];
+            return $read;
         } catch (Throwable) {
             return [];
         } finally {
             @unlink($path);
         }
+    }
+
+    /**
+     * @return list<list<string|null>>
+     */
+    private function cellText(Worksheet $sheet): array
+    {
+        return array_map(
+            static fn (array $row): array => array_map(
+                static fn ($cell): ?string => $cell === null ? null : trim((string) $cell),
+                array_values($row),
+            ),
+            $sheet->toArray(formatData: true),
+        );
+    }
+
+    /** Formatting can stretch a range past the data; a tail longer than the budget counts as data unchecked. */
+    private function hasDataPastCut(
+        string $path,
+        string $extension,
+        string $name,
+        int $read,
+        int $rows
+    ): bool {
+        if ($rows - $read > self::MAX_SPREADSHEET_ROWS) {
+            return true;
+        }
+
+        $reader = $this->spreadsheetReader($extension);
+        $reader->setReadDataOnly(true);
+        $reader->setReadEmptyCells(false);
+        $reader->setLoadSheetsOnly($name);
+        $reader->setReadFilter(new class ($read, self::MAX_SPREADSHEET_COLUMNS) implements IReadFilter {
+            public function __construct(
+                private readonly int $read,
+                private readonly int $maxColumns,
+            ) {
+            }
+
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                return $row > $this->read && Coordinate::columnIndexFromString($columnAddress) <= $this->maxColumns;
+            }
+        });
+
+        return $reader->load($path)->getSheetByName($name)?->getCellCollection()->getCoordinates() !== [];
+    }
+
+    private function spreadsheetReader(string $extension): IReader
+    {
+        return IOFactory::createReader(match ($extension) {
+            'xls' => 'Xls',
+            'ods' => 'Ods',
+            default => 'Xlsx',
+        });
     }
 
     /** Split from {@see extract()} so the per-format parsing is reachable without a network fetch. */
@@ -268,6 +341,7 @@ final class FileTextExtractor
         return match (true) {
             in_array($extension, self::PDF_EXTENSIONS, true) => $this->extractPdf($bytes),
             in_array($extension, self::WORD_EXTENSIONS, true) => $this->extractDocx($bytes),
+            in_array($extension, self::PRESENTATION_EXTENSIONS, true) => $this->extractPptx($bytes),
             in_array($extension, self::SPREADSHEET_EXTENSIONS, true) => $this->extractSpreadsheet($bytes, $extension),
             in_array($extension, self::JSON_EXTENSIONS, true) => $this->extractJson($bytes),
             default => $this->normalize($bytes),
@@ -293,7 +367,7 @@ final class FileTextExtractor
             try {
                 return strtolower(IOFactory::identify($path, ['Xlsx', 'Ods', 'Xls']));
             } catch (Throwable) {
-                // Not a spreadsheet; a Word document is the one other container read here.
+                // Not a spreadsheet; Word and PowerPoint are the other containers read here.
             }
 
             $zip = new ZipArchive();
@@ -302,10 +376,14 @@ final class FileTextExtractor
                 return null;
             }
 
-            $isWordDocument = $zip->locateName('word/document.xml') !== false;
+            $format = match (true) {
+                $zip->locateName('word/document.xml') !== false => 'docx',
+                $zip->locateName('ppt/presentation.xml') !== false => 'pptx',
+                default => null,
+            };
             $zip->close();
 
-            return $isWordDocument ? 'docx' : null;
+            return $format;
         } finally {
             @unlink($path);
         }
@@ -317,17 +395,142 @@ final class FileTextExtractor
             return '';
         }
 
-        return $this->normalize(new Parser()->parseContent($bytes)->getText());
+        try {
+            return $this->normalize(new Parser()->parseContent($bytes)->getText());
+        } catch (Throwable) {
+            return '';
+        }
+    }
+
+    private function extractDocx(string $bytes): string
+    {
+        return $this->readArchive($bytes, function (ZipArchive $zip): string {
+            // One over the ceiling, so a member that reached it is known to have more behind it.
+            $xml = $zip->getFromName('word/document.xml', $this->maxArchiveMemberBytes + 1);
+
+            if (! is_string($xml) || $xml === '') {
+                return '';
+            }
+
+            $truncated = strlen($xml) > $this->maxArchiveMemberBytes;
+
+            if ($truncated) {
+                $xml = substr($xml, 0, $this->maxArchiveMemberBytes);
+            }
+
+            $text = $this->xmlText($xml, ['#</w:p>#', '#<w:tab[^>]*/>#'], ["\n", "\t"]);
+
+            return $truncated ? $text . "\n… [truncated]" : $text;
+        });
     }
 
     /**
-     * A .docx is a zip of XML. `w:p` is a paragraph and `w:tab` a cell break, so both are turned into
-     * whitespace before the tags come out — otherwise every paragraph runs into the next one and a
-     * table reads as one unbroken string.
+     * The member-size ceiling is a budget for the whole deck: per slide, a deck of many large slides
+     * would multiply it.
      */
-    private function extractDocx(string $bytes): string
+    private function extractPptx(string $bytes): string
     {
-        $path = tempnam(sys_get_temp_dir(), 'docx');
+        return $this->readArchive($bytes, function (ZipArchive $zip): string {
+            $budget = $this->maxArchiveMemberBytes;
+            $out = [];
+
+            foreach ($this->slideOrder($zip) as $index => $name) {
+                $number = $index + 1;
+                // One over what is left, as for a .docx, so a cut slide is known to be cut.
+                $xml = $zip->getFromName($name, $budget + 1);
+
+                if (! is_string($xml)) {
+                    continue;
+                }
+
+                $cut = strlen($xml) > $budget;
+                $out[] = '# Slide ' . $number;
+                $out[] = $this->xmlText(
+                    $cut ? substr($xml, 0, $budget) : $xml,
+                    ['#</a:p>#', '#<a:br[^>]*/>#'],
+                    ["\n", "\n"]
+                );
+
+                if ($cut) {
+                    $out[] = '… [truncated]';
+
+                    break;
+                }
+
+                $budget -= strlen($xml);
+            }
+
+            return $this->normalize(implode("\n", $out));
+        });
+    }
+
+    /**
+     * The deck's order is `p:sldIdLst` resolved through the relationships file, not the file names:
+     * moving a slide in PowerPoint reorders the list and keeps the name. Number order (not zip order,
+     * where slide10 lists before slide2) is the fallback for a package missing either part.
+     *
+     * @return list<string>
+     */
+    private function slideOrder(ZipArchive $zip): array
+    {
+        $files = [];
+
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            if (preg_match('#^ppt/slides/slide(\d+)\.xml$#', (string) $zip->getNameIndex($i), $match) === 1) {
+                $files[(int) $match[1]] = $match[0];
+            }
+        }
+
+        ksort($files);
+        $files = array_values($files);
+
+        $presentation = $zip->getFromName('ppt/presentation.xml', $this->maxArchiveMemberBytes);
+        $relationships = $zip->getFromName('ppt/_rels/presentation.xml.rels', $this->maxArchiveMemberBytes);
+
+        if (! is_string($presentation) || ! is_string($relationships)) {
+            return $files;
+        }
+
+        $targets = [];
+        preg_match_all('#<Relationship\b[^>]*>#', $relationships, $tags);
+
+        foreach ($tags[0] as $tag) {
+            if (preg_match('#\bId="([^"]+)"#', $tag, $id) === 1 && preg_match('#\bTarget="([^"]+)"#', $tag, $target) === 1) {
+                // Relative to ppt/ unless absolute within the package.
+                $targets[$id[1]] = str_starts_with($target[1], '/') ? ltrim($target[1], '/') : 'ppt/' . $target[1];
+            }
+        }
+
+        preg_match_all('#<p:sldId\b[^>]*\br:id="([^"]+)"#', $presentation, $ids);
+
+        $ordered = array_values(array_filter(
+            array_map(static fn (string $id): ?string => $targets[$id] ?? null, $ids[1]),
+            static fn (?string $name): bool => in_array($name, $files, true)
+        ));
+
+        return $ordered === [] ? $files : $ordered;
+    }
+
+    /**
+     * Paragraph (`w:p`, `a:p`) and tab markers become whitespace before the tags come out, otherwise
+     * every paragraph runs into the next one and a table reads as one unbroken string.
+     *
+     * @param list<string> $patterns
+     * @param list<string> $replacements
+     */
+    private function xmlText(string $xml, array $patterns, array $replacements): string
+    {
+        $spaced = (string) preg_replace($patterns, $replacements, $xml);
+
+        return $this->normalize(html_entity_decode(strip_tags($spaced), ENT_QUOTES | ENT_XML1));
+    }
+
+    /**
+     * @param callable(ZipArchive): string $read
+     */
+    private function readArchive(string $bytes, callable $read): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'ooxml');
 
         if ($path === false) {
             return '';
@@ -342,29 +545,11 @@ final class FileTextExtractor
                 return '';
             }
 
-            // One over the ceiling, so a member that reached it is known to have more behind it.
-            $xml = $zip->getFromName('word/document.xml', $this->maxArchiveMemberBytes + 1);
-            $zip->close();
-
-            if (! is_string($xml) || $xml === '') {
-                return '';
+            try {
+                return $read($zip);
+            } finally {
+                $zip->close();
             }
-
-            $truncated = strlen($xml) > $this->maxArchiveMemberBytes;
-
-            if ($truncated) {
-                $xml = substr($xml, 0, $this->maxArchiveMemberBytes);
-            }
-
-            $spaced = preg_replace(
-                ['#</w:p>#', '#<w:tab[^>]*/>#'],
-                ["\n", "\t"],
-                $xml,
-            );
-
-            $text = $this->normalize(html_entity_decode(strip_tags((string) $spaced), ENT_QUOTES | ENT_XML1));
-
-            return $truncated ? $text . "\n… [truncated]" : $text;
         } catch (Throwable) {
             return '';
         } finally {
@@ -404,11 +589,7 @@ final class FileTextExtractor
         // NOT setReadDataOnly: that drops the number formats, and without them a date cell is
         // read as its raw serial (46265, not 2026-08-31) whatever toArray is asked to format.
         // The row and column caps below are what bound the cost of parsing styles.
-        $reader = IOFactory::createReader(match ($extension) {
-            'xls' => 'Xls',
-            'ods' => 'Ods',
-            default => 'Xlsx',
-        });
+        $reader = $this->spreadsheetReader($extension);
 
         $sheets = $this->sheetBudgets($reader->listWorksheetInfo($path));
 

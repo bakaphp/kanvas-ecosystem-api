@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\BrushCrazy\Concerns;
 
 use Baka\Contracts\AppInterface;
+use Baka\Enums\StateEnums;
 use Baka\Support\Str;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\BrushCrazy\Enums\ConfigurationEnum;
 use Kanvas\Connectors\BrushCrazy\Enums\CustomFieldEnum;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
+use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 
 /**
  * For any model with HasFilesystemTrait and custom fields (Event themes and versions, Inventory
@@ -44,15 +49,60 @@ trait SyncsAttachedPhotos
      * mirror's photo is attached once the Kanvas one is gone. The field name stays `photo`: the site
      * reads `files` without filtering on it, and renaming would orphan every photo already attached.
      *
+     * The record is checked against the live links: one whose link is gone is attached again, so a
+     * lost link cannot keep a photo off the site for good. A photo is recorded before its link is
+     * made or revived, so a worker that stops in between leaves a record the next sync checks, never
+     * a live link the mirror does not know it owns. A recorded photo that ended up live next to a
+     * Kanvas upload under the same field (an upload racing the attach) is detached, so Kanvas wins.
+     *
+     * The webhook and the incremental pull can sync the same entity at once; a record written ahead
+     * of its link reads as stale to the other one, which would drop it and orphan the link. One sync
+     * per entity runs at a time.
+     *
      * @param  array<string, array{media_id: int, url: string}>  $files  field name => photo
      */
     protected function syncPhotos(Model $entity, array $files): void
     {
+        Cache::lock('brushcrazy:photos:' . $entity->getTable() . ':' . $entity->getKey(), 120)
+            ->block(30, fn () => $this->reconcilePhotos($entity, $files));
+    }
+
+    /**
+     * @param  array<string, array{media_id: int, url: string}>  $files
+     */
+    private function reconcilePhotos(Model $entity, array $files): void
+    {
         $attached = $this->attachedPhotos($entity);
+        $live = $this->livePhotoLinks($entity);
+        $stale = false;
+
+        foreach ($attached as $field => $photo) {
+            if ($photo['url'] === null) {
+                continue;
+            }
+
+            if (! isset($live[$field][$photo['url']])) {
+                unset($attached[$field]);
+                $stale = true;
+            } elseif (count($live[$field]) > 1) {
+                if (method_exists($entity, 'disableWorkflows')) {
+                    $entity->disableWorkflows();
+                }
+
+                $this->detachPhoto($entity, (string) $field, $photo['url']);
+                unset($attached[$field]);
+                $stale = true;
+            }
+        }
 
         $mediaIds = fn (array $photos) => array_map(fn (array $photo) => $photo['media_id'], $photos);
 
         if ($mediaIds($attached) == $mediaIds($files)) {
+            // An entry whose link is gone or was just detached is still dropped from the record.
+            if ($stale) {
+                $this->rememberPhotos($entity, $attached);
+            }
+
             return;
         }
 
@@ -86,8 +136,16 @@ trait SyncsAttachedPhotos
                     continue;
                 }
 
-                $entity->addFileFromUrl($file['url'], (string) $field, $entity->app);
                 $attached[$field] = ['media_id' => $file['media_id'], 'url' => $file['url']];
+                $this->rememberPhotos($entity, $attached);
+
+                $entity->addFileFromUrl($file['url'], (string) $field, $entity->app);
+
+                // Dropped from the record when it did not take, so the next sync tries again.
+                if (! $this->hasLivePhoto($entity, (string) $field, $file['url'])
+                    && ! $this->reviveDeletedLink($entity, (string) $field, $file['url'])) {
+                    unset($attached[$field]);
+                }
             }
         } finally {
             $this->rememberPhotos($entity, $attached);
@@ -130,6 +188,102 @@ trait SyncsAttachedPhotos
             ->exists();
     }
 
+    /**
+     * Every live link of the entity, read once per sync.
+     *
+     * @return array<string, array<string, true>>  field name => url => true
+     */
+    protected function livePhotoLinks(Model $entity): array
+    {
+        $links = [];
+
+        $this->linksOf($entity)
+            ->where('filesystem_entities.is_deleted', StateEnums::NO->getValue())
+            ->get(['filesystem_entities.field_name', 'filesystem.url'])
+            ->each(function (FilesystemEntities $link) use (&$links) {
+                $links[$link->field_name][$link->url] = true;
+            });
+
+        return $links;
+    }
+
+    protected function hasLivePhoto(Model $entity, string $field, string $url): bool
+    {
+        return FilesystemEntitiesRepository::getFileFromEntityByNameBuilder($entity, $field)
+            ->where('filesystem.url', $url)
+            ->exists();
+    }
+
+    /**
+     * AttachFilesystemAction reuses a soft-deleted link to the same file but returns it without
+     * saving it revived, so a photo that comes back (the newer one removed at the source, a lost
+     * link) would stay off the site. The link is revived here instead.
+     *
+     * Kanvas still wins the field: an upload made since the earlier check is looked for again in the
+     * transaction that revives. AttachFilesystemAction takes no lock this could share, so an upload
+     * landing after that check can still end up live beside the revived link; the next sync sees
+     * both and detaches the mirror's.
+     */
+    protected function reviveDeletedLink(Model $entity, string $field, string $url): bool
+    {
+        $revived = DB::connection('ecosystem')->transaction(function () use ($entity, $field, $url): bool {
+            $link = $this->linksOf($entity)
+                ->where('filesystem_entities.is_deleted', StateEnums::YES->getValue())
+                ->where('filesystem.url', $url)
+                ->orderByDesc('filesystem_entities.id')
+                ->lockForUpdate()
+                ->first(['filesystem_entities.*']);
+
+            if ($link === null || $this->hasKanvasPhoto($entity, $field, $url)) {
+                return false;
+            }
+
+            $link->is_deleted = StateEnums::NO->getValue();
+            $link->field_name = $field;
+            $link->saveOrFail();
+
+            return true;
+        });
+
+        if ($revived) {
+            $this->refreshAfterRevival($entity);
+        }
+
+        return $revived;
+    }
+
+    /**
+     * The attach cleared the cached `files` and indexed the entity before this revival, and the link
+     * observer refreshes neither when a link is revived; a photo-only change is never indexed again
+     * by the import, so both run here as AttachFilesystemAction runs them.
+     */
+    protected function refreshAfterRevival(Model $entity): void
+    {
+        if (method_exists($entity, 'clearLightHouseCacheJob')) {
+            $entity->clearLightHouseCacheJob();
+        }
+
+        if (method_exists($entity, 'searchable')) {
+            $entity->shouldBeSearchable() ? $entity->searchable() : $entity->unsearchable();
+        }
+    }
+
+    /**
+     * The entity's links joined to their live files, deleted links included.
+     *
+     * @return Builder<FilesystemEntities>
+     */
+    protected function linksOf(Model $entity): Builder
+    {
+        $systemModule = SystemModulesRepository::getByModelName($entity::class, $entity->app);
+
+        return FilesystemEntities::query()
+            ->join('filesystem', 'filesystem.id', '=', 'filesystem_entities.filesystem_id')
+            ->where('filesystem_entities.entity_id', $entity->getKey())
+            ->where('filesystem_entities.system_modules_id', $systemModule->getKey())
+            ->where('filesystem.is_deleted', StateEnums::NO->getValue());
+    }
+
     protected function detachPhoto(Model $entity, string $field, ?string $url): void
     {
         if ($url === null) {
@@ -139,7 +293,24 @@ trait SyncsAttachedPhotos
         FilesystemEntitiesRepository::getFileFromEntityByNameBuilder($entity, $field)
             ->where('filesystem.url', $url)
             ->get()
-            ->each(fn (FilesystemEntities $link) => $link->softDelete());
+            ->each(fn (FilesystemEntities $link) => $this->detachLink($link));
+    }
+
+    /**
+     * A Kanvas upload repoints the field's live link at its own file, so the row is read again under
+     * a lock and left alone once it no longer points at the mirror's file.
+     */
+    protected function detachLink(FilesystemEntities $link): void
+    {
+        DB::connection('ecosystem')->transaction(function () use ($link): void {
+            FilesystemEntities::query()
+                ->whereKey($link->getKey())
+                ->where('filesystem_id', $link->filesystem_id)
+                ->where('is_deleted', StateEnums::NO->getValue())
+                ->lockForUpdate()
+                ->first()
+                ?->softDelete();
+        });
     }
 
     /**

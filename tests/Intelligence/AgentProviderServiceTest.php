@@ -228,13 +228,13 @@ final class AgentProviderServiceTest extends TestCase
     }
 
     /**
-     * Another company's config is skipped and the app's Gemini, with no key, is what fails: the error
-     * must name the config, or whoever reads it looks for a Gemini key nobody meant to use.
+     * Another company's config is skipped and the platform default, with no key, is what fails: the error
+     * must name the config, or whoever reads it looks for a key nobody meant to use.
      */
     public function testAnUnusableConfigIsNamedWhenTheFallbackHasNoKey(): void
     {
         $app = $this->appInItsFirstDays(1);
-        config(['kanvas.agents.trial_llm_days' => 0]);
+        config(['kanvas.agents.trial_llm_days' => 0, 'ai.providers.bedrock.key' => null]);
         $company = auth()->user()->getCurrentCompany();
 
         $elsewhere = AgentLlmConfigFactory::new()
@@ -388,16 +388,64 @@ final class AgentProviderServiceTest extends TestCase
      */
     private function geminiAgent(Apps $app, array $config = []): Agent
     {
+        $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::GEMINI->value);
+
         return AgentFactory::new()
             ->withAppId($app->getId())
             ->withCompanyId(0)
             ->create(['config' => $config]);
     }
 
-    public function testDefaultsToGeminiWhenNoProviderConfigured(): void
+    /**
+     * An app that never chose a provider runs on Bedrock, even with a Gemini key of its own: the key is
+     * kept for what only Gemini does (voice notes, images), not for the agent.
+     */
+    public function testDefaultsToBedrockWhenNoProviderConfigured(): void
     {
         $app = app(Apps::class);
         $app->set(ConfigurationEnum::GEMINI_KEY->value, 'gemini-key');
+        config(['ai.providers.bedrock.key' => 'platform-bedrock-key']);
+
+        $agent = AgentFactory::new()
+            ->withAppId($app->getId())
+            ->withCompanyId(0)
+            ->create(['config' => ['model' => 'gemini-3.8-flash']]);
+
+        $this->assertSame(AgentLlmProviderEnum::BEDROCK, AgentProviderService::resolveProviderEnum($agent));
+        $this->assertInstanceOf(KanvasBedrock::class, AgentProviderService::resolve($agent));
+        $this->assertSame(BedrockClientService::defaultModel(), AgentProviderService::resolveModel($agent));
+        $this->assertSame(AgentLlmProviderEnum::BEDROCK, AgentProviderService::llmForApp($app)->name);
+    }
+
+    public function testAGeminiModelATaskNamesReachesOnlyGemini(): void
+    {
+        $app = app(Apps::class);
+        $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::OPENAI->value);
+        $app->set(ConfigurationEnum::AI_PROVIDER_MODEL->value, 'gpt-4.1-mini');
+
+        $this->assertSame('gpt-4.1-mini', AgentProviderService::llmForApp($app, AgentProviderService::LIGHT_GEMINI_MODEL)->model);
+        $this->assertSame('gpt-4.1', AgentProviderService::llmForApp($app, 'gpt-4.1')->model);
+
+        $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::GEMINI->value);
+        $this->assertSame(
+            AgentProviderService::LIGHT_GEMINI_MODEL,
+            AgentProviderService::llmForApp($app, AgentProviderService::LIGHT_GEMINI_MODEL)->model
+        );
+    }
+
+    public function testAnAppOnBedrockByDefaultKeepsItsOwnModel(): void
+    {
+        $app = app(Apps::class);
+        $app->set(ConfigurationEnum::AI_PROVIDER_MODEL->value, 'global.amazon.nova-2-lite-v1:0');
+
+        $this->assertSame('global.amazon.nova-2-lite-v1:0', AgentProviderService::llmForApp($app)->model);
+    }
+
+    public function testThePlatformDefaultProviderComesFromConfig(): void
+    {
+        $app = app(Apps::class);
+        $app->set(ConfigurationEnum::GEMINI_KEY->value, 'gemini-key');
+        config(['ai.default' => 'gemini']);
 
         $agent = AgentFactory::new()
             ->withAppId($app->getId())
@@ -405,6 +453,39 @@ final class AgentProviderServiceTest extends TestCase
             ->create(['config' => []]);
 
         $this->assertInstanceOf(Gemini::class, AgentProviderService::resolve($agent));
+
+        config(['ai.default' => 'not-a-provider']);
+        $this->assertSame(AgentLlmProviderEnum::BEDROCK, AgentProviderService::defaultProvider());
+
+        config(['ai.default' => 'openai']);
+        $this->assertSame(AgentLlmProviderEnum::BEDROCK, AgentProviderService::defaultProvider());
+    }
+
+    /** Switching the platform back to Gemini must not send a Bedrock model saved while on the Bedrock default. */
+    public function testRollingTheDefaultBackToGeminiDropsABedrockModelTheAppSaved(): void
+    {
+        $app = app(Apps::class);
+        $app->del(ConfigurationEnum::AI_PROVIDER->value);
+        $app->del(ConfigurationEnum::GEMINI_MODEL->value);
+        $app->set(ConfigurationEnum::AI_PROVIDER_MODEL->value, 'global.anthropic.claude-opus-5-5');
+        config(['ai.default' => AgentLlmProviderEnum::GEMINI->value]);
+
+        $this->assertSame(AgentProviderService::DEFAULT_GEMINI_MODEL, AgentProviderService::llmForApp($app)->model);
+    }
+
+    public function testAGeminiAgentInABedrockAppIsNotSentTheAppsBedrockModel(): void
+    {
+        $app = app(Apps::class);
+        $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::BEDROCK->value);
+        $app->set(ConfigurationEnum::AI_PROVIDER_MODEL->value, 'global.anthropic.claude-opus-5-5');
+        $app->del(ConfigurationEnum::GEMINI_MODEL->value);
+
+        $agent = AgentFactory::new()
+            ->withAppId($app->getId())
+            ->withCompanyId(0)
+            ->create(['config' => ['llm_provider' => AgentLlmProviderEnum::GEMINI->value]]);
+
+        $this->assertSame(AgentProviderService::DEFAULT_GEMINI_MODEL, AgentProviderService::resolveModel($agent));
     }
 
     public function testPassesConfiguredParametersToGemini(): void

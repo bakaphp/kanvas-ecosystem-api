@@ -17,7 +17,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'List GL Accounts', category: 'accounting')]
+#[AgentTool(name: 'List GL Accounts', category: 'accounting', readOnly: true)]
 class ListGlAccountsTool extends Tool
 {
     use GuardsRepeatCalls;

@@ -33,7 +33,7 @@ use Override;
  * staffing tool (`grant_agent_tools`, `schedule_agent_task`, `assign_*`) needs an `agent_id` this is
  * now the way to obtain.
  */
-#[AgentTool(name: 'List Agents', category: 'nervous_system')]
+#[AgentTool(name: 'List Agents', category: 'nervous_system', readOnly: true)]
 class ListAgentsTool extends Tool
 {
     use GuardsAdminForTool;

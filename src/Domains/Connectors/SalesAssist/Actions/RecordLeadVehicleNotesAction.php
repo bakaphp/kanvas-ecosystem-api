@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\SalesAssist\Actions;
 
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Connectors\SalesAssist\Enums\LeadVehicleNoteEnum;
+use Kanvas\Connectors\SalesAssist\Services\VehicleVinService;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -124,7 +125,7 @@ class RecordLeadVehicleNotesAction
             return $this->valueFingerprint($vehicle);
         }
 
-        $vin = $this->vin($vehicle);
+        $vin = VehicleVinService::fromVehicle($vehicle);
         if ($vin !== null) {
             return 'vin:' . $vin;
         }
@@ -134,36 +135,6 @@ class RecordLeadVehicleNotesAction
         return $descriptors === []
             ? $this->valueFingerprint($vehicle)
             : md5((string) json_encode($descriptors, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-    }
-
-    /**
-     * The vehicle's own VIN before one nested in the inventory record the CRM attaches to it. Anything
-     * that is not VIN-shaped (a placeholder such as "Not Available" or a row of zeros, a stock number
-     * typed in the field) is no VIN at all, or every vehicle carrying the same placeholder would count
-     * as one.
-     */
-    private function vin(array $vehicle): ?string
-    {
-        foreach ($vehicle as $key => $item) {
-            if (is_string($key) && strtolower($key) === 'vin' && is_string($item)) {
-                $vin = strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $item));
-                if (
-                    preg_match('/^(?=.*\d)[A-Z0-9]{11,17}$/', $vin) === 1
-                    && count(array_unique(str_split($vin))) > 1
-                ) {
-                    return $vin;
-                }
-            }
-        }
-
-        foreach ($vehicle as $item) {
-            $vin = is_array($item) ? $this->vin($item) : null;
-            if ($vin !== null) {
-                return $vin;
-            }
-        }
-
-        return null;
     }
 
     /**

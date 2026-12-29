@@ -18,7 +18,7 @@ use Override;
  * added?" — a total + a most-recent list, not a name-filtered search. Company-scoped: an
  * internal-teammate capability, not the customer-facing surface.
  */
-#[AgentTool(name: 'Get Customer Stats', category: 'crm')]
+#[AgentTool(name: 'Get Customer Stats', category: 'crm', readOnly: true)]
 class GetCustomerStatsTool extends Tool
 {
     use HasKanvasContext;

@@ -6,12 +6,14 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CodingJobAlreadyRunningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsInternalDispatchFailure;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsRunningJob;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\SplitsReferenceSlugs;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
@@ -37,6 +39,7 @@ use Throwable;
 class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
 {
     use ReportsInternalDispatchFailure;
+    use ReportsRunningJob;
     use ReportsToolOutcome;
     use SplitsReferenceSlugs;
     use TrackByInputs;
@@ -85,14 +88,25 @@ class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                     . 'again here if this change needs them.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'expects_changes',
+                type: PropertyType::BOOLEAN,
+                description: 'False to run, test or inspect that job\'s work without changing it (run the app, '
+                    . 'run its tests, take screenshots). Defaults to true.',
+                required: false,
+            ),
         ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(int $job_id, string $task, ?string $references = null): array
-    {
+    public function __invoke(
+        int $job_id,
+        string $task,
+        ?string $references = null,
+        ?bool $expects_changes = null
+    ): array {
         $previous = AgentTaskSession::forAgentJob($this->agent, $job_id);
 
         if ($previous === null) {
@@ -100,6 +114,16 @@ class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                 ['job_id' => $job_id],
                 'No coding job ' . $job_id . ' for this agent. Use list_self_hosted_coding_jobs to find '
                     . 'the right id.'
+            );
+        }
+
+        // A plan run continued would build from a plan nobody approved; continuing a build (review feedback,
+        // a failed check) stays open, its scope was agreed when it started.
+        if ($previous->isPlanOnly()) {
+            return $this->invalidArgs(
+                'Job ' . $job_id . ' is a plan run, not a build.',
+                guidance: 'Build it with dispatch_self_hosted_coding_task and approved_plan_of=' . $job_id
+                    . ' once a person approves the plan. Nothing was started.'
             );
         }
 
@@ -126,7 +150,10 @@ class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                 session: $this->session,
                 continues: $previous,
                 referenceSlugs: $this->splitReferenceSlugs($references),
+                expectsChanges: $expects_changes ?? true,
             )->execute();
+        } catch (CodingJobAlreadyRunningException $e) {
+            return $this->alreadyRunning($e);
         } catch (HarnessTransportException $e) {
             return $this->internalFailure($e, 'The branch is untouched.');
         } catch (ValidationException $e) {

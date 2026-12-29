@@ -26,7 +26,7 @@ use Throwable;
  * nothing else; a person asking "what did Jose say in #ops last week" needs the agent to reach past
  * it without paging, and to say "nothing" with confidence when nothing is there.
  */
-#[AgentTool(name: 'Search Channel Messages', category: 'social')]
+#[AgentTool(name: 'Search Channel Messages', category: 'social', readOnly: true)]
 class SearchChannelMessagesTool extends Tool
 {
     use GuardsRepeatCalls;

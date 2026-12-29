@@ -20,7 +20,7 @@ use Override;
  * company-scoped. Use for "show me my last batch", "how did the RAV4 blast go?", "what happened with
  * campaign 42?".
  */
-#[AgentTool(name: 'Get Batch History', category: 'crm')]
+#[AgentTool(name: 'Get Batch History', category: 'crm', readOnly: true)]
 class GetBatchHistoryTool extends Tool
 {
     use HasKanvasContext;

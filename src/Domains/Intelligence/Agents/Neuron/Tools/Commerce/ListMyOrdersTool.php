@@ -19,7 +19,7 @@ use Override;
  * nobody to list for, and taking an email from the model instead would let anyone enumerate another
  * customer's orders by typing their address.
  */
-#[AgentTool(name: 'List My Orders', category: 'commerce')]
+#[AgentTool(name: 'List My Orders', category: 'commerce', readOnly: true)]
 class ListMyOrdersTool extends Tool
 {
     use ResolvesShopperOrdersForTool;

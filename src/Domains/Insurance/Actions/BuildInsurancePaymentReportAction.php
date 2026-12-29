@@ -9,6 +9,7 @@ use Kanvas\Insurance\DataTransferObject\InsurancePaymentReport;
 use Kanvas\Insurance\Enums\InsuranceCustomFieldEnum;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Models\Payments;
+use Kanvas\Souk\Payments\Support\AzulTimestamp;
 use Throwable;
 
 /**
@@ -20,6 +21,7 @@ class BuildInsurancePaymentReportAction
     public function __construct(
         protected Order $order,
         protected Payments $payment,
+        protected ?float $amount = null,
     ) {
     }
 
@@ -34,7 +36,7 @@ class BuildInsurancePaymentReportAction
             isoResponseCode: $this->fromMetadata('iso_code'),
             responseCode: $this->fromMetadata('response_code'),
             responseMessage: $this->fromMetadata('response_message'),
-            amount: (float) $this->order->get(InsuranceCustomFieldEnum::TOTAL->value),
+            amount: $this->amount ?? (float) $this->order->get(InsuranceCustomFieldEnum::TOTAL->value),
             tax: (float) $this->order->get(InsuranceCustomFieldEnum::TAX->value),
             orderReference: $quoteNumber !== '' ? 'COT-' . $quoteNumber : null,
             transactedAt: $this->transactedAt(),
@@ -74,10 +76,6 @@ class BuildInsurancePaymentReportAction
             ?: null;
     }
 
-    /**
-     * Azul stamps `YmdHis`; the insurer wants ISO-8601. A processor that already
-     * hands back an ISO string parses here too, so this is not Azul-specific.
-     */
     protected function transactedAt(): ?string
     {
         $stamped = $this->fromMetadata('datetime');
@@ -86,17 +84,11 @@ class BuildInsurancePaymentReportAction
             return null;
         }
 
+        if (strlen($stamped) === 14 && ctype_digit($stamped)) {
+            return AzulTimestamp::toUtc($stamped)?->toIso8601ZuluString('millisecond');
+        }
+
         try {
-            if (strlen($stamped) === 14 && ctype_digit($stamped)) {
-                $parsed = Carbon::createFromFormat('YmdHis', $stamped);
-
-                // Carbon rolls a bogus month or day over instead of refusing it,
-                // so `99999999999999` becomes the year 10007 rather than failing.
-                return $parsed && $parsed->format('YmdHis') === $stamped
-                    ? $parsed->toIso8601ZuluString('millisecond')
-                    : null;
-            }
-
             return Carbon::parse($stamped)->toIso8601ZuluString('millisecond');
         } catch (Throwable) {
             return null;

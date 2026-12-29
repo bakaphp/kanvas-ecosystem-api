@@ -33,6 +33,7 @@ final class AgentMessageNoteChannelLabelTest extends TestCaseUnit
             'unknown verb falls back to the channel slug' => ['prompt', 'twilio-18095551234', '(Sms) Sales Assist: hi'],
             'unknown verb and no channel defaults to sms' => ['prompt', null, '(Sms) Sales Assist: hi'],
             'note verb is an agent note regardless of channel' => ['note', 'email-john-at-example-dot-com', 'Agent Note: hi'],
+            'notes verb is the rep\'s own note' => ['notes', 'people-notes-12', '(Notes) Sales Assist: hi'],
         ];
     }
 
@@ -57,6 +58,16 @@ final class AgentMessageNoteChannelLabelTest extends TestCaseUnit
         $message->setRelation('channels', new Collection());
 
         $this->assertSame('Customer: hi', $this->formatNote($message, 'hi', false));
+    }
+
+    public function testRepNoteIsNeverTheCustomerWhateverFromMeSays(): void
+    {
+        $message = new Message();
+        $message->setRelation('messageType', new MessageType(['verb' => 'notes']));
+        $message->setRelation('user', new Users(['firstname' => 'Sales', 'lastname' => 'Rep']));
+        $message->setRelation('channels', new Collection([new Channel(['slug' => 'people-notes-12'])]));
+
+        $this->assertSame('(Notes) Sales Rep: hi', $this->formatNote($message, 'hi', false));
     }
 
     public function testFallsBackToSallyWhenTheSenderHasNoName(): void

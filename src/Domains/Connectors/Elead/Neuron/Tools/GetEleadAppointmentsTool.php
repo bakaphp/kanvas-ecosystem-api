@@ -98,7 +98,7 @@ class GetEleadAppointmentsTool extends Tool
         usort($appointments, fn (SalesActivities $a, SalesActivities $b): int => $a->dueDate() <=> $b->dueDate());
 
         $events = $this->mirror($lead, $activities, $from, $to);
-        $timezone = $this->timezone($lead);
+        $timezone = $lead->company->getTimezoneOrUtc();
 
         $payload = [
             'lead_id' => $lead->getId(),

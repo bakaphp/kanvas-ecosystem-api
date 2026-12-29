@@ -24,6 +24,7 @@ final class ProcessMessageMentionsJob implements ShouldQueue
     public function __construct(
         public readonly Message $message,
     ) {
+        $this->onQueue('agent-wakes');
     }
 
     public function handle(): void

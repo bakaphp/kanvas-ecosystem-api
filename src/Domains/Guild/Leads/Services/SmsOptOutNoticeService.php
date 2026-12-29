@@ -54,6 +54,21 @@ class SmsOptOutNoticeService
         return $body === '' ? self::NOTICE : $body . "\n\n" . self::NOTICE;
     }
 
+    /**
+     * The same copy for a channel that carries no clause. An agent closes its SMS with one in its
+     * own words, so the closing lines are matched the way `hasNotice()` matches, not against `NOTICE`.
+     */
+    public static function withoutNotice(string $body): string
+    {
+        $lines = preg_split('/\R/', trim($body));
+
+        while ($lines !== [] && (trim(end($lines)) === '' || self::hasNotice(end($lines)))) {
+            array_pop($lines);
+        }
+
+        return implode("\n", $lines);
+    }
+
     public static function hasNotice(string $body): bool
     {
         foreach (self::NOTICE_NEEDLES as $needle) {

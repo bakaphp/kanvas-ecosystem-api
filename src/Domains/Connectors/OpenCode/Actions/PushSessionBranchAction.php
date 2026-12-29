@@ -13,7 +13,9 @@ use Kanvas\Connectors\OpenCode\SshClient;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretFiles;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
+use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
  * Commits a finished session's work and pushes its branch — from the HOST, never the container.
@@ -47,6 +49,9 @@ class PushSessionBranchAction
      */
     private const array KANVAS_ARTIFACTS = ['opencode.json', '.kanvas', PrepareSessionWorktreeAction::REFERENCE_DIR];
 
+    /** @var list<string>|null read once: every changed file is checked against it */
+    private ?array $secretPaths = null;
+
     public function __construct(
         private readonly AgentTaskSession $session,
         private readonly string $commitMessage,
@@ -72,7 +77,7 @@ class PushSessionBranchAction
             );
         }
 
-        $this->assertPushableBranch($branch);
+        self::assertPushableBranch($branch, $this->baseBranch, $this->session->agent);
 
         $machine = $this->session->machine;
 
@@ -91,6 +96,7 @@ class PushSessionBranchAction
 
             $this->assertNoProtectedPaths($changed);
             $this->commit($client, $workspace);
+            $this->assertNoSecretsInHistory($client, $workspace);
             $this->push($client, $workspace, $branch);
         } finally {
             $this->forgetGitCredential($client, $this->credentialPath());
@@ -108,9 +114,10 @@ class PushSessionBranchAction
      *
      * Checked here rather than only where the branch is named, because this is the boundary: the name
      * comes from a tenant-configurable prefix and the session row is a database value. Deleting an
-     * unwanted branch is easy; an unwanted trunk push is not.
+     * unwanted branch is easy; an unwanted trunk push is not. A job on a branch it was given asks this
+     * before it starts as well.
      */
-    private function assertPushableBranch(string $branch): void
+    public static function assertPushableBranch(string $branch, string $baseBranch, ?Agent $agent): void
     {
         // Anything git would accept but a human would not recognise as a branch — a ref path, an
         // option-looking name — has no business here, whatever the agent is allowed to push to.
@@ -118,13 +125,13 @@ class PushSessionBranchAction
             throw new ValidationException('Refusing to push: "' . $branch . '" is not a valid branch name.');
         }
 
-        if ($this->trunkPushAllowed()) {
+        if (self::trunkPushAllowed($agent)) {
             return;
         }
 
         $normalised = mb_strtolower(trim($branch, "/ \t\n\r\0\x0B"));
 
-        if ($normalised === mb_strtolower($this->baseBranch) || in_array($normalised, TaskDirectives::PROTECTED_BRANCHES, true)) {
+        if (in_array($normalised, [mb_strtolower($baseBranch), ...TaskDirectives::PROTECTED_BRANCHES], true)) {
             throw new ValidationException(
                 'Refusing to push: "' . $branch . '" is a base or protected branch, and this agent is not '
                 . 'allowed to push to one. Set ' . AgentCustomFieldEnum::ALLOW_TRUNK_PUSH->value
@@ -133,10 +140,10 @@ class PushSessionBranchAction
         }
     }
 
-    private function trunkPushAllowed(): bool
+    private static function trunkPushAllowed(?Agent $agent): bool
     {
         return filter_var(
-            (string) $this->session->agent?->get(AgentCustomFieldEnum::ALLOW_TRUNK_PUSH->value),
+            (string) $agent?->get(AgentCustomFieldEnum::ALLOW_TRUNK_PUSH->value),
             FILTER_VALIDATE_BOOLEAN
         );
     }
@@ -162,7 +169,68 @@ class PushSessionBranchAction
 
     private function isKanvasArtifact(string $path): bool
     {
-        return HarnessDiff::pathMatches($path, self::KANVAS_ARTIFACTS);
+        return HarnessDiff::pathMatches($path, [...self::KANVAS_ARTIFACTS, ...$this->secretPaths()]);
+    }
+
+    /**
+     * Never committed: `info/exclude` alone does not stop a path the repository already tracks, or `git add -f`.
+     *
+     * @return list<string>
+     */
+    private function secretPaths(): array
+    {
+        return $this->secretPaths ??= SessionSecretFiles::paths($this->session);
+    }
+
+    /**
+     * A tracked path is staged back to the repository's own version, an untracked one is unstaged. The checkout
+     * keeps the file either way.
+     */
+    private function keepSecretsOutOfTheCommit(string $workspace): string
+    {
+        $git = 'git -C ' . escapeshellarg($workspace);
+        $steps = [];
+
+        foreach ($this->secretPaths() as $path) {
+            $quoted = escapeshellarg($path);
+            $steps[] = '(if ' . $git . ' cat-file -e HEAD:' . $quoted . ' 2>/dev/null; then '
+                . $git . ' restore --source=HEAD --staged -- ' . $quoted . '; else '
+                . $git . ' rm --cached -q --ignore-unmatch -- ' . $quoted . '; fi)';
+        }
+
+        return $steps === [] ? '' : ' && ' . implode(' && ', $steps);
+    }
+
+    /**
+     * The index cleanup covers only the commit made here: one the agent made itself (`git add -f`, then commit)
+     * would carry a secret file past it. Any commit not on the base branch touching a secret path stops the push.
+     */
+    private function assertNoSecretsInHistory(SshClient $client, string $workspace): void
+    {
+        $paths = $this->secretPaths();
+
+        if ($paths === []) {
+            return;
+        }
+
+        $quoted = implode(' ', array_map('escapeshellarg', $paths));
+        $base = escapeshellarg($this->baseBranch);
+        $found = trim($client->exec(
+            'cd ' . escapeshellarg($workspace)
+            . ' && base=$(git rev-parse -q --verify refs/remotes/origin/' . $base
+            . ' || git rev-parse -q --verify refs/heads/' . $base . ')'
+            // Every parent of a merge, and all of the history when the base is not known here: a file added
+            // and deleted again is still in what gets pushed.
+            . '; git log --full-history --format=%H "${base:+$base..}HEAD" -- ' . $quoted,
+            60
+        ));
+
+        if ($found !== '') {
+            throw new ValidationException(
+                'Refusing to push: a commit on this branch contains a repository secret file ('
+                . implode(', ', $paths) . '). Remove it from the branch history, then push again.'
+            );
+        }
     }
 
     /**
@@ -197,7 +265,8 @@ class PushSessionBranchAction
             // HEAD for `reset` to resolve.
             'git -C ' . escapeshellarg($workspace) . ' add -A'
             . ' && git -C ' . escapeshellarg($workspace) . ' rm -r --cached -q --ignore-unmatch -- '
-            . implode(' ', array_map('escapeshellarg', self::KANVAS_ARTIFACTS)),
+            . implode(' ', array_map('escapeshellarg', self::KANVAS_ARTIFACTS))
+            . $this->keepSecretsOutOfTheCommit($workspace),
             'stage the changes'
         );
         $this->runChecked(

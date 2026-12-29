@@ -29,9 +29,7 @@ use Override;
  * endpoints, a dynamically registered public client, PKCE. The receiver carries the agent, the tool and,
  * for a self-hosted server, `server_url` through the consent screen.
  *
- * The PKCE verifier is cached under `state`, and that lookup doubles as the state check — the shared
- * controller never compares `state` to its nonce, so without it a callback carrying someone else's code
- * would be accepted.
+ * The PKCE verifier is cached under `state`, so a callback finds only the verifier of its own connection.
  */
 class McpOAuthProvider implements OAuthProviderInterface
 {

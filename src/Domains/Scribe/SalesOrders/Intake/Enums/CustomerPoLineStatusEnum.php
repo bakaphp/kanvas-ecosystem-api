@@ -14,10 +14,13 @@ enum CustomerPoLineStatusEnum: string
     case UNKNOWN_ITEM = 'unknown_item';
     case OUT_OF_STOCK = 'out_of_stock';
     case SHORT = 'short';
+    case PRICE_MISSING = 'price_missing';
     case PRICE_UNVERIFIED = 'price_unverified';
     case PRICE_MISMATCH = 'price_mismatch';
     case NEEDS_CONFIRMATION = 'needs_confirmation';
     case OK = 'ok';
+
+    public const array STOCK_FLAGS = [self::OUT_OF_STOCK->value, self::SHORT->value];
 
     /**
      * @param list<string> $flags

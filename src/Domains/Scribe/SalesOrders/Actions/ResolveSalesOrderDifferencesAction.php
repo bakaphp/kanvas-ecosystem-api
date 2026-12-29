@@ -137,6 +137,7 @@ class ResolveSalesOrderDifferencesAction
         return array_values(array_filter(
             $open,
             fn (string $key): bool => ! $this->needsAProduct($key)
+                && ! CustomerPoReviewService::needsItsOwnAnswer($key)
                 && ($this->price === null || CustomerPoReviewService::isPrice($key))
         ));
     }

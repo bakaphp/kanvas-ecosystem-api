@@ -8,6 +8,8 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Onboarding\Enums\OnboardingSettingEnum;
+use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Knowledge\Research\Agents\CompanyResearchAgent;
 use Kanvas\Intelligence\Knowledge\Research\DataTransferObject\CollectedPages;
 use Laravel\Ai\Enums\Lab;
@@ -38,7 +40,11 @@ final class CompanyResearchAgentTest extends TestCase
     public function testModelLadderPrefersAppSettingThenDefault(): void
     {
         $app = app(Apps::class);
-        $this->rememberAppSettings(OnboardingSettingEnum::RESEARCH_MODEL->value);
+        $this->rememberAppSettings(
+            OnboardingSettingEnum::RESEARCH_MODEL->value,
+            ConfigurationEnum::AI_PROVIDER->value,
+        );
+        $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::GEMINI->value);
 
         $app->del(OnboardingSettingEnum::RESEARCH_MODEL->value);
         $this->assertPromptedModel(CompanyResearchAgent::DEFAULT_MODEL);

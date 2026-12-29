@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Orchestrator\Routing\Actions;
 
+use Kanvas\Apps\Models\Apps;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingCandidate;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingDecision;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\SignalClassification;
@@ -29,7 +30,7 @@ class RouteSignalAction
 
     public function __construct(
         private readonly InboundSignal $signal,
-        private readonly string $model = 'gemini-3.1-flash-lite',
+        private readonly Apps $app,
     ) {
     }
 
@@ -54,7 +55,7 @@ class RouteSignalAction
         }
 
         $pool = $matched !== [] ? $matched : array_map(RoutingCandidate::forProject(...), $projects);
-        $classification = new ClassifySignalAction($this->signal, $this->model)->execute($pool);
+        $classification = new ClassifySignalAction($this->signal, $this->app)->execute($pool);
 
         if ($recordMatches !== []) {
             return $this->pickAmongMatches($matched, $classification);

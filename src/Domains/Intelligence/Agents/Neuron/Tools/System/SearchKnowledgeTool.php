@@ -26,7 +26,7 @@ use Throwable;
  * pre-turn recall uses, so the tool can never reach further than the recall does. One drawer, because
  * a model is bad at guessing which drawer an answer is in and searches the wrong one until it gives up.
  */
-#[AgentTool(name: 'Search Knowledge', category: 'ecosystem')]
+#[AgentTool(name: 'Search Knowledge', category: 'ecosystem', readOnly: true)]
 class SearchKnowledgeTool extends Tool
 {
     use TrackByInputs;

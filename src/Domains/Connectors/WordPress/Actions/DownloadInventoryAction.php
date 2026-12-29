@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Storage;
 use Kanvas\Connectors\WordPress\AjaxClient;
 use Kanvas\Connectors\WordPress\AlgoliaClient;
 use Kanvas\Connectors\WordPress\Client;
+use Kanvas\Connectors\WordPress\Services\EquipmentCleaner;
 use Kanvas\Connectors\WordPress\WidgetClient;
 use League\Csv\Writer;
 
@@ -225,6 +226,7 @@ class DownloadInventoryAction
             'fuel_tank' => '',
             'body_style' => '',
             'description' => "{$condition} {$year} {$make} {$model} - {$vin}",
+            'features' => '',
         ];
     }
 
@@ -268,6 +270,7 @@ class DownloadInventoryAction
             'body_style' => $this->getSpecValue($specs, 'general', 'body')
                 ?: $this->getSpecValue($specs, 'general', 'cuerpo'),
             'description' => "{$condition} {$year} {$make} {$model} - {$stockNumber}",
+            'features' => $this->extractEquipment($specs)['features'],
         ];
     }
 
@@ -305,6 +308,7 @@ class DownloadInventoryAction
             'fuel_tank' => '',
             'body_style' => (string) ($vehicle['body'] ?? ''),
             'description' => "{$condition} {$year} {$make} {$model} - {$stockNumber}",
+            'features' => '',
         ];
     }
 
@@ -356,6 +360,7 @@ class DownloadInventoryAction
             'fuel_tank' => '',
             'body_style' => (string) ($vehicle['bodyStyle'] ?? ''),
             'description' => "{$condition} {$year} {$make} {$model} - {$stockNumber}",
+            'features' => '',
         ];
     }
 
@@ -494,24 +499,33 @@ class DownloadInventoryAction
         return implode('|', $imageUrls);
     }
 
+    public function extractEquipment(array $specs): array
+    {
+        $tabs = [];
+        foreach (['mechanical', 'exterior', 'interior', 'safety', 'entertainment', 'package', 'options'] as $tab) {
+            foreach ($this->specItems($specs[$tab] ?? []) as $item) {
+                $value = is_array($item) ? ($item['value'] ?? $item['label'] ?? null) : $item;
+                if (is_string($value)) {
+                    $tabs[$tab][] = $value;
+                }
+            }
+        }
+
+        return new EquipmentCleaner()->build($tabs);
+    }
+
+    private function specItems(mixed $items): array
+    {
+        if (! is_array($items)) {
+            return is_string($items) ? [$items] : [];
+        }
+
+        return isset($items['label']) ? [$items] : $items;
+    }
+
     protected function getSpecValue(array $specs, string $category, string $keyword): string
     {
-        $specList = $specs[$category] ?? [];
-
-        if (is_string($specList)) {
-            return stripos($specList, $keyword) !== false ? $specList : '';
-        }
-
-        if (! is_array($specList)) {
-            return '';
-        }
-
-        // Handle single dict instead of list
-        if (isset($specList['label'])) {
-            $specList = [$specList];
-        }
-
-        foreach ($specList as $spec) {
+        foreach ($this->specItems($specs[$category] ?? []) as $spec) {
             if (is_array($spec)) {
                 $label = (string) ($spec['label'] ?? '');
                 if (stripos($label, $keyword) !== false) {
@@ -532,7 +546,7 @@ class DownloadInventoryAction
             'image_url', 'reference_url', 'year', 'make', 'model',
             'mpg_city', 'mpg_hwy', 'engine', 'transmission', 'exterior_color',
             'horsepower', 'torque', 'drivetrain', 'cylinders', 'fuel_tank',
-            'body_style', 'description',
+            'body_style', 'description', 'features',
         ];
 
         $baseName = $this->inventoryCatcherName ?? $this->dealerName;

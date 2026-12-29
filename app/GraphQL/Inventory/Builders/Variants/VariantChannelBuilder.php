@@ -8,7 +8,6 @@ use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
-use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\ValidationException;
@@ -32,17 +31,17 @@ class VariantChannelBuilder
     ): Builder {
         $channelUuid = $args['id'];
 
-        $channel = Channels::getByUuid($channelUuid);
+        $channel = Channels::getByUuid($channelUuid, app(Apps::class));
         $variants = new ModelsVariants();
         $variantsChannel = new VariantsChannels();
 
         $query = ModelsVariants::select(
             $variants->getTable() . '.*',
-            DB::raw("'{$channel->name}' as channel_name"), //add channel name
             $variantsChannel->getTable() . '.price',
             $variantsChannel->getTable() . '.discounted_price',
             $variantsChannel->getTable() . '.is_published',
         )
+        ->selectRaw('? as channel_name', [$channel->name])
         ->with(['product', 'variantWarehouses', 'attributes'])
         ->join($variantsChannel->getTable(), $variantsChannel->getTable() . '.products_variants_id', '=', $variants->getTable() . '.id')
         ->where($variantsChannel->getTable() . '.channels_id', $channel->getId())
@@ -96,7 +95,7 @@ class VariantChannelBuilder
             throw new ValidationException('millage must be an array');
         }
 
-        $channel = Channels::getByUuid($channelUuid);
+        $channel = Channels::getByUuid($channelUuid, app(Apps::class));
 
         //set index
         //ModelsVariants::setSearchIndex((int) $channel->companies_id);

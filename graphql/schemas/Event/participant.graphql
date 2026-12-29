@@ -45,6 +45,7 @@ type ParticipantType {
     id: ID!
     name: String!
     is_default: Boolean
+    counts_as_attendance: Boolean!
     user: User! @belongsTo(relation: "user")
     created_at: DateTime
     updated_at: DateTime

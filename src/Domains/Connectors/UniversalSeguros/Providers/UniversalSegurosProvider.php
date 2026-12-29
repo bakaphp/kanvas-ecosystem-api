@@ -91,9 +91,14 @@ class UniversalSegurosProvider implements
 
     protected const array PAYMENT_TERM_CODES = [
         'annual' => 'A',
-        'semiannual' => 'S',
-        'quarterly' => 'T',
         'monthly' => 'M',
+        'four_monthly' => 'CP',
+    ];
+
+    protected const array PRICED_PAYMENT_TERMS = [
+        'A' => 'annual',
+        'M' => 'monthly',
+        'T' => 'four_monthly',
     ];
 
     protected const CATALOG_TTL = [
@@ -479,7 +484,10 @@ class UniversalSegurosProvider implements
         $payload['terminos'] = array_merge(self::DEFAULT_TERMINOS, (array) ($payload['terminos'] ?? []));
 
         if ($paymentTerm !== null) {
-            $payload['terminos']['fraccionamientoPago'] = self::PAYMENT_TERM_CODES[$paymentTerm->value];
+            $payload['terminos']['fraccionamientoPago'] = self::PAYMENT_TERM_CODES[$paymentTerm->value]
+                ?? throw new ValidationException(
+                    'Universal Seguros does not offer the ' . $paymentTerm->value . ' payment term'
+                );
         }
 
         return $payload;
@@ -487,11 +495,11 @@ class UniversalSegurosProvider implements
 
     protected function paymentOptions(array $response): array
     {
-        $codes = array_flip(self::PAYMENT_TERM_CODES);
         $options = [];
 
         foreach ((array) ($response['data']['primas'] ?? []) as $entry) {
-            $term = InsurancePaymentTermEnum::tryFrom($codes[$entry['fraccionamientoPago'] ?? ''] ?? '');
+            $code = (string) ($entry['fraccionamientoPago'] ?? '');
+            $term = InsurancePaymentTermEnum::tryFrom(self::PRICED_PAYMENT_TERMS[$code] ?? '');
             $amount = $this->toFloat($entry['cobro'] ?? null);
 
             if ($term !== null && $amount !== null) {

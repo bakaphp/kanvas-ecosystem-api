@@ -100,7 +100,7 @@ class ClassifySignalActionTest extends TestCase
             'reason' => 'Transcript is about the Acme rollout.',
         ]]);
 
-        $result = new ClassifySignalAction($this->signal())->execute([
+        $result = new ClassifySignalAction($this->signal(), app(Apps::class))->execute([
             RoutingCandidate::forProject($acme),
             RoutingCandidate::forProject($globex),
         ]);
@@ -126,7 +126,7 @@ class ClassifySignalActionTest extends TestCase
             'reason' => 'A pricing call, not project work.',
         ]]);
 
-        $result = new ClassifySignalAction($this->signal())->execute([
+        $result = new ClassifySignalAction($this->signal(), app(Apps::class))->execute([
             RoutingCandidate::forLead($lead),
             RoutingCandidate::forProject($acme),
         ]);
@@ -150,7 +150,7 @@ class ClassifySignalActionTest extends TestCase
             'reason' => 'Internal FYI, no project.',
         ]]);
 
-        $result = new ClassifySignalAction($this->signal())->execute([RoutingCandidate::forProject($acme)]);
+        $result = new ClassifySignalAction($this->signal(), app(Apps::class))->execute([RoutingCandidate::forProject($acme)]);
 
         $this->assertNull($result->candidate);
     }
@@ -171,14 +171,14 @@ class ClassifySignalActionTest extends TestCase
             'reason' => 'Model invented an id.',
         ]]);
 
-        $result = new ClassifySignalAction($this->signal())->execute([RoutingCandidate::forProject($acme)]);
+        $result = new ClassifySignalAction($this->signal(), app(Apps::class))->execute([RoutingCandidate::forProject($acme)]);
 
         $this->assertNull($result->candidate);
     }
 
     public function testNoCandidatesShortCircuitsWithoutCallingTheModel(): void
     {
-        $result = new ClassifySignalAction($this->signal())->execute([]);
+        $result = new ClassifySignalAction($this->signal(), app(Apps::class))->execute([]);
 
         $this->assertNull($result->candidate);
         $this->assertSame(0.0, $result->confidence);

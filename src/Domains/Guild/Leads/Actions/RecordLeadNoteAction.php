@@ -40,4 +40,11 @@ class RecordLeadNoteAction extends RecordEntityNoteAction
 
         return $channel;
     }
+
+    #[Override]
+    protected function agentName(): string
+    {
+        return $this->lead->aiSession()->with('agent.user')->first()?->agent?->user?->firstname
+            ?? parent::agentName();
+    }
 }

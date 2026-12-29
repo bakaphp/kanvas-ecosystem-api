@@ -148,7 +148,11 @@ class ProductImporterJob extends AbstractImporterJob
         );
 
         try {
-            Subscription::broadcast('filesystemImported', $subscriptionData);
+            Subscription::broadcast('filesystemImported', [
+                ...$subscriptionData,
+                'apps_id' => $this->app->getId(),
+                'companies_id' => $this->branch->companies_id,
+            ]);
         } catch (Throwable $e) {
             Log::warning('filesystemImported subscription broadcast skipped: ' . $e->getMessage());
             captureException($e);

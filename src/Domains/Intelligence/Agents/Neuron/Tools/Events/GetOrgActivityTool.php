@@ -20,7 +20,7 @@ use Override;
  * (no recent participation despite prior activity). Delegates to the same report repository the
  * dashboard uses. Company-scoped.
  */
-#[AgentTool(name: 'Get Org Activity', category: 'events')]
+#[AgentTool(name: 'Get Org Activity', category: 'events', readOnly: true)]
 class GetOrgActivityTool extends Tool
 {
     use HasKanvasContext;

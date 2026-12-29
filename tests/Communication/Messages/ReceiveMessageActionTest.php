@@ -28,6 +28,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
+use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Jobs\FlushMessageBurstJob;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
@@ -37,9 +38,11 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\WorkflowAction;
 use LogicException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Communication\Fixtures\FakeInbound;
 use Tests\Communication\Fixtures\FakeTransport;
+use Tests\Guild\Customers\Concerns\AssertsContactUsed;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 use Tests\Workflow\Support\WatchesWorkflowEvents;
@@ -50,11 +53,12 @@ use Tests\Workflow\Support\WatchesWorkflowEvents;
  */
 final class ReceiveMessageActionTest extends TestCase
 {
+    use AssertsContactUsed;
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
     use WatchesWorkflowEvents;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'intelligence'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'workflow', 'crm', 'social', 'intelligence'];
 
     private ReceiverWebhook $receiver;
 
@@ -94,7 +98,7 @@ final class ReceiveMessageActionTest extends TestCase
         $person = $message->entity();
         $lead = $message->entity(Lead::class);
 
-        $this->assertSame('fake-whatsapp-18095550701', $channel->slug);
+        $this->assertSame('wa-chat-8095550701-at-swhatsappnet', $channel->slug);
         $this->assertInstanceOf(People::class, $person);
         $this->assertSame(People::class, $channel->entity_namespace);
         $this->assertSame((string) $person->getId(), (string) $channel->entity_id);
@@ -107,6 +111,22 @@ final class ReceiveMessageActionTest extends TestCase
         $this->assertSame('whatsapp', $lead->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
         $this->assertTrue($lead->isConnectedOnEngage(), 'the customer wrote in');
         $this->assertFalse($lead->isConnectedOnCrm(), 'which says nothing about the CRM');
+        $this->assertSame('whatsapp', $person->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
+
+        $this->assertSame(
+            $channel->uuid,
+            $person->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
+            'the conversation they wrote on, never a history channel'
+        );
+        $this->assertNull(
+            $lead->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
+            'the person\'s conversation is never the lead\'s channel'
+        );
+
+        foreach ([$lead, $person] as $entity) {
+            $this->assertContactUsed($entity, '+18095550701');
+        }
+
         $this->assertTrue(
             Channel::query()
                 ->where('slug', 'lead-channel-' . $lead->getId())
@@ -263,12 +283,134 @@ final class ReceiveMessageActionTest extends TestCase
         $free->release();
     }
 
+    public function testTheCustomersFirstReplyOnALeadIsAnnouncedOnce(): void
+    {
+        $responded = $this->watchWorkflowEvent(WorkflowEnum::CUSTOMER_RESPONDED->value, Lead::class);
+
+        $first = $this->receive($this->inbound('+18095550714', 'wamid.14', 'Hola'));
+        $this->receive($this->inbound('+18095550714', 'wamid.15', 'Sigue disponible?'));
+
+        $runs = $this->firedWith($responded);
+        $this->assertCount(1, $runs, 'only the first reply');
+        $this->assertSame($first['message_id'], $runs->first()['message_id']);
+    }
+
+    public function testAStopIsNotAnnouncedAsTheCustomerResponding(): void
+    {
+        $responded = $this->watchWorkflowEvent(WorkflowEnum::CUSTOMER_RESPONDED->value, Lead::class);
+
+        $result = $this->receive($this->inbound('+18095550716', 'wamid.16', 'STOP'));
+
+        $this->assertCount(0, $this->firedWith($responded));
+        $this->assertTrue(
+            Message::query()->findOrFail($result['message_id'])->entity(Lead::class)->isConnectedOnEngage(),
+            'a STOP is still the customer writing in'
+        );
+    }
+
     public function testAStopIsFiledButNeverAnswered(): void
     {
         $result = $this->receive($this->inbound('+18095550703', 'wamid.3', 'STOP'));
 
         $this->assertTrue($result['automated_response_suppressed']);
         Queue::assertNotPushed(FlushMessageBurstJob::class);
+    }
+
+    public function testAStopIsStillTheConversationThePersonLastUsed(): void
+    {
+        $result = $this->receive($this->inbound('+18095550718', 'wamid.18', 'STOP'));
+
+        $lead = Message::query()->findOrFail($result['message_id'])->entity(Lead::class);
+
+        $this->assertTrue($result['automated_response_suppressed']);
+        $this->assertContactUsed($lead, '+18095550718');
+        $this->assertContactUsed($lead->people, '+18095550718');
+    }
+
+    /**
+     * Whichever came last names the conversation; the medium stays the one the customer wrote on,
+     * because a message of ours never moves it.
+     */
+    public function testATextOfOursAfterTheirEmailIsTheLastConversationAndLeavesTheirMedium(): void
+    {
+        $received = $this->receive($this->email('buyer@example.com', 'e-40', 'Is it still available?'));
+        $message = Message::query()->findOrFail($received['message_id']);
+        $person = $message->entity(People::class);
+        $lead = $message->entity(Lead::class);
+        $this->assertContactUsed($person, 'buyer@example.com');
+
+        $person->contacts()->create([
+            'contacts_types_id' => ContactTypeEnum::CELLPHONE->value,
+            'value' => '+18095550740',
+            'weight' => 0,
+        ]);
+        $this->useFakeProvider()->usesSmsSlug = true;
+        $this->defaultSmsConnection();
+
+        $this->communication()->send($person, 'Yes, it is', channels: ['sms'], sync: true);
+
+        $textConversation = Channel::query()
+            ->fromApp($this->currentApp())
+            ->fromCompany($this->currentCompany())
+            ->where('slug', 'twilio-8095550740')
+            ->where('entity_namespace', People::class)
+            ->sole();
+
+        $this->assertSame(
+            $textConversation->uuid,
+            $person->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
+        );
+
+        foreach ([$person, $lead] as $entity) {
+            $this->assertContactUsed($entity, '+18095550740');
+            $this->assertSame('email', $entity->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
+        }
+    }
+
+    /**
+     * Their message makes the lead's channel the person's conversation: the lead gets its own back,
+     * once, however many times the two sides write.
+     */
+    #[TestWith([ChannelTypeEnum::SMS, '+18095550760', 'twilio-8095550760'])]
+    #[TestWith([ChannelTypeEnum::EMAIL, 'buyer60@example.com', 'email-buyer60-at-example-dot-com'])]
+    public function testAReplyLeavesTheLeadAChannelOfItsOwnSelected(
+        ChannelTypeEnum $medium,
+        string $from,
+        string $slug
+    ): void {
+        $write = fn (string $id): array => $this->receive(new InboundMessage(
+            provider: 'fake',
+            channel: $medium,
+            inboundIdentity: $medium === ChannelTypeEnum::SMS ? '+18095550700' : 'inbox@example.com',
+            from: $from,
+            providerMessageId: $id,
+            conversationSlug: $slug,
+            messageVerb: 'fake-' . $medium->value,
+            messageSlug: 'fake-' . $id,
+            text: 'Is it still available?',
+            raw: ['id' => $id]
+        ));
+        $first = $write('r-1');
+        $lead = Message::query()->findOrFail($first['message_id'])->entity(Lead::class);
+        $conversation = Channel::query()->findOrFail($first['channel_id']);
+        $own = $lead->socialChannels()->where('slug', $slug)->sole();
+
+        foreach (['r-2', 'r-3'] as $id) {
+            $this->fileInConversation($own, $lead, 'fake-reply', ['content' => 'Yes', 'from_me' => true]);
+
+            $this->assertSame($conversation->getId(), $write($id)['channel_id'], 'the conversation is still one');
+        }
+
+        $this->assertSame(People::class, $conversation->fresh()->entity_namespace);
+        $this->assertSame($own->uuid, $lead->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertSame(
+            2,
+            Channel::query()
+                ->fromApp($this->currentApp())
+                ->fromCompany($this->currentCompany())
+                ->where('slug', $slug)
+                ->count()
+        );
     }
 
     public function testAStopWordThatCouldMeanSomethingElseIsFlaggedForReview(): void
@@ -363,7 +505,7 @@ final class ReceiveMessageActionTest extends TestCase
             inboundIdentity: '+18095550700',
             from: '+18095550716',
             providerMessageId: 'wamid.17',
-            conversationSlug: 'fake-whatsapp-18095550716',
+            conversationSlug: 'wa-chat-8095550716-at-swhatsappnet',
             messageVerb: 'fake-whatsapp',
             messageSlug: 'fake-wamid-17',
             text: 'Typed on the phone',
@@ -410,7 +552,7 @@ final class ReceiveMessageActionTest extends TestCase
         $second = $this->receive($this->inbound('+18095550717', 'wamid.19', 'Sigue disponible?'));
 
         $this->assertSame($first['channel_id'], $second['channel_id']);
-        $this->assertSame(1, Channel::query()->where('slug', 'fake-whatsapp-18095550717')->count());
+        $this->assertSame(1, Channel::query()->where('slug', 'wa-chat-8095550717-at-swhatsappnet')->count());
     }
 
     /**
@@ -540,8 +682,20 @@ final class ReceiveMessageActionTest extends TestCase
 
         $message = Message::query()->findOrFail($result['message_id']);
 
-        $this->assertInstanceOf(People::class, $message->entity(People::class));
+        $person = $message->entity(People::class);
+
+        $this->assertInstanceOf(People::class, $person);
         $this->assertNull($message->entity(Lead::class));
+        $this->assertSame(
+            'email',
+            $person->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value),
+            'the medium they wrote on is remembered on the person when there is no lead to keep it'
+        );
+        $this->assertContactUsed($person, 'newcomer@nowhere.test', 'and so is the address');
+        $this->assertSame(
+            Channel::query()->findOrFail($result['channel_id'])->uuid,
+            $person->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
+        );
     }
 
     /**
@@ -615,7 +769,7 @@ final class ReceiveMessageActionTest extends TestCase
             inboundIdentity: 'inbox@example.com',
             from: $from,
             providerMessageId: $id,
-            conversationSlug: 'fake-email-' . Str::slug($from),
+            conversationSlug: SessionChannelService::createChannelSlug('email', $from),
             messageVerb: 'fake-email',
             messageSlug: 'fake-' . $id,
             text: $text,
@@ -640,7 +794,7 @@ final class ReceiveMessageActionTest extends TestCase
             inboundIdentity: '+18095550700',
             from: $from,
             providerMessageId: $id,
-            conversationSlug: 'fake-whatsapp-' . preg_replace('/\D/', '', $from),
+            conversationSlug: SessionChannelService::createChannelSlug('whatsapp', $from),
             messageVerb: 'fake-whatsapp',
             messageSlug: 'fake-' . Str::slug($id . '-' . $from),
             text: $text,
@@ -657,7 +811,7 @@ final class ReceiveMessageActionTest extends TestCase
             inboundIdentity: '+18095550700',
             from: $from,
             providerMessageId: $id,
-            conversationSlug: 'fake-whatsapp-' . preg_replace('/\D/', '', $from),
+            conversationSlug: SessionChannelService::createChannelSlug('whatsapp', $from),
             messageVerb: 'fake-whatsapp',
             messageSlug: 'fake-' . Str::slug($id . '-' . $from),
             text: 'Hola',
@@ -687,7 +841,9 @@ final class ReceiveMessageActionTest extends TestCase
             PeoplesRepository::getByPhoneNumber($this->currentApp(), $this->currentCompany(), [$from])->exists(),
             'no person is created for a message no workspace here owns'
         );
-        $this->assertFalse(Channel::query()->where('slug', 'fake-whatsapp-' . preg_replace('/\D/', '', $from))->exists());
+        $this->assertFalse(
+            Channel::query()->where('slug', SessionChannelService::createChannelSlug('whatsapp', $from))->exists()
+        );
         Queue::assertNotPushed(FlushMessageBurstJob::class);
     }
 

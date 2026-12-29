@@ -5,12 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Actions;
 
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Enums\CrmLeadSyncSettingEnum;
 use Kanvas\Guild\Customers\Actions\CreateLeadSocialChannelsAction;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
+use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 use Throwable;
 
 /**
@@ -40,11 +38,10 @@ class OpenCrmLeadChannelsAction
         }
 
         try {
-            $agentId = $this->sessionAgentId() ?? $this->defaultAgentId();
-
-            if ($agentId === null) {
-                return [['code' => 'social_channels_skipped', 'field' => 'agent']];
-            }
+            $agentId = $this->lead->conversationAgentId()
+                ?? new CompanySalesAgentLocatorService($this->data->app, $this->data->company)
+                    ->conversationAgent()
+                    ?->getId();
 
             // The contacts were added in this request, after the lead may have loaded its people.
             $this->lead->load('people.contacts');
@@ -55,6 +52,10 @@ class OpenCrmLeadChannelsAction
                 [],
                 $agentId
             )->execute();
+
+            if ($agentId === null) {
+                return [['code' => 'social_channels_skipped', 'field' => 'agent']];
+            }
         } catch (Throwable $exception) {
             report($exception);
 
@@ -72,38 +73,5 @@ class OpenCrmLeadChannelsAction
             $this->data->company->get($setting) ?? $this->data->app->get($setting),
             FILTER_VALIDATE_BOOL
         );
-    }
-
-    /**
-     * Sessions are keyed by agent: opening the channels with another agent than the one the lead already
-     * talks to would add a second session to each. The same lookup CreatePeopleSocialChannelsAction does.
-     */
-    private function sessionAgentId(): ?int
-    {
-        $agentId = $this->lead->aiSession()
-            ->where('canal_id', 'not like', SessionChannelService::createCanalId('ai-assist', '') . '%')
-            ->latest('id')
-            ->value('agents_id');
-
-        return $agentId !== null && Agent::where('id', $agentId)->notDeleted()->exists()
-            ? (int) $agentId
-            : null;
-    }
-
-    /**
-     * The same lookup PullLeadActivity opens a lead's channels with.
-     */
-    private function defaultAgentId(): ?int
-    {
-        $agentName = $this->data->company->get(SalesAssistConfigurationEnum::AGENT_NAME->value)
-            ?? SalesAssistConfigurationEnum::DEFAULT_AGENT_NAME;
-
-        $agentId = Agent::where('name', $agentName)
-            ->fromApp($this->data->app)
-            ->fromCompany($this->data->company)
-            ->notDeleted()
-            ->value('id');
-
-        return $agentId === null ? null : (int) $agentId;
     }
 }

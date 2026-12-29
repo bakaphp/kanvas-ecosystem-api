@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Baka\Support\Url;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Actions\Models\CompanyAction;
+use Kanvas\ActionEngine\Engagements\Actions\AttachLeadActionToPeopleChannelsAction;
 use Kanvas\ActionEngine\Engagements\Actions\AttachUploadedFilesToLeadAction;
 use Kanvas\ActionEngine\Engagements\DataTransferObject\Engagement as EngagementData;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
@@ -15,15 +16,15 @@ use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
-use Kanvas\Social\Channels\Actions\CreateChannelAction;
-use Kanvas\Social\Channels\DataTransferObject\Channel;
 use Kanvas\Social\Channels\Models\Channel as ChannelModel;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 
 /**
  * Everything CreateEngagementAction does only because the reference is a lead: following it, its
  * receiver and branch, the legacy landing-page link built from lead params, the per-lead link memo,
- * the lead channel and the uploaded files. An engagement on any other reference skips all of it.
+ * the lead channel, the conversations of its people and the uploaded files. An engagement on any other
+ * reference skips all of it.
  */
 class LeadEngagementHooks
 {
@@ -166,19 +167,12 @@ class LeadEngagementHooks
         new AttachUploadedFilesToLeadAction($this->lead, $this->engagementData->data)->execute();
     }
 
-    public function channel(): ChannelModel
+    public function addToChannel(Message $message, Users $user, People $sentTo): ChannelModel
     {
-        $leadUuid = (string) $this->lead->uuid;
+        $channel = $this->lead->addToDefaultChannel($message, $user);
 
-        return new CreateChannelAction(new Channel(
-            apps: $this->engagementData->app,
-            companies: $this->lead->company,
-            users: $this->lead->user,
-            entity_id: $this->lead->getId(),
-            entity_namespace: Lead::class,
-            name: $leadUuid,
-            slug: $leadUuid,
-            description: $leadUuid,
-        ))->execute();
+        new AttachLeadActionToPeopleChannelsAction($this->lead, $sentTo, $message)->execute();
+
+        return $channel;
     }
 }

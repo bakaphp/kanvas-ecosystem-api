@@ -33,7 +33,7 @@ input LeadReceiverInput {
     template: Mixed
 }
 
-extend type Mutation {
+extend type Mutation @guard {
     createLeadReceiver(input: LeadReceiverInput!): LeadReceiver!
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\LeadReceiverManagement@create"
@@ -48,7 +48,7 @@ extend type Mutation {
         )
 }
 
-extend type Query {
+extend type Query @guard {
     leadReceivers(
         search: String @search
         where: _
@@ -64,7 +64,13 @@ extend type Query {
             )
         orderBy: _
             @orderBy(
-                columns: ["id", "name", "created_at", "updated_at", "is_default"]
+                columns: [
+                    "id"
+                    "name"
+                    "created_at"
+                    "updated_at"
+                    "is_default"
+                ]
             )
     ): [LeadReceiver!]!
         @paginate(

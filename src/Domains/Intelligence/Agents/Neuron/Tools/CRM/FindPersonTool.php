@@ -9,6 +9,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ExtractsPersonContacts;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksRecordsToAdmin;
+use Kanvas\Intelligence\Agents\Support\TeamMemberFlags;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -34,7 +35,8 @@ class FindPersonTool extends Tool
     protected ?string $description = 'Search the people/contacts directory for ONE person by (partial) name, email, or phone. Use '
         . 'whenever you need to locate a single person and do not have their person_id — "find John", "who has '
         . 'this email", "look up the contact for +1809...". Returns person_id, name, email, phone and '
-        . 'organization for each match. Use get_person for the full profile of one match. '
+        . 'organization for each match; team_member: true marks someone who works at the company. '
+        . 'Use get_person for the full profile of one match. '
         . 'For MORE THAN ONE name — a spreadsheet column, a CSV, any list — use find_people_bulk instead and '
         . 'pass every name in a single call; do not call this tool once per row.';
 
@@ -93,6 +95,8 @@ class FindPersonTool extends Tool
             ->limit($limit)
             ->get(['id', 'firstname', 'lastname', 'name', 'updated_at', 'companies_id']);
 
+        $teamMembers = new TeamMemberFlags($this->app);
+
         return [
             'count' => $people->count(),
             'people' => $people->map(fn (People $person): array => [
@@ -104,6 +108,7 @@ class FindPersonTool extends Tool
                 'organization' => $person->organizations->first()?->name,
                 'last_updated' => $person->updated_at?->toDateString(),
                 ...$this->tenantLabel($person),
+                ...$teamMembers->for($person),
             ])->all(),
         ];
     }

@@ -188,7 +188,66 @@ final class SyncsAttachedPhotosTest extends TestCase
         $this->assertSame(['photo' => 101], $this->attachedMedia());
     }
 
+    /** The record alone must not keep a photo off the site once its link is gone. */
+    public function testAPhotoWhoseLinkWasLostIsAttachedAgain(): void
+    {
+        $this->syncer->sync($this->version, $this->photo(101));
+        $this->version->getFileByName('photo')->softDelete();
+
+        $this->syncer->sync($this->version, $this->photo(101));
+
+        $this->assertSame($this->photo(101)['photo']['url'], $this->version->getFileByName('photo')?->url);
+        $this->assertSame(['photo' => 101], $this->attachedMedia());
+    }
+
+    public function testARecordWhoseLinkAndSourcePhotoAreBothGoneIsForgotten(): void
+    {
+        $this->syncer->sync($this->version, $this->photo(101));
+        $this->version->getFileByName('photo')->softDelete();
+
+        $this->syncer->sync($this->version, []);
+
+        $this->assertNull($this->version->get(CustomFieldEnum::BRUSHCRAZY_ATTACHED_MEDIA->value));
+    }
+
+    /**
+     * The newest photo removed at the source brings the earlier one back. Its link was soft-deleted
+     * when it was replaced, and AttachFilesystemAction finds that row but does not save it revived.
+     */
+    public function testAnEarlierPhotoComesBackWhenTheNewerOneIsRemoved(): void
+    {
+        $this->syncer->sync($this->version, $this->photo(101));
+        $this->syncer->sync($this->version, $this->photo(102));
+
+        $this->syncer->sync($this->version, $this->photo(101));
+
+        $this->assertSame($this->photo(101)['photo']['url'], $this->version->getFileByName('photo')?->url);
+        $this->assertCount(1, $this->version->getFiles());
+        $this->assertSame(['photo' => 101], $this->attachedMedia());
+    }
+
     /** A row written before urls were recorded holds only the media id and must still be read. */
+    /**
+     * An upload racing the attach can end up live beside the mirror's photo; it is moved under
+     * `photo` by hand here, since the app setting that allows it is shared across parallel tests.
+     */
+    public function testAMirrorPhotoLiveBesideAKanvasUploadIsDetached(): void
+    {
+        $this->syncer->sync($this->version, $this->photo(101));
+        $userUrl = 'https://media.example.com/uploads/' . $this->version->getId() . '/mine.jpg';
+        $this->version->addFileFromUrl($userUrl, 'upload', $this->version->app);
+        $upload = $this->version->getFileByName('upload');
+        $upload->field_name = 'photo';
+        $upload->saveOrFail();
+        $this->assertCount(2, $this->version->getFiles());
+
+        $this->syncer->sync($this->version, $this->photo(101));
+
+        $this->assertCount(1, $this->version->fresh()->getFiles());
+        $this->assertSame($userUrl, $this->version->getFileByName('photo')?->url);
+        $this->assertNull($this->version->get(CustomFieldEnum::BRUSHCRAZY_ATTACHED_MEDIA->value));
+    }
+
     public function testALegacyMediaIdOnlyEntryIsNotReattached(): void
     {
         $this->syncer->sync($this->version, $this->photo(101));

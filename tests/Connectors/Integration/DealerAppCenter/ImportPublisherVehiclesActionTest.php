@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Connectors\Integration\DealerAppCenter;
+
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\DealerAppCenter\Actions\ImportPublisherVehiclesAction;
+use Kanvas\Connectors\DealerAppCenter\Support\Vin;
+use Kanvas\Inventory\Channels\Models\Channels;
+use Kanvas\Inventory\Importer\Enums\ProductImportRunStatusEnum;
+use Kanvas\Inventory\Products\Models\Products;
+use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Inventory\Warehouses\Models\Warehouses;
+use PHPUnit\Framework\Attributes\Group;
+use Tests\Inventory\Integration\Imports\PublishesChannelVariants;
+use Tests\TestCase;
+
+/**
+ * Serial: the sweep of channel-less vehicles reads every VIN-slugged product of the test company,
+ * which a parallel test could be creating.
+ */
+#[Group('serial')]
+final class ImportPublisherVehiclesActionTest extends TestCase
+{
+    use PublishesChannelVariants;
+
+    public function testTheFeedUpdatesWhatItCarriesAndUnpublishesWhatItDoesNot(): void
+    {
+        [$channel, [$kept, $sold]] = $this->publishVariantsInANewChannel(2);
+        $this->resku([$kept, $sold], fn () => $this->vin());
+        $newVin = $this->vin();
+
+        $result = $this->import($channel, [$this->vehicle($kept->sku), $this->vehicle($newVin)]);
+
+        $this->assertSame(2, $result['imported']);
+        $this->assertSame([], $result['failed']);
+        $this->assertSame(ProductImportRunStatusEnum::COMPLETED->value, $result['run_status']);
+        $this->assertSame(1, $result['unpublished']);
+        $this->assertSame(1, $this->publishedIn($channel, $kept));
+        $this->assertSame(0, $this->publishedIn($channel, $sold));
+
+        $new = Variants::where('sku', $newVin)->fromApp(app(Apps::class))->firstOrFail();
+        $this->assertSame('2021 Toyota Camry SE', $new->product->name);
+        $this->assertSame(1, $this->publishedIn($channel, $new));
+        $this->assertSame(
+            21500.0,
+            (float) $new->variantChannels()
+                ->where('channels_id', $channel->getId())
+                ->value('price')
+        );
+        $this->assertSame(1.0, (float) $new->variantWarehouses()->value('quantity'));
+    }
+
+    public function testAVehicleAnEarlierLoadLeftOutsideEveryChannelIsUnpublished(): void
+    {
+        [$channel, [$kept]] = $this->publishVariantsInANewChannel(1);
+        $this->resku([$kept], fn () => $this->vin());
+
+        $orphan = $this->publishedProduct($this->vin());
+        // 17 characters, like a VIN, but not one.
+        $notAVehicle = $this->publishedProduct('spare-parts-' . fake()->unique()->lexify('?????'));
+
+        $result = $this->import($channel, [$this->vehicle($kept->sku)]);
+
+        $this->assertGreaterThanOrEqual(1, $result['orphans_unpublished']);
+        $this->assertSame(0, (int) $orphan->refresh()->is_published);
+        $this->assertSame(1, (int) $notAVehicle->refresh()->is_published);
+    }
+
+    public function testAVehicleTheCompanyProtectsFromUnpublishingStaysPublished(): void
+    {
+        [$channel, [$kept, $protected]] = $this->publishVariantsInANewChannel(2);
+        $this->resku([$kept, $protected], fn () => $this->vin());
+        Products::where('id', $protected->products_id)->update(['slug' => $protected->sku, 'is_published' => 1]);
+        $company = auth()->user()->getCurrentCompany();
+        $company->set('dont_unpublish_variants', [$protected->getId()]);
+
+        try {
+            $this->import($channel, [$this->vehicle($kept->sku)]);
+        } finally {
+            $company->del('dont_unpublish_variants');
+        }
+
+        $this->assertSame(1, $this->publishedIn($channel, $protected));
+        $this->assertSame(1, (int) Products::where('id', $protected->products_id)->value('is_published'));
+    }
+
+    public function testAnUnpublishedDefaultChannelIsPublishedWhenTheFeedHasVehicles(): void
+    {
+        [$channel, [$kept]] = $this->publishVariantsInANewChannel(1);
+        $this->resku([$kept], fn () => $this->vin());
+        $channel->update(['is_published' => 0]);
+
+        $result = $this->import($channel, [$this->vehicle($kept->sku)]);
+
+        $this->assertTrue($result['channel_published']);
+        $this->assertSame(1, (int) $channel->refresh()->is_published);
+    }
+
+    public function testAChannelIsNotPublishedWhenEveryVehicleIsSkipped(): void
+    {
+        [$channel] = $this->publishVariantsInANewChannel(0);
+        $channel->update(['is_published' => 0]);
+
+        $result = $this->import($channel, [$this->vehicle('M8GDM9AXKP042788B')]);
+
+        $this->assertFalse($result['channel_published']);
+        $this->assertSame(0, (int) $channel->refresh()->is_published);
+    }
+
+    public function testASkippedVehicleIsReportedAndNotImported(): void
+    {
+        [$channel, [$kept]] = $this->publishVariantsInANewChannel(1);
+        $this->resku([$kept], fn () => $this->vin());
+
+        $result = $this->import($channel, [
+            $this->vehicle($kept->sku),
+            $this->vehicle('M8GDM9AXKP042788B'),
+        ]);
+
+        $this->assertSame(1, $result['imported']);
+        $this->assertSame(['invalid VIN' => ['M8GDM9AXKP042788B']], $result['skipped']);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $vehicles
+     *
+     * @return array<string, mixed>
+     */
+    private function import(Channels $channel, array $vehicles): array
+    {
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+        $app = app(Apps::class);
+
+        return new ImportPublisherVehiclesAction(
+            app: $app,
+            company: $company,
+            user: $user,
+            channel: $channel,
+            warehouse: Warehouses::fromApp($app)->fromCompany($company)->firstOrFail(),
+            vehicles: collect($vehicles),
+        )->execute();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function vehicle(string $vin): array
+    {
+        return [
+            'vin' => $vin,
+            'year' => 2021,
+            'make' => 'Toyota',
+            'model' => 'Camry',
+            'trim' => 'SE',
+            'condition' => 2,
+            'milleage' => 12000,
+            'msrp' => 0,
+            'transmission' => 1,
+            'exterior_color' => 'Black',
+            'description' => '<p>2021 Toyota Camry SE, Black.</p>',
+            'publisher_price' => 21500.0,
+            'internet_special' => false,
+            'photos' => ['https://media.example.test/dealergroups/1/vehicles/1/a.jpg'],
+            'equipments' => [],
+        ];
+    }
+
+    private function publishedProduct(string $slug): Products
+    {
+        $product = Products::getById((int) $this->createProduct()->json('data.createProduct.id'));
+        Products::where('id', $product->getId())->update(['slug' => $slug, 'is_published' => 1]);
+
+        return $product->refresh();
+    }
+
+    /**
+     * A random VIN with a valid check digit, so the mapper does not skip it.
+     */
+    private function vin(): string
+    {
+        $alphabet = 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789';
+
+        $vin = '1';
+        for ($i = 1; $i < 17; $i++) {
+            $vin .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        }
+        $vin[8] = Vin::checkDigit($vin);
+
+        return $vin;
+    }
+}

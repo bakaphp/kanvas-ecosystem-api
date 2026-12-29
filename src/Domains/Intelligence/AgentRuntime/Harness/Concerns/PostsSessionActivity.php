@@ -8,6 +8,9 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretRedactor;
+use Kanvas\Intelligence\Agents\Enums\ArtifactComponentEnum;
+use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -24,6 +27,18 @@ use Throwable;
 trait PostsSessionActivity
 {
     use AnnouncesPlanOutcome;
+
+    /** @var array<int, SessionSecretRedactor> per session id, so a busy run reads its secrets once */
+    private array $redactors = [];
+
+    /**
+     * Every word a run says to people passes through here: the agent may have read the repository's
+     * secret files, and its notes, asks and replies are posted, notified and mirrored to Slack.
+     */
+    protected function redacted(AgentTaskSession $session, string $text): string
+    {
+        return ($this->redactors[$session->getId()] ??= SessionSecretRedactor::for($session))->redact($text);
+    }
 
     /**
      * @param list<string> $narration
@@ -62,25 +77,74 @@ trait PostsSessionActivity
         );
     }
 
-    protected function postPermissionRequest(AgentTaskSession $session, HarnessPermissionRequest $permission): void
+    /**
+     * Everything waiting at once is one request: a run that asks for three things in a row is answered once.
+     *
+     * @param list<HarnessPermissionRequest> $permissions
+     */
+    protected function postPermissionRequests(AgentTaskSession $session, array $permissions): void
     {
         if ($this->somebodyIsInTheChat($session)) {
-            $this->postToChat(
-                $session,
-                "🔐 It wants to run:\n\n`" . $permission->describe() . "`\n\n"
-                . 'Reply **yes** (this once), **always**, or **no**.'
-            );
+            foreach ($permissions as $permission) {
+                $this->postToChat(
+                    $session,
+                    "🔐 It wants to run:\n\n`" . $permission->describe() . "`\n\n"
+                    . 'Reply **yes** (this once), **always**, or **no**.'
+                );
+            }
 
             return;
         }
 
         $this->postBlockingAsk(
             $session,
-            "🔐 The coding agent is asking permission to run:\n\n`" . $permission->describe() . '`'
-                . $this->howToAnswer($session, 'permission', $permission->id),
+            '🔐 **The coding agent needs your OK to run:**' . $this->permissionText($session, $permissions),
             'coding_permission',
             'Coding job waiting on a permission',
+            $this->permissionCard($session, $permissions),
         );
+    }
+
+    /**
+     * @param list<HarnessPermissionRequest> $permissions
+     */
+    protected function permissionText(AgentTaskSession $session, array $permissions): string
+    {
+        $commands = array_merge(...array_map(
+            static fn (HarnessPermissionRequest $permission): array => $permission->lines(),
+            $permissions
+        ));
+
+        return "\n\n```\n" . str_replace('```', '``', implode("\n", $commands)) . "\n```\n\n"
+            . 'Reply **allow once**, **allow for this job** or **deny**.' . "\n"
+            . 'Job ' . $session->task_id . ' · ' . $this->permissionIds($permissions);
+    }
+
+    /**
+     * Each button names the exact requests it answers, so a later one is never covered by an earlier yes.
+     *
+     * @param list<HarnessPermissionRequest> $permissions
+     */
+    protected function permissionCard(AgentTaskSession $session, array $permissions): string
+    {
+        $which = ' job ' . $session->task_id . ', permission ' . $this->permissionIds($permissions) . '.';
+
+        return new ArtifactBlockService()->render(ArtifactComponentEnum::ACTIONS, null, ['items' => [
+            ['label' => 'Allow once', 'message' => 'Allow once:' . $which, 'variant' => 'default'],
+            ['label' => 'Allow for this job', 'message' => 'Always allow for the rest of the job:' . $which],
+            ['label' => 'Deny', 'message' => 'Deny:' . $which, 'variant' => 'destructive'],
+        ]]);
+    }
+
+    /**
+     * @param list<HarnessPermissionRequest> $permissions
+     */
+    private function permissionIds(array $permissions): string
+    {
+        return implode(', ', array_map(
+            static fn (HarnessPermissionRequest $permission): string => $permission->id,
+            $permissions
+        ));
     }
 
     /** A task run is a chat nobody types into: an ask left there is never answered. */
@@ -121,14 +185,16 @@ trait PostsSessionActivity
     }
 
     /**
-     * Unanswered, the session dies at the timeout and its work is thrown away — so unlike narration
-     * this is mentioned and notified, like a finished job. Still `from_ia`, so no agent is woken.
+     * Mentioned and notified like a finished job, and said where the work was asked as well as on the
+     * board: the person who can answer reads their conversation, not the plan's Activities channel.
+     * Still `from_ia`, so no agent is woken by it; `ChaseWaitingRunAction` wakes the one that should be.
      */
-    private function postBlockingAsk(
+    protected function postBlockingAsk(
         AgentTaskSession $session,
         string $body,
         string $verb,
-        string $title
+        string $title,
+        string $card = ''
     ): void {
         /** @var Plan|null $plan */
         $plan = $session->plan;
@@ -137,9 +203,28 @@ trait PostsSessionActivity
             return;
         }
 
+        $body = $this->redacted($session, $body);
+
         $this->postToPlan($session, ($this->mentionFor($plan) ?? '') . $body, $verb);
         $this->notifyTheAsker($plan, $title, $body);
-        $this->alsoAskWhereTheWorkWasRequested($session, $body, $verb);
+
+        try {
+            $this->alsoPostToOriginConversation(
+                plan: $plan,
+                body: $body,
+                verb: $verb,
+                card: $card,
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        $this->alsoAskWhereTheWorkWasRequested(
+            $session,
+            $body,
+            $verb,
+            $card
+        );
     }
 
     /**
@@ -147,8 +232,12 @@ trait PostsSessionActivity
      * the orchestrator's bot user, which `notifyTheAsker` skips. The person who wanted the work is in the
      * conversation behind the step the run serves, so the ask goes there too, or the run waits unseen.
      */
-    private function alsoAskWhereTheWorkWasRequested(AgentTaskSession $session, string $body, string $verb): void
-    {
+    private function alsoAskWhereTheWorkWasRequested(
+        AgentTaskSession $session,
+        string $body,
+        string $verb,
+        string $card
+    ): void {
         try {
             $requested = $session->task?->parent?->plan;
 
@@ -162,6 +251,7 @@ trait PostsSessionActivity
                 plan: $requested,
                 body: ($who !== null ? '**' . $who . '** · ' : '') . $body,
                 verb: $verb,
+                card: $card,
             );
         } catch (Throwable $e) {
             report($e);
@@ -225,7 +315,7 @@ trait PostsSessionActivity
 
             return $this->alsoPostToOriginConversation(
                 plan: $plan,
-                body: $content,
+                body: $this->redacted($session, $content),
                 verb: 'coding_chat',
                 mention: false,
             );
@@ -270,7 +360,7 @@ trait PostsSessionActivity
 
             new PostPlanActivityMessageAction(
                 plan: $plan,
-                content: $content,
+                content: $this->redacted($session, $content),
                 verb: $verb,
                 // Without this an @mention in the agent's own narration wakes the agent it names, and
                 // two agents talk to each other until the budget is gone.

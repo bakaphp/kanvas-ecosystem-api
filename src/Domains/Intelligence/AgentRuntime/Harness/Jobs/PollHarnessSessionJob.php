@@ -11,25 +11,33 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Number;
 use Kanvas\Approvals\Actions\CancelApprovalAction;
 use Kanvas\Approvals\Enums\ApprovalStatusEnum;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ChaseWaitingRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ContinueAfterModelLimitAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverSessionFilesAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverUnreviewedWorkAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\LearnFromStoppedRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatProgressAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestSessionExtensionAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ReviewBeforePushAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\HarnessSessionLock;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 use Throwable;
 
@@ -57,12 +65,39 @@ class PollHarnessSessionJob implements ShouldQueue
     private const int RESUME_GRACE_MINUTES = 2;
     private const int CHAT_STOP_GRACE_TICKS = 5;
 
+    private const int BUSY_RETRY_SECONDS = 5;
+
+    /** Events of one moment (a permission, then the turn's end) coalesce into one nudge. */
+    private const int NUDGE_DELAY_SECONDS = 2;
+    private const int NUDGE_RETRIES = 3;
+
+    /**
+     * One extra tick because the runtime just said something changed (a question, a permission, the end of
+     * the turn). It never schedules the next tick and never counts toward the time limit: the regular chain
+     * still owns both. On a nudge, `attempt` counts its retries while another tick holds the lock.
+     *
+     * A declared default, not a promoted one: a job queued before this property existed is restored without
+     * it, and only a declared default survives that.
+     */
+    public bool $nudge = false;
+
     public function __construct(
         public readonly Apps $app,
         public readonly int $sessionId,
         public readonly int $attempt = 1,
+        bool $nudge = false,
     ) {
+        $this->nudge = $nudge;
         $this->onQueue('coding');
+    }
+
+    public static function nudge(Apps $app, int $sessionId): void
+    {
+        if (! Cache::add('harness-poll-nudge:' . $sessionId, true, self::NUDGE_DELAY_SECONDS)) {
+            return;
+        }
+
+        self::dispatch($app, $sessionId, nudge: true)->delay(now()->addSeconds(self::NUDGE_DELAY_SECONDS));
     }
 
     public function handle(): void
@@ -71,12 +106,43 @@ class PollHarnessSessionJob implements ShouldQueue
 
         $session = AgentTaskSession::findInApp($this->sessionId, $this->app);
 
-        if ($session === null || ! $session->isLive()) {
+        // A chat delivers its turn on an idle tick, and a nudge beside the chain would deliver it twice.
+        if ($session === null || ! $session->isLive() || ($this->nudge && $session->isChat())) {
             return;
         }
 
+        $lock = HarnessSessionLock::for($this->sessionId);
+
+        if (! $lock->get()) {
+            // The tick holding the lock may have read the runtime before the event a nudge is about.
+            if (! $this->nudge || $this->attempt < self::NUDGE_RETRIES) {
+                self::dispatch(
+                    $this->app,
+                    $this->sessionId,
+                    $this->attempt + ($this->nudge ? 1 : 0),
+                    $this->nudge
+                )->delay(now()->addSeconds(self::BUSY_RETRY_SECONDS));
+            }
+
+            return;
+        }
+
+        try {
+            // Another tick may have finished the session while this one waited for the lock.
+            if ($session->refresh()->isLive()) {
+                $this->tick($session);
+            }
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function tick(AgentTaskSession $session): void
+    {
         if ($session->harnessStatus() === HarnessStatusEnum::AWAITING_EXTENSION) {
-            $this->awaitExtension($session);
+            if (! $this->nudge) {
+                $this->awaitExtension($session);
+            }
 
             return;
         }
@@ -84,7 +150,20 @@ class PollHarnessSessionJob implements ShouldQueue
         try {
             $tick = HarnessFactory::forSession($session)->poll($session);
         } catch (Throwable $e) {
-            $this->handleUnreachable($session, $e);
+            if (! $this->nudge && ! $session->endedElsewhere()) {
+                $this->handleUnreachable($session, $e);
+            }
+
+            return;
+        }
+
+        if ($session->endedElsewhere()) {
+            return;
+        }
+
+        // Before the tick is absorbed: that would close the session, and this job is not over.
+        if (ContinueAfterModelLimitAction::appliesTo($session, $tick)) {
+            $this->continueAfterLimit($session, $tick);
 
             return;
         }
@@ -102,7 +181,9 @@ class PollHarnessSessionJob implements ShouldQueue
             return;
         }
 
-        if ($this->stopForCost($session, $tick)) {
+        // Regular ticks only: a nudge that reaches a limit would open a second polling chain through the
+        // extension request. The next regular tick enforces it.
+        if (! $this->nudge && $this->stopForCost($session, $tick)) {
             return;
         }
 
@@ -113,12 +194,28 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         if ($tick->status === HarnessStatusEnum::IDLE || $tick->status->isTerminal()) {
+            if (new ReviewBeforePushAction($session, $tick)->execute()) {
+                if (! $this->nudge) {
+                    $this->pollAgain($session, $this->attempt + 1);
+                }
+
+                return;
+            }
+
             new FinalizeHarnessSessionAction($session, $tick)->execute();
 
             return;
         }
 
         if ($tick->status->isWaitingOnAHuman()) {
+            if ($this->nudge) {
+                return;
+            }
+
+            if (ChaseWaitingRunAction::appliesTo($session) && new ChaseWaitingRunAction($session, $tick)->execute()) {
+                return;
+            }
+
             $this->pollAgain($session, $this->attempt);
 
             return;
@@ -130,7 +227,7 @@ class PollHarnessSessionJob implements ShouldQueue
             if ($silence !== null) {
                 if ($session->isChat()) {
                     $this->stopChatTurn($session, 'silence limit');
-                } else {
+                } elseif (! new DeliverUnreviewedWorkAction($session, $silence)->execute()) {
                     $this->fail($session, $silence, HarnessStatusEnum::FAILED);
                 }
 
@@ -138,6 +235,10 @@ class PollHarnessSessionJob implements ShouldQueue
             }
 
             new PostCodingChatProgressAction($session, $tick)->execute();
+        }
+
+        if ($this->nudge) {
+            return;
         }
 
         $maxMinutes = new SessionCostService()->maxActiveMinutesFor($session);
@@ -153,6 +254,28 @@ class PollHarnessSessionJob implements ShouldQueue
             $this->attempt + 1,
             PostCodingChatProgressAction::secondsToNextMinute($session, $tick)
         );
+    }
+
+    /**
+     * Time spent waiting for the plan to reset is not work, so it does not count toward the time limit.
+     */
+    private function continueAfterLimit(AgentTaskSession $session, HarnessTick $tick): void
+    {
+        try {
+            $continued = new ContinueAfterModelLimitAction($session, $tick)->execute();
+        } catch (SessionEndedException) {
+            return;
+        } catch (Throwable $e) {
+            if (! $this->nudge) {
+                $this->handleUnreachable($session->refresh(), $e);
+            }
+
+            return;
+        }
+
+        if (! $this->nudge) {
+            $this->pollAgain($session, $this->attempt + ($continued ? 1 : 0));
+        }
     }
 
     /**
@@ -227,11 +350,22 @@ class PollHarnessSessionJob implements ShouldQueue
             return;
         }
 
+        if (new DeliverUnreviewedWorkAction($session, 'the job reached its ' . $limit . '.')->execute()) {
+            return;
+        }
+
         $postMortem = new SessionPostMortemService()->describe($session, $tick, $limit);
 
         if (new RequestSessionExtensionAction($session, $limit, $postMortem)->execute() !== null) {
             $this->pollAgain($session, $this->attempt);
 
+            return;
+        }
+
+        new LearnFromStoppedRunAction($session, $tick)->execute();
+
+        // The answer can take a minute, and a job cancelled meanwhile is already closed and announced.
+        if ($session->endedElsewhere()) {
             return;
         }
 
@@ -335,6 +469,13 @@ class PollHarnessSessionJob implements ShouldQueue
         $session->saveOrFail();
 
         if ($this->attempt >= $this->maxAttempts($session, new SessionCostService()->maxActiveMinutesFor($session))) {
+            // The pull request quotes this reason, and the exception can name the machine's address.
+            $delivery = new DeliverUnreviewedWorkAction($session, 'the machine stopped answering.', interrupt: false);
+
+            if ($delivery->execute()) {
+                return;
+            }
+
             $this->fail(
                 $session,
                 'The coding session became unreachable: ' . $e->getMessage(),

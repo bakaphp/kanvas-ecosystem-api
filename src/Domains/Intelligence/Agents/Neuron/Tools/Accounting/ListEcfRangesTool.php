@@ -17,7 +17,7 @@ use Override;
 /**
  * Own company only: ranges are a per-company DGII authorization, never read across a read grant.
  */
-#[AgentTool(name: 'List e-NCF Ranges', category: 'accounting')]
+#[AgentTool(name: 'List e-NCF Ranges', category: 'accounting', readOnly: true)]
 class ListEcfRangesTool extends Tool
 {
     use HasKanvasContext;

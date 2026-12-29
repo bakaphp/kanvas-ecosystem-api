@@ -32,10 +32,18 @@ class RecordInsuranceStatusAction
 
         try {
             $this->mirror();
+            $this->scheduleInstallments();
         } catch (Throwable $e) {
             report($e);
         } finally {
             $this->order->unsetRelation('orderStatus');
+        }
+    }
+
+    private function scheduleInstallments(): void
+    {
+        if ($this->status === InsuranceStatusEnum::POLICY_ACTIVE) {
+            new CreateInsuranceInstallmentScheduleAction($this->order)->execute();
         }
     }
 

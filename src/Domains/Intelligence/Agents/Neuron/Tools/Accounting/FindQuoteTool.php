@@ -20,7 +20,7 @@ use Override;
  *
  * Drafts have no number until sent, so the lookup also takes the id create_quote returned.
  */
-#[AgentTool(name: 'Find Quote', category: 'accounting')]
+#[AgentTool(name: 'Find Quote', category: 'accounting', readOnly: true)]
 class FindQuoteTool extends Tool
 {
     use FindsTenantRecordForTool;

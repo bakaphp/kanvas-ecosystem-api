@@ -7,6 +7,8 @@ namespace Kanvas\Intelligence\Services;
 use Baka\Contracts\CompanyInterface;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Carbon;
+use InvalidArgumentException;
+use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadType;
@@ -67,6 +69,57 @@ class LeadConfigurationService
     public function getFollowUpModeKey(Lead $lead): string
     {
         return IntelligenceModeEnum::AI_FOLLOW_UP->value;
+    }
+
+    /**
+     * A schedule that cannot be read (a bad timezone) counts as open.
+     */
+    public function isWithinWorkingHours(Lead $lead, ?Carbon $at = null): bool
+    {
+        try {
+            return $lead->company->isWithinWorkingHours($at ?? now());
+        } catch (InvalidArgumentException) {
+            return true;
+        }
+    }
+
+    /**
+     * The raw AI mode the lead's type sets for this moment of the day (open or closed hours); null
+     * when the type sets none.
+     */
+    public function getLeadTypeAiModeDefault(Lead $lead, ?bool $isWithinWorkingHours = null): mixed
+    {
+        $isWithinWorkingHours ??= $this->isWithinWorkingHours($lead);
+        $typeConfig = $lead->type()->first()?->config ?? [];
+
+        return $typeConfig[$this->getAiModeDefaultKey($lead, $isWithinWorkingHours)] ?? null;
+    }
+
+    /**
+     * The raw AI mode and follow-up a new lead starts with: its type's defaults, else the company's.
+     * Null where neither says.
+     *
+     * @return array{0: mixed, 1: mixed}
+     */
+    public function newLeadDefaults(Lead $lead, ?bool $isWithinWorkingHours = null): array
+    {
+        $typeConfig = $lead->type()->first()?->config ?? [];
+
+        return [
+            $this->getLeadTypeAiModeDefault($lead, $isWithinWorkingHours)
+                ?? $lead->company->get($this->getAiModeKey($lead)),
+            $typeConfig[$this->getFollowUpActiveDefaultKey($lead)]
+                ?? $lead->company->get($this->getFollowUpModeKey($lead)),
+        ];
+    }
+
+    /**
+     * A company staffed at night keeps the support-mode wait outside its work hours, for the first
+     * message and for replies alike. One place reads the switch so the two cannot disagree.
+     */
+    public function holdsSupportModeAfterHours(Lead $lead): bool
+    {
+        return $lead->company->getBool(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value);
     }
 
     public function getFirstMessageDefaultKey(Lead $lead): string
@@ -153,8 +206,7 @@ class LeadConfigurationService
      */
     public function hasManualFollowUp(Lead $lead): bool
     {
-        return (bool) $lead->get(LeadConfigurationEnum::AI_FOLLOW_UP_IS_MANUAL->value)
-            && $lead->isAiFollowUpEnabled();
+        return $lead->isAiFollowUpManual() && $lead->isAiFollowUpEnabled();
     }
 
     /**

@@ -17,6 +17,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Event\Events\Actions\CreateEventAction;
 use Kanvas\Event\Events\DataTransferObject\Event as EventDTO;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventResource;
 use Kanvas\Event\Events\Models\EventType;
@@ -218,7 +219,11 @@ class SeedDemoDataCommand extends Command
 
         // The STANDARD event setup creates an "Appointment" type + category; fall back to the
         // first available if a tenant customized its catalog.
-        $this->appointmentTypeId = EventType::fromApp($this->app)->fromCompany($this->company)->where('name', 'Appointment')->first()?->getId()
+        $this->appointmentTypeId = EventType::fromApp($this->app)
+            ->fromCompany($this->company)
+            ->where('name', EventTypeEnum::APPOINTMENT->value)
+            ->first()
+            ?->getId()
             ?? EventType::fromApp($this->app)->fromCompany($this->company)->first()?->getId();
         $this->appointmentCategoryId = EventCategory::fromApp($this->app)->fromCompany($this->company)->where('name', 'Appointment')->first()?->getId()
             ?? EventCategory::fromApp($this->app)->fromCompany($this->company)->first()?->getId();
@@ -469,8 +474,12 @@ class SeedDemoDataCommand extends Command
      * maps a hardcoded set (no 'deal' entry), so this keeps lead + deal uniform. Slot is in the
      * future because a pass can't be issued for an already-finished event.
      */
-    private function seedAppointment(People $person, Carbon $base, Model $resource, string $statKey): void
-    {
+    private function seedAppointment(
+        People $person,
+        Carbon $base,
+        Model $resource,
+        string $statKey
+    ): void {
         if ($this->appointmentTypeId === null || $this->appointmentCategoryId === null) {
             return;
         }
@@ -1121,8 +1130,12 @@ class SeedDemoDataCommand extends Command
      * Delete child rows whose parent belongs to this tenant. The child tables carry no companies_id,
      * so scope through the parent's apps_id + companies_id via a same-connection subquery.
      */
-    private function deleteByParent(string $conn, string $child, string $fk, string $parent): void
-    {
+    private function deleteByParent(
+        string $conn,
+        string $child,
+        string $fk,
+        string $parent
+    ): void {
         DB::connection($conn)->table($child)
             ->whereIn($fk, function ($query) use ($parent): void {
                 $query->select('id')

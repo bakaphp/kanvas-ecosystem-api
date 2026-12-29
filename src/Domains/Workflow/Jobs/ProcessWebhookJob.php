@@ -118,5 +118,13 @@ abstract class ProcessWebhookJob implements ShouldQueue
         return false;
     }
 
+    /**
+     * Whether a new receiver for this job is given a `shared_secret` its sender has to send back.
+     */
+    public static function createsWithSharedSecret(): bool
+    {
+        return false;
+    }
+
     abstract public function execute(): array;
 }

@@ -20,6 +20,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\CheckAccountingSetupTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ConfigureEcfRangeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListEcfRangesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RunAccountingSetupTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoStockNoticeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SetReminderCadenceTool;
 use Kanvas\NervousSystem\Plan\Actions\CreatePlanAction;
 use Kanvas\NervousSystem\Plan\DataTransferObject\Plan as PlanData;
@@ -308,6 +309,26 @@ final class AccountingSetupToolsTest extends ScribeTestCase
             $intake,
             'get|search|find|create|update|set|add|send|list|submit|resolve|adjust|confirm'
         ));
+    }
+
+    public function test_ar_hands_the_stock_notice_the_turn_the_agent_and_the_person_asking(): void
+    {
+        $company = $this->freshCompany();
+        $agent = $this->accountingAgent($company, AccountsReceivableAgent::class, Users::factory()->create());
+        new SetupCustomerPoIntakeAction($this->kanvasApp, $company, static::$cachedUser)->execute();
+        $ar = $this->handler(new AccountsReceivableAgent(), $agent);
+        $ar->setThreadId('stock-notice-thread');
+        $ar->setTurnId('stock-notice-turn');
+
+        $tool = array_find(
+            new ReflectionMethod($ar, 'tools')->invoke($ar),
+            static fn (object $tool): bool => $tool instanceof SendCustomerPoStockNoticeTool
+        );
+
+        $this->assertNotNull($tool);
+        $this->assertTrue(new ReflectionMethod($tool, 'hasTurnContext')->invoke($tool), 'Without a turn it never sends.');
+        $this->assertSame($agent->getId(), new ReflectionMethod($tool, 'contextAgent')->invoke($tool)?->getId());
+        $this->assertSame(static::$cachedUser->getId(), new ReflectionMethod($tool, 'confirmingUserId')->invoke($tool));
     }
 
     public function test_ar_can_set_up_a_billing_contact_and_share_a_document_link_without_dangling_tool_names(): void

@@ -13,7 +13,7 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-#[AgentTool(name: 'List OneDrive Folder', category: 'productivity')]
+#[AgentTool(name: 'List OneDrive Folder', category: 'productivity', readOnly: true)]
 class ListOneDriveFolderTool extends Tool
 {
     use CallsOneDrive;

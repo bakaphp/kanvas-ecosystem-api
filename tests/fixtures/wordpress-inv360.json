@@ -1,0 +1,29 @@
+{
+    "data": [{
+        "title": "2025 Honda Civic",
+        "price": 27000,
+        "condition": {"name": "New"},
+        "mileage": 12,
+        "stock_number": "C42",
+        "vin": "TEST0000000000042",
+        "gallery": {"data": [
+            {"marketing": {"1024x768": "https://dealer.test/front.jpg"}},
+            {"url": "https://dealer.test/rear.jpg"}
+        ]},
+        "link": "https://dealer.test/C42",
+        "make": {"year": 2025, "make": {"name": "Honda"}, "model": {"name": "Civic"}},
+        "mpg_city": 32,
+        "mpg_highway": 41,
+        "engine": "2.0L",
+        "transmission": "CVT",
+        "color": "Blue",
+        "specifications": {
+            "mechanical": ["150 Horsepower", "133 lb-ft Torque", "Front Wheel Drive", "4 Cylinder Engine", "12 gal Fuel Tank"],
+            "exterior": ["LED Headlights -inc: auto on/off", "Alloy Wheels"],
+            "interior": ["Heated   Seats", "USB|Audio"],
+            "safety": ["ABS", "Backup Camera", "led headlights"],
+            "entertainment": ["Bluetooth", "USB/Audio"]
+        }
+    }],
+    "pagination": {"total_pages": 1}
+}

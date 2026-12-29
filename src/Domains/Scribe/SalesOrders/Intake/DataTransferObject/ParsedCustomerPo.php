@@ -17,6 +17,7 @@ final readonly class ParsedCustomerPo
      * @param array<string, string|null> $shipTo
      * @param list<string> $warnings what looked wrong, in words a person can act on
      * @param array<string, mixed>|null $columnMap field → column, for a table
+     * @param list<self> $others the further POs the same file holds
      */
     public function __construct(
         public CustomerPoParseStatusEnum $status,
@@ -32,7 +33,101 @@ final readonly class ParsedCustomerPo
         public array $warnings = [],
         public ?array $columnMap = null,
         public ?int $layoutId = null,
+        public ?float $statedTotal = null,
+        public bool $needsReadingCheck = false,
+        public array $others = [],
     ) {
+    }
+
+    /** @param list<ParsedCustomerPoLine> $lines */
+    public function withLines(array $lines): self
+    {
+        return new self(...[...get_object_vars($this), 'lines' => $lines]);
+    }
+
+    /**
+     * One key per PO, whatever order they are read in: by number and customer, or with no number by what it asks.
+     *
+     * @param list<self> $file
+     * @return list<string>
+     */
+    public static function keysInFile(array $file): array
+    {
+        $seen = [];
+
+        return array_map(static function (self $po) use (&$seen): string {
+            $key = $po->poNumber === null
+                ? '#' . $po->contentHash()
+                : Str::lowerTrim("{$po->poNumber}|{$po->buyerKey()}");
+            $seen[$key] = ($seen[$key] ?? 0) + 1;
+
+            return $seen[$key] === 1 ? $key : "{$key}|{$seen[$key]}";
+        }, $file);
+    }
+
+    public function buyerKey(): string
+    {
+        return Str::lowerTrim((string) ($this->buyerEmail ?? $this->buyerName));
+    }
+
+    private function contentHash(): string
+    {
+        $asked = array_map(
+            static fn (ParsedCustomerPoLine $line): string => Str::lowerTrim(
+                ($line->upc ?? $line->sku ?? $line->customerCode ?? $line->description) . '|' . $line->quantity
+            ),
+            $this->lines
+        );
+        sort($asked);
+        $shipTo = Str::lowerTrim((string) ($this->shipTo['zip'] ?? ''));
+
+        return sha1((string) json_encode([$this->buyerKey(), $shipTo, $asked]));
+    }
+
+    public function asUnreadable(string $reason): self
+    {
+        return new self(...[
+            ...get_object_vars($this),
+            'status' => CustomerPoParseStatusEnum::UNREADABLE,
+            'warnings' => [$reason, ...$this->warnings],
+            'needsReadingCheck' => false,
+        ]);
+    }
+
+    /** @param list<ParsedCustomerPoLine> $lines */
+    public function forPoNumber(string $poNumber, array $lines): self
+    {
+        return new self(...[...get_object_vars($this), 'poNumber' => $poNumber, 'lines' => $lines]);
+    }
+
+    /** @param list<self> $others */
+    public function withOthers(array $others): self
+    {
+        return new self(...[...get_object_vars($this), 'others' => $others]);
+    }
+
+    /**
+     * For a reading the file does not confirm. A header value that is not in the file is dropped, so it never
+     * picks the client or marks the PO as a duplicate.
+     *
+     * @param list<string> $problems
+     * @param list<string> $unprinted property names
+     */
+    public function toBeCheckedByAPerson(array $problems, array $unprinted): self
+    {
+        $read = get_object_vars($this);
+
+        if (in_array('buyerName', $unprinted, true)) {
+            $read['shipTo'] = [...$this->shipTo, 'name' => null];
+        }
+
+        return new self(...[
+            ...$read,
+            ...array_fill_keys($unprinted, null),
+            'status' => CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            'warnings' => $problems,
+            'needsReadingCheck' => true,
+        ]);
     }
 
     public static function unreadable(string $format, string $reason): self
@@ -73,12 +168,21 @@ final readonly class ParsedCustomerPo
             warnings: $warnings,
             columnMap: $columnMap,
             layoutId: $layoutId,
+            statedTotal: is_numeric($header['po_total'] ?? null) ? (float) $header['po_total'] : null,
         );
     }
 
     public function isParsed(): bool
     {
         return $this->status === CustomerPoParseStatusEnum::PARSED;
+    }
+
+    /**
+     * @param list<string> $warnings
+     */
+    public function withWarnings(array $warnings): self
+    {
+        return new self(...[...get_object_vars($this), 'warnings' => [...$this->warnings, ...$warnings]]);
     }
 
     /**

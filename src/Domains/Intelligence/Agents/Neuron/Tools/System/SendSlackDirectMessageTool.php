@@ -6,17 +6,16 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\System;
 
 use Baka\Support\Str;
 use Kanvas\Connectors\Slack\Client;
-use Kanvas\Connectors\Slack\Services\SlackUnpromptedMessageService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\RecordsUnpromptedSlackMessage;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FindsTeammates;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksAskToTask;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Models\Task;
-use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -30,6 +29,7 @@ class SendSlackDirectMessageTool extends Tool implements RequiresSystemAgent
     use FindsTeammates;
     use HasKanvasContext;
     use LinksAskToTask;
+    use RecordsUnpromptedSlackMessage;
 
     protected string $name = 'send_slack_direct_message';
 
@@ -149,7 +149,12 @@ class SendSlackDirectMessageTool extends Tool implements RequiresSystemAgent
         }
 
         $oneToOneWith = $askerSlackId === null ? $recipient : null;
-        $channel = $this->fileInKanvasChannel($slackChannelId, $message, $oneToOneWith);
+        $channel = $this->recordUnpromptedSlackMessage(
+            $this->agent,
+            $slackChannelId,
+            $message,
+            $oneToOneWith,
+        );
 
         $result = [
             'status' => 'success',
@@ -210,30 +215,5 @@ class SendSlackDirectMessageTool extends Tool implements RequiresSystemAgent
         return $askerSlackId !== null
             ? ['group_dm_with' => $asker->email]
             : ['note' => "{$asker->email} asked for this but is not in the Slack workspace, so it went as a one-to-one DM."];
-    }
-
-    /**
-     * The same conversation Slack's reply will land in: the turn that answers it is handed what the
-     * agent said, and a wake can say "re-read channel N" and find the ask beside the answer.
-     * Best-effort: the DM is already delivered.
-     */
-    private function fileInKanvasChannel(string $slackChannelId, string $message, ?Users $oneToOneWith): ?Channel
-    {
-        if ($this->agent === null) {
-            return null;
-        }
-
-        try {
-            return new SlackUnpromptedMessageService()->record(
-                $this->agent,
-                $slackChannelId,
-                $message,
-                $oneToOneWith,
-            );
-        } catch (Throwable $e) {
-            report($e);
-
-            return null;
-        }
     }
 }

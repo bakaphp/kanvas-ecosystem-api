@@ -8,17 +8,22 @@ use Illuminate\Broadcasting\Channel;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
-use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
+use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Guild\Concerns\SeedsPeopleWithLeads;
 use Tests\TestCase;
 
 final class PeopleNotesChannelTest extends TestCase
 {
     use DatabaseTransactions;
+    use SeedsPeopleWithLeads;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'social'];
 
@@ -108,21 +113,9 @@ final class PeopleNotesChannelTest extends TestCase
 
         $this->assertNotSame($conversation->getId(), $notes->getId());
         $this->assertSame('people-channel-' . $people->getId(), $conversation->slug);
-        $this->assertCount(2, $people->socialChannels()->get());
-    }
-
-    public function testRecordPeopleNoteActionPostsIntoTheNotesChannel(): void
-    {
-        $user = auth()->user();
-        $people = $this->seedPeople();
-
-        $note = new RecordPeopleNoteAction($people)->execute('Called, left a voicemail', 'note', $user);
-
-        $this->assertNotNull($note);
-        $this->assertSame($user->getId(), (int) $note->users_id);
-        $this->assertTrue(
-            $people->notes->messages()->where('messages.id', $note->getId())->exists(),
-            'The note must land in the people notes channel'
+        $this->assertEqualsCanonicalizing(
+            [$notes->slug, $conversation->slug, (string) $people->uuid],
+            $people->socialChannels()->pluck('slug')->all()
         );
     }
 
@@ -144,6 +137,25 @@ final class PeopleNotesChannelTest extends TestCase
         $this->assertTrue(
             $people->notes->messages()->where('messages.id', $messageId)->exists()
         );
+    }
+
+    #[TestWith(['Active'])]
+    #[TestWith(['Open'])]
+    public function testNoteIsLinkedToThePersonsOpenLead(string $openStatus): void
+    {
+        $people = $this->seedPeople();
+        $open = $this->seedLead($people, $openStatus);
+        $this->seedLead($people, 'Lost');
+
+        $this->assertSame($open->getId(), $this->postNote($people)->entity(Lead::class)?->getId());
+    }
+
+    public function testNoteIsNotLinkedToAClosedLead(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedLead($people, 'Sold');
+
+        $this->assertNull($this->postNote($people)->entity(Lead::class));
     }
 
     public function testMutationRejectsAChannelBelongingToSomeoneElse(): void
@@ -211,9 +223,8 @@ final class PeopleNotesChannelTest extends TestCase
 
         $slugs = array_column($response->json('data.peoples.data.0.channels'), 'slug');
 
-        sort($slugs);
-        $this->assertSame(
-            ['people-channel-' . $people->getId(), 'people-notes-' . $people->getId()],
+        $this->assertEqualsCanonicalizing(
+            ['people-channel-' . $people->getId(), 'people-notes-' . $people->getId(), (string) $people->uuid],
             $slugs
         );
     }
@@ -301,7 +312,10 @@ final class PeopleNotesChannelTest extends TestCase
 
         $this->assertSame($existingId, $first);
         $this->assertSame($existingId, $second);
-        $this->assertCount(1, $people->socialChannels()->get());
+        $this->assertSame(
+            1,
+            $people->socialChannels()->where('name', ChannelNameEnum::NOTES->value)->count()
+        );
     }
 
     public function testBroadcastResolvesThePeopleEntityChannel(): void
@@ -357,18 +371,16 @@ final class PeopleNotesChannelTest extends TestCase
         );
     }
 
-    private function seedPeople(): People
+    private function postNote(People $people): Message
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
+        $messageId = $this->graphQL(self::ADD_MESSAGE_MUTATION, [
+            'input' => [
+                'people_id' => (string) $people->getId(),
+                'message_verb' => LeadMessageTypeEnum::NOTES->value,
+                'message' => ['content' => 'Wants the blue one'],
+            ],
+        ])->assertSuccessful()->assertGraphQLErrorFree()->json('data.addMessageToPeopleChannel.id');
 
-        /** @var People $people */
-        $people = PeopleFactory::new()
-            ->withAppId($app->getId())
-            ->withCompanyId($user->getCurrentCompany()->getId())
-            ->withUserId($user->getId())
-            ->create();
-
-        return $people;
+        return Message::getById((int) $messageId, app(Apps::class));
     }
 }

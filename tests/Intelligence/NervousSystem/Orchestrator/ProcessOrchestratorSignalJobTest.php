@@ -10,8 +10,10 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SetMeetingRoutingAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Approval\ProjectRoutingApprovalHandler;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
@@ -22,6 +24,7 @@ use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\StructuredAnonymousAgent;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Intelligence\NervousSystem\Orchestrator\Concerns\MakesMeetingRoutingFixtures;
 use Tests\TestCase;
 
@@ -92,11 +95,13 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         $receiver = $this->orchestratorReceiver($app, $company, $user, ['signal_source' => 'read_ai']);
 
         // Two candidate projects → the job segments the signal (1 call), then classifies each segment.
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             ['segments' => [
                 ['title' => 'Acme launch', 'content' => 'Acme rollout ships Friday; design owns the banner.'],
                 ['title' => 'Beta pricing', 'content' => 'Beta pricing tiers need finance sign-off next week.'],
             ]],
+        ]);
+        StructuredAnonymousAgent::fake([
             ['candidate' => 'project:' . $acme->id, 'confidence' => 0.9, 'reason' => 'Acme topic'],
             ['candidate' => 'project:' . $beta->id, 'confidence' => 0.9, 'reason' => 'Beta topic'],
         ]);
@@ -128,6 +133,44 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         ], 'intelligence');
     }
 
+    public function testASegmentationCutOffRoutesTheWholeSignalAndSaysSo(): void
+    {
+        Bus::fake([WakeAgentForProjectJob::class]);
+
+        [$app, $company, $user] = $this->context();
+        $acme = $this->makeProject($app, $company, $user, 'Acme');
+        $this->makeProject($app, $company, $user, 'Beta');
+
+        $receiver = $this->orchestratorReceiver($app, $company, $user, ['signal_source' => 'read_ai']);
+
+        StructuredRead::fake(fn () => throw new StructuredReadCutOffException(StructuredRead::MAX_OUTPUT_TOKENS));
+        StructuredAnonymousAgent::fake([
+            ['candidate' => 'project:' . $acme->id, 'confidence' => 0.9, 'reason' => 'Acme topic'],
+        ]);
+
+        $payload = [
+            'session_id' => 'sess_cut_off',
+            'title' => 'Leadership sync',
+            'participants' => [['name' => 'Exec', 'email' => 'exec@nomatch.io']],
+            'transcript' => ['speaker_blocks' => [[
+                'speaker' => ['name' => 'Exec'],
+                'words' => str_repeat('We covered two separate initiatives across the leadership sync today. ', 40),
+            ]]],
+        ];
+
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
+
+        $this->assertNotSame('fan_out', $result['status']);
+        $this->assertDatabaseHas('nervous_system_events', [
+            'event_type' => 'orchestrator.signal.segmentation_cut_off',
+            'apps_id' => $app->getId(),
+        ], 'intelligence');
+        $this->assertDatabaseHas('nervous_system_events', [
+            'event_type' => 'orchestrator.signal.routed',
+            'source_entity_id' => $acme->id,
+        ], 'intelligence');
+    }
+
     public function testFallsBackToAnotherAdapterWhenConfiguredSourceCannotParse(): void
     {
         Bus::fake([WakeAgentForProjectJob::class]);
@@ -154,6 +197,50 @@ class ProcessOrchestratorSignalJobTest extends TestCase
 
         $this->assertSame('routed', $result['status']);
         $this->assertSame((int) $acme->id, (int) $result['project_id']);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testUnmatchedErrorReportWaitsInInbox(bool $hasCandidate): void
+    {
+        $app = app(Apps::class);
+        $company = $this->freshCompany();
+        $user = $this->testUser();
+        $inbox = $this->makeProject(
+            $app,
+            $company,
+            $user,
+            'Inbox'
+        );
+        $receiver = $this->orchestratorReceiver(
+            $app,
+            $company,
+            $user,
+            [
+                'signal_source' => 'sentry',
+                'inbox_project_id' => $inbox->getId(),
+                'orchestrator_agent_id' => $inbox->agent_id,
+            ]
+        );
+        if ($hasCandidate) {
+            $this->makeProject(
+                $app,
+                $company,
+                $user,
+                'Acme'
+            );
+            StructuredAnonymousAgent::fake([['candidate' => 'none', 'confidence' => 0.0, 'reason' => 'No match.']]);
+        }
+
+        $payload = ['action' => 'created', 'data' => ['issue' => ['id' => '123', 'title' => 'Unknown error']]];
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
+
+        $this->assertSame('triage', $result['status']);
+        $this->assertNull($result['suggested_project_id']);
+        $message = Message::getById($result['approval_message_id'], $app);
+        $this->assertTrue($message->channels->contains($inbox->defaultChannel));
+        $this->assertTrue($message->isLocked());
+        $this->assertSame('error_report', $message->message['approval']['context']['ingest_type']);
     }
 
     public function testDropsWhenClassifierReturnsNoProject(): void

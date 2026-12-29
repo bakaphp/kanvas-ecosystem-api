@@ -88,6 +88,13 @@ whose handler never existed); `2026_11_09_100001_make_microsoft_integration_oaut
 - Reads stop at 500 rows and 50 columns (`truncated: true` when either cut data). With no sheet
   named, read and write use the **first** sheet, never the workbook's active one. Dates read back as
   serial numbers.
+- PDF and PPTX are read-only and go through the platform's `FileTextExtractor` (the same parser as
+  `read_file` and knowledge): the name gates the download, the bytes pick the parser. Legacy binary
+  `.doc`/`.ppt` are refused. A PDF with no text layer (a scan) is transcribed from its page images by
+  the app's file-description model (`AttachmentDescriptionService::transcribeDocument()`), only when the
+  tool knows its agent and the file fits chat's per-turn `AttachmentBudgetService` cap; the result
+  carries a `note` saying so. When that is not possible it is an `unsupported_type` error, never an
+  empty success the agent would read as "the file is blank".
 - Every bytes ↔ path round trip (ZipArchive and the PhpOffice readers/writers need a path) goes
   through `OneDrive/Documents/Support/TemporaryFile`, the one file allow-listed in
   `NoUnguardedUrlFetchTest` for it. Do not add another `file_get_contents()` to the documents.

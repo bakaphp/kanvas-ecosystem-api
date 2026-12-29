@@ -18,7 +18,7 @@ use Override;
  * Resolves a vendor name (e.g. off an incoming invoice) to matching Guild organizations. Matching is
  * suffix-normalized + substring, so it returns candidates to disambiguate rather than a single guess.
  */
-#[AgentTool(name: 'Find Vendor', category: 'accounting')]
+#[AgentTool(name: 'Find Vendor', category: 'accounting', readOnly: true)]
 class FindVendorTool extends Tool
 {
     use HasKanvasContext;

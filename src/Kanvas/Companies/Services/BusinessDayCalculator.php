@@ -6,6 +6,7 @@ namespace Kanvas\Companies\Services;
 
 use Carbon\Carbon;
 use Kanvas\Companies\Enums\ConfigurationEnum;
+use Kanvas\Companies\Enums\SpecialDayTypeEnum;
 use Kanvas\Companies\Models\Companies;
 
 class BusinessDayCalculator
@@ -48,12 +49,12 @@ class BusinessDayCalculator
             if (isset($specialDaysLookup[$dateKey])) {
                 $specialDay = $specialDaysLookup[$dateKey];
 
-                if ($specialDay['type'] === 'full_day') {
+                if ($specialDay['type'] === SpecialDayTypeEnum::FULL_DAY->value) {
                     // Skip full day
                     $current->addDay();
 
                     continue;
-                } elseif ($specialDay['type'] === 'half_day') {
+                } elseif ($specialDay['type'] === SpecialDayTypeEnum::HALF_DAY->value) {
                     // Count as half day
                     $businessDays += 0.5;
                     $current->addDay();

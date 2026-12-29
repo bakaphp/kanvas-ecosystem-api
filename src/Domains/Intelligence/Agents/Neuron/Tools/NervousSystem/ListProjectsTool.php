@@ -20,7 +20,7 @@ use Throwable;
  * (past deadline and not done, or blocked) so the brain can see where delivery is slipping. Read-only,
  * company-scoped. Answers "what projects are active?", "which projects are at risk?", "what's blocked?".
  */
-#[AgentTool(name: 'List Projects', category: 'nervous_system')]
+#[AgentTool(name: 'List Projects', category: 'nervous_system', readOnly: true)]
 class ListProjectsTool extends Tool
 {
     use HasKanvasContext;

@@ -26,7 +26,7 @@ use Throwable;
  * The official rate on file wins over a live one: it is the table a fiscal document freezes its declared rate
  * from, so the number quoted is the number declared.
  */
-#[AgentTool(name: 'Get Exchange Rate', category: 'accounting')]
+#[AgentTool(name: 'Get Exchange Rate', category: 'accounting', readOnly: true)]
 class GetExchangeRateTool extends Tool
 {
     use HasKanvasContext;

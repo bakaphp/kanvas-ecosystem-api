@@ -1,0 +1,4 @@
+<p>Hola {{ insured }},</p>
+<p>{% if daysUntilDue > 0 %}Tu cuota {{ installmentNumber }} de {{ totalInstallments }} de la póliza <strong>{{ policyNumber }}</strong> vence en {{ daysUntilDue }} días ({{ dueDate }}){% elseif daysUntilDue == 0 %}Tu cuota {{ installmentNumber }} de {{ totalInstallments }} de la póliza <strong>{{ policyNumber }}</strong> vence hoy ({{ dueDate }}){% else %}Tu cuota {{ installmentNumber }} de {{ totalInstallments }} de la póliza <strong>{{ policyNumber }}</strong> venció el {{ dueDate }} y sigue pendiente{% endif %}.</p>
+<p>Monto: {{ amount }} {{ currency }}</p>
+<p>Págala desde la aplicación para mantener tu póliza al día.</p>

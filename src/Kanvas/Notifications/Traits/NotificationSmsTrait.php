@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Notifications\Traits;
 
+use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Notifications\AnonymousNotifiable;
 
@@ -31,7 +32,8 @@ trait NotificationSmsTrait
 
     /**
      * Anonymous notifiables (e.g. a lead contact with no user account) carry their phone in the
-     * `sms` route; registered users resolve it from their app profile / contact columns.
+     * `sms` route; registered users resolve it from their cellphone, then the
+     * number they verified for two-step login.
      */
     private function resolveSmsRecipientPhone(UserInterface|AnonymousNotifiable $notifiable): ?string
     {
@@ -41,8 +43,8 @@ trait NotificationSmsTrait
             return is_string($route) && $route !== '' ? $route : null;
         }
 
-        $appUser = $notifiable->getAppProfile($this->app);
-
-        return $appUser->two_step_phone_number ?? $notifiable->cell_phone_number ?? $notifiable->phone_number;
+        // `phone_number` is the office line, usually a landline or an extension: it is never texted.
+        return Str::trimToNull($notifiable->cell_phone_number)
+            ?? Str::trimToNull($notifiable->getAppProfile($this->app)->two_step_phone_number);
     }
 }

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Event\Mutations\ScheduleRules;
 
-use Illuminate\Database\Eloquent\Model;
+use App\GraphQL\Event\Traits\ResolvesScheduleResource;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Event\Events\Jobs\GenerateTimeSlots;
 use Kanvas\Event\Events\Models\ScheduleRules;
@@ -12,12 +12,18 @@ use Kanvas\SystemModules\Models\SystemModules;
 
 class ScheduleRulesManagementMutation
 {
+    use ResolvesScheduleResource;
+
     public function create(mixed $root, array $req): ScheduleRules
     {
         $user = auth()->user();
         $app = app(Apps::class);
 
-        $entity = $this->getEntity($req['input']['resources_type'], $req['input']['resources_id']);
+        $entity = $this->getResource(
+            $req['input']['resources_type'],
+            $req['input']['resources_id'],
+            $user->getCurrentCompany()
+        );
 
         $scheduleRule = ScheduleRules::create([
             'apps_id' => $app->getId(),
@@ -58,12 +64,21 @@ class ScheduleRulesManagementMutation
 
         $scheduleRule = ScheduleRules::getByIdFromCompanyApp($req['id'], $user->getCurrentCompany(), $app);
 
+        $resource = isset($req['input']['resources_id']) || isset($req['input']['resources_type'])
+            ? $this->getResource(
+                $req['input']['resources_type']
+                    ?? SystemModules::getSlugBySystemModuleNameSpace($scheduleRule->resources_type),
+                $req['input']['resources_id'] ?? $scheduleRule->resources_id,
+                $user->getCurrentCompany()
+            )
+            : null;
+
         // Delete all upcoming time slots related to this schedule rule
         $scheduleRule->deleteUpcomingTimeSlots();
 
         $scheduleRule->update([
-            'resources_id' => $req['input']['resources_id'] ?? $scheduleRule->resources_id,
-            'resources_type' => $req['input']['resources_type'] ?? $scheduleRule->resources_type,
+            'resources_id' => $resource?->getKey() ?? $scheduleRule->resources_id,
+            'resources_type' => $resource?->getMorphClass() ?? $scheduleRule->resources_type,
             'start_at' => $req['input']['start_at'] ?? $scheduleRule->start_at,
             'end_at' => $req['input']['end_at'] ?? $scheduleRule->end_at,
             'rrule' => $req['input']['rrule'] ?? $scheduleRule->rrule,
@@ -102,12 +117,5 @@ class ScheduleRulesManagementMutation
         $scheduleRule->deleteUpcomingTimeSlots();
 
         return $scheduleRule->delete();
-    }
-
-    private function getEntity(string $entityType, int|string $entityId): Model
-    {
-        $entityClass = SystemModules::getSystemModuleNameSpaceBySlug($entityType);
-
-        return $entityClass::getById($entityId);
     }
 }

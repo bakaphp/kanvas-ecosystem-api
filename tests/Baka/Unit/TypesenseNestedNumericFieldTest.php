@@ -51,6 +51,7 @@ final class TypesenseNestedNumericFieldTest extends TestCase
 
         $this->assertSame('float[]', $types['warehouses.price'] ?? null);
         $this->assertSame('float[]', $types['channels.price'] ?? null);
+        $this->assertSame('float[]', $types['channels.discounted_price'] ?? null);
     }
 
     public function testProductsDeclaresTheVariantPayloadItEmbedsAndItsDynamicB2bPrices(): void
@@ -59,6 +60,7 @@ final class TypesenseNestedNumericFieldTest extends TestCase
 
         $this->assertSame('float[]', $types['variants.warehouses.price'] ?? null);
         $this->assertSame('float[]', $types['variants.channels.price'] ?? null);
+        $this->assertSame('float[]', $types['variants.channels.discounted_price'] ?? null);
         $this->assertSame('float[]', $types['variants.rating'] ?? null);
 
         // Keys are named after the company id, so only a regex field can type them.

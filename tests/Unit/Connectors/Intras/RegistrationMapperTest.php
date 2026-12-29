@@ -135,8 +135,8 @@ class RegistrationMapperTest extends TestCase
         $row->invoice_date = '0000-00-00 00:00:00';
 
         $this->assertNull(RegistrationMapper::fromIntras($row)['invoice_date']);
-        $this->assertNull(RegistrationMapper::invoiceDate(''));
-        $this->assertNull(RegistrationMapper::invoiceDate(null));
+        $this->assertNull(RegistrationMapper::dateOrNull(''));
+        $this->assertNull(RegistrationMapper::dateOrNull(null));
     }
 
     /**

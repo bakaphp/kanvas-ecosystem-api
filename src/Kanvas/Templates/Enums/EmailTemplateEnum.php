@@ -15,4 +15,5 @@ enum EmailTemplateEnum: string
     case WELCOME = 'welcome';
     case EMAIL_VERIFICATION = 'email-verification';
     case BLANK = 'blank';
+    case USER_CREDENTIALS = 'user-credentials';
 }
