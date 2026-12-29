@@ -91,6 +91,8 @@ class CustomerPoParser
     private const string CELL_PATTERN = '/ *"(?:[^"\t]++|"")*+" *(?=[\t,;|]|$)'
         . '|(?<![^,;|]) *"(?:[^"]++|"")*+" *(?=[,;|]|$)|[^\t,;|]+/';
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
+    // Raise it when the column map instructions change, so layouts saved without a person are read again.
+    private const int LAYOUT_VERSION = 2;
     private const string PO_NUMBER_COLUMN = '/^\s*(?:p\.? ?o\.?|purchase order) ?(?:#|no\.?|num\.?|number)\s*$/i';
 
     public function __construct(
@@ -1649,9 +1651,16 @@ class CustomerPoParser
             ->notDeleted()
             ->whereIn('name', $names)
             ->get()
+            ->filter(fn (FilesystemMapper $layout): bool => $this->isCurrentLayout($layout))
             ->keyBy('name');
 
         return $layouts->get($names[0]) ?? $layouts->get($names[1] ?? '');
+    }
+
+    private function isCurrentLayout(FilesystemMapper $layout): bool
+    {
+        return ($layout->configuration['confirmed_by_users_id'] ?? null) !== null
+            || ($layout->configuration['version'] ?? null) === self::LAYOUT_VERSION;
     }
 
     /**
@@ -1670,6 +1679,7 @@ class CustomerPoParser
         $name = $this->layoutName($buyer, $fingerprint);
         $configuration = [
             'fingerprint' => $fingerprint,
+            'version' => self::LAYOUT_VERSION,
             'buyer_organizations_id' => $buyer?->getId(),
             'skip_row_patterns' => array_values(array_map('strval', $skipPatterns)),
             'confirmed_by_users_id' => $confirmedByPerson ? $this->user->getId() : null,
