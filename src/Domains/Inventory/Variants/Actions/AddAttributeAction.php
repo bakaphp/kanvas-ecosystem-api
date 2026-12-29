@@ -28,10 +28,13 @@ class AddAttributeAction
          * two importer workers both miss and collide on the composite PK, which deadlocks
          * against the FK lock every insert holds on the shared `attributes` row.
          */
-        VariantsAttributes::upsert(
-            [$this->attributesToPersist()],
-            ['products_variants_id', 'attributes_id'],
-            ['value', 'is_deleted']
+        $this->variant->recordSensitiveAttributeChanges(
+            fn () => VariantsAttributes::upsert(
+                [$this->attributesToPersist()],
+                ['products_variants_id', 'attributes_id'],
+                ['value', 'is_deleted']
+            ),
+            $this->attribute
         );
 
         //upsert() bypasses model events, so VariantsAttributesObserver never runs

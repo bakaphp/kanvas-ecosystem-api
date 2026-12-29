@@ -519,5 +519,41 @@ Tests: `tests/Inventory/Integration/OwnerOnlyProductWritesTest.php`.
 - **Gift wrap outranks the gift.** A "regalo para mi suegra" query matches a gift-wrap blurb almost
   perfectly, because the blurb genuinely is about giving. Nothing in the ranking can tell the
   wrapping from the present — put those categories in `product_discovery_excluded_categories`.
-</content>
-</invoke>
+## Audit trail for sensitive attribute values
+
+App setting `inventory_sensitive_attribute_slugs` (`Attributes\Enums\ConfigEnum::SENSITIVE_ATTRIBUTE_SLUGS`)
+lists the attribute slugs whose product and variant values are audited. Empty or missing (the default)
+logs nothing, so catalog imports do not flood `activity_log`.
+
+```php
+$app->set(ConfigEnum::SENSITIVE_ATTRIBUTE_SLUGS->value, ['tag-number', 'plate']);
+```
+
+Each change is one `activity_log` row:
+
+- `log_name`: `sensitive-attribute-{companies_id}-{apps_id}`
+- `subject_type` / `subject_id`: the `Products` or `Variants` model
+- `event`: `created`, `updated` or `deleted`
+- `causer_id`: the authenticated user, `NULL` from commands and unauthenticated jobs
+- `attribute_changes`: `{"attributes": {"value": {"en": "new"}}, "old": {"value": {"en": "previous"}}}`
+- `properties`: `attribute_id`, `attribute_slug`
+
+Previous values of a product's TAG (use `Kanvas\Inventory\Variants\Models\Variants` for a variant):
+
+```sql
+SELECT created_at, causer_id, event,
+       JSON_UNQUOTE(JSON_EXTRACT(attribute_changes, '$.old.value.en')) AS previous_value,
+       JSON_UNQUOTE(JSON_EXTRACT(attribute_changes, '$.attributes.value.en')) AS new_value
+FROM activity_log
+WHERE subject_type = 'Kanvas\\Inventory\\Products\\Models\\Products'
+  AND subject_id = 123
+  AND log_name LIKE 'sensitive-attribute-%'
+  AND JSON_UNQUOTE(JSON_EXTRACT(properties, '$.attribute_slug')) = 'tag-number'
+ORDER BY id DESC;
+```
+
+`upsert()` and query-builder writes fire no model events, so any new write path to `products_attributes`
+or `products_variants_attributes` must run inside
+`$productOrVariant->recordSensitiveAttributeChanges(fn () => ..., $attribute)`
+(`Attributes\Concerns\RecordsSensitiveAttributeChanges`). Eloquent saves and deletes are covered by the
+attribute observers. `DeleteCompaniesAction` is deliberately not audited.

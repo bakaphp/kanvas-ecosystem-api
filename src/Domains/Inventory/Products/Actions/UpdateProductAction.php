@@ -84,8 +84,10 @@ class UpdateProductAction
             }
 
             if ($this->productDto->attributes || empty($this->productDto->attributes)) {
-                $this->product->attributeValues()->forceDelete();
-                $this->product->addAttributes($this->user, $this->productDto->attributes);
+                $this->product->recordSensitiveAttributeChanges(function (): void {
+                    $this->product->attributeValues()->forceDelete();
+                    $this->product->addAttributes($this->user, $this->productDto->attributes);
+                });
             }
 
             DB::connection('inventory')->commit();
