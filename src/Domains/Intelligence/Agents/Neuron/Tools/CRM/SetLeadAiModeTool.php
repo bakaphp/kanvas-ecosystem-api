@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ChangesLeads;
@@ -99,6 +100,18 @@ class SetLeadAiModeTool extends Tool implements RequiresSystemAgent
                 : null,
             change: fn (Lead $lead): array => $this->switchMode($lead, $trigger, $target),
         );
+    }
+
+    /**
+     * A mode kept on the person applies to their current lead, whichever lead it was picked on.
+     */
+    protected function leadWithAffectedPlan(Lead $lead): Lead
+    {
+        $state = $lead->peopleAiState();
+
+        return $state === null
+            ? $lead
+            : LeadsRepository::getPeopleAiStateLead($lead->people, $state) ?? $lead;
     }
 
     /**

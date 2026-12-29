@@ -35,6 +35,7 @@ use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadAiModeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\FollowUp\SetLeadFollowUpPlanTool;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
@@ -559,6 +560,46 @@ final class PeopleAiStateTest extends TestCase
         $this->openLead(['leads_owner_id' => $rep->getId()]);
 
         $this->assertTrue($this->service->canEdit($rep, $this->people));
+    }
+
+    public function testTurningTheAiOffFromAnotherLeadAsksAboutThePlanOnTheCurrentOne(): void
+    {
+        $current = $this->openLead();
+        $other = $this->openLead();
+        $plan = new ManualFollowUpPlan(
+            channel: 'sms',
+            body: null,
+            intervalMinutes: 60,
+            maxAttempts: 2,
+            startAt: now(),
+            setAt: now(),
+            setByUsersId: auth()->id(),
+            prompt: 'Checking in',
+        );
+        new SetLeadFollowUpPlanAction($current, $plan, auth()->user())->execute();
+
+        $asked = new SetLeadAiModeTool()
+            ->withContext($other->app, $other->company, auth()->user())
+            ->withTurn('thread', 'turn-1', 'Turn the AI off')
+            ->__invoke(mode: 'off', lead_id: $other->getId());
+
+        $this->assertSame('confirmation_required', $asked['status'], json_encode($asked));
+        $this->assertStringContainsString("on lead {$current->getId()}", $asked['summary']);
+        $this->assertFalse($current->refresh()->isAiMuted());
+    }
+
+    public function testTheAiCanBeTurnedOffWhenTheCurrentLeadWasDeleted(): void
+    {
+        $current = $this->openLead();
+        $other = $this->openLead();
+        Lead::query()->whereKey($current->getId())->update(['is_deleted' => 1]);
+
+        $result = new SetLeadAiModeTool()
+            ->withContext($other->app, $other->company, auth()->user())
+            ->withTurn('thread', 'turn-1', 'Turn the AI off')
+            ->__invoke(mode: 'off', lead_id: $other->getId());
+
+        $this->assertSame('ok', $result['outcome'], json_encode($result));
     }
 
     public function testAFollowUpPlanIsRefusedOffTheCurrentLead(): void

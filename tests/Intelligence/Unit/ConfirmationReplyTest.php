@@ -50,7 +50,14 @@ final class ConfirmationReplyTest extends TestCase
 
         $this->assertSame(ConfirmationReplyEnum::NO, ConfirmationReplyEnum::read('yes, cancel it'));
 
-        foreach (['yes, cancel it', 'Yes please stop', 'ok, stop the follow-ups', 'yes cancel her follow-up plan'] as $agrees) {
+        $agreements = [
+            'yes, cancel it',
+            'yes, cancel it please',
+            'Yes please stop',
+            'ok, stop the follow-ups',
+            'yes cancel her follow-up plan',
+        ];
+        foreach ($agreements as $agrees) {
             $this->assertSame(ConfirmationReplyEnum::YES, $read($agrees), $agrees);
         }
 

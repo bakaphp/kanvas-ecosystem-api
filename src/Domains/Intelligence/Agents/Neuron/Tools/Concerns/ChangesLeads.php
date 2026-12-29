@@ -138,15 +138,18 @@ trait ChangesLeads
                 $changed[] = Arr::except($result, ['success', 'outcome', 'note', 'prompt']);
             } else {
                 $notChanged[] = $this->leadNotChanged($lead->getId(), $result);
+                $isBlocked = $isBlocked || $result['outcome'] !== ToolOutcomeEnum::NOOP->value;
             }
         }
 
         $payload = ['changed' => $changed, 'not_changed' => $notChanged];
         $guidance = 'Tell the person how many leads changed, and name each one in not_changed with its reason.';
 
-        return $changed === []
-            ? $this->failed('None of the leads changed.', $payload, $guidance)
-            : $this->ok($payload, $guidance);
+        return match (true) {
+            $changed !== [] => $this->ok($payload, $guidance),
+            $isBlocked => $this->failed('None of the leads changed.', $payload, $guidance),
+            default => $this->noop($payload, $guidance),
+        };
     }
 
     /**
@@ -155,6 +158,11 @@ trait ChangesLeads
     protected function leadChangeWarning(Lead $lead): ?string
     {
         return null;
+    }
+
+    protected function leadWithAffectedPlan(Lead $lead): Lead
+    {
+        return $lead;
     }
 
     /**
@@ -176,13 +184,14 @@ trait ChangesLeads
         $lines = [];
 
         foreach ($leads as $lead) {
-            $plan = $planEffect !== null ? $lead->getFollowUpPlan() : null;
+            $planLead = $planEffect !== null ? $this->leadWithAffectedPlan($lead) : $lead;
+            $plan = $planEffect !== null ? $planLead->getFollowUpPlan() : null;
             $warning = $this->leadChangeWarning($lead);
             $isOutside = $this->isOutsideConversation($lead);
             $mustAsk = $mustAsk || $plan !== null || $warning !== null || $isOutside;
 
             $customer = $lead->people?->getName() ?: 'a customer with no name';
-            $planLine = $plan !== null ? $this->describeRunningPlan($lead, $plan) . " will be {$planEffect}" : null;
+            $planLine = $plan !== null ? $this->describeRunningPlan($planLead, $plan) . " will be {$planEffect}" : null;
 
             $shown[] = array_filter([
                 'lead_id' => $lead->getId(),
@@ -192,7 +201,9 @@ trait ChangesLeads
             $arguments[] = [
                 'lead_id' => $lead->getId(),
                 'people_id' => (int) $lead->people_id,
-                'plan' => $plan !== null ? [$plan->setByUsersId, $plan->setAt->toIso8601String()] : null,
+                'plan' => $plan !== null
+                    ? [$planLead->getId(), $plan->setByUsersId, $plan->setAt->toIso8601String()]
+                    : null,
                 'warning' => $warning,
             ];
             $lines[] = implode('; ', array_filter([
@@ -230,8 +241,9 @@ trait ChangesLeads
         $setBy = Users::query()->whereKey($plan->setByUsersId)->value('displayname');
 
         return sprintf(
-            'its active %s follow-up plan%s, %d of %d messages sent,',
+            'the active %s follow-up plan on lead %d%s, %d of %d messages sent,',
             $plan->channel,
+            $lead->getId(),
             $setBy !== null ? " set by {$setBy}" : '',
             $lead->getFollowUpStateCount(),
             $plan->maxAttempts,

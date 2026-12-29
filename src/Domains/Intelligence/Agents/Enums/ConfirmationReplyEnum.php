@@ -15,8 +15,8 @@ enum ConfirmationReplyEnum: string
     case UNCLEAR = 'unclear';
 
     private const string NOT_A_NO = '/\b(no (problem|worries|issue|prob)|why not)\b/u';
-    private const string AGREES_TO_STOP = '/^\W*(yes|yeah|yep|yup)\W+(please\s+)?\K(stop|cancel)(?=\W*$)'
-        . '|\b(stop|cancel)(?=\s+(it|them|this|that|all|(the|her|his|their)\s+(follow[- ]?up\s+)?(plans?|follow[- ]?ups?|ai))\W*$)/u';
+    private const string AGREES_TO_STOP = '/^\W*(yes|yeah|yep|yup)\W+(please\s+)?\K(stop|cancel)(?=(\W+please)?\W*$)'
+        . '|\b(stop|cancel)(?=\s+(it|them|this|that|all|(the|her|his|their)\s+(follow[- ]?up\s+)?(plans?|follow[- ]?ups?|ai))(\W+please)?\W*$)/u';
     private const string SAYS_NO = '/\b(no|nop|nope|nah|not|don\'?t|dont|never|stop|cancel\w*|wait|hold|abort|deny|denied'
         . '|reject\w*|espera|detente|det[eé]n\w*|nunca|todav[ií]a)\b/u';
     private const string SAYS_YES = '/\b(y|yes|yea|yeah|yeh|yep|yup|ya|ok|okay|okey|k|sure|go|proceed|continue|confirm\w*|approv\w*'

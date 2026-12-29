@@ -12,6 +12,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadAiModeTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\FollowUp\SetLeadFollowUpEnabledTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\FollowUp\SetLeadFollowUpPlanTool;
 use Kanvas\Intelligence\Enums\AgentEnum;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
@@ -153,6 +154,21 @@ final class ChangesLeadsToolsTest extends TestCase
 
         $this->assertSame('ok', $this->mode('turn-3', 'yes, stop it', 'off', lead_id: $lead->getId())['outcome']);
         $this->assertTrue($lead->refresh()->isAiMuted());
+    }
+
+    public function testLeadsThatAlreadyAreThatWayAreNotReportedAsAFailure(): void
+    {
+        $ids = "{$this->seedLead()->getId()},{$this->seedLead()->getId()}";
+        $on = fn (string $turnId, string $said): array => new SetLeadFollowUpEnabledTool()
+            ->withContext(app(Apps::class), $this->company(), $this->user())
+            ->withTurn($this->threadId, $turnId, $said)
+            ->__invoke(enabled: true, lead_ids: $ids);
+
+        $on('turn-1', 'Turn follow-up on for both');
+        $result = $on('turn-2', 'yes');
+
+        $this->assertSame('noop', $result['outcome'], json_encode($result));
+        $this->assertCount(2, $result['not_changed']);
     }
 
     public function testEveryLeadInTheListNeedsItsOwnerOrAnAdmin(): void
