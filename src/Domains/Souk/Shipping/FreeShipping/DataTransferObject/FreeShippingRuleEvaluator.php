@@ -57,7 +57,7 @@ class FreeShippingRuleEvaluator extends Data
             products: $ids(FreeShippingConditionTypeEnum::PRODUCT),
             categories: $ids(FreeShippingConditionTypeEnum::CATEGORY),
             collections: $ids(FreeShippingConditionTypeEnum::COLLECTION),
-            services: $snapshot['services'],
+            services: array_map('strtolower', $snapshot['services']),
             mixedCart: FreeShippingMixedCartEnum::from($snapshot['mixed_cart']),
         );
     }
