@@ -10,6 +10,7 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Reader\BaseReader;
 use PhpOffice\PhpSpreadsheet\Reader\Exception as ReaderException;
+use PhpOffice\PhpSpreadsheet\Reader\Xls\ErrorCode;
 use PhpOffice\PhpSpreadsheet\Shared\CodePage;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Shared\StringHelper;
@@ -38,6 +39,18 @@ final class Biff2Reader extends BaseReader
         self::LABEL,
         self::BOOLEAN_OR_ERROR,
         self::FORMULA,
+    ];
+    /** What each record has to hold for the bytes read from it; a text checks its own length. */
+    private const array MINIMUM_BYTES = [
+        self::INTEGER => 9,
+        self::NUMBER => 15,
+        self::LABEL => 8,
+        self::BOOLEAN_OR_ERROR => 9,
+        self::FORMULA => 15,
+        self::FORMULA_TEXT => 1,
+        self::FORMAT => 1,
+        self::DATE_MODE => 1,
+        self::CODE_PAGE => 2,
     ];
     /** A cell record holds its row, column and three attribute bytes before the value. */
     private const int VALUE_OFFSET = 7;
@@ -125,6 +138,10 @@ final class Biff2Reader extends BaseReader
         $countsFrom1904 = false;
 
         foreach ($this->records($filename) as $type => $data) {
+            if (strlen($data) < (self::MINIMUM_BYTES[$type] ?? 0)) {
+                throw new ReaderException('The workbook has a record that is too short.');
+            }
+
             if ($type === self::PASSWORD) {
                 throw new ReaderException('The workbook is password protected.');
             }
@@ -160,7 +177,7 @@ final class Biff2Reader extends BaseReader
                 self::INTEGER => unpack('v', $data, self::VALUE_OFFSET)[1],
                 self::NUMBER => unpack('e', $data, self::VALUE_OFFSET)[1],
                 self::LABEL => $this->text($data, self::VALUE_OFFSET, $encoding),
-                self::BOOLEAN_OR_ERROR => ord($data[8]) === 0 ? ord($data[7]) === 1 : null,
+                self::BOOLEAN_OR_ERROR => $this->booleanOrError(ord($data[self::VALUE_OFFSET]), ord($data[8]) === 1),
                 self::FORMULA => $this->formulaResult($data),
                 self::FORMULA_TEXT => $this->text($data, 0, $encoding),
                 default => null,
@@ -168,13 +185,34 @@ final class Biff2Reader extends BaseReader
 
             if ($value !== null && $position !== null) {
                 // Shifted here: toArray() formats every workbook from the 1900 base.
-                if ($countsFrom1904 && ! is_string($value) && Date::isDateTimeFormatCode($position['format'])) {
+                if ($countsFrom1904
+                    && (is_int($value) || is_float($value))
+                    && $this->showsADate($position['format'], $value)
+                ) {
                     $value += self::DAYS_BETWEEN_DATE_SYSTEMS;
                 }
 
                 yield [...$position, 'value' => $value];
             }
         }
+    }
+
+    /** A raw read and an elapsed time ([h]:mm) keep the stored number. */
+    private function showsADate(string $format, float $value): bool
+    {
+        if ($this->getReadDataOnly() || ! Date::isDateTimeFormatCode($format)) {
+            return false;
+        }
+
+        // Quoted or escaped text is not a token, and each sign has its own section.
+        $sections = explode(';', (string) preg_replace('/"[^"]*"|\\\\./', '', $format));
+        $section = match ($value <=> 0) {
+            1 => $sections[0],
+            -1 => $sections[1] ?? $sections[0],
+            0 => $sections[2] ?? $sections[0],
+        };
+
+        return preg_match('/\[[hms]+\]/i', $section) === 0;
     }
 
     /**
@@ -212,16 +250,32 @@ final class Biff2Reader extends BaseReader
     /** One length byte, then single-byte characters. */
     private function text(string $data, int $offset, string $encoding): string
     {
-        return StringHelper::convertEncoding(substr($data, $offset + 1, ord($data[$offset])), 'UTF-8', $encoding);
+        $length = ord($data[$offset]);
+
+        if (strlen($data) <= $offset + $length) {
+            throw new ReaderException('The workbook has a text that is cut short.');
+        }
+
+        return StringHelper::convertEncoding(substr($data, $offset + 1, $length), 'UTF-8', $encoding);
     }
 
-    /** Null for a text result, which arrives in the record after it, and for an error. */
-    private function formulaResult(string $data): float|bool|null
+    /** Null for a text result, which arrives in the record after it. */
+    private function formulaResult(string $data): float|bool|string|null
     {
         if (substr($data, self::VALUE_OFFSET + 6, 2) !== "\xFF\xFF") {
             return unpack('e', $data, self::VALUE_OFFSET)[1];
         }
 
-        return ord($data[self::VALUE_OFFSET]) === 1 ? ord($data[self::VALUE_OFFSET + 2]) === 1 : null;
+        $kind = ord($data[self::VALUE_OFFSET]);
+
+        return $kind === 1 || $kind === 2
+            ? $this->booleanOrError(ord($data[self::VALUE_OFFSET + 2]), $kind === 2)
+            : null;
+    }
+
+    /** An error reads as the text Excel shows for it. */
+    private function booleanOrError(int $code, bool $isError): bool|string
+    {
+        return $isError ? (ErrorCode::lookup($code) ?: '#VALUE!') : $code === 1;
     }
 }

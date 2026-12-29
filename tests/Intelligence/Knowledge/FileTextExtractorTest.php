@@ -109,6 +109,56 @@ class FileTextExtractorTest extends TestCase
         $this->assertSame("# Sheet: Worksheet\nCafé\t2026-08-31", new FileTextExtractor()->extractFromBytes($bytes));
     }
 
+    public function testAnExcel2ErrorCellKeepsItsRow(): void
+    {
+        $record = static fn (int $type, int $row, string $value): string => pack('vv', $type, 7 + strlen($value))
+            . pack('vv', $row, 0) . "\x00\x00\x00" . $value;
+        $bytes = self::biff2Bytes(
+            [['Qty']],
+            records: $record(0x0005, 1, "\x2A\x01")
+                . $record(0x0006, 2, "\x02\x00\x07\x00\x00\x00\xFF\xFF\x00\x00"),
+        );
+
+        $this->assertSame("# Sheet: Worksheet\nQty\n#N/A\n#DIV/0!", new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    #[DataProvider('formatsInThe1904DateSystem')]
+    public function testOnlyAnExcel2DateIsMovedFromThe1904DateSystem(string $format, float $value, string $shown): void
+    {
+        $bytes = self::biff2Bytes([[[$value, 1]]], ['General', $format], pack('vvv', 0x0022, 2, 1));
+
+        $this->assertSame("# Sheet: Worksheet\n" . $shown, new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    /** @return array<string, array{0: string, 1: float, 2: string}> */
+    public static function formatsInThe1904DateSystem(): array
+    {
+        return [
+            'an elapsed time stays' => ['[h]:mm', 0.5, '12:00'],
+            'quoted brackets are not an elapsed time' => ['yyyy-mm-dd "[s]"', 44803.0, '2026-08-31 [s]'],
+            'another sign may hold the elapsed time' => ['yyyy-mm-dd;[h]:mm', 44803.0, '2026-08-31'],
+        ];
+    }
+
+    #[DataProvider('brokenExcel2Records')]
+    public function testABrokenExcel2RecordReadsAsNothing(string $record): void
+    {
+        $bytes = self::biff2Bytes([['Code']], records: $record);
+
+        $this->assertSame([], new FileTextExtractor()->sheetRows($bytes, 'xls'));
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function brokenExcel2Records(): array
+    {
+        $at = "\x01\x00\x00\x00\x00\x00\x00";
+
+        return [
+            'a flag record without its flag' => [pack('vv', 0x0005, 7) . $at],
+            'a text longer than its record' => [pack('vv', 0x0004, 10) . $at . "\x05ab"],
+        ];
+    }
+
     public function testACutExcel2WorkbookIsNotReadAsAShorterOne(): void
     {
         $bytes = substr(self::biff2Bytes([['Code', 'Qty'], ['A-1', 6]]), 0, -8);
