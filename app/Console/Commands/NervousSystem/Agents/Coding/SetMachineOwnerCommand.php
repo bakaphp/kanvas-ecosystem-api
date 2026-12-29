@@ -6,6 +6,7 @@ namespace App\Console\Commands\NervousSystem\Agents\Coding;
 
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
@@ -20,9 +21,9 @@ class SetMachineOwnerCommand extends Command
 
     protected $signature = 'kanvas:coding:machine-owner
         {--machine= : The kanvas-agent machine id}
-        {--agent= : The agent that gets the machine as its own}
+        {--agent= : The agent that gets the machine as its own; several agents can have the same one}
         {--accept-admin-account : Allow it although kanvas-agent runs under an administrator account}
-        {--off : Take the machine back; its agent stops running commands and new coding jobs there}';
+        {--off : Take the machine back from --agent, or from every agent without it}';
 
     protected $description = 'Give an agent its own machine: any command or script there, through kanvas-agent.';
 
@@ -40,13 +41,7 @@ class SetMachineOwnerCommand extends Command
         $this->overwriteAppService($machine->app);
 
         if ($this->option('off')) {
-            $this->takeBack($machine);
-            $this->info(
-                $machine->name . ' has no owner now. Jobs already running keep the shell they started with, and the '
-                . 'agent\'s files stay on the machine: remove them before giving it to another agent.'
-            );
-
-            return self::SUCCESS;
+            return $this->takeBack($machine);
         }
 
         /** @var Agent|null $agent */
@@ -87,17 +82,37 @@ class SetMachineOwnerCommand extends Command
         return self::SUCCESS;
     }
 
-    private function takeBack(AgentMachine $machine): void
+    private function takeBack(AgentMachine $machine): int
     {
-        /** @var Agent|null $owner */
-        $owner = Agent::query()->where('id', $machine->owner_agent_id)->first();
+        $agentId = $this->option('agent');
+        $owners = Agent::query()
+            ->fromApp($machine->app)
+            ->where('own_machine_id', $machine->getId())
+            ->when($agentId !== null, fn (Builder $query): Builder => $query->where('id', (int) $agentId))
+            ->get();
 
-        $machine->emitLedgerEvent('machine.owner_removed', payload: ['agent_id' => $machine->owner_agent_id]);
-        $machine->owner_agent_id = null;
-        $machine->saveOrFail();
+        if ($owners->isEmpty()) {
+            $this->error('No agent to take ' . $machine->name . ' back from.');
 
-        if ((int) $owner?->get(AgentCustomFieldEnum::MACHINE_ID->value) === $machine->getId()) {
-            $owner->del(AgentCustomFieldEnum::MACHINE_ID->value);
+            return self::FAILURE;
         }
+
+        /** @var Agent $owner */
+        foreach ($owners as $owner) {
+            if ((int) $owner->get(AgentCustomFieldEnum::MACHINE_ID->value) === $machine->getId()) {
+                $owner->del(AgentCustomFieldEnum::MACHINE_ID->value);
+            }
+
+            $owner->own_machine_id = null;
+            $owner->saveOrFail();
+            $machine->emitLedgerEvent('machine.owner_removed', payload: ['agent_id' => $owner->getId()]);
+        }
+
+        $this->info(
+            $owners->pluck('name')->implode(', ') . ' no longer has ' . $machine->name . '. Jobs already running keep '
+            . 'the shell they started with, and the agent\'s files stay on the machine.'
+        );
+
+        return self::SUCCESS;
     }
 }

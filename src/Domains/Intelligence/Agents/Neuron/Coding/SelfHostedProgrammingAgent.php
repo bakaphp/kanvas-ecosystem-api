@@ -255,7 +255,24 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
 
         $prompt = str_replace('{COMPUTERS}', trim($this->computersPromptBlock()), $base);
 
-        return $prompt . $this->ownMachinePromptBlock() . $this->platformContextBlock();
+        return $prompt . $this->ownMachinePromptBlock() . $this->ownRoleBlock($prompt) . $this->platformContextBlock();
+    }
+
+    /**
+     * The console fills a new agent's prompt with a copy of the built-in one. Only the lines the team wrote
+     * count, or an old copy would win over the current rules.
+     */
+    private function ownRoleBlock(string $builtIn): string
+    {
+        $builtInLines = array_map(trim(...), explode("\n", $builtIn));
+        $role = collect(['background', 'steps', 'output'])
+            ->flatMap(fn (string $section): array => explode("\n", $this->agent?->roleSection($section, "\n") ?? ''))
+            ->reject(fn (string $line): bool => in_array(trim($line), $builtInLines, true))
+            ->implode("\n");
+
+        return $role === ''
+            ? ''
+            : "\n\nYOUR OWN ROLE, set by your team. Where it disagrees with the rules above, those win:\n" . $role;
     }
 
     /**

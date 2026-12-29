@@ -119,8 +119,10 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   Allow once / Allow for this job / Deny buttons (an `actions` block, added to the transcript and broadcast only,
   never to a channel row or a connector). Each button names its permission ids, and an id no longer open is refused
   with the ones that are, so a yes never covers a request the person did not see.
-- **A machine can belong to an agent** (`agent_machines.owner_agent_id`, set only by `kanvas:coding:machine-owner`,
-  never by GraphQL or a custom field). There its coding jobs run `SessionConfigBuilder::OWN_MACHINE_BASH_RULES` (everything
+- **A machine can belong to agents** (`agents.own_machine_id`, set only by `kanvas:coding:machine-owner`,
+  never by GraphQL or a custom field). One agent has one machine, several agents can share one, and they share its
+  account and disk too; the screen is one conversation's at a time (`MachineComputerService::takeTheScreen()`).
+  There its coding jobs run `SessionConfigBuilder::OWN_MACHINE_BASH_RULES` (everything
   but pushing and merging), and the Engineer and the Operator get `run_on_machine`
   (`MachineShellService`): their own scripts through kanvas-agent, kept in `~/.kanvas/agents/<id>/tools`, outside every
   checkout, each run written to the ledger as `machine.script_run`, best-effort and with credentials masked. `attach_machine_file`

@@ -171,14 +171,25 @@ class Task extends BaseModel
         return $query->where('status', TaskStatusEnum::WAITING->value)->where('is_deleted', 0);
     }
 
-    /** Waiting tasks parked on this person, or asked in this channel. */
-    public function scopeWaitingOnPerson(Builder $query, Users $person, ?int $channelId = null): Builder
-    {
+    /**
+     * Waiting tasks parked on this person, or asked in this channel. With an agent, only its own: another
+     * agent's task counts just where it was asked in this very channel.
+     */
+    public function scopeWaitingOnPerson(
+        Builder $query,
+        Users $person,
+        ?int $channelId = null,
+        ?Agent $agent = null
+    ): Builder {
         return $query
             ->waiting()
             ->where(
                 fn (Builder $q): Builder => $q
-                    ->where('waiting_on_users_id', $person->getId())
+                    ->where(
+                        fn (Builder $theirs): Builder => $theirs
+                            ->where('waiting_on_users_id', $person->getId())
+                            ->when($agent !== null, fn (Builder $own): Builder => $own->ofAgent($agent))
+                    )
                     ->when($channelId !== null, fn (Builder $c): Builder => $c->orWhere('waiting_on_channel_id', $channelId)),
             );
     }
@@ -441,6 +452,16 @@ class Task extends BaseModel
             ->where('status', TaskStatusEnum::IN_PROGRESS->value)
             ->where('started_at', '<', now()->subMinutes($minutes))
             ->where('is_deleted', 0);
+    }
+
+    /** Its own tasks, and every task of a plan it runs. */
+    public function scopeOfAgent(Builder $query, Agent $agent): Builder
+    {
+        return $query->where(
+            fn (Builder $task): Builder => $task
+                ->where('agent_id', $agent->getId())
+                ->orWhereHas('plan', fn (Builder $plan): Builder => $plan->where('agent_id', $agent->getId()))
+        );
     }
 
     /** In progress or parked with no agent on it or its plan: nothing will ever move it. */
