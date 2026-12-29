@@ -394,6 +394,7 @@ class ShippingTierCrudTest extends TestCase
             'no services' => [['services' => []], 'services needs at least one'],
             'service without provider' => [['services' => ['P']], 'Invalid service'],
             'cheapest is not a tier service' => [['services' => ['cheapest']], 'Invalid service'],
+            'another tier is not a carrier service' => [['services' => ['tier:express']], 'needs a carrier service'],
             'zero reference weight' => [['reference_weight' => 0], 'reference_weight must be greater than zero'],
             'reference weight stored as zero' => [['reference_weight' => 0.0001], 'reference_weight must be greater than zero'],
             'reference weight over the column' => [['reference_weight' => 100000], 'reference_weight must be greater than zero'],

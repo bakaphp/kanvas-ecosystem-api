@@ -214,6 +214,7 @@ final class DhlShippingDetailsTest extends TestCase
         $detail = $order->shippingDetails()->firstOrFail();
         $this->assertSame('dhl:n', $detail->shipping_service);
         $this->assertSame('842.50', $detail->carrier_amount);
+        $this->assertSame('4444444444', $detail->tracking_number);
         $this->assertSame(ShippingStatusEnum::EXCEPTION, $detail->status);
     }
 

@@ -14,6 +14,7 @@ use Kanvas\Connectors\Dhl\Enums\BookingStateEnum;
 use Kanvas\Connectors\Dhl\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Dhl\Enums\DhlTrackingEventEnum;
 use Kanvas\Connectors\Dhl\Providers\DhlShippingProvider;
+use Kanvas\Souk\Orders\Activities\NotifyDeliveryOrderStatusActivity;
 use Kanvas\Souk\Orders\Enums\DeliveryOrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingEventAction;
@@ -81,6 +82,12 @@ class SyncDhlTrackingAction
     {
         try {
             $detail = new ResolveOrderShippingDetailAction($order, DhlShippingProvider::NAME)->execute();
+
+            if ($detail->tracking_number === null) {
+                $detail->tracking_number = $order->tracking_client_id;
+                $detail->tracking_url ??= $order->get(NotifyDeliveryOrderStatusActivity::TRACKING_URL_FIELD);
+                $detail->save();
+            }
 
             $dated = collect($events)
                 ->filter(fn (array $event): bool => ! empty($event['date']))

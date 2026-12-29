@@ -154,6 +154,36 @@ final class OrderShippingDetailsTest extends TestCase
         $this->assertNull($detail->shipping_tiers_id);
     }
 
+    public function testAFreeShippingRuleOfAnotherCompanyIsNotLinked(): void
+    {
+        $foreignRule = $this->createFreeShippingRule(Companies::factory()->create());
+        $shipping = ['free_shipping_rule_id' => $foreignRule->getId(), ...$this->plainShipping()];
+        $order = $this->orderWithShipping(100.0, $shipping);
+
+        $this->assertNull($this->record($order, $shipping, 100.0)->free_shipping_rules_id);
+    }
+
+    public function testADeletedFreeShippingRuleStaysLinked(): void
+    {
+        $rule = $this->createFreeShippingRule($this->company);
+        $rule->delete();
+        $shipping = ['free_shipping_rule_id' => $rule->getId(), ...$this->plainShipping()];
+        $order = $this->orderWithShipping(100.0, $shipping);
+
+        $this->assertSame($rule->getId(), $this->record($order, $shipping, 100.0)->free_shipping_rules_id);
+    }
+
+    public function testTheBackfillSkipsAnOrderWithBrokenMetadataAndGoesOn(): void
+    {
+        $broken = $this->orderWithShipping(100.0, ['provider' => ['not a name']]);
+        $valid = $this->orderWithShipping(100.0, $this->plainShipping());
+
+        new BackfillOrderShippingDetailsAction(app(Apps::class), 10)->execute();
+
+        $this->assertCount(0, $broken->shippingDetails()->get());
+        $this->assertCount(1, $valid->shippingDetails()->get());
+    }
+
     public function testDeletingTheOrderSoftDeletesItsShippingRows(): void
     {
         $order = $this->orderWithShipping(100.0, $this->plainShipping());

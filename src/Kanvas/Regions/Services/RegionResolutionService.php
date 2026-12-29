@@ -8,6 +8,7 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Support\IPInfo;
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -42,12 +43,7 @@ class RegionResolutionService
         $regionId = $company->get(CustomFieldEnum::DEFAULT_REGION_ID->value);
 
         if (! empty($regionId)) {
-            $region = Regions::query()
-                ->fromApp($this->app)
-                ->notDeleted()
-                ->where('id', (int) $regionId)
-                ->whereIn('companies_id', [AppEnums::GLOBAL_COMPANY_ID->getValue(), $company->getId()])
-                ->first();
+            $region = $this->visibleTo($company)->where('id', (int) $regionId)->first();
 
             if ($region !== null) {
                 return $region;
@@ -55,6 +51,14 @@ class RegionResolutionService
         }
 
         return Regions::getDefault($company, $this->app);
+    }
+
+    public function visibleTo(CompanyInterface $company): Builder
+    {
+        return Regions::query()
+            ->fromApp($this->app)
+            ->notDeleted()
+            ->whereIn('companies_id', [AppEnums::GLOBAL_COMPANY_ID->getValue(), $company->getId()]);
     }
 
     /**

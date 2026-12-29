@@ -6,9 +6,8 @@ namespace Kanvas\Souk\Shipping\Tiers\Actions;
 
 use Baka\Support\Money;
 use Illuminate\Support\Collection;
-use Kanvas\Enums\AppEnums;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Regions\Models\Regions;
+use Kanvas\Regions\Services\RegionResolutionService;
 use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
 use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTierDestination;
 use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTierOffer as ShippingTierOfferData;
@@ -37,7 +36,7 @@ class ValidateShippingTierOfferAction
     public function execute(): void
     {
         self::assertValidServices($this->data->services);
-        $this->assertReferenceWeight();
+        self::assertValidReferenceWeight($this->data->referenceWeight);
         $this->assertPricing();
         $this->assertDestinationShape();
 
@@ -60,13 +59,17 @@ class ValidateShippingTierOfferAction
                     'Invalid service "' . (is_string($service) ? $service : '') . '": use "provider:service"'
                 );
             }
+
+            if (ShippingServiceKey::providerOf($service) === ShippingServiceKey::TIER_PROVIDER) {
+                throw new ValidationException(
+                    'Invalid service "' . $service . '": an offer needs a carrier service, not another tier'
+                );
+            }
         }
     }
 
-    private function assertReferenceWeight(): void
+    public static function assertValidReferenceWeight(float $weight): void
     {
-        $weight = $this->data->referenceWeight;
-
         if ($weight <= 0 || $weight > self::MAX_REFERENCE_WEIGHT || self::hasTooManyDecimals($weight)) {
             throw new ValidationException(
                 'reference_weight must be greater than zero, up to ' . self::MAX_REFERENCE_WEIGHT
@@ -248,10 +251,8 @@ class ValidateShippingTierOfferAction
             return collect();
         }
 
-        return Regions::query()
-            ->fromApp($this->data->app->getId())
-            ->whereIn('companies_id', [AppEnums::GLOBAL_COMPANY_ID->getValue(), $this->data->company->getId()])
-            ->notDeleted()
+        return new RegionResolutionService($this->data->app)
+            ->visibleTo($this->data->company)
             ->with('currency')
             ->whereIn('id', $ids)
             ->get()

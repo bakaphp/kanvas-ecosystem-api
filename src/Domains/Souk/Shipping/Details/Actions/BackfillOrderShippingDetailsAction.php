@@ -8,6 +8,7 @@ use Baka\Contracts\AppInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Throwable;
 
 class BackfillOrderShippingDetailsAction
 {
@@ -36,6 +37,12 @@ class BackfillOrderShippingDetailsAction
 
     private function record(Order $order): bool
     {
-        return RecordOrderShippingDetailsAction::fromOrder($order)->execute() !== null;
+        try {
+            return RecordOrderShippingDetailsAction::fromOrder($order)->execute() !== null;
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return false;
+        }
     }
 }

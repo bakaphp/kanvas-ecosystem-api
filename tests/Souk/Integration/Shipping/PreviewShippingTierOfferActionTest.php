@@ -120,6 +120,14 @@ final class PreviewShippingTierOfferActionTest extends TestCase
         $this->preview(['dhl'], new ShippingTierPricing(ShippingTierPricingModeEnum::CARRIER));
     }
 
+    public function testAReferenceWeightOfZeroIsRefused(): void
+    {
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('reference_weight must be greater than zero');
+
+        $this->preview(['fake-a:std'], new ShippingTierPricing(ShippingTierPricingModeEnum::CARRIER), 0.0);
+    }
+
     public function testAnUnknownDestinationCountryIsRefused(): void
     {
         $this->expectException(ValidationException::class);
