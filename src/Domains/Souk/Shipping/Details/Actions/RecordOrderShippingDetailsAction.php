@@ -14,11 +14,8 @@ use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 
 class RecordOrderShippingDetailsAction
 {
-    public function __construct(
-        protected Order $order,
-        protected array $shipping,
-        protected float $customerAmount,
-    ) {
+    public function __construct(protected Order $order, protected array $shipping, protected float $customerAmount)
+    {
     }
 
     public static function fromOrder(Order $order): self

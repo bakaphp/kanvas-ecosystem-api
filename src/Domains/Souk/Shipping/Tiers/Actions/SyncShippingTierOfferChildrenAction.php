@@ -13,10 +13,8 @@ use Kanvas\Souk\Shipping\Tiers\Models\ShippingTierOfferPrice;
 
 class SyncShippingTierOfferChildrenAction
 {
-    public function __construct(
-        protected ShippingTierOffer $offer,
-        protected ShippingTierOfferData $data,
-    ) {
+    public function __construct(protected ShippingTierOffer $offer, protected ShippingTierOfferData $data)
+    {
     }
 
     public function execute(): void
@@ -53,9 +51,8 @@ class SyncShippingTierOfferChildrenAction
         $existing = $this->offer->prices()->get()->keyBy(
             fn (ShippingTierOfferPrice $row): string => strtoupper($row->currency)
         );
-        $wanted = collect($this->data->prices)->keyBy(
-            fn (ShippingTierPrice $price): string => $price->currency
-        );
+        $wanted = collect($this->data->prices)
+            ->keyBy(fn (ShippingTierPrice $price): string => $price->currency);
 
         $existing->diffKeys($wanted)->each(fn (ShippingTierOfferPrice $row): bool => (bool) $row->delete());
 

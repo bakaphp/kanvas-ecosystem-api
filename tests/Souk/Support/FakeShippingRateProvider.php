@@ -17,9 +17,8 @@ final class FakeShippingRateProvider implements ShippingRateProviderInterface
 
     public static array $down = [];
 
-    public function __construct(
-        private readonly string $name,
-    ) {
+    public function __construct(private readonly string $name)
+    {
     }
 
     public static function reset(): void

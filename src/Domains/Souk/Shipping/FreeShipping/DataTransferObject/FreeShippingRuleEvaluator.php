@@ -156,7 +156,7 @@ class FreeShippingRuleEvaluator extends Data
 
     public function coversService(string $provider, string $serviceCode, ?string $tier = null): bool
     {
-        return in_array(strtolower($provider . ':' . $serviceCode), $this->services, true)
+        return in_array(ShippingServiceKey::matchKey($provider, $serviceCode), $this->services, true)
             || ($tier !== null && in_array(ShippingServiceKey::forTier($tier), $this->services, true));
     }
 

@@ -11,10 +11,8 @@ use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 
 class BackfillOrderShippingDetailsAction
 {
-    public function __construct(
-        protected AppInterface $app,
-        protected int $chunkSize = 500,
-    ) {
+    public function __construct(protected AppInterface $app, protected int $chunkSize = 500)
+    {
     }
 
     public function execute(): int

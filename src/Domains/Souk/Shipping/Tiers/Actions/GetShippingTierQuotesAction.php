@@ -51,11 +51,8 @@ class GetShippingTierQuotesAction
         $tierQuotes = [];
 
         foreach ($offers as $offer) {
-            $choice = new ChooseShippingTierQuoteAction(
-                quotes: $quotes,
-                services: $offer->services,
-                pricing: $offer->pricing(),
-            )->execute();
+            $choice = new ChooseShippingTierQuoteAction($quotes, $offer->services, $offer->pricing())
+                ->execute();
 
             if ($choice !== null) {
                 $tierQuotes[] = new ShippingTierQuote(

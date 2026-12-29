@@ -53,11 +53,7 @@ class PreviewShippingTierOfferAction
         return new ShippingTierOfferPreview(
             quotesByService: $quotesByService,
             currency: (string) $this->region->currency?->code,
-            choice: new ChooseShippingTierQuoteAction(
-                quotes: $quotes,
-                services: $services,
-                pricing: $this->pricing,
-            )->execute(),
+            choice: new ChooseShippingTierQuoteAction($quotes, $services, $this->pricing)->execute(),
         );
     }
 
@@ -70,9 +66,10 @@ class PreviewShippingTierOfferAction
 
     private function quoteOf(array $quotes, string $service): ?ShippingQuote
     {
+        $key = strtolower($service);
+
         foreach ($quotes as $quote) {
-            if ($quote->provider !== ShippingQuote::FREE
-                && ShippingServiceKey::ofQuote($quote) === strtolower($service)) {
+            if ($quote->provider !== ShippingQuote::FREE && ShippingServiceKey::ofQuote($quote) === $key) {
                 return $quote;
             }
         }

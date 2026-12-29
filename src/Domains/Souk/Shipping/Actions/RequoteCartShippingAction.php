@@ -60,8 +60,7 @@ class RequoteCartShippingAction
             cart: $this->cart,
             provider: (string) $attributes[ShippingConditionEnum::PROVIDER->value],
             service: (string) ($attributes[ShippingConditionEnum::SERVICE->value] ?? ''),
-            destination: $this->destination
-                ?? ShippingDestination::forInput($attributes[ShippingConditionEnum::DESTINATION->value] ?? []),
+            destination: $this->destinationFor($attributes),
             unavailableMessage: self::UNAVAILABLE_MESSAGE,
             fallBackToCheapest: $this->fallBackToCheapest,
         )->execute();
@@ -75,10 +74,15 @@ class RequoteCartShippingAction
             region: $this->region,
             cart: $this->cart,
             tier: (string) $attributes[ShippingConditionEnum::TIER->value],
-            destination: $this->destination
-                ?? ShippingDestination::forInput($attributes[ShippingConditionEnum::DESTINATION->value] ?? []),
+            destination: $this->destinationFor($attributes),
             unavailableMessage: self::UNAVAILABLE_MESSAGE,
             fallBackToCheapest: $this->fallBackToCheapest,
         )->execute();
+    }
+
+    private function destinationFor(array $attributes): ShippingDestination
+    {
+        return $this->destination
+            ?? ShippingDestination::forInput($attributes[ShippingConditionEnum::DESTINATION->value] ?? []);
     }
 }

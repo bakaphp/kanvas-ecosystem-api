@@ -10,10 +10,8 @@ use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 
 class UpdateShippingTierAction
 {
-    public function __construct(
-        protected readonly ShippingTier $tier,
-        protected readonly ShippingTierData $data,
-    ) {
+    public function __construct(protected readonly ShippingTier $tier, protected readonly ShippingTierData $data)
+    {
     }
 
     public function execute(): ShippingTier

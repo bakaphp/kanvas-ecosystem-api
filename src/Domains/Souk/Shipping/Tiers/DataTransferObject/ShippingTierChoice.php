@@ -8,9 +8,7 @@ use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
 
 final readonly class ShippingTierChoice
 {
-    public function __construct(
-        public ShippingQuote $quote,
-        public float $customerAmount,
-    ) {
+    public function __construct(public ShippingQuote $quote, public float $customerAmount)
+    {
     }
 }

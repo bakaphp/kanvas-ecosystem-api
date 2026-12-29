@@ -137,11 +137,8 @@ final class OrderShippingDetailsTest extends TestCase
     {
         $order = $this->orderWithShipping(0.0, []);
 
-        $detail = new RecordOrderShippingDetailsAction(
-            order: $order,
-            shipping: [],
-            customerAmount: 0.0,
-        )->execute();
+        $detail = new RecordOrderShippingDetailsAction(order: $order, shipping: [], customerAmount: 0.0)
+            ->execute();
 
         $this->assertNull($detail);
         $this->assertCount(0, $order->shippingDetails()->get());
@@ -203,41 +200,39 @@ final class OrderShippingDetailsTest extends TestCase
         $tier = $this->createShippingTier($this->company);
         $rule = $this->createFreeShippingRule($this->company, ['services' => ['tier:standard']]);
         $this->detailRow(
-            $tier->getId(),
-            'fake-a:std',
-            110.0,
-            100.0,
-            '2026-01-10 10:00:00',
+            service: 'fake-a:std',
+            customerAmount: 110.0,
+            carrierAmount: 100.0,
+            createdAt: '2026-01-10 10:00:00',
+            tierId: $tier->getId(),
         );
         $this->detailRow(
-            $tier->getId(),
-            'fake-a:std',
-            120.0,
-            100.0,
-            '2026-01-20 10:00:00',
+            service: 'fake-a:std',
+            customerAmount: 120.0,
+            carrierAmount: 100.0,
+            createdAt: '2026-01-20 10:00:00',
+            tierId: $tier->getId(),
         );
         $this->detailRow(
-            $tier->getId(),
-            'fake-a:std',
-            0.0,
-            100.0,
-            '2026-01-25 10:00:00',
-            $rule->getId(),
+            service: 'fake-a:std',
+            customerAmount: 0.0,
+            carrierAmount: 100.0,
+            createdAt: '2026-01-25 10:00:00',
+            tierId: $tier->getId(),
+            ruleId: $rule->getId(),
         );
         $this->detailRow(
-            null,
-            'fake-b:fast',
-            90.0,
-            80.0,
-            '2026-02-02 10:00:00',
+            service: 'fake-b:fast',
+            customerAmount: 90.0,
+            carrierAmount: 80.0,
+            createdAt: '2026-02-02 10:00:00',
         );
         $other = Companies::factory()->create();
         $this->detailRow(
-            null,
-            'fake-a:std',
-            500.0,
-            1.0,
-            '2026-01-10 10:00:00',
+            service: 'fake-a:std',
+            customerAmount: 500.0,
+            carrierAmount: 1.0,
+            createdAt: '2026-01-10 10:00:00',
             companyId: $other->getId(),
         );
 
@@ -260,18 +255,16 @@ final class OrderShippingDetailsTest extends TestCase
     public function testTheMarginReportHonoursTheDateRange(): void
     {
         $this->detailRow(
-            null,
-            'fake-a:std',
-            110.0,
-            100.0,
-            '2026-01-10 10:00:00',
+            service: 'fake-a:std',
+            customerAmount: 110.0,
+            carrierAmount: 100.0,
+            createdAt: '2026-01-10 10:00:00',
         );
         $this->detailRow(
-            null,
-            'fake-a:std',
-            110.0,
-            100.0,
-            '2026-02-10 10:00:00',
+            service: 'fake-a:std',
+            customerAmount: 110.0,
+            carrierAmount: 100.0,
+            createdAt: '2026-02-10 10:00:00',
         );
 
         $rows = new GetShippingMarginReportAction(
@@ -292,11 +285,7 @@ final class OrderShippingDetailsTest extends TestCase
 
     private function record(Order $order, array $shipping, float $customerAmount): OrderShippingDetail
     {
-        return new RecordOrderShippingDetailsAction(
-            order: $order,
-            shipping: $shipping,
-            customerAmount: $customerAmount,
-        )->execute();
+        return new RecordOrderShippingDetailsAction($order, $shipping, $customerAmount)->execute();
     }
 
     private function orderWithShipping(float $shippingPrice, array $shipping): Order
@@ -331,11 +320,11 @@ final class OrderShippingDetailsTest extends TestCase
     }
 
     private function detailRow(
-        ?int $tierId,
         string $service,
         float $customerAmount,
         float $carrierAmount,
         string $createdAt,
+        ?int $tierId = null,
         ?int $ruleId = null,
         ?int $companyId = null,
     ): OrderShippingDetail {

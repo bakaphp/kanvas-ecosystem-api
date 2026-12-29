@@ -16,10 +16,8 @@ class SeedShippingTiersAction
         'express' => ['name' => 'Express', 'position' => 2],
     ];
 
-    public function __construct(
-        protected Apps $app,
-        protected Companies $company,
-    ) {
+    public function __construct(protected Apps $app, protected Companies $company)
+    {
     }
 
     public function execute(): array

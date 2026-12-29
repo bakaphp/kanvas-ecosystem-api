@@ -14,10 +14,8 @@ class ValidateShippingTierAction
 
     public const string CODE_PATTERN = '/^[a-z0-9][a-z0-9_-]{0,63}$/';
 
-    public function __construct(
-        protected ShippingTierData $data,
-        protected ?ShippingTier $existing = null,
-    ) {
+    public function __construct(protected ShippingTierData $data, protected ?ShippingTier $existing = null)
+    {
     }
 
     public function execute(): void

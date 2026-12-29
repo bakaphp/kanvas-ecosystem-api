@@ -6,10 +6,8 @@ namespace Kanvas\Souk\Shipping\Tiers\DataTransferObject;
 
 final readonly class ShippingTierPrice
 {
-    public function __construct(
-        public string $currency,
-        public float $amount,
-    ) {
+    public function __construct(public string $currency, public float $amount)
+    {
     }
 
     public static function fromInput(array $input): self

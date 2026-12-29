@@ -49,7 +49,7 @@ class ListShippingServicesAction
             ->notDeleted()
             ->where('is_active', 1)
             ->orderBy('position')
-            ->get()
+            ->get(['code', 'name'])
             ->map(fn (ShippingTier $tier): ShippingService => new ShippingService(
                 provider: ShippingServiceKey::TIER_PROVIDER,
                 serviceCode: $tier->code,

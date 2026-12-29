@@ -24,11 +24,7 @@ class GetCartShippingTierQuotesAction
 
     public function execute(): array
     {
-        $request = new BuildShipmentRequestAction(
-            app: $this->app,
-            cart: $this->cart,
-            destination: $this->destination,
-        )->execute();
+        $request = new BuildShipmentRequestAction($this->app, $this->cart, $this->destination)->execute();
 
         if ($request === null) {
             return [];

@@ -30,10 +30,8 @@ class ValidateShippingTierOfferAction
 
     private ?Collection $loadedRegions = null;
 
-    public function __construct(
-        protected ShippingTierOfferData $data,
-        protected ?ShippingTierOffer $existing = null,
-    ) {
+    public function __construct(protected ShippingTierOfferData $data, protected ?ShippingTierOffer $existing = null)
+    {
     }
 
     public function execute(): void
@@ -190,11 +188,12 @@ class ValidateShippingTierOfferAction
         foreach ($this->data->destinations as $destination) {
             $this->assertDestination($destination);
 
-            if (isset($seen[$destination->key()])) {
-                throw new ValidationException('Duplicated destination ' . $destination->key());
+            $key = $destination->key();
+            if (isset($seen[$key])) {
+                throw new ValidationException('Duplicated destination ' . $key);
             }
 
-            $seen[$destination->key()] = true;
+            $seen[$key] = true;
         }
 
         $this->assertRegionsExist();
@@ -285,10 +284,9 @@ class ValidateShippingTierOfferAction
             ->map(fn (ShippingTierOfferDestination $destination): string => $destination->destinationKey());
 
         foreach ($this->data->destinations as $destination) {
-            if ($taken->contains($destination->key())) {
-                throw new ValidationException(
-                    'The destination ' . $destination->key() . ' already belongs to another offer of this tier'
-                );
+            $key = $destination->key();
+            if ($taken->contains($key)) {
+                throw new ValidationException("The destination {$key} already belongs to another offer of this tier");
             }
         }
     }

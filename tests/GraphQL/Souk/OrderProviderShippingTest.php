@@ -116,29 +116,39 @@ class OrderProviderShippingTest extends ShippingOrderBase
         $walletCompany = Companies::factory()->create();
         $this->addToCart()->assertSuccessful();
         $this->applyShippingQuote()->assertSuccessful();
-        $quotedTotal = (float) $this->graphQL('query { cart { total } }', [], [], $this->cartHeaders())->json('data.cart.total');
+        $quotedTotal = (float) $this->graphQL(
+            'query { cart { total } }',
+            [],
+            [],
+            $this->cartHeaders()
+        )->json('data.cart.total');
         $walletCompany->createAppWallet($this->apps, ['name' => WalletConfigurationEnum::WALLET_DEFAULT_NAME->value])
             ->depositFloat($quotedTotal);
 
-        $response = $this->graphQL('
-            mutation createOrderFromWalletCart($input: OrderCartInput!) {
-                createOrderFromWalletCart(input: $input) {
-                    order {
-                        id
+        $response = $this->graphQL(
+            '
+                mutation createOrderFromWalletCart($input: OrderCartInput!) {
+                    createOrderFromWalletCart(input: $input) {
+                        order {
+                            id
+                        }
                     }
                 }
-            }
-        ', [
-            'input' => [
-                'cartId' => 0,
-                'customer' => ['email' => fake()->email()],
-                'shipping_address' => [
-                    'address' => fake()->address(),
-                    'country' => $spain->name,
+            ',
+            [
+                'input' => [
+                    'cartId' => 0,
+                    'customer' => ['email' => fake()->email()],
+                    'shipping_address' => [
+                        'address' => fake()->address(),
+                        'country' => $spain->name,
+                    ],
+                    'metadata' => ['user_company_id' => $walletCompany->getId()],
                 ],
-                'metadata' => ['user_company_id' => $walletCompany->getId()],
             ],
-        ], [], $this->cartHeaders());
+            [],
+            $this->cartHeaders()
+        );
 
         $this->assertStringContainsString('Insufficient wallet balance', (string) $response->json('errors.0.message'));
         $this->assertSame(0, OrderItem::query()->where('variant_id', $this->variantId)->count());

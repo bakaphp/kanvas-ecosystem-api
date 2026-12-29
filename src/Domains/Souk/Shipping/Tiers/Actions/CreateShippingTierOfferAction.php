@@ -10,9 +10,8 @@ use Kanvas\Souk\Shipping\Tiers\Models\ShippingTierOffer;
 
 class CreateShippingTierOfferAction
 {
-    public function __construct(
-        protected readonly ShippingTierOfferData $data,
-    ) {
+    public function __construct(protected readonly ShippingTierOfferData $data)
+    {
     }
 
     public function execute(): ShippingTierOffer

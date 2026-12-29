@@ -11,11 +11,8 @@ use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
 
 class ResolveOrderShippingDetailAction
 {
-    public function __construct(
-        protected Order $order,
-        protected string $provider,
-        protected ?string $service = null,
-    ) {
+    public function __construct(protected Order $order, protected string $provider, protected ?string $service = null)
+    {
     }
 
     public function execute(): OrderShippingDetail

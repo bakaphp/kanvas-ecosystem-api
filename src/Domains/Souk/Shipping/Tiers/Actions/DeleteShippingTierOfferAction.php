@@ -9,9 +9,8 @@ use Kanvas\Souk\Shipping\Tiers\Models\ShippingTierOffer;
 
 class DeleteShippingTierOfferAction
 {
-    public function __construct(
-        protected readonly ShippingTierOffer $offer,
-    ) {
+    public function __construct(protected readonly ShippingTierOffer $offer)
+    {
     }
 
     public function execute(): bool

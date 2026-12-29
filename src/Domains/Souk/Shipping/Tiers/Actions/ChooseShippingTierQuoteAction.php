@@ -21,11 +21,11 @@ class ChooseShippingTierQuoteAction
     public function execute(): ?ShippingTierChoice
     {
         $allowed = array_map('strtolower', $this->services);
-        $candidates = array_values(array_filter(
+        $candidates = array_filter(
             $this->quotes,
             fn (ShippingQuote $quote): bool => $quote->provider !== ShippingQuote::FREE
                 && in_array(ShippingServiceKey::ofQuote($quote), $allowed, true)
-        ));
+        );
 
         usort($candidates, fn (ShippingQuote $a, ShippingQuote $b): int => $a->amount <=> $b->amount);
 
