@@ -29,10 +29,16 @@ class UpdateShippingTierOfferAction
 
             new ValidateShippingTierOfferAction($this->data, $this->offer)->execute();
 
+            $before = $this->offer->marginFingerprint();
             $this->offer->fill($this->data->toOfferAttributes());
             $this->offer->saveOrFail();
 
             new SyncShippingTierOfferChildrenAction($this->offer, $this->data)->execute();
+
+            if ($this->offer->refresh()->marginFingerprint() != $before) {
+                $this->offer->resetMarginTracking();
+                $this->offer->saveOrFail();
+            }
         });
 
         return $this->offer->refresh()->load(['tier', 'destinations', 'prices']);

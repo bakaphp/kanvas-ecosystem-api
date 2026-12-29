@@ -25,6 +25,7 @@ use Override;
  * @property int $companies_id
  * @property int $orders_id
  * @property int|null $shipping_tiers_id
+ * @property int|null $shipping_tier_offers_id
  * @property string $shipping_service
  * @property string $customer_amount
  * @property string|null $carrier_amount

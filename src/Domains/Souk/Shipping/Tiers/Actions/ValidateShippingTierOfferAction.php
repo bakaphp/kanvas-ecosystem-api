@@ -7,6 +7,7 @@ namespace Kanvas\Souk\Shipping\Tiers\Actions;
 use Baka\Support\Money;
 use Illuminate\Support\Collection;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Regions\Models\Regions;
 use Kanvas\Regions\Services\RegionResolutionService;
 use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
 use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTierDestination;
@@ -45,6 +46,7 @@ class ValidateShippingTierOfferAction
         $this->assertDefaultIsUnique($others);
         $this->assertDestinationsAreFree($others);
         $this->assertRegionsMatchPricing();
+        $this->assertMinimumMargin();
     }
 
     public static function assertValidServices(array $services): void
@@ -85,6 +87,78 @@ class ValidateShippingTierOfferAction
             ShippingTierPricingModeEnum::CARRIER_PLUS => $this->assertCarrierPlusPricing(),
             ShippingTierPricingModeEnum::FIXED => $this->assertFixedPricing(),
         };
+    }
+
+    private function assertMinimumMargin(): void
+    {
+        $this->assertReferenceDestination();
+
+        $minimum = $this->data->minMargin;
+        $currency = $this->data->minMarginCurrency;
+
+        if ($minimum === null) {
+            if ($currency !== null) {
+                throw new ValidationException('min_margin_currency only applies with min_margin');
+            }
+
+            return;
+        }
+
+        $this->assertAmount($minimum, 'min_margin');
+
+        if ($currency === null || ! Money::isCurrencyCode($currency)) {
+            throw new ValidationException('min_margin needs a valid min_margin_currency code');
+        }
+
+        if (($this->data->markupAmount !== null && $this->data->markupCurrency !== $currency)
+            || ($this->data->prices !== [] && ! in_array($currency, $this->priceCurrencies(), true))) {
+            throw new ValidationException('min_margin_currency must be a currency the offer prices in');
+        }
+
+        if ($this->regions()->isNotEmpty() && ! $this->regions()->contains(
+            fn (Regions $region): bool => strtoupper((string) $region->currency?->code) === $currency
+        )) {
+            throw new ValidationException('None of the offer regions sells in ' . $currency);
+        }
+
+        if ($this->data->referenceDestination === null && $this->countries() === []) {
+            throw new ValidationException('min_margin needs a reference_destination for an offer without countries');
+        }
+    }
+
+    private function assertReferenceDestination(): void
+    {
+        $country = $this->data->referenceDestination?->countryCode;
+
+        if ($country === null) {
+            return;
+        }
+
+        if (preg_match('/^[A-Z]{2}$/', $country) !== 1) {
+            throw new ValidationException('reference_destination needs a two-letter ISO country code');
+        }
+
+        if ($this->countries() !== [] && ! in_array($country, $this->countries(), true)) {
+            throw new ValidationException('reference_destination must be one of the offer countries');
+        }
+    }
+
+    private function countries(): array
+    {
+        $countries = [];
+
+        foreach ($this->data->destinations as $destination) {
+            if ($destination->type === ShippingTierDestinationTypeEnum::COUNTRY) {
+                $countries[] = $destination->value;
+            }
+        }
+
+        return $countries;
+    }
+
+    private function priceCurrencies(): array
+    {
+        return array_map(fn (ShippingTierPrice $price): string => $price->currency, $this->data->prices);
     }
 
     private function assertCarrierPricing(): void
@@ -299,7 +373,7 @@ class ValidateShippingTierOfferAction
 
     private function assertRegionsMatchPricing(): void
     {
-        $priceCurrencies = array_map(fn (ShippingTierPrice $price): string => $price->currency, $this->data->prices);
+        $priceCurrencies = $this->priceCurrencies();
 
         foreach ($this->regions() as $region) {
             $currency = strtoupper((string) $region->currency?->code);

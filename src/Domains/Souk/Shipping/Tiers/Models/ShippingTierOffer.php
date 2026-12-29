@@ -11,7 +11,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Souk\Models\BaseModel;
+use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingMarginState;
 use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTierPricing;
+use Kanvas\Souk\Shipping\Tiers\Enums\ShippingMarginSourceEnum;
 use Kanvas\Souk\Shipping\Tiers\Enums\ShippingTierPricingModeEnum;
 use Override;
 
@@ -29,6 +31,12 @@ use Override;
  * @property string|null $markup_currency
  * @property string $reference_weight
  * @property bool $is_default
+ * @property string|null $min_margin
+ * @property string|null $min_margin_currency
+ * @property array|null $reference_destination
+ * @property array|null $quote_margin_state
+ * @property array|null $booking_margin_state
+ * @property bool $has_margin_alert
  * @property bool $is_deleted
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -44,6 +52,11 @@ class ShippingTierOffer extends BaseModel
 
     protected $guarded = [];
 
+    protected $attributes = [
+        'is_deleted' => 0,
+        'has_margin_alert' => false,
+    ];
+
     #[Override]
     protected function casts(): array
     {
@@ -53,6 +66,11 @@ class ShippingTierOffer extends BaseModel
             'markup_percent' => 'decimal:3',
             'markup_amount' => 'decimal:3',
             'reference_weight' => 'decimal:3',
+            'min_margin' => 'decimal:3',
+            'reference_destination' => Json::class,
+            'quote_margin_state' => Json::class,
+            'booking_margin_state' => Json::class,
+            'has_margin_alert' => 'boolean',
         ];
     }
 
@@ -69,6 +87,53 @@ class ShippingTierOffer extends BaseModel
     public function prices(): HasMany
     {
         return $this->hasMany(ShippingTierOfferPrice::class, 'shipping_tier_offers_id');
+    }
+
+    public function marginState(ShippingMarginSourceEnum $source): ShippingMarginState
+    {
+        return ShippingMarginState::fromArray($this->getAttribute($source->stateColumn()));
+    }
+
+    public function setMarginState(ShippingMarginSourceEnum $source, ShippingMarginState $state): void
+    {
+        $this->setAttribute($source->stateColumn(), $state->toArray());
+
+        $this->has_margin_alert = array_any(
+            ShippingMarginSourceEnum::cases(),
+            fn (ShippingMarginSourceEnum $case): bool => $this->marginState($case)->isOpen()
+        );
+    }
+
+    public function resetMarginTracking(): void
+    {
+        $this->quote_margin_state = null;
+        $this->booking_margin_state = null;
+        $this->has_margin_alert = false;
+    }
+
+    public function marginFingerprint(): array
+    {
+        return [
+            'services' => $this->services,
+            'pricing_mode' => $this->pricing_mode,
+            'markup_percent' => $this->markup_percent,
+            'markup_amount' => $this->markup_amount,
+            'markup_currency' => $this->markup_currency,
+            'reference_weight' => $this->reference_weight,
+            'min_margin' => $this->min_margin,
+            'min_margin_currency' => $this->min_margin_currency,
+            'reference_destination' => $this->reference_destination,
+            'prices' => $this->prices()->get()->pluck('amount', 'currency')->sortKeys()->all(),
+        ];
+    }
+
+    public function destinationLabel(): string
+    {
+        return $this->is_default
+            ? 'any other destination'
+            : $this->destinations
+                ->map(fn (ShippingTierOfferDestination $destination): string => $destination->destinationKey())
+                ->implode(', ');
     }
 
     public function pricing(): ShippingTierPricing

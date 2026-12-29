@@ -28,6 +28,7 @@ enum ShippingConditionEnum: string
     case FREE_SHIPPING_COUPON_CODE = 'free_shipping_coupon_code';
     case TIER = 'shipping_tier';
     case TIER_NAME = 'shipping_tier_name';
+    case TIER_OFFER_ID = 'shipping_tier_offer_id';
 
     public static function freeShippingValues(array $source): array
     {
@@ -53,6 +54,7 @@ enum ShippingConditionEnum: string
         return [
             self::TIER->value => $source[self::TIER->value],
             self::TIER_NAME->value => $source[self::TIER_NAME->value] ?? null,
+            self::TIER_OFFER_ID->value => $source[self::TIER_OFFER_ID->value] ?? null,
         ];
     }
 

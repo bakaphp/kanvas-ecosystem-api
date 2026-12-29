@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Souk\Mutations\Shipping;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
+use Kanvas\Souk\Shipping\Tiers\Actions\AcceptShippingTierOfferMarginRiskAction;
 use Kanvas\Souk\Shipping\Tiers\Actions\CreateShippingTierAction;
 use Kanvas\Souk\Shipping\Tiers\Actions\CreateShippingTierOfferAction;
 use Kanvas\Souk\Shipping\Tiers\Actions\DeleteShippingTierAction;
@@ -91,6 +92,15 @@ class ShippingTierMutation
                 $request['input'],
             ),
         )->execute();
+    }
+
+    public function acceptOfferMarginRisk(mixed $rootValue, array $request): ShippingTierOffer
+    {
+        $ctx = $this->actingContext();
+
+        $offer = ShippingTierOffer::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
+
+        return new AcceptShippingTierOfferMarginRiskAction($offer)->execute();
     }
 
     public function deleteOffer(mixed $rootValue, array $request): bool

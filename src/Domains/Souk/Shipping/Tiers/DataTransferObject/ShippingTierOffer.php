@@ -7,6 +7,7 @@ namespace Kanvas\Souk\Shipping\Tiers\DataTransferObject;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
 use Kanvas\Souk\Shipping\Tiers\Enums\ShippingTierPricingModeEnum;
 use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
@@ -34,6 +35,9 @@ class ShippingTierOffer extends Data
         public readonly bool $isDefault = false,
         public readonly array $destinations = [],
         public readonly array $prices = [],
+        public readonly ?float $minMargin = null,
+        public readonly ?string $minMarginCurrency = null,
+        public readonly ?ShippingDestination $referenceDestination = null,
     ) {
     }
 
@@ -59,6 +63,9 @@ class ShippingTierOffer extends Data
             isDefault: (bool) ($data['is_default'] ?? false),
             destinations: self::destinationsFrom($data['destinations'] ?? []),
             prices: self::pricesFrom($data['prices'] ?? []),
+            minMargin: self::floatOrNull($data['min_margin'] ?? null),
+            minMarginCurrency: self::currencyFrom($data['min_margin_currency'] ?? null),
+            referenceDestination: self::referenceDestinationFrom($data['reference_destination'] ?? null),
         );
     }
 
@@ -93,6 +100,19 @@ class ShippingTierOffer extends Data
                 ? self::destinationsFrom($data['destinations'])
                 : self::destinationsOf($offer),
             prices: isset($data['prices']) ? self::pricesFrom($data['prices']) : self::pricesOf($offer),
+            minMargin: self::floatOrNull(
+                array_key_exists('min_margin', $data) ? $data['min_margin'] : $offer->min_margin
+            ),
+            minMarginCurrency: self::currencyFrom(
+                array_key_exists('min_margin_currency', $data)
+                    ? $data['min_margin_currency']
+                    : $offer->min_margin_currency
+            ),
+            referenceDestination: self::referenceDestinationFrom(
+                array_key_exists('reference_destination', $data)
+                    ? $data['reference_destination']
+                    : $offer->reference_destination
+            ),
         );
     }
 
@@ -106,7 +126,22 @@ class ShippingTierOffer extends Data
             'markup_currency' => $this->markupCurrency,
             'reference_weight' => $this->referenceWeight,
             'is_default' => $this->isDefault,
+            'min_margin' => $this->minMargin,
+            'min_margin_currency' => $this->minMarginCurrency,
+            'reference_destination' => $this->referenceDestination?->toInput(),
         ];
+    }
+
+    private static function referenceDestinationFrom(?array $input): ?ShippingDestination
+    {
+        if ($input === null) {
+            return null;
+        }
+
+        return ShippingDestination::forInput([
+            ...$input,
+            'country' => strtoupper(trim((string) ($input['country'] ?? ''))),
+        ]);
     }
 
     private static function destinationsOf(ShippingTierOfferModel $offer): array

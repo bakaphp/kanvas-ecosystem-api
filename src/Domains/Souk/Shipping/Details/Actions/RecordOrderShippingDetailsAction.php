@@ -59,6 +59,7 @@ class RecordOrderShippingDetailsAction
                 'apps_id' => $this->order->apps_id,
                 'companies_id' => $this->order->companies_id,
                 'shipping_tiers_id' => $this->tierId(),
+                'shipping_tier_offers_id' => $this->shipping[ShippingConditionEnum::TIER_OFFER_ID->value] ?? null,
                 'customer_amount' => Money::cents(Money::of($this->customerAmount)),
                 'carrier_amount' => $this->carrierAmount(),
                 'currency' => $this->currency(),
