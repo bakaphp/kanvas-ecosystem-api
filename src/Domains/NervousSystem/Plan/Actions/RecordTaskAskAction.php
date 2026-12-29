@@ -50,8 +50,7 @@ class RecordTaskAskAction
             ->where('apps_id', $this->task->apps_id)
             ->where('companies_id', $this->task->companies_id)
             ->whereKeyNot($this->task->getId())
-            ->where('waiting_on_users_id', $this->person->getId())
-            ->waiting()
+            ->waitingOnPerson($this->person, agent: $this->task->agent ?? $this->task->plan?->agent)
             ->orderBy('id')
             ->get();
     }
