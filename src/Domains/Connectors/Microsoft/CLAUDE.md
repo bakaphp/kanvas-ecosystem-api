@@ -1,7 +1,7 @@
 # Microsoft Connector (Outlook + OneDrive)
 
 Native Graph integration: Outlook mail and OneDrive documents. OneDrive is exposed to agents through
-the 8 tools in `src/Domains/Intelligence/Agents/Neuron/Tools/OneDrive/`, and sending mail from the
+the 16 tools in `src/Domains/Intelligence/Agents/Neuron/Tools/OneDrive/`, and sending mail from the
 company's mailbox through `send_outlook_email` in `.../Tools/Outlook/`.
 
 ## Two connections, two drives
@@ -75,9 +75,23 @@ whose handler never existed); `2026_11_09_100001_make_microsoft_integration_oaut
 
 ## Writing documents
 
-- **Word** is edited by DOM on `word/document.xml` only, never a PhpWord round-trip (that loses
-  formatting). `w:tab` / `w:br` / `w:cr` read back as `\t` / `\n` and a replacement cannot span them
+- **Word** is edited by DOM (`Documents/Word/WordPackage`), never a PhpWord round-trip (that loses
+  formatting), and only the parts an edit changed are written back. Text is read, found and replaced in the
+  body, headers and footers; inserting, formatting, tables and pictures are body only. `w:tab` / `w:br` / `w:cr` read back as `\t` / `\n` and a replacement cannot span them
   (`text_not_found`). XML-invalid characters are removed with `Baka\Support\Str::stripInvalidXmlChars()`.
+- **A Word edit is refused as a whole** when a text is found another number of times than expected (once by
+  default, `match_count_mismatch`), and the error lists the places. An agent that had read half a report once
+  replaced a text it had not seen. `onedrive_inspect_word` shows the places beforehand.
+- **An anchor never lands in the table of contents**, which repeats every heading. It is recognised by the
+  style *name* (`toc 1`): Word translates style ids (`TDC1`, `Ttulo1`), not names. `WordPackage::styleId()`
+  takes either. Inserted text copies its anchor's look, or that of the text below when the anchor is a heading.
+- **Table rows and cells are found by depth, not as direct children**: a content control can wrap them. Text for a
+  cell merged into the one above is refused, because Word would not show it.
+- `mc:Fallback` holds a second copy of each text box for old versions: replaced with the original, never counted.
+- `w:pPr` and `w:rPr` children have a fixed order and Word calls a file with another one corrupt, so set them
+  through `WordParagraph::setProperty()`.
+- **Pictures** are stored as JPEG of at most 1600 px, inline, never wider than the text area. A replaced one is
+  fitted inside the old one's box, and the old file leaves the package unless something else shows it.
 - **Excel** goes through PhpSpreadsheet, which silently drops every package part it does not model.
   So writes use an **allow-list** (`ExcelDocument::EDITABLE_PARTS`, checked against PhpSpreadsheet
   5.x's Xlsx reader and writer): any zip entry outside it (pivot tables, threaded comments and
@@ -85,7 +99,9 @@ whose handler never existed); `2026_11_09_100001_make_microsoft_integration_oaut
   refuses the edit with `unsupported_type` naming the first offending part. `xl/calcChain.xml` is
   allowed although it is not written back: it is a calculation cache Excel rebuilds. Before adding
   an entry, confirm PhpSpreadsheet both reads and writes it.
-- Reads stop at 500 rows and 50 columns (`truncated: true` when either cut data). With no sheet
+- Long text is read in pages of 40,000 characters (`offset` / `next_offset`). Word and PowerPoint files may be up
+  to 60 MB (they carry photos; a 60 MB one peaks near 155 MB of memory), everything else 20 MB.
+- Excel reads stop at 500 rows and 50 columns (`truncated: true` when either cut data). With no sheet
   named, read and write use the **first** sheet, never the workbook's active one. Dates read back as
   serial numbers.
 - PDF and PPTX are read-only and go through the platform's `FileTextExtractor` (the same parser as
@@ -93,7 +109,8 @@ whose handler never existed); `2026_11_09_100001_make_microsoft_integration_oaut
   `.doc`/`.ppt` are refused. A PDF with no text layer (a scan) is transcribed from its page images by
   the app's file-description model (`AttachmentDescriptionService::transcribeDocument()`), only when the
   tool knows its agent and the file fits chat's per-turn `AttachmentBudgetService` cap; the result
-  carries a `note` saying so. When that is not possible it is an `unsupported_type` error, never an
+  carries a `note` saying so. It reads 8 pages per call, only as far as the offset asked for, and keeps each
+  range a day by the file's bytes, so paging never pays for a page twice. Pictures are described the same way. When that is not possible it is an `unsupported_type` error, never an
   empty success the agent would read as "the file is blank".
 - Every bytes ↔ path round trip (ZipArchive and the PhpOffice readers/writers need a path) goes
   through `OneDrive/Documents/Support/TemporaryFile`, the one file allow-listed in
@@ -102,6 +119,13 @@ whose handler never existed); `2026_11_09_100001_make_microsoft_integration_oaut
 ## Concurrency and deletion
 
 - Replacing a file always sends `If-Match` with the eTag. No eTag: refuse (the guard is `OneDrive/Actions/Concerns/EditsOneDriveDocument::replaceEdited()`). HTTP 412 becomes `file_changed`. HTTP 423 (open in Word/Excel Online or desktop) becomes `file_locked`.
+- A 409 while saving over an existing file is not a name conflict (Graph can answer it when an upload session
+  commits). `replace()` sends it once more only if the eTag is still the edited one; otherwise `file_changed`, and
+  a second 409 is `file_locked`. What makes Graph answer it on large files is not confirmed.
+- Copy runs in the background at Graph: `copy()` polls the monitor URL (pre-authenticated, no Bearer) for 20 s
+  and then answers null, which the tool reports as `in_progress`, never as done.
+- Copy and move check both ends against the root folder, and a file keeps its extension when renamed.
+- Restoring a version adds one: the content it replaces stays in the history.
 - An account with no drive becomes `onedrive_not_available`. Graph says so only in the message text (`Tenant does not have a SPO license.` with 400 for a work tenant without SharePoint, `User's mysite not found.` with 404 for an unprovisioned work account), so the client matches the text before the status.
 - Create uses `conflictBehavior=fail`, so it never overwrites.
 - Delete goes to the recycle bin. The drive root can never be deleted; `OneDriveClient::isRootPath()`
@@ -119,7 +143,7 @@ Per connection: `microsoft_onedrive_root_folder-onedrive` on the app for the sha
 `microsoft_onedrive_root_folder-{appId}-{companyId}` on the company for its own, set through the
 integration's `root_folder`. Unset, empty or `/` means the whole drive.
 
-- It is enforced in `OneDriveClient`, which every tool goes through, so it holds for all eight tools, not
+- It is enforced in `OneDriveClient`, which every tool goes through, so it holds for every tool, not
   only search. To the model the folder **is** `/`: paths are resolved under it and every path it gets back
   is relative to it.
 - An id can point anywhere in the drive, so under a configured folder an id is fetched first and refused
