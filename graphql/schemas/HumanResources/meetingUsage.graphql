@@ -1,0 +1,41 @@
+enum MeetingUsageKind {
+    TRANSCRIPT @enum(value: "transcript")
+    NOTES @enum(value: "notes")
+}
+
+# One model run of a meeting agent: a chunk of audio transcribed, a set of notes written.
+type MeetingUsage {
+    id: ID!
+    agent_kind: MeetingUsageKind!
+    provider: String!
+    model: String!
+    # Null when the provider reported no usage for the run. Float: a GraphQL Int is 32-bit.
+    input_tokens: Float
+    output_tokens: Float
+    # The audio sent to the model, for a transcript run.
+    audio_seconds: Float
+    # Null when the model has no price on record: an unknown price is never shown as 0.
+    cost_usd: Float
+    transcript: MeetingTranscript @belongsTo(relation: "transcript")
+    created_at: DateTime!
+}
+
+type MeetingUsageTotals {
+    agent_kind: MeetingUsageKind!
+    runs: Int!
+    input_tokens: Float!
+    output_tokens: Float!
+    audio_minutes: Float!
+    # The runs that have a price, added up. unpriced_runs says how many are not in it.
+    cost_usd: Float!
+    unpriced_runs: Int!
+}
+
+extend type Query @guardByAdmin {
+    # What my company's meetings cost, one row per agent kind. Both ends are inclusive; left out,
+    # that end is open.
+    meetingUsage(from: DateTime, to: DateTime): [MeetingUsageTotals!]!
+        @field(
+            resolver: "App\\GraphQL\\HumanResources\\Queries\\Meeting\\MeetingUsageQuery@totals"
+        )
+}

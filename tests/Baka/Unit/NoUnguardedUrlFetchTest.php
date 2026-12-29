@@ -31,6 +31,8 @@ final class NoUnguardedUrlFetchTest extends TestCaseUnit
         'src/Domains/Insurance/Actions/SeedInsuranceTemplatesAction.php',
         // Admin-configured WSDL endpoint (S3), not user input.
         'src/Domains/Connectors/UniversalAssistance/Client.php',
+        // Reads an audio chunk ffmpeg just wrote to the worker's own temp directory.
+        'src/Domains/HumanResources/Meetings/Transcripts/Agents/TranscriptAgent.php',
         // Reads local docker-compose templates from disk.
         'src/Domains/Intelligence/AgentRuntime/Services/BaseDockerComposeBuilderService.php',
         // uploadFromFile() on a kanvas-agent machine reads the caller's local file to send it.

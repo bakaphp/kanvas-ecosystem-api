@@ -108,7 +108,7 @@ final class LocationContext
             ?? ($user->isAppOwner() ? null : $user->getCurrentCompany());
     }
 
-    private static function canActIn(UserInterface $user, CompanyInterface $company): bool
+    public static function canActIn(UserInterface $user, CompanyInterface $company): bool
     {
         if (app()->bound(AppKey::class) && app(AppKey::class)->isHeldBy((int) $user->getId())) {
             return true;

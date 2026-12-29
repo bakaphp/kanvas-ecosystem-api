@@ -1,0 +1,25 @@
+# The company's outgoing webhook for `meeting.completed`. The secret is never told.
+type MeetingCompletedWebhook {
+    url: String
+    has_secret: Boolean!
+}
+
+extend type Query @guardByAdmin {
+    meetingCompletedWebhook: MeetingCompletedWebhook!
+        @field(
+            resolver: "App\\GraphQL\\HumanResources\\Queries\\Meeting\\MeetingWebhookQuery@completed"
+        )
+}
+
+extend type Mutation @guardByAdmin {
+    # Where my company's meetings are announced once their notes are written, and the secret each
+    # call is signed with. A url sent as null turns it off and forgets the secret; a secret left out
+    # keeps the one stored.
+    setMeetingCompletedWebhook(
+        url: String @rules(apply: ["nullable", "url", "max:2000"])
+        secret: String @rules(apply: ["nullable", "min:16", "max:255"])
+    ): MeetingCompletedWebhook!
+        @field(
+            resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingWebhookMutation@setCompleted"
+        )
+}

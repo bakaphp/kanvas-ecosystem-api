@@ -98,6 +98,17 @@ class WakeAgentForProjectJob implements ShouldQueue
      */
     public bool $factSaysWhatToDo = false;
 
+    /**
+     * The trigger text was written outside Kanvas (a meeting's transcript): the PM reads it and answers,
+     * and no tool that checks a person's rights runs, because the project owner the turn runs as did
+     * not write it. Not promoted, for the same reason as above.
+     *
+     * TODO: replace this flag with the ledger: the ingest already emits `project.transcript.received`,
+     * and the wake should be raised from that event and read the content's origin off it, instead of
+     * each caller threading a boolean through the job.
+     */
+    public bool $outsideContent = false;
+
     private ?Message $mention = null;
 
     /**
@@ -130,8 +141,10 @@ class WakeAgentForProjectJob implements ShouldQueue
         public readonly ?Plan $aboutPlan = null,
         public readonly ?string $blockOutcomeId = null,
         bool $factSaysWhatToDo = false,
+        bool $outsideContent = false,
     ) {
         $this->factSaysWhatToDo = $factSaysWhatToDo;
+        $this->outsideContent = $outsideContent;
         $this->onQueue('nervous-system-project');
 
         if ($this->waitsForTheLock()) {
@@ -286,6 +299,7 @@ class WakeAgentForProjectJob implements ShouldQueue
             unattended: $unattended,
             conversationHuman: $human,
             answersAskerOf: $this->planToAnswer(),
+            outsideContent: $this->outsideContent,
         );
 
         // Null means the job was put back behind a busy thread, not that it failed: a block reservation

@@ -57,6 +57,9 @@ class KanvasStatusCommand extends Command
         'lead_follow_ups',
         'reporting',
         'souk-tax',
+        'meeting-transcripts',
+        'meeting-notes',
+        'meeting-recordings',
     ];
 
     private const string GRAPH_CACHE_CONNECTION = 'graph-cache';
