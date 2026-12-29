@@ -919,6 +919,20 @@ CSV));
         $this->assertFalse(CustomerPoParser::isValidGtin('CMSK14IP00'));
     }
 
+    public function testTheModelIsToldWhoTheSupplierIs(): void
+    {
+        $prompts = [];
+        CustomerPoColumnMapAgent::fake(function (string $prompt) use (&$prompts): array {
+            $prompts[] = $prompt;
+
+            return ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []];
+        });
+
+        $this->parser()->parseBytes(self::FIRST_SHEET);
+
+        $this->assertStringContainsString("addressed to is {$this->seller->name}", $prompts[0]);
+    }
+
     private function parser(): CustomerPoParser
     {
         return new CustomerPoParser(app(Apps::class), $this->seller, $this->user);

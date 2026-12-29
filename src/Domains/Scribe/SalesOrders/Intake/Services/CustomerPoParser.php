@@ -1553,6 +1553,7 @@ class CustomerPoParser
     private function tablePrompt(array $peek, ?string $notes): string
     {
         return implode("\n\n", array_filter([
+            $this->supplierNote(),
             $peek['preamble'] !== [] ? "Lines above the table:\n" . $this->tsv($peek['preamble']) : null,
             "Table header:\n" . implode("\t", $peek['header']),
             "Sample rows:\n" . $this->tsv($peek['sample_rows']),
@@ -1563,9 +1564,17 @@ class CustomerPoParser
     private function documentPrompt(string $document, ?string $notes): string
     {
         return implode("\n\n", array_filter([
+            $this->supplierNote(),
             "Purchase order:\n" . $document,
             Str::trimToNull($notes) !== null ? "Email the PO came with:\n" . $notes : null,
         ]));
+    }
+
+    /** A spreadsheet often prints supplier and buyer side by side with no titles. */
+    private function supplierNote(): string
+    {
+        return "The supplier this PO is addressed to is {$this->seller->name}, possibly printed under a parent or "
+            . 'distributor name. It is never the buyer.';
     }
 
     /**
