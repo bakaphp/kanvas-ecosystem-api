@@ -8,6 +8,8 @@ use DateTimeImmutable;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
+use Kanvas\Filesystem\Support\Excel\Biff2Reader;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -116,10 +118,24 @@ class FileTextExtractorTest extends TestCase
         $bytes = self::biff2Bytes(
             [['Qty']],
             records: $record(0x0005, 1, "\x2A\x01")
-                . $record(0x0006, 2, "\x02\x00\x07\x00\x00\x00\xFF\xFF\x00\x00"),
+                . $record(0x0006, 2, "\x02\x00\x07\x00\x00\x00\xFF\xFF\x00\x00")
+                . $record(0x0004, 3, "\x04#N/A"),
         );
 
-        $this->assertSame("# Sheet: Worksheet\nQty\n#N/A\n#DIV/0!", new FileTextExtractor()->extractFromBytes($bytes));
+        $this->assertSame(
+            "# Sheet: Worksheet\nQty\n#N/A\n#DIV/0!\n#N/A",
+            new FileTextExtractor()->extractFromBytes($bytes),
+        );
+
+        $path = (string) tempnam(sys_get_temp_dir(), 'biff2');
+        file_put_contents($path, $bytes);
+        $sheet = new Biff2Reader()->load($path)->getActiveSheet();
+        unlink($path);
+
+        $this->assertSame(
+            [DataType::TYPE_ERROR, DataType::TYPE_ERROR, DataType::TYPE_STRING],
+            array_map(fn (string $at): string => $sheet->getCell($at)->getDataType(), ['A2', 'A3', 'A4']),
+        );
     }
 
     #[DataProvider('formatsInThe1904DateSystem')]

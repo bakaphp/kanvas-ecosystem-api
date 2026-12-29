@@ -109,11 +109,13 @@ final class Biff2Reader extends BaseReader
             }
 
             $coordinate = $column . $cell['row'];
+            $value = $cell['value'];
             $sheet->getCell($coordinate)->setValueExplicit(
-                $cell['value'],
+                $value instanceof CellError ? $value->code : $value,
                 match (true) {
-                    is_string($cell['value']) => DataType::TYPE_STRING,
-                    is_bool($cell['value']) => DataType::TYPE_BOOL,
+                    $value instanceof CellError => DataType::TYPE_ERROR,
+                    is_string($value) => DataType::TYPE_STRING,
+                    is_bool($value) => DataType::TYPE_BOOL,
                     default => DataType::TYPE_NUMERIC,
                 }
             );
@@ -128,7 +130,7 @@ final class Biff2Reader extends BaseReader
     }
 
     /**
-     * @return Generator<int, array{row: int, column: int, format: string, value: int|float|string|bool}>
+     * @return Generator<int, array{row: int, column: int, format: string, value: int|float|string|bool|CellError}>
      */
     private function cells(string $filename): Generator
     {
@@ -260,7 +262,7 @@ final class Biff2Reader extends BaseReader
     }
 
     /** Null for a text result, which arrives in the record after it. */
-    private function formulaResult(string $data): float|bool|string|null
+    private function formulaResult(string $data): float|bool|CellError|null
     {
         if (substr($data, self::VALUE_OFFSET + 6, 2) !== "\xFF\xFF") {
             return unpack('e', $data, self::VALUE_OFFSET)[1];
@@ -273,9 +275,8 @@ final class Biff2Reader extends BaseReader
             : null;
     }
 
-    /** An error reads as the text Excel shows for it. */
-    private function booleanOrError(int $code, bool $isError): bool|string
+    private function booleanOrError(int $code, bool $isError): bool|CellError
     {
-        return $isError ? (ErrorCode::lookup($code) ?: '#VALUE!') : $code === 1;
+        return $isError ? new CellError(ErrorCode::lookup($code) ?: '#VALUE!') : $code === 1;
     }
 }
