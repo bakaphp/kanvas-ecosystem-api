@@ -81,6 +81,34 @@ class OperatorAgentTest extends TestCase
         }
     }
 
+    /** An Operator is a system user with a computer: its own role and everything such an agent has. */
+    public function testBothFollowTheRoleTheirTeamGaveThem(): void
+    {
+        [, , $user] = $this->context();
+
+        foreach ([new OperatorAgent(), new SelfHostedProgrammingAgent()] as $handler) {
+            $agent = $this->agentOf($handler);
+            $agent->update([
+                'soul' => 'You are Maya, the marketing lead.',
+                'instructions' => 'Review the campaigns every Friday.',
+            ]);
+            $handler->setConfiguration($agent, user: $user);
+            $prompt = $handler->instructions();
+
+            $this->assertSame(1, substr_count($prompt, 'You are Maya, the marketing lead.'), $handler::class);
+            $this->assertSame(1, substr_count($prompt, 'Review the campaigns every Friday.'), $handler::class);
+            $this->assertSame(1, substr_count($prompt, 'COMPUTERS:'), $handler::class);
+        }
+    }
+
+    public function testTheOperatorHasEveryToolOfASystemUser(): void
+    {
+        $this->assertSame(
+            [],
+            array_diff($this->toolNames(new SystemUserAgent()), $this->toolNames(new OperatorAgent()))
+        );
+    }
+
     public function testTheOperatorIsAnAgentTypeOfItsOwn(): void
     {
         $this->assertSame('Operator', AgentTypeDefinition::fromClass(OperatorAgent::class)?->name);

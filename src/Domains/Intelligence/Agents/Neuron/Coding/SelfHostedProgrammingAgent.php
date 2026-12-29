@@ -255,7 +255,19 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
 
         $prompt = str_replace('{COMPUTERS}', trim($this->computersPromptBlock()), $base);
 
-        return $prompt . $this->ownMachinePromptBlock() . $this->platformContextBlock();
+        return $prompt . $this->ownMachinePromptBlock() . $this->ownRoleBlock() . $this->platformContextBlock();
+    }
+
+    private function ownRoleBlock(): string
+    {
+        $role = implode("\n\n", array_filter(array_map(
+            fn (string $section): string => trim($this->agent?->roleSection($section, "\n") ?? ''),
+            ['background', 'steps', 'output'],
+        )));
+
+        return $role === ''
+            ? ''
+            : "\n\nYOUR OWN ROLE, set by your team. Where it disagrees with the rules above, those win:\n" . $role;
     }
 
     /**

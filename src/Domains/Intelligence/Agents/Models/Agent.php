@@ -79,6 +79,7 @@ use Override;
  * @property string|null $deployment_status
  * @property int|null $agent_model_id
  * @property int|null $agent_llm_config_id
+ * @property int|null $own_machine_id set only by kanvas:coding:machine-owner; it opens a shell on that machine
  * @property bool $is_active
  * @property bool $is_deleted
  */
@@ -184,6 +185,7 @@ class Agent extends BaseModel
             'reach_out_config' => Json::class,
             'is_active' => 'boolean',
             'is_sub_agent' => 'boolean',
+            'own_machine_id' => 'integer',
             'last_state_changed_at' => 'datetime',
         ];
     }

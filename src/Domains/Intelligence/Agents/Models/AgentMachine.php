@@ -27,7 +27,6 @@ use Override;
  * @property int $apps_id
  * @property int $companies_id
  * @property int|null $users_id
- * @property int|null $owner_agent_id
  * @property string $scope
  * @property string $name
  * @property string $slug
@@ -92,7 +91,6 @@ class AgentMachine extends BaseModel
     protected function casts(): array
     {
         return [
-            'owner_agent_id' => 'integer',
             'is_active' => 'boolean',
             'is_connected' => 'boolean',
             'runner_capabilities' => Json::class,
@@ -191,13 +189,22 @@ class AgentMachine extends BaseModel
         return self::ownedBy($agent)?->getId() === $this->getId();
     }
 
+    /**
+     * Read again on every call, so a machine taken back stops working for a turn that is already running.
+     */
     public static function ownedBy(Agent $agent): ?self
     {
+        $machineId = $agent->fresh()?->own_machine_id;
+
+        if ($machineId === null) {
+            return null;
+        }
+
         /** @var self|null $machine */
         $machine = self::query()
             ->fromApp($agent->app)
             ->where('companies_id', $agent->companies_id)
-            ->where('owner_agent_id', $agent->getId())
+            ->where('id', $machineId)
             ->where('is_active', 1)
             ->notDeleted()
             ->first();

@@ -207,7 +207,6 @@ final class AttachMachineFileTest extends TestCase
         $machine->apps_id = $app->getId();
         $machine->companies_id = $company->getId();
         $machine->users_id = $user->getId();
-        $machine->owner_agent_id = $agent->getId();
         $machine->scope = MachineScopeEnum::COMPANY->value;
         $machine->name = 'studio-mac';
         $machine->slug = 'studio-mac-' . uniqid();
@@ -220,6 +219,8 @@ final class AttachMachineFileTest extends TestCase
         $machine->is_connected = true;
         $machine->last_ping_at = now()->toDateTimeString();
         $machine->saveOrFail();
+        $agent->own_machine_id = $machine->getId();
+        $agent->saveOrFail();
 
         $plan = Plan::create([
             'apps_id' => $app->getId(),

@@ -4,16 +4,15 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Runner\Actions;
 
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
 /**
- * Makes a machine an agent's own, which opens its shell there. The limit on what the agent can then do is
- * the account kanvas-agent runs under, so an administrator account is refused unless it was accepted.
+ * Makes a machine an agent's own, which opens its shell there. Several agents can have the same machine and
+ * share its account. The limit on what they can then do is that account, so an administrator account is
+ * refused unless it was accepted.
  */
 class AssignMachineOwnerAction
 {
@@ -52,11 +51,7 @@ class AssignMachineOwnerAction
             );
         }
 
-        // One assignment at a time per company: an agent owns one machine and a machine has one owner.
-        Cache::lock('machine-owner:' . $this->machine->companies_id, 30)->block(
-            10,
-            fn () => $this->assign($account, $adminGroups)
-        );
+        $this->assign($account, $adminGroups);
 
         return $account;
     }
@@ -72,32 +67,20 @@ class AssignMachineOwnerAction
             throw new ValidationException($this->machine->name . ' is turned off. Turn it on first.');
         }
 
-        if (! in_array($this->machine->owner_agent_id, [null, $this->agent->getId()], true)) {
-            throw new ValidationException($this->machine->name . ' already belongs to another agent.');
-        }
-
         $owned = AgentMachine::ownedBy($this->agent);
 
         if ($owned !== null && $owned->getId() !== $this->machine->getId()) {
             throw new ValidationException($this->agent->name . ' already owns ' . $owned->name . '.');
         }
 
-        DB::connection('intelligence')->transaction(function () use ($account, $adminGroups): void {
-            // A machine turned off keeps its owner, and turning it back on would give this agent two.
-            AgentMachine::query()
-                ->where('owner_agent_id', $this->agent->getId())
-                ->where('id', '!=', $this->machine->getId())
-                ->update(['owner_agent_id' => null]);
+        $this->agent->own_machine_id = $this->machine->getId();
+        $this->agent->saveOrFail();
 
-            $this->machine->owner_agent_id = $this->agent->getId();
-            $this->machine->saveOrFail();
-
-            $this->machine->emitLedgerEvent('machine.owner_assigned', payload: [
-                'agent_id' => $this->agent->getId(),
-                'account' => $account,
-                'admin_groups' => $adminGroups,
-            ]);
-        });
+        $this->machine->emitLedgerEvent('machine.owner_assigned', payload: [
+            'agent_id' => $this->agent->getId(),
+            'account' => $account,
+            'admin_groups' => $adminGroups,
+        ]);
     }
 
     /**
