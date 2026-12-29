@@ -53,9 +53,6 @@ class RegionResolutionService
         return Regions::getDefault($company, $this->app);
     }
 
-    /**
-     * The regions a company may use: its own and the app-global ones.
-     */
     public function visibleTo(CompanyInterface $company): Builder
     {
         return Regions::query()

@@ -78,9 +78,6 @@ class RecordOrderShippingDetailsAction
         );
     }
 
-    /**
-     * An order placed without a provider quote keeps the shopper's own metadata, so the id may name another company's rule.
-     */
     private function freeShippingRuleId(): ?int
     {
         $ruleId = $this->shipping[ShippingConditionEnum::FREE_SHIPPING_RULE_ID->value] ?? null;
