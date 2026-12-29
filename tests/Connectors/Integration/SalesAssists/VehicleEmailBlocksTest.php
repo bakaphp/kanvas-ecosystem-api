@@ -88,11 +88,32 @@ final class VehicleEmailBlocksTest extends TestCase
         $html = $this->emailTo($lead, self::LETTER);
 
         $timesShown = fn (string $model, int $photos): array => array_map(
-            fn (int $index): int => substr_count($html, basename($this->photo($model, $index))),
+            fn (int $index): int => preg_match_all(
+                '#<img src="[^"]*/' . preg_quote(basename($this->photo($model, $index)), '#') . '"#',
+                $html
+            ),
             range(0, $photos - 1)
         );
         $this->assertSame([1, 1, 1, 1, 1], $timesShown('C-Class', 5));
         $this->assertSame([1, 0, 0, 0, 0, 0], $timesShown('Civic', 6));
+    }
+
+    public function testEveryPhotoOfTheRequestedVehicleOpensAtFullSize(): void
+    {
+        $html = $this->emailTo($this->lead($this->vehicle('C-Class', 12958, photos: 5)), self::LETTER);
+
+        preg_match_all('#<a href="([^"]+)" target="_blank"[^>]*><img src="([^"]+)" alt="([^"]+)"#', $html, $links, PREG_SET_ORDER);
+        $photos = array_map(fn (int $index): string => $this->photo('C-Class', $index), range(0, 4));
+        $small = fn (string $photo): string => str_replace('1024x1024', '400x400', $photo);
+        $title = '2018 Mercedes-Benz C-Class C 300';
+
+        $this->assertSame([
+            [$photos[0], $photos[0], $title],
+            [$photos[1], $small($photos[1]), $title . ', photo 2'],
+            [$photos[2], $small($photos[2]), $title . ', photo 3'],
+            [$photos[3], $small($photos[3]), $title . ', photo 4'],
+            [$photos[4], $small($photos[4]), $title . ', photo 5'],
+        ], array_map(fn (array $link): array => array_slice($link, 1), $links));
     }
 
     public function testEveryCarLinksToItsPageOnTheCustomerSite(): void
