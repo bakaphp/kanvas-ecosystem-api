@@ -151,6 +151,19 @@ final class HeldFirstMessageBroadcastTest extends TestCase
         $this->assertWasSent($lead, $held);
     }
 
+    public function testAHeldEmailIsDroppedWhenAnAppointmentFollowsTheTextOfTheSameFirstMessage(): void
+    {
+        $lead = $this->lead();
+        $held = $this->reachOut($lead, deferDelivery: true);
+        $first = $this->reachOut($lead, deferDelivery: false);
+        $lead->markFirstAnswered(new FirstAnswer(messageId: $first->getId(), agentId: 1));
+        $this->makeAppointmentBookedInKanvas($lead, now()->addDays(2)->toDateTimeString());
+
+        $this->runDueMessage($lead, $held);
+
+        $this->assertWasDropped($lead, $held, 'appointment_booked_before_delay');
+    }
+
     public function testAHeldMessageThatIsNotAFirstMessageStillGoesOutToAnAnsweredCustomer(): void
     {
         $lead = $this->lead();
