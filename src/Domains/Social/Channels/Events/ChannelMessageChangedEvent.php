@@ -8,6 +8,8 @@ use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 use Illuminate\Foundation\Events\Dispatchable;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
 use Override;
 
 /**
@@ -31,6 +33,22 @@ abstract class ChannelMessageChangedEvent implements ShouldBroadcast, ShouldDisp
         protected ?string $entityNamespace,
         protected int|string|null $entityId,
     ) {
+    }
+
+    public static function dispatchOnChannelsOf(Message $message): void
+    {
+        /** @var Channel $channel */
+        foreach ($message->channels as $channel) {
+            static::dispatch(
+                $message->id,
+                $message->slug,
+                $channel->id,
+                $channel->slug,
+                $channel->apps_id,
+                $channel->entity_namespace,
+                $channel->entity_id,
+            );
+        }
     }
 
     /**

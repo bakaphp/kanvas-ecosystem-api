@@ -31,12 +31,14 @@ use Kanvas\Filesystem\Enums\MediaTypeEnum;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Actions\Communication\SendEmailToPeopleAction;
 use Kanvas\Guild\Customers\Actions\Communication\SendMessageToPeopleAction;
+use Kanvas\Guild\Customers\Exceptions\NothingToSendException;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Exceptions\LeadMissingContactException;
 use Kanvas\Guild\Leads\Exceptions\LeadOptedOutException;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\AgentEnum;
 use Kanvas\Templates\Repositories\TemplatesRepository;
@@ -231,6 +233,7 @@ class SendMessageToLeadAction
         $classification = match (true) {
             $exception instanceof LeadOptedOutException => 'opted_out',
             $exception instanceof LeadMissingContactException,
+            $exception instanceof NothingToSendException,
             $exception instanceof InvalidArgumentException => 'validation_failed',
             default => 'send_failed',
         };
@@ -241,7 +244,8 @@ class SendMessageToLeadAction
     protected function isExpectedLeadCondition(Throwable $exception): bool
     {
         return $exception instanceof LeadOptedOutException
-            || $exception instanceof LeadMissingContactException;
+            || $exception instanceof LeadMissingContactException
+            || $exception instanceof NothingToSendException;
     }
 
     protected function prepareFiles(Collection $files): array
@@ -755,6 +759,7 @@ class SendMessageToLeadAction
 
         $this->guardDestinationOptOut((string) $leadEmail, LeadCommunicationChannelEnum::EMAIL->value);
 
+        $blocks = LeadEmailPlaceholders::blocksFor($this->lead, $message);
         $content = new SendEmailToPeopleAction($this->lead->people)->compose(
             message: $message,
             subject: $subject,
@@ -766,7 +771,11 @@ class SendMessageToLeadAction
                 leadId: $this->lead->getId(),
                 campaignRecipientId: $this->campaignRecipient?->getId(),
                 trackOpens: true,
-                important: $this->important
+                important: $this->important,
+                blocks: array_map(
+                    fn (array $block): array => ['html' => $block['html'], 'text' => $block['text']],
+                    $blocks
+                )
             ),
             fromAgent: $this->speakingAgent,
             signatureOwner: $this->signatureOwner,
@@ -794,6 +803,7 @@ class SendMessageToLeadAction
             // No template means the mail left from the agent's own mailbox.
             from: $template === null ? $this->attemptedFrom : null,
         ) + [
+            'block_items' => array_map(fn (array $block): array => $block['items'], $blocks),
             'provider' => $this->attemptedProvider,
             'provider_message_id' => $delivery->external_id,
             'attempt_uuid' => $delivery->uuid,

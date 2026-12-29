@@ -19,6 +19,7 @@ use Kanvas\Guild\Customers\Actions\Communication\SendEmailToPeopleAction;
 use Kanvas\Guild\Customers\Actions\Communication\SendMessageToPeopleAction;
 use Kanvas\Guild\Customers\Actions\FollowPeopleOnMessageAction;
 use Kanvas\Guild\Customers\DataTransferObject\MessageRecipient;
+use Kanvas\Guild\Customers\Exceptions\NothingToSendException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\FollowLeadOnMessageAction;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
@@ -29,7 +30,9 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
+use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
+use Kanvas\Social\Channels\Events\ChannelMessageUpdatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
 use Kanvas\Social\Messages\Models\Message;
@@ -144,7 +147,7 @@ final class DeliverConversationMessageAction
             $lead->setContactStatus(LeadGroupStatusEnum::CONTACTED);
         }
 
-        $body = $this->bodyToSend($medium, $content);
+        $body = $this->bodyToSend($medium, $content, $files->isNotEmpty());
 
         $sender = new SendMessageToLeadAction($lead)->inConversationOn($connection);
 
@@ -174,7 +177,9 @@ final class DeliverConversationMessageAction
             throw $exception;
         }
 
-        new LinkDeliveryMessageAction($this->message)->execute($result);
+        $this->recordSent($content, $result);
+        // On the message by now; the result is kept with every run of the rule.
+        unset($result['block_items']);
 
         if (($result['success'] ?? true) === false) {
             // A recipient who unsubscribed with the carrier already left its own note on the lead.
@@ -265,16 +270,20 @@ final class DeliverConversationMessageAction
 
         $this->supersedeHeldDraft();
 
-        $result = $this->sendToPerson(
-            $people,
-            $recipient,
-            $this->bodyToSend($medium, $content),
-            $title ?? Str::trimToNull($this->message->message['subject'] ?? null),
-            $files,
-            $connection
-        );
+        try {
+            $result = $this->sendToPerson(
+                $people,
+                $recipient,
+                $this->bodyToSend($medium, $content, $files->isNotEmpty()),
+                $title ?? Str::trimToNull($this->message->message['subject'] ?? null),
+                $files,
+                $connection
+            );
+        } catch (NothingToSendException $exception) {
+            return $this->failed($exception->getMessage());
+        }
 
-        new LinkDeliveryMessageAction($this->message)->execute($result);
+        $this->recordSent($content, $result);
 
         if ($result['success'] === false) {
             return $result['opted_out']
@@ -361,6 +370,31 @@ final class DeliverConversationMessageAction
     }
 
     /**
+     * The placeholders' outcome goes on the message before its delivery is linked: from then on the
+     * provider's events rewrite the message, and this copy of it would undo them.
+     *
+     * @param array<string, mixed> $result
+     */
+    private function recordSent(string $content, array $result): void
+    {
+        $outcome = ($result['success'] ?? true) === false
+            ? []
+            : LeadEmailPlaceholders::outcomeIn($content, $result['block_items'] ?? []);
+
+        if ($outcome !== []) {
+            $this->message->message = [...$this->message->getMessage(), LeadEmailPlaceholders::MESSAGE_KEY => $outcome];
+            $this->message->saveQuietly();
+        }
+
+        new LinkDeliveryMessageAction($this->message)->execute($result);
+
+        if ($outcome !== []) {
+            // An accepted send is not pushed, and whoever has the conversation open still sees the placeholders.
+            ChannelMessageUpdatedEvent::dispatchOnChannelsOf($this->message);
+        }
+    }
+
+    /**
      * The agent's held draft is superseded by what was just written.
      */
     private function supersedeHeldDraft(): void
@@ -375,7 +409,7 @@ final class DeliverConversationMessageAction
      * The message as it leaves, marked as leaving: the first text of a conversation carries the
      * opt-out clause.
      */
-    private function bodyToSend(string $medium, string $content): string
+    private function bodyToSend(string $medium, string $content, bool $hasFiles): string
     {
         // A WhatsApp message written here comes back through the provider's webhook as our own;
         // the one that started it is hidden so the conversation shows it once.
@@ -386,7 +420,11 @@ final class DeliverConversationMessageAction
 
         $this->message->addTag('engagement');
 
-        return $medium === LeadCommunicationChannelEnum::SMS->value
+        // The clause alone is not a message: a text of nothing but placeholders is refused by the send,
+        // unless a file goes with it.
+        $leaves = $hasFiles || ! LeadEmailPlaceholders::isAllThereIs($content);
+
+        return $medium === LeadCommunicationChannelEnum::SMS->value && $leaves
             ? SmsOptOutNoticeService::appendIfFirstOutbound($this->channel, $content, $this->message)
             : $content;
     }
