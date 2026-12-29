@@ -24,6 +24,8 @@ class MachineDesktopService
 {
     public const int SCREENSHOT_MAX_PIXELS = 1600;
 
+    private const int BRING_FORWARD_SECONDS = 5;
+
     public function __construct(
         private readonly AgentMachine $machine,
         private readonly ?RunnerCommandService $commands = null,
@@ -63,7 +65,11 @@ class MachineDesktopService
     }
 
     /**
-     * @return array{exit_code: int, output: string}
+     * `open` succeeds as soon as macOS accepts the request, and an app opened by a background service often stays
+     * behind the one in use. So the app is brought forward (best effort: System Events may wait for a permission
+     * nobody is there to give) and the answer says which one is really in front.
+     *
+     * @return array{exit_code: int, output: string, front_app: string|null}
      */
     public function open(?string $app, ?string $target): array
     {
@@ -77,32 +83,63 @@ class MachineDesktopService
             . ($app !== null ? ' -a ' . escapeshellarg($app) : '')
             . ($target !== null ? ' ' . $this->quotedTarget($target) : '');
 
-        $output = $this->commands()->shell($command . ' 2>&1; echo "__exit:$?"', 30);
+        $output = $this->commands()->shell(
+            $command . ' 2>&1; s=$?; if [ $s = 0 ]; then sleep 1; ' . $this->bringForward($app)
+            . 'lsappinfo info -only name "$(lsappinfo front)"; fi; echo "__exit:$s"',
+            30
+        );
         $exitCode = preg_match('/__exit:(\d+)\s*$/', $output, $match) === 1 ? (int) $match[1] : 1;
 
         return [
             'exit_code' => $exitCode,
             'output' => trim((string) preg_replace('/__exit:\d+\s*$/', '', $output)),
+            'front_app' => preg_match('/"LSDisplayName"="([^"]+)"/', $output, $front) === 1 ? $front[1] : null,
         ];
     }
 
     /**
-     * A JPEG of the main display, at most SCREENSHOT_MAX_PIXELS on its long side so it stays small
+     * The name travels with one character in front, so one that starts with "-" is never read as an option.
+     */
+    private function bringForward(?string $app): string
+    {
+        if ($app === null) {
+            return '';
+        }
+
+        $script = [
+            'on run argv',
+            'set wanted to text 2 thru -1 of (item 1 of argv)',
+            'tell application "System Events" to set frontmost of (first application process whose name is wanted '
+                . 'or displayed name is wanted) to true',
+            'end run',
+        ];
+
+        return "perl -e 'alarm shift; exec @ARGV' " . self::BRING_FORWARD_SECONDS . ' osascript '
+            . implode(' ', array_map(fn (string $line): string => '-e ' . escapeshellarg($line), $script))
+            . ' ' . escapeshellarg('x' . $app) . ' >/dev/null 2>&1; sleep 1; ';
+    }
+
+    /**
+     * A JPEG of one display (1 is the main one), at most SCREENSHOT_MAX_PIXELS on its long side so it stays small
      * enough to hand to a model.
      */
-    public function screenshot(): string
+    public function screenshot(int $display = 1): string
     {
         $this->assertMacOs();
 
         $output = $this->commands()->shell(
             'f="$(mktemp -t kanvas-screen)"; '
-            . 'screencapture -x -t jpg "$f.jpg" 2>&1'
+            . 'screencapture -x -t jpg -D ' . $display . ' "$f.jpg" 2>&1'
             . ' && sips -Z ' . self::SCREENSHOT_MAX_PIXELS . ' -s formatOptions 70 "$f.jpg" >/dev/null 2>&1'
             . ' && base64 -i "$f.jpg"; s=$?; rm -f "$f" "$f.jpg"; exit $s',
             60
         );
 
         $image = base64_decode((string) preg_replace('/\s+/', '', $output), true);
+
+        if (str_contains($output, 'Invalid display specified')) {
+            throw new ValidationException($this->machine->name . ' has no display ' . $display . '.');
+        }
 
         if ($image === false || ! str_starts_with($image, "\xFF\xD8")) {
             // A service without Screen Recording permission gets "could not create image from display".

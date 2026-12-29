@@ -76,6 +76,36 @@ final class MachineDesktopToolsTest extends TestCase
         );
     }
 
+    public function testOpenSaysWhichAppIsReallyInFront(): void
+    {
+        $machine = $this->machine('office-mac');
+        $open = fn (string $front, string $app): array => new OpenOnMachineTool(
+            $this->agent(),
+            $this->user(),
+            $this->fakeCommands($machine, "\"LSDisplayName\"=\"{$front}\"\n__exit:0\n")
+        )($machine->getId(), $app);
+
+        $behind = $open('Code', 'TextEdit');
+
+        $this->assertTrue($behind['success']);
+        $this->assertSame('Code', $behind['front_app']);
+        $this->assertStringContainsString('If that is not TextEdit', (string) json_encode($behind));
+        $this->assertStringContainsString('If that is not Safari', (string) json_encode(
+            $open('Safari Technology Preview', 'Safari')
+        ));
+        $this->assertStringNotContainsString('If that is not', (string) json_encode($open('TextEdit', 'textedit')));
+    }
+
+    public function testAnotherMonitorCanBeShownToThePerson(): void
+    {
+        $machine = $this->machine('office-mac');
+        $commands = $this->fakeCommands($machine, base64_encode($this->jpeg()));
+
+        new TakeMachineScreenshotTool($this->agent(), $this->user(), $commands)($machine->getId(), 2);
+
+        $this->assertStringContainsString('-D 2 ', $commands->scripts[0]);
+    }
+
     public function testAnAppMacOsCannotFindReadsAsAFailure(): void
     {
         $machine = $this->machine('office-mac');
@@ -128,6 +158,17 @@ final class MachineDesktopToolsTest extends TestCase
         $text = json_decode($result->getText(), true);
         $this->assertTrue($text['success']);
         $this->assertNotEmpty($text['file_url'], 'the person gets a link to the screenshot');
+    }
+
+    public function testAMonitorThatDoesNotExistIsNotReportedAsAMissingPermission(): void
+    {
+        $machine = $this->machine('office-mac');
+        $commands = $this->fakeCommands($machine, "screencapture: Invalid display specified. Only 1 display.\n");
+
+        $result = new TakeMachineScreenshotTool($this->agent(), $this->user(), $commands)($machine->getId(), 4);
+
+        $this->assertStringContainsString('has no display 4', $result['error']);
+        $this->assertStringNotContainsString('Screen Recording', $result['error']);
     }
 
     public function testAScreenshotWithoutScreenRecordingPermissionSaysWhatToAllow(): void

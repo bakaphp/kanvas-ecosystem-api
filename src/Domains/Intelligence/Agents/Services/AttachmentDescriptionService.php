@@ -37,6 +37,9 @@ use Throwable;
  */
 class AttachmentDescriptionService
 {
+    /** Ends a transcript the model did not finish. */
+    public const string TRANSCRIPT_CUT = '… [truncated: the model stopped before the end of the document]';
+
     private const int MAX_DESCRIPTION_LENGTH = 600;
 
     /**
@@ -405,14 +408,23 @@ class AttachmentDescriptionService
      * back the content itself rather than a memory of it. Empty when the model could not read it.
      *
      * A long scan can outrun the model's output limit; the pages it did write are still worth having,
-     * so they are kept and marked, never passed off as the whole document.
+     * so they are kept and marked, never passed off as the whole document. A caller avoids that by asking
+     * for a few pages at a time.
      */
-    public function transcribeDocument(string $binary, string $mimeType): string
-    {
+    public function transcribeDocument(
+        string $binary,
+        string $mimeType,
+        ?int $firstPage = null,
+        ?int $lastPage = null
+    ): string {
+        $scope = $firstPage === null
+            ? 'Transcribe all the text in this document'
+            : 'Transcribe all the text on pages ' . $firstPage . ' to ' . $lastPage . ' of this document, and on no '
+                . 'other page';
         $reply = $this->reply(
             $binary,
             $mimeType,
-            'Transcribe all the text in this document, page by page, in reading order. Start each page with '
+            $scope . ', page by page, in reading order. Start each page with '
                 . '"# Page N". Write tables as rows with tab-separated cells. Do not summarize, translate or '
                 . 'correct anything. Output only the transcription.'
         );
@@ -420,7 +432,7 @@ class AttachmentDescriptionService
         $stopReason = strtolower((string) $reply?->getMetadata('stop_reason'));
 
         if ($text !== '' && in_array($stopReason, RunNeuronChatAction::OUTPUT_LIMIT_STOP_REASONS, true)) {
-            return $text . "\n… [truncated: the model stopped before the end of the document]";
+            return $text . "\n" . self::TRANSCRIPT_CUT;
         }
 
         return $text;

@@ -389,6 +389,18 @@ final class FileTextExtractor
         }
     }
 
+    /**
+     * Zero when the PDF cannot be parsed, so a caller never pages through a count nobody knows.
+     */
+    public static function pdfPageCount(string $bytes): int
+    {
+        try {
+            return count(new Parser()->parseContent($bytes)->getPages());
+        } catch (Throwable) {
+            return 0;
+        }
+    }
+
     private function extractPdf(string $bytes): string
     {
         if (! str_starts_with($bytes, '%PDF')) {
