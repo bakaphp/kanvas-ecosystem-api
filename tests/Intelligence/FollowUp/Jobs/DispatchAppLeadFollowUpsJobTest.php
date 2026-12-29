@@ -268,6 +268,63 @@ class DispatchAppLeadFollowUpsJobTest extends TestCase
         $this->assertQueued($due);
     }
 
+    #[Group('serial')]
+    public function testALeadInSupportModeWaitsTheCompanysExtraWindowAfterTheStageInterval(): void
+    {
+        Queue::fake();
+
+        $company = auth()->user()->getCurrentCompany();
+        $stage = $this->createStage(intervalMinutes: 60);
+        $silentFor = static fn (int $minutes): array => [
+            'count' => 1,
+            'last_at' => Carbon::now()->subMinutes($minutes)->toIso8601String(),
+        ];
+        $inSupport = function (int $minutes) use ($stage, $silentFor): Lead {
+            $lead = $this->createLead($stage);
+            $lead->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::SUPPORT->value);
+            $lead->set('follow_up_state', $silentFor($minutes));
+
+            return $lead;
+        };
+
+        // Past the stage's 60 minutes, inside the 60 + 120 the company asks for in support mode.
+        $waiting = $inSupport(90);
+        $due = $inSupport(200);
+        $notInSupport = $this->createLead($stage);
+        $notInSupport->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::FULL_ON->value);
+        $notInSupport->set('follow_up_state', $silentFor(90));
+
+        $company->set(IntelligenceConfigurationEnum::LEAD_FOLLOW_UP_SUPPORT_DELAY_MINUTES->value, 120);
+
+        try {
+            $this->dispatchFollowUps();
+        } finally {
+            $company->del(IntelligenceConfigurationEnum::LEAD_FOLLOW_UP_SUPPORT_DELAY_MINUTES->value);
+        }
+
+        $this->assertNotQueued($waiting);
+        $this->assertSame('too_soon', $this->latestLedgerEvent($waiting, 'lead.follow_up.skipped')->payload['reason']);
+        $this->assertQueued($due);
+        $this->assertQueued($notInSupport);
+    }
+
+    public function testWithoutTheSettingALeadInSupportModeWaitsOnlyTheStageInterval(): void
+    {
+        Queue::fake();
+
+        $stage = $this->createStage(intervalMinutes: 60);
+        $lead = $this->createLead($stage);
+        $lead->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::SUPPORT->value);
+        $lead->set('follow_up_state', [
+            'count' => 1,
+            'last_at' => Carbon::now()->subMinutes(90)->toIso8601String(),
+        ]);
+
+        $this->dispatchFollowUps();
+
+        $this->assertQueued($lead);
+    }
+
     public function testLastMessageInEitherDirectionRestartsTheStageInterval(): void
     {
         Queue::fake();
