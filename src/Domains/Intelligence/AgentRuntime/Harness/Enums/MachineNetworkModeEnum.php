@@ -16,6 +16,12 @@ enum MachineNetworkModeEnum: string
     case SSH_EXEC = 'ssh_exec';
 
     /**
+     * kanvas-agent on the machine dials out to Kanvas; everything `ssh_exec` would run over SSH rides
+     * the agent's command channel instead. No route from the API, no SSH key.
+     */
+    case RUNNER = 'runner';
+
+    /**
      * Only `private_ip` needs a port, and it is the only mode where two sessions can collide over one —
      * which is why the allocator exists on that path and nowhere else.
      */
@@ -26,6 +32,6 @@ enum MachineNetworkModeEnum: string
 
     public function isDirectlyRoutable(): bool
     {
-        return $this !== self::SSH_EXEC;
+        return $this !== self::SSH_EXEC && $this !== self::RUNNER;
     }
 }

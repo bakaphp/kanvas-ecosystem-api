@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Inventory\Variants\Repositories;
 
+use Baka\Contracts\AppInterface;
+use Baka\Contracts\CompanyInterface;
 use Baka\Traits\SearchableTrait;
+use Baka\Users\Contracts\UserInterface;
+use Illuminate\Auth\Access\AuthorizationException;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes;
 use Kanvas\Inventory\Variants\Models\Variants;
@@ -19,6 +23,22 @@ class VariantsRepository
     public static function getModel(): Variants
     {
         return new Variants();
+    }
+
+    public static function getByIdForWrite(
+        int $id,
+        CompanyInterface $company,
+        UserInterface $user,
+        ?AppInterface $app = null
+    ): Variants {
+        /** @var Variants $variant */
+        $variant = self::getById($id, $company, $app);
+
+        if (! $variant->product->isWritableBy($user)) {
+            throw new AuthorizationException('You are not allowed to modify this product');
+        }
+
+        return $variant;
     }
 
     public static function getAvailableVariant(ProductsTypes $productType, Warehouses $warehouse): Variants

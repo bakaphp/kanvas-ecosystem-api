@@ -204,8 +204,8 @@ class BoundToolResultsMiddleware extends AgentMiddleware
     }
 
     /**
-     * The turn starts at the last message a person sent; tool results carry the user role on some
-     * providers, so they are recognised by type before the role check can end the walk.
+     * The turn starts at the last message a person sent that did not join it halfway. Tool results carry
+     * the user role on some providers, so they are recognised by type before the role check can end the walk.
      *
      * @return list<ToolCall>
      */
@@ -215,7 +215,8 @@ class BoundToolResultsMiddleware extends AgentMiddleware
 
         foreach (array_reverse($history->getMessages()) as $message) {
             if (! $message instanceof ToolResultMessage) {
-                if ($message::class === UserMessage::class) {
+                if ($message::class === UserMessage::class
+                    && ! ReadsThreadInboxMiddleware::joinedRunningTurn($message)) {
                     break;
                 }
 

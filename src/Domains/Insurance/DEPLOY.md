@@ -13,6 +13,7 @@ Run once per environment, per app that sells insurance. Keep this file in sync w
 6. Set `souk_check_expired_orders = 1` on the app and keep the scheduler running (reminders, `kanvas-souk:order-finish-expired`).
 7. DOP region on the selling company, and the insurer integration (Universal Seguros credentials) on the app and company.
 8. Create the workflow rules below.
+9. Installments: `composer migrate-insurance` (creates `insurance_installments`), then re-run step 4 (seeds the four `insurance-installment-*` templates). The daily `kanvas:insurance-send-installment-reminders` (09:05) needs the scheduler; no workflow rule is involved. Policies active before this deploy have no schedule.
 
 ## Optional per-app settings
 

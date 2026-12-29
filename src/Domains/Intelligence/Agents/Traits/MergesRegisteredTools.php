@@ -19,6 +19,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasTurnContext;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\LimitsUnattendedOutreach;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\RemoteMcpToolkit;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -392,6 +393,19 @@ trait MergesRegisteredTools
         return $integration !== null && new McpConnectionService($agent, $integration)->isEnabled() ? $tool : null;
     }
 
+    private function humanFor(object $tool): ?Users
+    {
+        if ($tool instanceof RequiresPersonPresent) {
+            return method_exists($this, 'personAtKeyboard') ? $this->personAtKeyboard() : null;
+        }
+
+        if (method_exists($this, 'requestingHuman')) {
+            return $this->requestingHuman();
+        }
+
+        return property_exists($this, 'user') ? $this->user : null;
+    }
+
     /**
      * Tools using HasKanvasContext take their tenant context via a withContext() setter, not the
      * constructor — so a registry-resolved instance (especially the no-arg path) would otherwise be
@@ -428,9 +442,7 @@ trait MergesRegisteredTools
         // the @mention and channel surfaces the actor IS the agent's own user — passing that would
         // let whoever mentions the agent inherit its admin rights.
         if (in_array(GuardsAdminForTool::class, $uses, true)) {
-            $human = method_exists($this, 'requestingHuman')
-                ? $this->requestingHuman()
-                : (property_exists($this, 'user') ? $this->user : null);
+            $human = $this->humanFor($tool);
 
             if ($human instanceof Users) {
                 $tool->forRequestingUser($human);
@@ -440,12 +452,7 @@ trait MergesRegisteredTools
         // A self-service tool acts AS the caller, so it needs the same human the admin guard needs —
         // withContext() above carried actingUser(), which on a SystemUserAgent is the agent itself.
         if (in_array(HasConversationHuman::class, $uses, true)) {
-            $human = method_exists($this, 'requestingHuman')
-                ? $this->requestingHuman()
-                : (property_exists($this, 'user') ? $this->user : null);
-            if ($tool instanceof RequiresPersonPresent) {
-                $human = method_exists($this, 'personAtKeyboard') ? $this->personAtKeyboard() : null;
-            }
+            $human = $this->humanFor($tool);
 
             if ($human instanceof Users) {
                 $tool->forConversationHuman($human);
@@ -456,6 +463,7 @@ trait MergesRegisteredTools
             $tool->withTurn(
                 method_exists($this, 'getThreadId') ? $this->getThreadId() : null,
                 method_exists($this, 'currentTurnId') ? $this->currentTurnId() : null,
+                method_exists($this, 'personSaid') ? $this->personSaid() : null,
             );
         }
 
@@ -464,6 +472,10 @@ trait MergesRegisteredTools
             && method_exists($this, 'conversationRecord')
         ) {
             $tool->withConversationRecord($this->conversationRecord());
+        }
+
+        if (in_array(LimitsUnattendedOutreach::class, $uses, true)) {
+            $tool->onUnattendedTurn(method_exists($this, 'isUnattendedTurn') && $this->isUnattendedTurn());
         }
 
         // The record in scope can't come from toolDependencyCandidates() by type (Apps/Companies/Users

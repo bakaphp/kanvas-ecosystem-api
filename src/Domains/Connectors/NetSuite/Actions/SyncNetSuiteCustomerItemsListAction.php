@@ -114,8 +114,7 @@ class SyncNetSuiteCustomerItemsListAction
 
     /**
      * A price the customer no longer has in NetSuite must leave their channel, or it keeps winning over the
-     * default price forever. The rows are detached, not soft-deleted: `Variants::channels()` reads the pivot
-     * without the `is_deleted` filter, so a soft-deleted row would still price the variant.
+     * default price forever.
      */
     protected function removePricesNoLongerListed(ChannelModel $channel, array $listedVariantIds): int
     {

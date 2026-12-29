@@ -11,6 +11,8 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\DismissWaitingCustomerPoTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListWaitingCustomerPosTool;
+use Kanvas\Notifications\Channels\KanvasDatabase;
+use Kanvas\Notifications\Models\Notifications;
 use Kanvas\Scribe\Bills\Models\Bill;
 use Kanvas\Scribe\PdfIngest\Actions\ProcessAccountingPdfAction;
 use Kanvas\Scribe\PdfIngest\Actions\RouteCustomerPoAction;
@@ -59,6 +61,29 @@ class CustomerPoInboxTest extends TestCase
     {
         $this->tearDownCustomerPoTenant();
         parent::tearDown();
+    }
+
+    public function testAPoThatNeedsAPersonIsStoredInTheAppAndOtherNoticesAreMailOnly(): void
+    {
+        $needsReview = new CustomerPoIntakeNotification(
+            $this->seller,
+            CustomerPoIntakeNotification::NEEDS_REVIEW,
+            'A PO needs your review',
+            ['Which client is it?'],
+        );
+        $received = new CustomerPoIntakeNotification($this->seller, CustomerPoIntakeNotification::RECEIVED, 'New PO: SO-1');
+
+        $this->assertSame(['mail', 'database'], $needsReview->channels());
+        $this->assertSame(['mail'], $received->channels());
+
+        new KanvasDatabase()->send($this->user, $needsReview);
+
+        $stored = Notifications::query()
+            ->where('users_id', $this->user->getId())
+            ->where('companies_id', $this->seller->getId())
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertSame('A PO needs your review. Which client is it?', $stored->content);
     }
 
     public function testAPdfPoBecomesASalesOrderAndTheOwnerIsTold(): void
@@ -509,6 +534,7 @@ class CustomerPoInboxTest extends TestCase
             CustomerPoIntakeNotification::class,
             fn (CustomerPoIntakeNotification $mail): bool => $mail->getData()['kind']
                 === CustomerPoIntakeNotification::NEEDS_REVIEW
+                && $mail->channels() === ['mail', 'database']
         );
     }
 

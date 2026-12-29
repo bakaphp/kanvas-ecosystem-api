@@ -204,7 +204,7 @@ class RunLaravelAgentChatAction
             }
         }
 
-        $overBudget = $budget->skippedNote();
+        $overBudget = $budget->takeSkippedNote();
         if ($overBudget !== null) {
             $promptBlocks[] = $overBudget;
         }

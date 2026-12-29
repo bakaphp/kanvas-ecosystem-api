@@ -38,6 +38,7 @@ class CustomerPoDocumentAgent extends KanvasLaravelAgent implements HasProviderO
         - quantity: the number in the quantity column, and quantity_unit: its label as written ("box - 3 items");
         - unit_price and line_total as numbers.
         A line whose quantity cannot be read gets no quantity. Totals, subtotals and notes are not lines.
+        A table may come with its column titles missing or in a single cell: tell the columns apart by their values.
 
         {$this->headerInstructions()}
         PROMPT;
@@ -66,6 +67,7 @@ class CustomerPoDocumentAgent extends KanvasLaravelAgent implements HasProviderO
                 'unit_price' => $schema->number(),
                 'line_total' => $schema->number(),
             ]))->required(),
+            'po_total' => $schema->number()->description('The total printed on the PO for all its lines.'),
             ...$this->headerSchema($schema),
         ];
     }

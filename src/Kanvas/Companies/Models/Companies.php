@@ -732,8 +732,9 @@ class Companies extends BaseModel implements CompanyInterface, Customer, Exposes
     }
 
     /**
-     * Holidays are left out on purpose: the AI-mode and first-message gates that call this run on a
-     * holiday as on any other day.
+     * A holiday the company closes for is outside working hours, so the AI-mode and first-message
+     * gates that call this take the closed-hours setting on it. The company stays open on the
+     * holidays it lists in `working_holiday_days`.
      */
     public function isWithinWorkingHours(Carbon $now): bool
     {
@@ -743,7 +744,7 @@ class Companies extends BaseModel implements CompanyInterface, Customer, Exposes
             throw new InvalidArgumentException('Working days schedule is not set or invalid for company ID: ' . $this->getId());
         }
 
-        return $hours->isOpenAt($now, honourHolidays: false);
+        return $hours->isOpenAt($now);
     }
 
     public function isAIEnabled(): bool

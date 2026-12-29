@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\LimitsUnattendedOutreach;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -25,14 +26,14 @@ use Throwable;
 class SendSmsTool extends Tool
 {
     use ConfirmsLeadOutsideConversation;
+    use LimitsUnattendedOutreach;
     use ResolvesLeadForTool;
 
     protected string $name = 'send_lead_sms';
 
     protected ?string $description = 'LEADS ONLY: requires a lead_id. Send one SMS to the phone already stored on that lead. '
         . 'Use this only after the complete customer-facing message is ready. Call it at most once per message. '
-        . 'The recipient cannot be supplied or changed. For email, use send_lead_email.'
-        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
+        . 'The recipient cannot be supplied or changed. For email, use send_lead_email.';
 
     public function __construct(
         private readonly ?Closure $sender = null,
@@ -81,11 +82,6 @@ class SendSmsTool extends Tool
         }
         $lead = $result;
 
-        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'text this customer');
-        if ($unconfirmed !== null) {
-            return $unconfirmed;
-        }
-
         if ((bool) $lead->get('do_not_contact')) {
             return [
                 'status' => 'error',
@@ -99,6 +95,18 @@ class SendSmsTool extends Tool
                 'status' => 'error',
                 'message' => 'This lead has no deliverable phone number or has opted out. Do not send the message.',
             ];
+        }
+
+        $outreach = $this->unattendedOutreachTo($lead);
+        $refusal = $outreach?->refusal($message, $contact->value);
+        if ($refusal !== null) {
+            return ['status' => 'error', 'message' => $refusal];
+        }
+
+        // Last, so the person's one-use yes is not spent on a message another check then turns down.
+        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'text this customer');
+        if ($unconfirmed !== null) {
+            return $unconfirmed;
         }
 
         try {
@@ -125,6 +133,7 @@ class SendSmsTool extends Tool
             'SMS sent to the prospect: ' . $message,
             'agent-sms',
         );
+        $outreach?->tellTheOwnerWhenDue();
 
         return [
             'status' => 'success',

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Queries;
 
+use Baka\Support\DateHelper;
 use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Orders\Actions\ExportOrderPaymentsAction;
 use Kanvas\Souk\Orders\Actions\ExportPaymentsFinancialReportAction;
 use Kanvas\Souk\Orders\Actions\GetOrderCommissionStatsAction;
@@ -18,15 +20,22 @@ use Kanvas\Souk\Orders\DataTransferObject\PaymentsFinancialReport;
 use Kanvas\Souk\Orders\Enums\OrderStatsExcludeModeEnum;
 use Kanvas\Souk\Orders\Services\OrderProviderScopeService;
 use Kanvas\Users\Models\Users;
+use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class OrderStatsQuery
 {
-    public function getOrderStats(mixed $root, array $args, GraphQLContext $context, ResolveInfo $resolveInfo): array
-    {
+    public function getOrderStats(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $resolveInfo
+    ): array {
         $app = app(Apps::class);
+        $this->assertCanReadAppOrders($app);
 
         $input = $args['input'];
+        $this->assertValidPeriod($input);
         $initialStates = $input['initialStates'] ?? [];
         $finalStates = $input['finalStates'] ?? [];
         $currentCountStates = $input['currentCountStates'] ?? [];
@@ -72,11 +81,17 @@ class OrderStatsQuery
         return $orderStats;
     }
 
-    public function getPaymentStats(mixed $root, array $args, GraphQLContext $context, ResolveInfo $resolveInfo): array
-    {
+    public function getPaymentStats(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $resolveInfo
+    ): array {
         $app = app(Apps::class);
+        $this->assertCanReadAppOrders($app);
 
         $input = $args['input'];
+        $this->assertValidPeriod($input);
         $paidStates = $input['paidStates'] ?? ['paid'];
         $variantId = $input['variantId'] ?? null;
         $productId = isset($input['productId']) ? (int) $input['productId'] : null;
@@ -143,10 +158,16 @@ class OrderStatsQuery
         )->execute();
     }
 
-    public function exportPayments(mixed $root, array $args, GraphQLContext $context, ResolveInfo $resolveInfo): array
-    {
+    public function exportPayments(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $resolveInfo
+    ): array {
         $app = app(Apps::class);
+        $this->assertCanReadAppOrders($app);
         $input = $args['input'];
+        $this->assertValidPeriod($input);
 
         /** @var Users $user */
         $user = auth()->user();
@@ -171,6 +192,8 @@ class OrderStatsQuery
     public function exportFinancialReport(mixed $root, array $args): array
     {
         $app = app(Apps::class);
+        $this->assertCanReadAppOrders($app);
+        $this->assertValidPeriod($args['input']);
         $user = auth()->user();
 
         return new ExportPaymentsFinancialReportAction(
@@ -182,6 +205,29 @@ class OrderStatsQuery
                 $args['metadata'] ?? [],
             ),
         )->execute();
+    }
+
+    /**
+     * Without the provider model nothing narrows these reports, they cover every order in the app.
+     */
+    private function assertCanReadAppOrders(Apps $app): void
+    {
+        if ($app->get('B2B_MAIN_COMPANY_ID') === null && ! auth()->user()->isAdmin()) {
+            throw new AuthorizationException('Only an admin can read the order reports of this app.');
+        }
+    }
+
+    private function assertValidPeriod(array $input): void
+    {
+        if (isset($input['timezone']) && DateHelper::validTimezone($input['timezone']) === null) {
+            throw new ValidationException('The timezone is not valid.');
+        }
+
+        foreach (['date', 'startDate', 'endDate', 'baseDate'] as $field) {
+            if (isset($input[$field]) && strtotime($input[$field]) === false) {
+                throw new ValidationException("The {$field} is not a valid date.");
+            }
+        }
     }
 
     /**

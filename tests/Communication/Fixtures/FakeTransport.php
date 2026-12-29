@@ -11,6 +11,7 @@ use Kanvas\Communication\Messages\DataTransferObject\ConversationRef;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Messages\Models\Message;
 use Throwable;
 
@@ -22,6 +23,9 @@ final class FakeTransport implements Transport
     public ?TransportResult $sendResult = null;
     public ?Throwable $sendException = null;
     public ?TransportResult $lookupResult = null;
+
+    /** Files a text under the slug every real SMS provider uses, the one a contact is recognised by. */
+    public bool $usesSmsSlug = false;
 
     public function send(Delivery $delivery, Content $content): TransportResult
     {
@@ -51,7 +55,9 @@ final class FakeTransport implements Transport
             provider: FakeProvider::slug(),
             accountKey: $connection->account_key,
             thread: $address,
-            channelSlug: 'fake-' . preg_replace('/\D/', '', $address),
+            channelSlug: $this->usesSmsSlug
+                ? SessionChannelService::createChannelSlug('sms', $address)
+                : 'fake-' . preg_replace('/\D/', '', $address),
             messageVerb: 'fake-sms'
         );
     }

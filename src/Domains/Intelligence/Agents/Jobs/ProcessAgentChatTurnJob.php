@@ -10,23 +10,21 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Filesystem\Models\Filesystem;
-use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
-use Kanvas\Intelligence\Agents\Events\AgentChatCancelledEvent;
-use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
-use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
-use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\Agents\Actions\Chat\AnswerThreadInboxAction;
+use Kanvas\Intelligence\Agents\Actions\Chat\AnswerUserChatMessagesAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\AgentThreadInboxService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
-use Throwable;
 
 /**
  * Runs one chat turn off the request thread: a turn that fans out over a list costs an LLM
  * round-trip per item and dies on the 120s request cap as a 504, while a worker gets 3750s.
- * The kernel still persists and broadcasts, so the client sees it exactly as on the sync path.
+ * The kernel still persists and broadcasts, so the client sees it exactly as on the sync path. A
+ * message sent while the chat's last turn still runs waits in the thread's inbox.
  *
  * Media rides as URLs + Filesystem ids, not a Spatie DTO — see the "never queue a Spatie Data DTO
  * holding Eloquent models" rule in CLAUDE.md.
@@ -58,6 +56,7 @@ class ProcessAgentChatTurnJob implements ShouldQueue
         public readonly array $attachmentIds = [],
         public readonly ?int $currentLeadId = null,
         public readonly bool $streams = false,
+        public readonly ?string $requestId = null,
     ) {
         $this->onQueue('agent-chat');
     }
@@ -66,73 +65,33 @@ class ProcessAgentChatTurnJob implements ShouldQueue
     {
         $this->overwriteAppService($this->app);
 
-        try {
-            $kernel = new AgentChatKernel(
-                agent: $this->agent,
-                session: $this->session,
-                message: $this->message,
-                user: $this->user,
-                images: $this->images,
-                attachments: $this->resolveAttachments(),
-                currentLead: $this->resolveCurrentLead(),
-                documents: $this->documents,
-                // Only userChat queues this job, and its reply lands in the admin chat.
-                rendersArtifacts: true,
-                // A turn queued before this property existed unserializes without it, and reading an
-                // uninitialized typed property fails the turn; `??` reads it safely.
-                streams: $this->streams ?? false,
-            );
-            $reply = $kernel->execute();
-        } catch (AgentReplySkippedException) {
-            // A deactivated agent is not a failed turn, so the chat gets no error banner — it simply
-            // never answers. report() would be a no-op here anyway, but the event would not.
-            return;
-        } catch (AgentTurnCancelledException) {
-            AgentChatCancelledEvent::dispatch($this->agent, $this->session->uuid);
-
-            return;
-        } catch (Throwable $e) {
-            report($e);
-
-            AgentChatFailedEvent::dispatch(
-                $this->agent,
-                $this->session->uuid
-            );
-
-            return;
-        }
-
-        // Outside the try: the turn has already been saved and shown, so a failure to queue the follow-up
-        // must not tell the chat that this turn failed.
-        ContinueAgentTurnJob::dispatchIfCutShort($kernel, $reply);
-    }
-
-    /**
-     * @return list<Filesystem>
-     */
-    private function resolveAttachments(): array
-    {
-        if ($this->attachmentIds === []) {
-            return [];
-        }
-
-        return Filesystem::query()
-            ->fromApp($this->app)
-            ->whereIn('id', $this->attachmentIds)
-            ->get()
-            ->all();
-    }
-
-    private function resolveCurrentLead(): ?Lead
-    {
-        if ($this->currentLeadId === null) {
-            return null;
-        }
-
-        return Lead::getByIdFromCompanyApp(
-            $this->currentLeadId,
-            $this->agent->company,
-            $this->app
+        $inbox = new AgentThreadInboxService($this->session->uuid, $this->agent->getId());
+        $inbox->push(
+            $this->inboxGroup(),
+            [
+                'agent_id' => $this->agent->getId(),
+                'session_id' => $this->session->getId(),
+                'user_id' => $this->user->getId(),
+                'message' => $this->message,
+                'images' => $this->images,
+                'documents' => $this->documents,
+                'attachment_ids' => $this->attachmentIds,
+                'lead_id' => $this->currentLeadId,
+                // A turn queued before these properties existed unserializes without them, and reading an
+                // uninitialized typed property fails the turn; `??` reads them safely.
+                'streams' => $this->streams ?? false,
+                'request_id' => $this->requestId ?? null,
+            ]
         );
+
+        new AnswerThreadInboxAction($this->app, $inbox, AnswerUserChatMessagesAction::class)->execute();
+    }
+
+    /** A coding chat reads its commands at the start of a message: joined to another one, `/stop` is lost. */
+    private function inboxGroup(): string
+    {
+        return CodingChatSettingEnum::isEnabledFor($this->agent)
+            ? (string) Str::ulid()
+            : $this->user->getId() . ':' . (string) $this->currentLeadId;
     }
 }

@@ -25,6 +25,8 @@ class CreateDiscountAction
     {
         $isCredit = $this->isAutoAppliedCredit();
 
+        new AssertDiscountFreeShippingRuleAction($this->app, $this->company, $this->data)->execute();
+
         if ($isCredit && $this->data->value <= 0) {
             throw new ValidationException('A credit must be greater than zero');
         }
@@ -63,6 +65,7 @@ class CreateDiscountAction
             'is_active' => $this->data->is_active,
             'usage_limit' => $this->data->usage_limit ?? null,
             'is_one_per_customer' => $this->data->is_one_per_customer,
+            'free_shipping_rule_id' => $this->data->free_shipping_rule_id,
         ];
     }
 

@@ -66,6 +66,14 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   channel) and is answered about the person's newest open lead
   (`AIAssistAgentResponderAction::currentLead()`). What the leads' channels already hold is copied
   each time the person's channel is opened (`copyLeadsHistory()`), never per message.
+- **Which agent a channel is opened under** comes from `CompanySalesAgentLocatorService`. Customer
+  channels: the agent `sales_assist_agent_name` names, `sales_agent_id`, "Sally", then the company's
+  `SalesAgent`. AI Assist: `ai_assist_agent`, the company's `SalesManagerAgent`, then the customer's
+  agent. The type comes last for customers because many companies have Sally on an older one, next to
+  helpers of the new one. The two are independent: AI Assist opens with no sales agent.
+- **Communication setup** honours the company's chosen sales agent (`sales_assist_agent_name`,
+  then `sales_agent_id`). If neither resolves, setup looks for "Sally" and copies the app's
+  template if needed. Setup never selects an agent by type.
 - **A message on a second channel is attached, not posted.** `Channel::attachMessage()` is the one
   way: no rule, no announcement, the last message stays. `Channel::addMessage()`, the lead and
   person conversation services and the AI Assist copy all go through it.
@@ -86,11 +94,13 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   named whatever vendor carries them. A mark whose contact is gone fails the delivery; it is never
   sent to another address.
 - **The conversation a person last used is remembered on the person and on their active lead**
-  (`guild_prefered_channel_uuid` and `guild_last_channel_used`, through
+  (`guild_prefered_channel_uuid` and `guild_last_contact_used`, through
   `Guild\Customers\Services\ChannelPreferenceService::rememberChannelUsed()`): the person first, then
   the lead the message is about, else their active lead. The person's preferred channel is that
-  conversation; **the lead's is always one of the lead's own channels** (same address, else its first
-  on the same medium), because the reply box selects among those. An inbound message makes the
+  conversation; `guild_last_contact_used` is the id of the person's contact it is held on, found by
+  the conversation's slug and left as it was when no contact of theirs has that address. **The lead's
+  preferred channel is always one of the lead's own channels** (same address, else its first on the
+  same medium), because the reply box selects among those. An inbound message makes the
   lead's channel the person's conversation, so a lead left with no SMS or email channel gets one
   opened with the same slug; a conversation lookup by slug therefore takes the person's first. On
   another medium the lead keeps the preference it had. No caller writes it. `ReceiveMessageAction`
@@ -193,7 +203,8 @@ when the company has no default connection for email — a connected provider al
 - `EmailComposer` turns a delivery into the email (subject, template, signature, copies) for every
   email transport. A transport only decides how it leaves; never compose in one.
 - The signature is built by `CompanyEmailSignature` from the company's own name, address, phone and
-  website, for the person named in `signatureUserId`; when the email asks for `companySignature`, the
+  website, for the person named in `signatureUserId` (their own `phone_number` is the phone shown, the
+  company's only when they have none); when the email asks for `companySignature`, the
   company's agent user (`ai-agent-user-id`, a member of the company) signs for the agents and the
   template gets `signature = false`, so a template must gate its own sign-off on `signature`. A company with several
   lots keeps the `email_signature` setting (a map of lots keyed by tag slug, plus `default`): the lot
@@ -453,6 +464,7 @@ starts no run at all; all of an entry's conditions must hold.
 | Leads: deliver a person's reply (`Guild\Leads\Activities\DeliverHumanReplyActivity`) | `updated` on the Channel, condition `from_human == true` | none: a person's message on a conversation channel (never the default or an internal one) |
 | Agents: answer on the AI Assist channel (`Intelligence\Agents\Activities\RespondOnAiAssistChannelActivity`) | `updated` on the Channel, conditions `from_human == true` and `name == 'AI Assist'` | the agent the channel's session was opened with |
 | Agents: reach out to new leads (`Intelligence\Agents\Activities\ReachOutToNewLeadActivity`) | `created` on the Lead | the agent's `reach_out_config` column: `new_leads`, with `lead_source_allowlist` beside it (`Agent::forNewLeads()`) |
+| Leads: tell the managers the AI answered first (`Guild\Leads\Activities\NotifyManagersOfFirstAnswerActivity`) | `lead-first-answered` on the Lead | the company setting `ai_stop_the_clock_notifications_enabled` |
 | Agents: apply a lead's AI mode (`Intelligence\Triggers\Activities\ApplyLeadAiModeActivity`) | `trigger-ai` on the Lead | an active agent serves the company |
 | Agents: describe the files of a message (`Intelligence\Agents\Activities\DescribeMessageFilesActivity`) | `attach-file` on the Message | an active agent serves the company, the file was not sent by an agent, and the app has not set `agent_attachment_descriptions_enabled = 0` |
 | Knowledge: index an agent's documents (`Intelligence\Knowledge\Activities\IndexAgentDocumentsActivity`) | `attach-file` on the Agent | the app has a knowledge base |
@@ -480,9 +492,12 @@ starts no run at all; all of an entry's conditions must hold.
   fires `agent-reached-out` on the lead with `agent_id`, `message_id`, `message_ids_sent` and
   `message_ids_scheduled`, and nothing when the result reached nobody. What a CRM does about it is an
   activity its integration declares in `defaultRules()`, so only a company with that integration gets
-  it: eLead's `StopResponseClockActivity`, and SalesAssist's `RecordAgentReachOutActivity` (the
+  it: SalesAssist's `RecordAgentReachOutActivity` (the
   legacy per-protocol channels) for every dealer CRM through `DeclaresSalesAssistPullRules`. The
   reach-out names no vendor.
+- The first message we send on a lead, from the AI or a person, is `lead-first-answered`
+  (`RecordFirstAnswerAction`, see [Guild/Leads/CLAUDE.md](../Guild/Leads/CLAUDE.md) → "First answer"):
+  it is what stops eLead's and VinSolutions' response clock.
 - The customer's first reply on a lead is `customer-responded` (`Lead::announceCustomerResponded()`,
   see [Guild/Leads/CLAUDE.md](../Guild/Leads/CLAUDE.md) → "Contacted is two fields"), declared the
   same way: VinSolutions' `LogCustomerRespondedActivity` logs it as a contacted call.

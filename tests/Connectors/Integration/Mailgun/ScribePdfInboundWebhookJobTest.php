@@ -21,6 +21,7 @@ use Kanvas\Scribe\SalesOrders\Intake\Jobs\ReceiveCustomerPoTextJob;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Actions\ProcessWebhookAttemptAction;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Kanvas\Workflow\Models\WorkflowAction;
 use Tests\TestCase;
 
@@ -66,6 +67,30 @@ class ScribePdfInboundWebhookJobTest extends TestCase
                 'action_id' => $action->getId(),
                 'configuration' => ['scribe_pdf_inbox' => true],
             ]);
+    }
+
+    public function test_the_po_inbox_receiver_uses_the_pdf_ingest_queue(): void
+    {
+        $this->makePoInbox();
+        $webhookCall = $this->makeWebhookCall(['stripped-text' => 'Please send 10 boxes.']);
+        Queue::fake();
+
+        dispatch(new ScribePdfInboundWebhookJob($webhookCall));
+
+        Queue::assertPushedOn('scribe-pdf-ingest', ScribePdfInboundWebhookJob::class);
+    }
+
+    public function test_the_accounting_inbox_receiver_stays_on_the_default_queue(): void
+    {
+        $webhookCall = $this->makeWebhookCall(['stripped-text' => 'Please send 10 boxes.']);
+        Queue::fake();
+
+        $job = new ScribePdfInboundWebhookJob($webhookCall);
+        dispatch($job);
+
+        $this->assertNull($job->queue);
+        Queue::assertPushed(ScribePdfInboundWebhookJob::class);
+        Queue::assertNotPushed(ScribePdfInboundWebhookJob::class, fn ($job, $queue) => $queue === 'scribe-pdf-ingest');
     }
 
     public function test_a_receiver_not_flagged_as_the_accounting_inbox_creates_nothing(): void
@@ -343,14 +368,16 @@ class ScribePdfInboundWebhookJobTest extends TestCase
         $this->receiver->saveOrFail();
     }
 
+    private function makeWebhookCall(array $payload): ReceiverWebhookCall
+    {
+        $request = Request::create('https://localhost/v1/receiver/' . $this->receiver->uuid, 'POST', $payload);
+
+        return new ProcessWebhookAttemptAction($this->receiver, $request)->execute();
+    }
+
     private function runWebhookJob(array $payload): array
     {
-        $request = Request::create(
-            'https://localhost/v1/receiver/' . $this->receiver->uuid,
-            'POST',
-            $payload,
-        );
-        $webhookRequest = new ProcessWebhookAttemptAction($this->receiver, $request)->execute();
+        $webhookRequest = $this->makeWebhookCall($payload);
 
         Queue::fake();
 

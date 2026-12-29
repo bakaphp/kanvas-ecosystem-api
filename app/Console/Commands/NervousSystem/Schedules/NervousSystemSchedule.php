@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\NervousSystem\Schedules;
 
 use App\Console\Commands\Intelligence\Agents\DailyAgentConfigBackupCommand;
+use App\Console\Commands\Intelligence\Usage\CheckDailyBudgetsCommand;
 use App\Console\Commands\Intelligence\Usage\CollectAgentDeploymentUsageCommand;
 use App\Console\Commands\Intelligence\Usage\CollectAgentSessionTranscriptsCommand;
 use App\Console\Commands\Intelligence\Usage\RollupLocalAgentUsageCommand;
@@ -39,6 +40,7 @@ final class NervousSystemSchedule
      *
      * ── Sub-hourly (interval-based, TZ-irrelevant) ────────────────────
      *   every 5m   DetectStalledPlanTasks    (idempotent ledger sweep)
+     *   every 5m   CheckDailyBudgets         (only tenants with a budget)
      *   every 10m  CheckAgentRuntimeHealth   (per-deployment SSH ping)
      *
      * ── Hourly, staggered to avoid :00 thundering herd ────────────────
@@ -99,7 +101,7 @@ final class NervousSystemSchedule
             ->withoutOverlapping(5)
             ->runInBackground();
 
-        // A chat silent for three minutes while the work it asked for runs hears that it is still
+        // A chat silent for ten minutes while the work it asked for runs hears that it is still
         // running, in apps with `agent_still_working_updates_enabled`. Pure dispatcher, one cheap job per
         // chat; the job's own silence check paces it.
         $schedule->command(PostStillWorkingUpdatesCommand::class)
@@ -111,6 +113,10 @@ final class NervousSystemSchedule
         // so a 5-min lag on the recovery costs nothing; the row's own 2-min age guard keeps it off
         // outcomes whose dispatch simply has not run yet.
         $schedule->command(RedeliverChildOutcomesCommand::class)
+            ->everyFiveMinutes()
+            ->withoutOverlapping(15);
+
+        $schedule->command(CheckDailyBudgetsCommand::class)
             ->everyFiveMinutes()
             ->withoutOverlapping(15);
 

@@ -25,6 +25,16 @@ trait MovesLeadAppointment
     use GuardsOwnerCalendarForTool;
 
     /**
+     * The booked time in words, in the time's own timezone (the company's): "Tuesday, December 15 at
+     * 2:30 PM". The agent confirms with this instead of working out the weekday, which it got wrong.
+     * English: the tool doesn't know the agent's language, and the agent says it in its own.
+     */
+    protected static function spokenTime(Carbon $start): string
+    {
+        return $start->format('l, F j \\a\\t g:i A');
+    }
+
+    /**
      * @return array<string, mixed>
      */
     protected function moveAppointment(
@@ -129,6 +139,7 @@ trait MovesLeadAppointment
                 return $this->appointmentSaved([
                     'status' => 'success',
                     'lead_id' => $lead->getId(),
+                    'booked_time_spoken' => self::spokenTime($start),
                     'event' => [
                         'id' => $event->getId(),
                         'uuid' => $event->uuid,

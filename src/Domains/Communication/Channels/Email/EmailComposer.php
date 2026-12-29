@@ -120,7 +120,13 @@ final class EmailComposer
         $saved = $this->options->signatureUserId !== null && ! $isBuiltFromCompany
             ? UserEmailSignature::fromUser($signer, $company)
             : null;
-        $this->signature = $saved ?? CompanyEmailSignature::for($company, $signer, $this->lotTagSlugs($signer));
+        $this->signature = $saved ?? CompanyEmailSignature::for(
+            $company,
+            $signer,
+            $this->lotTagSlugs($signer),
+            // A person signs with their own phone; the agents' signer keeps the company's.
+            signerPhoneFirst: $this->options->signatureUserId !== null
+        );
         $this->signatureResolved = true;
 
         return $this->signature;

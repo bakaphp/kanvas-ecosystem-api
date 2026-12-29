@@ -10,16 +10,19 @@ use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Events\PlanBroadcast;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Services\BlockOutcomeDeliveryService;
+use Kanvas\NervousSystem\Plan\Support\AnsweringTurn;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Throwable;
 
 /**
  * Close the delegation loop at the PLAN level: when a plan a PM handed off finishes, wake the PM —
- * and when its last task finishes but the worker leaves the plan open, wake it then.
+ * and when its last task finishes, or all that is left is blocked, but the worker leaves the plan open,
+ * wake it then.
  *
  * Nothing else covers it. `WakeAgentOnPlanChangeListener` wakes the plan's OWN agent and skips tasks
  * assigned to it — and delegating a whole plan makes the worker that agent, so every task wake is
@@ -33,6 +36,16 @@ class WakeProjectManagerOnPlanOutcomeListener
 
     public function handle(PlanBroadcast $event): void
     {
+        if ($this->leftThePlanStuck($event)) {
+            if (AnsweringTurn::tellsTheAskerOf($event->plan, $event->plan->agentAwaitingIt())) {
+                return;
+            }
+
+            ReportStuckPlanJob::schedule($event->plan, $event->plan->agent);
+
+            return;
+        }
+
         // A worker records its own result as a sync (RunTaskWorkerJob), so that is how most delegated
         // tasks finish. The wake goes to the creator, never the agent that wrote the change, so a sync
         // cannot loop it back on itself here.
@@ -50,6 +63,13 @@ class WakeProjectManagerOnPlanOutcomeListener
 
         [$project, $creator] = $target;
         $plan = $event->plan;
+
+        if (! $finishedEveryTask && AnsweringTurn::tellsTheAskerOf($plan, $creator)) {
+            $this->leaveItToTheReply($plan);
+
+            return;
+        }
+
         // The creator answers the person who asked in their conversation: work it handed off, or a plan
         // it created from that conversation on a board it runs itself.
         $answersTheAsker = $creator->is($plan->createdByAgent)
@@ -118,6 +138,25 @@ class WakeProjectManagerOnPlanOutcomeListener
         }
     }
 
+    /** The creator made this change itself and is about to say so, so the alerts must not say it as well. */
+    private function leaveItToTheReply(Plan $plan): void
+    {
+        AnsweringTurn::leaveToTheReply($plan);
+
+        if ($plan->status === PlanStatusEnum::DONE->value) {
+            $plan->rememberAnswerIsComing();
+
+            return;
+        }
+
+        $delivery = new BlockOutcomeDeliveryService($plan);
+        $cycle = $plan->status === PlanStatusEnum::BLOCKED->value ? $delivery->currentCycleId() : null;
+
+        if ($cycle !== null) {
+            $delivery->reserveForCreator($cycle, blockedByIt: true);
+        }
+    }
+
     private function isPlanOutcome(PlanBroadcast $event): bool
     {
         // Every other PlanBroadcast listener drops REJECTED, so if this one does too a human turning
@@ -176,22 +215,28 @@ class WakeProjectManagerOnPlanOutcomeListener
             && $plan->everyTaskFinished();
     }
 
+    /** A task just ended and all that is left on the open plan is blocked, a status change the plan never makes. */
+    private function leftThePlanStuck(PlanBroadcast $event): bool
+    {
+        $task = $event->task;
+
+        return $event->changeType === PlanChangeTypeEnum::TASK_STATUS_CHANGED
+            && $task !== null
+            && $task->parent_task_id === null
+            && in_array((string) $task->status, TaskStatusEnum::terminalStatusValues(), true)
+            && (string) $task->status !== (string) $event->previousStatus
+            && $event->plan->isStuck();
+    }
+
     /**
-     * Who should hear about this plan: the agent that asked for it, preferred over the project's
-     * current PM. That is right for a plan whose project has since changed hands, and it is the only
-     * answer that exists when the creator delegated outside a project.
-     *
      * @return array{0: Project, 1: Agent}|null
      */
     private function wakeTarget(PlanBroadcast $event): ?array
     {
         $plan = $event->plan;
-        $project = $plan->project;
+        $creator = $plan->agentAwaitingIt();
 
-        /** @var Agent|null $creator */
-        $creator = $plan->createdByAgent ?? $project?->pmAgent;
-
-        if ($project === null || $creator === null || ! $creator->is_active) {
+        if ($plan->project === null || $creator === null) {
             return null;
         }
 
@@ -201,7 +246,7 @@ class WakeProjectManagerOnPlanOutcomeListener
             return null;
         }
 
-        return [$project, $creator];
+        return [$plan->project, $creator];
     }
 
     private function everyTaskFinishedFact(Plan $plan): string
@@ -223,7 +268,7 @@ class WakeProjectManagerOnPlanOutcomeListener
      */
     private function nextFactoryStage(Plan $plan): string
     {
-        $landed = $plan->tasks()->whereNull('parent_task_id')->get()->contains(
+        $landed = $plan->steps()->get()->contains(
             fn (Task $task): bool => FactoryStage::landsOnIntegration($task->fullText())
         );
 

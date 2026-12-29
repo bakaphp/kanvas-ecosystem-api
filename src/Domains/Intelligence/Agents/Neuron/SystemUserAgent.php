@@ -396,10 +396,7 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
                 $human,
                 $agent,
             ),
-            new GetNervousSystemTaskTool()->withContext($this->app, $this->company, $human),
-            new UpdateNervousSystemTaskStatusTool()->withContext($this->app, $this->company, $human),
-            new AttachFileToNervousSystemTaskTool()->withContext($this->app, $this->company, $human),
-            new ListNervousSystemTaskFilesTool()->withContext($this->app, $this->company, $human),
+            ...$this->taskTools($agent),
             ...$this->scheduleTools($agent, $human),
         ];
 
@@ -439,6 +436,24 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
         }
 
         return $tools;
+    }
+
+    /**
+     * How an agent reads and closes the tasks it is given. An agent that builds its own tool list needs these
+     * even without the rest of followThroughTools(): work it cannot close never reports back to who asked.
+     *
+     * @return list<object>
+     */
+    protected function taskTools(Agent $agent): array
+    {
+        $human = $this->requestingHuman() ?? $agent->user;
+
+        return [
+            new GetNervousSystemTaskTool()->withContext($this->app, $this->company, $human),
+            new UpdateNervousSystemTaskStatusTool()->withContext($this->app, $this->company, $human),
+            new AttachFileToNervousSystemTaskTool()->withContext($this->app, $this->company, $human),
+            new ListNervousSystemTaskFilesTool()->withContext($this->app, $this->company, $human),
+        ];
     }
 
     /**

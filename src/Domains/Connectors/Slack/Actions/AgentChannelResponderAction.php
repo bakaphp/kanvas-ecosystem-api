@@ -4,15 +4,20 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Slack\Actions;
 
+use Illuminate\Support\Collection;
 use Kanvas\Connectors\Slack\Client;
 use Kanvas\Connectors\Slack\Services\SlackRoomsContextService;
 use Kanvas\Connectors\Slack\Services\SlackThreadContextService;
 use Kanvas\Connectors\Slack\Services\SlackUnpromptedMessageService;
 use Kanvas\Intelligence\Agents\Actions\BaseAgentChannelReplyAction;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\DataTransferObject\InboundPrompt;
 use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Jobs\ContinueAgentTurnJob;
+use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Services\MessageBurstService;
+use NeuronAI\Exceptions\RunInFlightException;
 use Override;
 use Throwable;
 
@@ -37,17 +42,11 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
         $client = Client::getInstanceByAgent($this->agent);
         $slackChannelId = (string) ($this->message->message['slack_channel'] ?? '');
         $threadTs = (string) ($this->message->message['slack_thread_ts'] ?? '');
-        $inboundText = (string) ($this->message->message['content'] ?? '');
-
-        // Files the user dropped in Slack were re-hosted on the message at ingest — split them into the
-        // native image bucket and the audio/PDF/doc bucket so the agent can actually see them.
-        ['images' => $imageUrls, 'documents' => $documentUrls] = $this->message->attachmentUrls();
-        $inboundText = AttachmentPromptBuilder::withFilesystemMarkers(
-            AttachmentPromptBuilder::withAttachments($inboundText, $documentUrls),
-            $this->message->files,
-        );
-        $inboundText = $this->withUnpromptedMessages($inboundText);
-        $inboundText = $this->withRoomsContext($this->withThreadContext($inboundText));
+        $burstMessageIds = $params['burst_message_ids'] ?? [];
+        $burst = $this->burst($burstMessageIds);
+        $prompt = self::promptFrom($burst);
+        $inboundText = $this->withUnpromptedMessages($prompt->text);
+        $inboundText = $this->withRoomsContext($this->withThreadContext($inboundText, $burstMessageIds));
 
         // Slack was ack'd the moment the event arrived; a turn with tool calls runs 10-30s after
         // that. Post a placeholder so the thread shows the agent working, not silence. The answer
@@ -66,13 +65,22 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
                 // The human is the actor here, not the AI service user: Slack is an internal
                 // surface, so the agent is talking to a teammate it should be able to name.
                 user: $this->message->user,
-                images: $imageUrls,
+                images: $prompt->images,
                 sourceChannel: $this->channel,
                 sourceMessage: $this->message,
-                documents: $documentUrls,
+                documents: $prompt->documents,
                 persistConversation: false,
+                burstMessageIds: $burstMessageIds,
+                yieldsToRunningTurn: $params['yields_to_running_turn'] ?? false,
+                inbox: $params['inbox'] ?? null,
             );
             $response = $kernel->execute();
+        } catch (RunInFlightException $e) {
+            // The messages go back to waiting and post their own placeholder when they run. Guarded: a
+            // Slack error here would replace the exception that sends them back, and lose them.
+            rescue(fn () => $client->deleteMessage($slackChannelId, $placeholderTs));
+
+            throw $e;
         } catch (Throwable $e) {
             $client->updateMessage($slackChannelId, $placeholderTs, self::FAILED);
 
@@ -143,12 +151,34 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
     }
 
     /**
+     * Files the user dropped in Slack were re-hosted on the message at ingest: split into the native image
+     * bucket and the audio/PDF/doc bucket so the agent can actually see them.
+     *
+     * @param Collection<int, Message> $messages
+     */
+    public static function promptFrom(Collection $messages): InboundPrompt
+    {
+        ['images' => $images, 'documents' => $documents] = self::mediaOf($messages);
+
+        return new InboundPrompt(
+            text: AttachmentPromptBuilder::withFilesystemMarkers(
+                AttachmentPromptBuilder::withAttachments(MessageBurstService::promptFor($messages), $documents),
+                $messages->flatMap(static fn (Message $message): iterable => $message->files),
+            ),
+            images: $images,
+            documents: $documents,
+        );
+    }
+
+    /**
      * A tag inside a thread hands the agent the whole thread, not just the line that tagged it:
      * the replies written without its handle are on the channel row and nowhere in its own history.
+     *
+     * @param list<int> $burstMessageIds
      */
-    private function withThreadContext(string $inboundText): string
+    private function withThreadContext(string $inboundText, array $burstMessageIds): string
     {
-        $thread = new SlackThreadContextService()->render($this->channel, $this->message);
+        $thread = new SlackThreadContextService()->render($this->channel, $this->message, $burstMessageIds);
 
         if ($thread === null) {
             return $inboundText;

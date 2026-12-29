@@ -30,8 +30,7 @@ class CancelLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
     protected string $name = 'cancel_lead_follow_up_plan';
 
     protected ?string $description = 'Stop the follow-up plan a person set on a lead with set_lead_follow_up_plan. The stage\'s '
-        . 'automatic follow-up applies again afterwards; to silence that too, use set_lead_follow_up_enabled.'
-        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
+        . 'automatic follow-up applies again afterwards; to silence that too, use set_lead_follow_up_enabled.';
 
     /**
      * @return array<int, ToolProperty>

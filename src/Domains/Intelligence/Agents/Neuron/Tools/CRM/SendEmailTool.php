@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\AttachesFilesToEmail;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\LimitsUnattendedOutreach;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\SendsEmailToPeople;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
@@ -27,6 +28,7 @@ class SendEmailTool extends Tool
 {
     use AttachesFilesToEmail;
     use ConfirmsLeadOutsideConversation;
+    use LimitsUnattendedOutreach;
     use ResolvesLeadForTool;
     use SendsEmailToPeople;
 
@@ -42,8 +44,7 @@ class SendEmailTool extends Tool
         . 'or addresses on an email domain the business allowed for CC (e.g. a teammate); '
         . 'any other address is ignored. '
         . 'This is NOT for internal messages to staff (use take_message) and NOT a way to keep chatting: '
-        . 'still answer the person in the conversation after sending.'
-        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
+        . 'still answer the person in the conversation after sending.';
 
     #[Override]
     protected function properties(): array
@@ -134,11 +135,6 @@ class SendEmailTool extends Tool
         }
         $lead = $result;
 
-        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'email this customer');
-        if ($unconfirmed !== null) {
-            return $unconfirmed;
-        }
-
         if ((bool) $lead->get('do_not_contact')) {
             return [
                 'status' => 'error',
@@ -154,6 +150,12 @@ class SendEmailTool extends Tool
             ];
         }
 
+        $outreach = $this->unattendedOutreachTo($lead);
+        $refusal = $outreach?->refusal($body, $contact->value);
+        if ($refusal !== null) {
+            return ['status' => 'error', 'message' => $refusal];
+        }
+
         if ($this->normalizeIds($attachment_filesystem_ids) !== [] && ! $this->mayAttachFiles()) {
             return [
                 'status' => 'error',
@@ -166,6 +168,12 @@ class SendEmailTool extends Tool
             $attachments = $this->resolveEmailAttachments($attachment_filesystem_ids, $this->app, $this->company);
         } catch (ValidationException $e) {
             return ['status' => 'error', 'message' => $e->getMessage()];
+        }
+
+        // Last, so the person's one-use yes is not spent on a message another check then turns down.
+        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'email this customer');
+        if ($unconfirmed !== null) {
+            return $unconfirmed;
         }
 
         $ccResult = $this->resolveCcRecipients($this->ccCandidatePeopleIds($lead), $cc, $contact->value);
@@ -226,6 +234,7 @@ class SendEmailTool extends Tool
                 . $this->emailAttachmentsLine($attachments),
             'agent-email',
         );
+        $outreach?->tellTheOwnerWhenDue();
 
         $attachedCount = (int) ($sent['attachments_count'] ?? 0);
         $note = 'Email sent and logged on the lead. Tell the person it is on the way, in one short line.'

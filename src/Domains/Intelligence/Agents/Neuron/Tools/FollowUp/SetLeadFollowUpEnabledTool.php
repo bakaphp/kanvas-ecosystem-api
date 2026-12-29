@@ -40,8 +40,7 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
         . 'lead view. Off stops the stage follow-up and pauses any follow-up plan on the lead; on resumes them. '
         . 'Use it when a person says "stop following up with this lead" or "turn follow-up back on". It is also how a person '
         . 'answers the question asked when their follow-up plan sent all its messages: true when they want the regular '
-        . 'follow-up to continue, false when they want it to stay off.'
-        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
+        . 'follow-up to continue, false when they want it to stay off.';
 
     /**
      * @return array<int, ToolProperty>

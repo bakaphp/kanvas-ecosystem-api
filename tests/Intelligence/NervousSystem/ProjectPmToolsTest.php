@@ -962,8 +962,8 @@ class ProjectPmToolsTest extends TestCase
 
         $instructions = $pm->instructions();
 
-        $this->assertStringContainsString('A THANK-YOU IS NOT A REQUEST', $instructions);
-        $this->assertStringContainsString('not re-ask a question you asked earlier', $instructions);
+        $this->assertStringContainsString('SMALL TALK IS NOT A REQUEST', $instructions);
+        $this->assertStringContainsString('Do not say that it names no task or that you started nothing', $instructions);
         $this->assertStringContainsString('When THIS message asks you to create, change, save or look up work', $instructions);
         $this->assertStringContainsString('needs no project: answer it briefly and do not ask', $instructions);
         $this->assertStringNotContainsString('Ask which project they mean before you create or move any work', $instructions);

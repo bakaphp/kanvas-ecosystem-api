@@ -73,6 +73,21 @@ enum AgentCustomFieldEnum: string
     case MODEL = 'CODING_MODEL';
 
     /**
+     * `chatgpt`: the agent codes on the ChatGPT plan signed in on its own machine
+     * (`kanvas-agent coding login`) instead of an API key.
+     */
+    case ACCOUNT = 'CODING_ACCOUNT';
+
+    /** Comma-separated plan models, tried in this order when CODING_MODEL reaches its limit. */
+    case BACKUP_MODELS = 'CODING_BACKUP_MODELS';
+
+    /**
+     * The model paid for with the provider API key once every plan model is used up. Unset, the agent never
+     * spends API money and waits for the plan to reset.
+     */
+    case PAID_BACKUP_MODEL = 'CODING_PAID_BACKUP_MODEL';
+
+    /**
      * A provider of this agent's own — a frontend agent on OpenRouter while the rest of the app stays on
      * OpenAI. Setting it switches the whole provider block to the agent: the app's base URL, npm package
      * and env var are ignored, and the agent must carry its own key (PROVIDER_API_KEY or

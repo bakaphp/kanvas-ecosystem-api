@@ -267,6 +267,17 @@ services:
       - "-c"
       - "php artisan config:cache && exec php artisan queue:work
         --queue=slack-ingest --tries=3 --timeout=3750"
+  # Agent turns run here, so one worker would make every other agent wait behind the first.
+  agent-wakes-queue:
+    <<: *common-queue-settings
+    stop_grace_period: 300s
+    deploy:
+      replicas: 3
+    command:
+      - "sh"
+      - "-c"
+      - "php artisan config:cache && exec php artisan queue:work
+        --queue=agent-wakes --tries=3 --timeout=3750"
   nervous-system-project-queue:
     <<: *common-queue-settings
     stop_grace_period: 300s

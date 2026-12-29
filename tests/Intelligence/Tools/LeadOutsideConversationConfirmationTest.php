@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Tools;
 
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
@@ -34,14 +34,27 @@ final class LeadOutsideConversationConfirmationTest extends TestCase
     private const string BODY = 'The Land Cruiser is still here. Ask when they can come in.';
 
     private string $threadId;
+    private mixed $previousAiAgentUserId = null;
 
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->threadId = (string) Str::uuid();
+        $this->previousAiAgentUserId = $this->company()->get(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value);
         $this->company()->set(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value, $this->user()->getId());
         $this->seedAgent(AgentEnum::FOLLOW_UP_ENGAGER->value, FollowUpAgentStub::class);
+    }
+
+    protected function tearDown(): void
+    {
+        // Settings are written to Redis too, which the transaction does not roll back.
+        $key = IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value;
+        $this->previousAiAgentUserId === null
+            ? $this->company()->del($key)
+            : $this->company()->set($key, $this->previousAiAgentUserId);
+
+        parent::tearDown();
     }
 
     public function testAPlanOnAnotherCustomersLeadWaitsForThePerson(): void
@@ -93,13 +106,67 @@ final class LeadOutsideConversationConfirmationTest extends TestCase
         $result = $this->planTool($conversationLead, 'turn-2')->__invoke(
             lead_id: $otherLead->getId(),
             channel: 'sms',
-            prompt: self::BODY . ' Call back at (781) 936-2723.',
+            prompt: self::BODY . ' Offer a test drive.',
             confirmation_token: $preview['confirmation_token'],
         );
 
         $this->assertSame('ok', $result['outcome'], json_encode($result));
         $this->assertNotNull($otherLead->refresh()->getFollowUpPlan());
         $this->assertNull($conversationLead->refresh()->getFollowUpPlan());
+    }
+
+    public function testAYesConfirmsWithoutTheTokenTheAgentNoLongerHolds(): void
+    {
+        $conversationLead = $this->seedLead();
+        $otherLead = $this->seedLead();
+        $ask = fn (string $turnId, string $said): array => $this->planTool($conversationLead, $turnId, $said)
+            ->__invoke(lead_id: $otherLead->getId(), channel: 'sms', prompt: self::BODY);
+
+        $this->assertSame('confirmation_required', $ask('turn-1', 'Follow up with the other one')['status']);
+        $this->assertSame('denied', $ask('turn-1', 'Follow up with the other one')['outcome']);
+        $this->assertSame('denied', $ask('turn-2', 'Which vehicle was it?')['outcome']);
+        $this->assertNull($otherLead->refresh()->getFollowUpPlan());
+
+        $this->assertSame('ok', $ask('turn-3', 'yes')['outcome']);
+        $this->assertNotNull($otherLead->refresh()->getFollowUpPlan());
+    }
+
+    public function testANoCancelsTheRequest(): void
+    {
+        $conversationLead = $this->seedLead();
+        $otherLead = $this->seedLead();
+        $ask = fn (string $turnId, string $said): array => $this->planTool($conversationLead, $turnId, $said)
+            ->__invoke(lead_id: $otherLead->getId(), channel: 'sms', prompt: self::BODY);
+
+        $ask('turn-1', 'Follow up with the other one');
+
+        $this->assertSame('denied', $ask('turn-2', 'no')['outcome']);
+        $this->assertSame('confirmation_required', $ask('turn-3', 'yes')['status']);
+        $this->assertNull($otherLead->refresh()->getFollowUpPlan());
+    }
+
+    public function testATextThatCannotBeSentIsNotAskedAbout(): void
+    {
+        $otherLead = $this->seedLead();
+        $otherLead->set('do_not_contact', true);
+
+        $result = $this->wire(new SendSmsTool(), $this->seedLead(), 'turn-1')
+            ->__invoke(lead_id: $otherLead->getId(), message: 'Still interested?');
+
+        $this->assertSame('error', $result['status'], json_encode($result));
+        $this->assertArrayNotHasKey('confirmation_token', $result);
+    }
+
+    public function testAConversationLeadWithNoPersonStillAsksAboutAnotherLead(): void
+    {
+        $conversationLead = $this->seedLead();
+        $conversationLead->people_id = 0;
+        $conversationLead->unsetRelation('people');
+
+        $result = $this->planTool($conversationLead, 'turn-1')
+            ->__invoke(lead_id: $this->seedLead()->getId(), channel: 'sms', prompt: self::BODY);
+
+        $this->assertSame('confirmation_required', $result['status'], json_encode($result));
     }
 
     public function testAPlanThatWouldBeTurnedDownAnywayIsNotAskedAbout(): void
@@ -259,7 +326,7 @@ final class LeadOutsideConversationConfirmationTest extends TestCase
         $handler->setThreadId($this->threadId);
         $handler->setCurrentLead($lead);
 
-        $this->assertTrue($handler->conversationRecord()->is($lead->people));
+        $this->assertTrue($handler->conversationRecord()->is($lead));
 
         $result = $handler->wired(new SendSmsTool(fn (): array => $this->fail('The text was sent.')))
             ->withTurn($this->threadId, 'turn-1')
@@ -268,9 +335,17 @@ final class LeadOutsideConversationConfirmationTest extends TestCase
         $this->assertSame('confirmation_required', $result['status'], json_encode($result));
     }
 
-    private function planTool(?Model $conversationRecord, string $turnId): SetLeadFollowUpPlanTool
-    {
-        return $this->wire(new SetLeadFollowUpPlanTool(), $conversationRecord, $turnId);
+    private function planTool(
+        Lead|People|null $conversationRecord,
+        string $turnId,
+        ?string $said = null
+    ): SetLeadFollowUpPlanTool {
+        return $this->wire(
+            new SetLeadFollowUpPlanTool(),
+            $conversationRecord,
+            $turnId,
+            $said,
+        );
     }
 
     /**
@@ -278,11 +353,15 @@ final class LeadOutsideConversationConfirmationTest extends TestCase
      * @param T $tool
      * @return T
      */
-    private function wire(object $tool, ?Model $conversationRecord, string $turnId): object
-    {
+    private function wire(
+        object $tool,
+        Lead|People|null $conversationRecord,
+        string $turnId,
+        ?string $said = null
+    ): object {
         return $tool
             ->withContext(app(Apps::class), $this->company(), $this->user())
-            ->withTurn($this->threadId, $turnId)
+            ->withTurn($this->threadId, $turnId, $said)
             ->withConversationRecord($conversationRecord);
     }
 

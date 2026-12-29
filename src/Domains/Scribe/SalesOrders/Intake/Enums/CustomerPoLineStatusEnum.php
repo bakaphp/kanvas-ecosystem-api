@@ -20,6 +20,8 @@ enum CustomerPoLineStatusEnum: string
     case NEEDS_CONFIRMATION = 'needs_confirmation';
     case OK = 'ok';
 
+    public const array STOCK_FLAGS = [self::OUT_OF_STOCK->value, self::SHORT->value];
+
     /**
      * @param list<string> $flags
      */

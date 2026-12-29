@@ -244,7 +244,18 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
     private function applySelectedConfigCredentials(AgentLlmConfig $config): Closure
     {
         $lab = $config->providerEnum()->lab();
-        $own = array_filter(
+
+        return $this->overrideProviderConfig([
+            "ai.providers.{$lab->value}" => KanvasLlm::providerConfig($lab, $this->ownCredentials($config)),
+        ]);
+    }
+
+    /**
+     * @return array<string, string> what the config sets itself: key, url, region
+     */
+    protected function ownCredentials(AgentLlmConfig $config): array
+    {
+        return array_filter(
             [
                 'key' => Str::trimToNull((string) $config->api_key),
                 'url' => Str::trimToNull((string) $config->base_uri),
@@ -252,8 +263,6 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
             ],
             fn (?string $value): bool => $value !== null,
         );
-
-        return $this->overrideProviderConfig(["ai.providers.{$lab->value}" => KanvasLlm::providerConfig($lab, $own)]);
     }
 
     private function overrideProviderConfig(array $overrides): Closure

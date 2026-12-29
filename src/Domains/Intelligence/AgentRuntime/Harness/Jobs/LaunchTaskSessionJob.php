@@ -21,9 +21,11 @@ use Kanvas\Connectors\OpenCode\DataTransferObject\SessionAttachment;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
 use Kanvas\Connectors\OpenCode\Services\RepoAllowListService;
 use Kanvas\Connectors\OpenCode\Services\SessionAttachmentService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FollowHarnessEventsAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPrompt;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -111,6 +113,8 @@ class LaunchTaskSessionJob implements ShouldQueue
                 persona: $this->persona,
                 attachments: SessionAttachmentService::promptBlock($attachments),
             ));
+        } catch (SessionEndedException) {
+            return;
         } catch (Throwable $e) {
             $this->fail($session, $e->getMessage());
 
@@ -120,7 +124,7 @@ class LaunchTaskSessionJob implements ShouldQueue
         $session->markLaunchStage(null);
         PollHarnessSessionJob::dispatch($this->app, $session->getId());
 
-        if ($session->isAttended()) {
+        if (! new FollowHarnessEventsAction($session)->execute() && $session->isAttended()) {
             RelayHarnessEventsJob::dispatch($this->app, $session->getId());
         }
     }
@@ -214,6 +218,10 @@ class LaunchTaskSessionJob implements ShouldQueue
      */
     private function fail(AgentTaskSession $session, string $reason): void
     {
+        if ($session->endedElsewhere()) {
+            return;
+        }
+
         $session->discardChanges();
         $session->status = HarnessStatusEnum::FAILED->value;
         $session->error_message = $reason;

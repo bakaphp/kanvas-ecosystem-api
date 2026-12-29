@@ -6,6 +6,7 @@ namespace Tests\GraphQL\Ecosystem;
 
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
 use Kanvas\AccessControlList\Enums\RolesEnums;
@@ -16,6 +17,7 @@ use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Enums\AppSettingsEnums;
+use Kanvas\Users\Models\AdminInvite;
 use Kanvas\Users\Models\Users;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\TestCase;
@@ -41,6 +43,33 @@ final class AppOwnerEscalationTest extends TestCase
             }',
             ['data' => ['email' => fake()->unique()->safeEmail(), 'custom_fields' => []]]
         )->assertGraphQLErrorMessage('Only an owner of this app can invite admins.');
+    }
+
+    public function testANonOwnerCannotReadOrDeleteAdminInvites(): void
+    {
+        $app = app(Apps::class);
+        $this->actingAsNonOwner();
+
+        $invite = new AdminInvite();
+        $invite->fill([
+            'invite_hash' => Str::random(50),
+            'users_id' => auth()->id(),
+            'apps_id' => $app->getId(),
+            'email' => 'invite-' . Str::uuid() . '@kanvas.dev',
+        ]);
+        $invite->saveOrFail();
+
+        $this->graphQL(/** @lang GraphQL */ '{ adminInvites(first: 10) { data { email invite_hash } } }')
+            ->assertGraphQLErrorMessage('Only an owner of this app can see admin invites.')
+            ->assertDontSee($invite->invite_hash);
+
+        $this->graphQL(
+            /** @lang GraphQL */
+            'mutation ($id: Int!) { deleteAdminInvite(id: $id) }',
+            ['id' => $invite->getId()]
+        )->assertGraphQLErrorMessage('Only an owner of this app can delete admin invites.');
+
+        $this->assertFalse((bool) $invite->refresh()->is_deleted);
     }
 
     public function testANonOwnerAdminCannotInviteAnOwner(): void

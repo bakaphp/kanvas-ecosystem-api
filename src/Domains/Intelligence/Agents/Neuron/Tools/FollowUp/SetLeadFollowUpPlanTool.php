@@ -62,8 +62,7 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         . 'Any lead owner can use it, no administrator needed. It replaces the stage\'s automatic follow-up for '
         . 'that lead while it runs. Once it has sent all its messages, follow-up is switched off for the lead and the person '
         . 'is asked whether the regular follow-up should continue. If the result says the lead\'s follow-up is switched off, tell the person and '
-        . 'call again with confirm_enable_follow_up=true once they agree to switch it back on.'
-        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
+        . 'call again with confirm_enable_follow_up=true once they agree to switch it back on.';
 
     /**
      * @return array<int, ToolProperty>

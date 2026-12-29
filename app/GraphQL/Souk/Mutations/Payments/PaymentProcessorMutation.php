@@ -83,6 +83,10 @@ class PaymentProcessorMutation
         $app = app(Apps::class);
         $user = auth()->user();
 
+        if (! $user->isAdmin()) {
+            return self::adminOnly();
+        }
+
         try {
             $payment = Payments::getByIdFromCompanyApp((int) $request['paymentId'], $user->getCurrentCompany(), $app);
 
@@ -111,6 +115,10 @@ class PaymentProcessorMutation
     {
         $app = app(Apps::class);
         $user = auth()->user();
+
+        if (! $user->isAdmin()) {
+            return self::adminOnly();
+        }
 
         try {
             $payment = Payments::getByIdFromCompanyApp((int) $request['paymentId'], $user->getCurrentCompany(), $app);
@@ -145,6 +153,10 @@ class PaymentProcessorMutation
     {
         $app = app(Apps::class);
         $user = auth()->user();
+
+        if (! $user->isAdmin()) {
+            return self::adminOnly();
+        }
 
         try {
             $payment = Payments::getByIdFromCompanyApp((int) $request['paymentId'], $user->getCurrentCompany(), $app);
@@ -212,7 +224,7 @@ class PaymentProcessorMutation
         $cardData = $request['paymentData'];
 
         try {
-            $order = Order::where(['apps_id' => $app->getId(), 'id' => (int) $request['orderId']])->firstOrFail();
+            $order = Order::getPayableById((int) $request['orderId'], $user, $app);
 
             if ($order->isPaid()) {
                 return ['success' => true, 'message' => 'Order is already paid', 'status' => PaymentStatusEnum::PAID->value, 'data' => []];
@@ -283,8 +295,12 @@ class PaymentProcessorMutation
      * Find an existing in-progress payment for the order (retry after 3DS method step)
      * or create a new one. Only non-sensitive metadata is stored (last 4, billing address).
      */
-    private function findOrCreatePayment(array $cardData, Order $order, Apps $app, mixed $user): Payments
-    {
+    private function findOrCreatePayment(
+        array $cardData,
+        Order $order,
+        Apps $app,
+        mixed $user
+    ): Payments {
         $existing = $order->payments()
             ->whereIn('status', [
                 PaymentStatusEnum::PENDING->value,
@@ -367,17 +383,14 @@ class PaymentProcessorMutation
     public function verifyPayment(mixed $root, array $request): array
     {
         $app = app(Apps::class);
+        $user = auth()->user();
 
         try {
             if (isset($request['paymentId'])) {
-                $user = auth()->user();
                 $payment = Payments::getForShopper((int) $request['paymentId'], $user, $app);
                 $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
             } else {
-                $order = Order::where([
-                    'apps_id' => $app->getId(),
-                    'id' => (int) $request['orderId'],
-                ])->firstOrFail();
+                $order = Order::getPayableById((int) $request['orderId'], $user, $app);
 
                 $payment = Payments::getLatestForEntity($order, [PaymentStatusEnum::PAID->value])
                     ?? throw new RuntimeException('No payment found for this order');
@@ -417,5 +430,10 @@ class PaymentProcessorMutation
         }
 
         return $processor;
+    }
+
+    private static function adminOnly(): array
+    {
+        return ['status' => 'error', 'message' => 'Only administrators can do this.', 'data' => []];
     }
 }

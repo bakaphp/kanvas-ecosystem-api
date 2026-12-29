@@ -13,6 +13,7 @@ use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\DataTransferObject\ProjectContextBundle;
+use Kanvas\NervousSystem\Project\Enums\ProjectMemoryTypeEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Project\Models\ProjectMember;
 use Kanvas\Social\Channels\Models\Channel;
@@ -50,6 +51,7 @@ class ProjectContextService
             plans: $this->plans($project),
             recentMessages: $this->recentMessages($project, $historyLimit),
             recentEvents: $this->recentEvents($project, $historyLimit),
+            memory: new ProjectMemoryService()->text($project),
         );
     }
 
@@ -275,6 +277,11 @@ class ProjectContextService
     {
         // The PM's own compaction note: replaying it makes the next wake summarize the summary.
         if (AgentChannelActivity::isCompactionNote($message)) {
+            return '';
+        }
+
+        // Already in the bundle as `memory`.
+        if ($message->messageType?->verb === ProjectMemoryTypeEnum::SUMMARY->value) {
             return '';
         }
 

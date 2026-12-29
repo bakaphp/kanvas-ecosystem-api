@@ -10,6 +10,7 @@ use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\MachineCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Runtime\HostProcessRuntimeDriver;
 use Kanvas\Connectors\OpenCode\Services\CodingRuntimeVersionService;
+use Kanvas\Connectors\OpenCode\Services\HostRuntimeArtifactsService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
@@ -688,7 +689,7 @@ class HostProcessRuntimeDriverTest extends TestCase
             '    <key>EnvironmentVariables</key>',
             '    <dict>',
             '        <key>HOME</key><string>' . $worktrees . '/.home</string>',
-            '        <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>',
+            '        <key>PATH</key><string>/srv/kanvas/runtime/node-v' . HostRuntimeArtifactsService::NODE_VERSION . '/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>',
             '        <key>LANG</key><string>en_US.UTF-8</string>',
             '        <key>USER</key><string>kanvasrun</string>',
             '        <key>LOGNAME</key><string>kanvasrun</string>',

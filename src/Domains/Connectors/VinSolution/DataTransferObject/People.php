@@ -11,6 +11,8 @@ use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
 use Kanvas\Guild\Customers\DataTransferObject\People as PeopleDTO;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Models\People as ModelsPeople;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 use Kanvas\Locations\Models\Countries;
 
 class People extends PeopleDTO
@@ -26,8 +28,13 @@ class People extends PeopleDTO
         $middleName = isset($customer->information['MiddleName']) && ! empty($customer->information['MiddleName']) ? ' ' . $customer->information['MiddleName'] . ' ' : ' ';
         $name = $customer->information['FirstName'] . $middleName . $customer->information['LastName'];
 
-        $doNotEmail = (int) ($customer->information['DoNotEmail'] ?? 0);
-        $doNotCall = (int) ($customer->information['DoNotCall'] ?? 0);
+        /** @var ModelsPeople|null $people */
+        $people = ModelsPeople::getByCustomFieldTransactionSafe(
+            CustomFieldEnum::CONTACT->value,
+            (string) $customer->id,
+            $company
+        );
+        $consent = new CrmConsentService($people, CustomFieldEnum::CONSENT_LAST_READ->value);
 
         return self::from([
             'app' => $app,
@@ -44,7 +51,14 @@ class People extends PeopleDTO
                         'value' => $email['EmailAddress'],
                         'contacts_types_id' => ContactTypeEnum::EMAIL->value,
                         'weight' => $email['EmailType'] === 'Primary' ? 100 : 0,
-                        'is_opt_out' => $doNotEmail,
+                        // It covers the whole customer, so an opt-in here cannot outlast it.
+                        'is_opt_out' => ($customer->information['DoNotEmail'] ?? false)
+                            ? 1
+                            : $consent->optOutToPull(
+                                $email['EmailAddress'],
+                                true,
+                                $customer->information['DoNotEmail'] ?? null
+                            ),
                     ],
                     $customer->emails
                 ),
@@ -53,7 +67,14 @@ class People extends PeopleDTO
                         'value' => $phone['Number'],
                         'contacts_types_id' => strtolower($phone['PhoneType']) === 'cell' ? ContactTypeEnum::CELLPHONE->value : ContactTypeEnum::PHONE->value,
                         'weight' => (int) $phone['PhoneId'] === 1 ? 100 : $phone['PhoneId'],
-                        'is_opt_out' => $doNotCall,
+                        // One opt-out per phone here covers calls and texts, so either one there sets it.
+                        'is_opt_out' => $customer->isDoNotCall()
+                            ? 1
+                            : $consent->optOutToPull(
+                                (string) $phone['Number'],
+                                false,
+                                $customer->isClosedToTexts((string) $phone['Number'])
+                            ),
                     ],
                     $customer->phones
                 )
@@ -75,6 +96,7 @@ class People extends PeopleDTO
             'branch' => $company->defaultBranch,
             'custom_fields' => [
                 CustomFieldEnum::CONTACT->value => $customer->id,
+                CustomFieldEnum::CONSENT_LAST_READ->value => $consent->withLastRead($customer->consentMarks()),
             ],
             'flushPreviousAddress' => true,
         ]);

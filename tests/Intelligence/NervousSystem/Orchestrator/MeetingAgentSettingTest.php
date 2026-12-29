@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\NervousSystem\Orchestrator\Routing\Enums\MeetingAgentEnum;
@@ -72,6 +74,19 @@ class MeetingAgentSettingTest extends TestCase
         $company->set(MeetingAgentEnum::LEAD->value, $foreign->getId());
 
         $this->assertSame($own->getId(), new MeetingAgentLocatorService()->resolve(MeetingAgentEnum::LEAD, app(Apps::class), $company)?->getId());
+    }
+
+    public function testAnAppKeyNeverReachesAnotherCompanysAgent(): void
+    {
+        $company = $this->freshCompany();
+        $foreign = $this->agentOfType($this->freshCompany(), SalesManagerAgent::class);
+        $company->set(MeetingAgentEnum::LEAD->value, $foreign->getId());
+
+        app()->instance(AppKey::class, new AppKey());
+        unset(app()[CompaniesBranches::class]);
+
+        $locator = new MeetingAgentLocatorService();
+        $this->assertNull($locator->resolve(MeetingAgentEnum::LEAD, app(Apps::class), $company));
     }
 
     public function testTheCommandFillsACompanyThatHasNoSetting(): void

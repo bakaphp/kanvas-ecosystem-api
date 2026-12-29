@@ -9,6 +9,8 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunNeuronChatAction;
 use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
 use Kanvas\Intelligence\Agents\Services\AgentTurnCancellationService;
+use NeuronAI\Exceptions\RunInFlightException;
+use Tests\Stubs\Intelligence\BusyThreadNeuronAgentStub;
 use Tests\Stubs\Intelligence\CapturingNeuronAgentStub;
 use Tests\Stubs\Intelligence\CapturingNeuronProvider;
 use Tests\TestCase;
@@ -34,7 +36,7 @@ class CancelledTurnLeavesNoReplyTest extends TestCase
         $provider = new CapturingNeuronProvider();
         $handler->capturedProvider = $provider;
 
-        AgentTurnCancellationService::request($thread);
+        new AgentTurnCancellationService($thread, $agentRecord->getId())->request();
 
         $action = new RunNeuronChatAction(
             agent: $agentRecord,
@@ -53,6 +55,41 @@ class CancelledTurnLeavesNoReplyTest extends TestCase
         }
 
         $this->assertSame([], $provider->messages, 'No inference ran');
-        $this->assertFalse(AgentTurnCancellationService::isRequested($thread), 'The stop is consumed, so the resend runs');
+        $this->assertFalse(
+            new AgentTurnCancellationService($thread, $agentRecord->getId())->isRequested(),
+            'The stop is consumed, so the resend runs'
+        );
+    }
+
+    public function testATurnThatGivesWayLeavesTheStopForTheRunningOne(): void
+    {
+        $user = auth()->user();
+        $agentRecord = $this->makeAgentFor($user);
+        $thread = 'cancel-' . Str::uuid();
+
+        $handler = new BusyThreadNeuronAgentStub();
+        $handler->setConfiguration(agent: $agentRecord, user: $user);
+        $handler->setThreadId($thread);
+
+        new AgentTurnCancellationService($thread, $agentRecord->getId())->request();
+
+        $action = new RunNeuronChatAction(
+            agent: $agentRecord,
+            session: null,
+            message: 'And make it blue',
+            app: app(Apps::class),
+            user: $user,
+            handler: $handler,
+            yieldsToRunningTurn: true,
+        );
+
+        try {
+            $action->execute();
+            $this->fail('A busy thread is handed back to the caller');
+        } catch (RunInFlightException) {
+            $this->assertTrue(new AgentTurnCancellationService($thread, $agentRecord->getId())->isRequested());
+        } finally {
+            new AgentTurnCancellationService($thread, $agentRecord->getId())->clear();
+        }
     }
 }

@@ -10,7 +10,6 @@ use Kanvas\Connectors\SalesAssist\Actions\AssignDealerTagToLeadAction;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Event\Events\Services\ResourceAppointmentService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
-use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
@@ -149,8 +148,7 @@ class LeadRefTool extends Tool
     }
 
     /**
-     * Every payload the lead arrived with, oldest first. An ADF attempt gives its parsed form when the
-     * CRM gave one: the XML says the same and costs more to read.
+     * Every payload the lead arrived with, oldest first.
      *
      * @return list<array<string, mixed>>
      */
@@ -163,27 +161,9 @@ class LeadRefTool extends Tool
                 'source' => $attempt->source,
                 'format' => $attempt->format?->value,
                 'created_at' => (string) $attempt->created_at,
-                'request' => $this->requestOf($attempt),
+                'request' => $attempt->customerRequest(),
             ])
             ->all();
-    }
-
-    private function requestOf(LeadAttempt $attempt): mixed
-    {
-        $request = $attempt->request;
-
-        if (! is_array($request)) {
-            return $request;
-        }
-
-        if ($attempt->format === LeadAttemptFormatEnum::ADF) {
-            return ($request['parsed'] ?? null) ?: ($request['raw'] ?? null);
-        }
-
-        // The receiver's key came in with the posted body and is no part of what the customer sent.
-        unset($request['public_key']);
-
-        return $request;
     }
 
     /**

@@ -23,6 +23,7 @@ class ToolsBuilder
 
         $query = Tool::query()
             ->fromAppOrGlobal($app)
+            ->availableToCompany(auth()->user()->getCurrentCompany()->getId())
             ->active();
 
         $framework = $this->resolveFramework($args, $app);

@@ -22,13 +22,17 @@ class AgentChatResponseEvent implements ShouldBroadcastNow
     use InteractsWithSockets;
     use LimitsBroadcastPayload;
 
-    /** @param Message|null $replyMessage Null on the connector path, which persists after the kernel returns. */
+    /**
+     * @param Message|null $replyMessage Null on the connector path, which persists after the kernel returns.
+     * @param list<string> $requestIds The aiAgentUserChat requests this one reply answers.
+     */
     public function __construct(
         protected Agent $agent,
         protected string $sessionId,
         protected string $message,
         protected string $response,
         protected ?Message $replyMessage = null,
+        protected array $requestIds = [],
     ) {
     }
 
@@ -49,6 +53,7 @@ class AgentChatResponseEvent implements ShouldBroadcastNow
             'agent_name' => $this->agent->name,
             'session_id' => $this->sessionId,
             'message_id' => $this->replyMessage?->getId(),
+            'request_ids' => $this->requestIds,
             ...$this->limitBroadcastPayloadSet([
                 'message' => $this->message,
                 'response' => $this->response,

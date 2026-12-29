@@ -60,4 +60,18 @@ class InsuranceOrderMetadata
 
         return $metadata;
     }
+
+    public static function paymentTermOf(mixed $metadata): ?InsurancePaymentTermEnum
+    {
+        $value = data_get($metadata, 'data.' . self::PAYMENT_TERM);
+
+        return is_string($value) ? InsurancePaymentTermEnum::tryFrom($value) : null;
+    }
+
+    public static function startAtOf(mixed $metadata): ?string
+    {
+        $value = data_get($metadata, 'data.' . self::START_AT);
+
+        return is_string($value) && $value !== '' ? $value : null;
+    }
 }

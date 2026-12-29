@@ -26,7 +26,11 @@ use Kanvas\Social\Messages\Services\MessageFileConstrainerService;
 use Kanvas\Social\MessagesTypes\Actions\CreateMessageTypeAction;
 use Kanvas\Social\MessagesTypes\DataTransferObject\MessageTypeInput;
 use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
+use Kanvas\Social\Topics\Actions\AttachEntityToTopic;
+use Kanvas\Social\Topics\Actions\DetachEntityFromTopic;
+use Kanvas\Social\Topics\Models\Topic;
 use Kanvas\SystemModules\Models\SystemModules;
+use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 
 class MessageManagementMutation
@@ -212,16 +216,28 @@ class MessageManagementMutation
 
     public function attachTopicToMessage(mixed $root, array $request): Message
     {
-        $message = Message::getById((int)$request['id'], app(Apps::class));
-        $message->topics()->attach($request['topicId']);
+        $user = auth()->user();
+        $message = $this->getTaggableMessage((int) $request['message_id'], $user);
+
+        new AttachEntityToTopic(
+            Topic::getById((int) $request['topic_id'], $message->app),
+            (string) $message->getId(),
+            Message::class,
+            $user
+        )->execute();
 
         return $message;
     }
 
     public function detachTopicToMessage(mixed $root, array $request): Message
     {
-        $message = Message::getById((int)$request['id'], app(Apps::class));
-        $message->topics()->detach($request['topicId']);
+        $message = $this->getTaggableMessage((int) $request['message_id'], auth()->user());
+
+        new DetachEntityFromTopic(
+            Topic::getById((int) $request['topic_id'], $message->app),
+            (string) $message->getId(),
+            Message::class
+        )->execute();
 
         return $message;
     }
@@ -231,7 +247,7 @@ class MessageManagementMutation
         $app = app(Apps::class);
         $message = Message::getById((int)$request['message_id'], $app);
 
-        if (($message->user->getId() !== auth()->user()->getId()) && ! auth()->user()->isAdmin()) {
+        if (! $message->canEdit(auth()->user())) {
             throw new Exception('The message does not belong to the authenticated user');
         }
 
@@ -255,6 +271,17 @@ class MessageManagementMutation
             ->where('users_id', $user->getId())
             ->fromApp($app)->firstOrFail();
         $message->restore();
+
+        return $message;
+    }
+
+    private function getTaggableMessage(int $id, Users $user): Message
+    {
+        $message = Message::getByIdFromCompanyApp($id, $user->getCurrentCompany(), app(Apps::class));
+
+        if (! $message->canEdit($user)) {
+            throw new AuthenticationException('You are not allowed to edit this message');
+        }
 
         return $message;
     }

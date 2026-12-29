@@ -21,6 +21,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTas
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Support\MentionHandle;
 use Kanvas\NervousSystem\Project\Jobs\Traits\DrivesAgentWake;
@@ -149,6 +150,8 @@ class WakeWorkerForPlanJob implements ShouldQueue
             payload: $basePayload,
             durationMs: $durationMs,
         );
+
+        ReportStuckPlanJob::scheduleIfLeftIdle($this->plan, $agent);
 
         // Only post the final reply if the worker didn't already comment during the run — otherwise
         // the reply just duplicates the comment it already left on the plan.
