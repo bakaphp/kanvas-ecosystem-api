@@ -65,7 +65,7 @@ final class MachineComputerTest extends TestCase
             ['display_id' => '7', 'primary' => false],
             ['display_id' => '9', 'primary' => true],
         ]);
-        $computer = new MachineComputerService($machine, $noca, viewer: 'maya');
+        $computer = new MachineComputerService($machine, $noca, viewer: 'one');
 
         $this->assertSame(['display' => 1, 'displays' => 2], array_intersect_key(
             $computer->screenshot(),
@@ -82,6 +82,17 @@ final class MachineComputerTest extends TestCase
             'main, second, second again for the shortcut, and main for another conversation'
         );
         $this->assertSame('state-2', $noca->requestsTo('/mouse/click')[0]['body']['state_id']);
+
+        $nowMain = $this->noca($machine, displays: [
+            ['display_id' => '7', 'primary' => true],
+            ['display_id' => '9', 'primary' => false],
+        ]);
+        new MachineComputerService($machine, $nowMain, viewer: 'one')->screenshot();
+        $unplugged = $this->noca($machine, displays: [['display_id' => '9', 'primary' => true]]);
+        new MachineComputerService($machine, $unplugged, viewer: 'one')->screenshot();
+
+        $this->assertSame('7', $nowMain->requestsTo('/screenshot/')[0]['query']['display_id']);
+        $this->assertSame('9', $unplugged->requestsTo('/screenshot/')[0]['query']['display_id']);
 
         $this->expectExceptionMessage('has no display 3; it has 2.');
         $computer->screenshot(3);

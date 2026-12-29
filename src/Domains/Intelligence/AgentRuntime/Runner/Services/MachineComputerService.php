@@ -277,13 +277,13 @@ class MachineComputerService
             );
         }
 
-        $display ??= (int) Cache::get($this->displayKey(), 1);
-        // The one last looked at may have been unplugged since.
-        $display = isset($displays[$display - 1]) ? $display : 1;
+        // By id, since positions move when the main display changes. One unplugged since falls back to the main one.
+        $display ??= (int) array_search((string) Cache::get($this->displayKey()), $displays, true) + 1;
+        $displayId = $displays[$display - 1];
         $data = $this->request(
             'GET',
             '/screenshot/',
-            ['display_id' => $displays[$display - 1], 'media_type' => 'image/jpeg']
+            ['display_id' => $displayId, 'media_type' => 'image/jpeg']
         );
         $state = (array) ($data['state'] ?? []);
         $stateId = (string) ($state['header']['state_id'] ?? '');
@@ -297,7 +297,7 @@ class MachineComputerService
         $scale = $captureWidth > 0 && $image['width'] > 0 ? $captureWidth / $image['width'] : 1.0;
 
         Cache::put($this->stateKey(), ['state_id' => $stateId, 'scale' => $scale, 'taken_at' => now()->getTimestamp()], 60);
-        Cache::put($this->displayKey(), $display, now()->addDay());
+        Cache::put($this->displayKey(), $displayId, now()->addDay());
 
         return [
             'state_id' => $stateId,

@@ -89,10 +89,11 @@ final class MachineDesktopToolsTest extends TestCase
 
         $this->assertTrue($behind['success']);
         $this->assertSame('Code', $behind['front_app']);
-        $this->assertStringContainsString('Code is in front, not TextEdit', (string) json_encode($behind));
-        $this->assertStringContainsString('Code is in front, not Xcode', (string) json_encode($open('Code', 'Xcode')));
-        $this->assertStringNotContainsString('is in front', (string) json_encode($open('TextEdit', 'TextEdit')));
-        $this->assertStringNotContainsString('is in front', (string) json_encode($open('Code', 'Visual Studio Code')));
+        $this->assertStringContainsString('If that is not TextEdit', (string) json_encode($behind));
+        $this->assertStringContainsString('If that is not Safari', (string) json_encode(
+            $open('Safari Technology Preview', 'Safari')
+        ));
+        $this->assertStringNotContainsString('If that is not', (string) json_encode($open('TextEdit', 'textedit')));
     }
 
     public function testAnotherMonitorCanBeShownToThePerson(): void

@@ -107,28 +107,20 @@ class OpenOnMachineTool extends Tool implements RequiresSystemAgent
                 'opened' => array_filter(['app' => Str::trimToNull($app), 'target' => Str::trimToNull($target)]),
                 'front_app' => $result['front_app'],
             ],
-            guidance: $this->isInFront(Str::trimToNull($app), $result['front_app'])
-                ? null
-                : $result['front_app'] . ' is in front, not ' . $app . '. Find its window with computer_screenshot, on '
-                    . 'every monitor, and click it before you type or press keys.'
+            guidance: $this->frontAppGuidance(Str::trimToNull($app), $result['front_app'])
         );
     }
 
     /**
-     * macOS shortens some names ("Visual Studio Code" runs as "Code"), so either may hold the other, as whole words:
-     * "Code" in front is not Xcode.
+     * Names that differ can still be the same app ("Visual Studio Code" runs as "Code"), so the agent judges.
      */
-    private function isInFront(?string $app, ?string $front): bool
+    private function frontAppGuidance(?string $app, ?string $front): ?string
     {
-        if ($app === null || $front === null) {
-            return true;
+        if ($app === null || $front === null || strcasecmp($app, $front) === 0) {
+            return null;
         }
 
-        $holds = fn (string $name, string $other): bool => preg_match(
-            '/(?<!\w)' . preg_quote($other, '/') . '(?!\w)/iu',
-            $name
-        ) === 1;
-
-        return $holds($app, $front) || $holds($front, $app);
+        return 'The app in front is called ' . $front . '. If that is not ' . $app . ', find its window with '
+            . 'computer_screenshot, on every monitor, and click it before you type or press keys.';
     }
 }
