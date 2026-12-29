@@ -34,6 +34,8 @@ class IngestToProjectAction
      * @param string|null $body what the message and the PM's wake show when the full content lives in a
      *                          stored file; `$content` stays the dedup key either way
      * @param list<Filesystem> $storedFiles files already stored, attached to the message as they are
+     * @param bool $outsideContent the content is other people's words (a meeting), so the PM's wake runs
+     *                             with no tool that checks a person's rights
      */
     public function __construct(
         private readonly Project $project,
@@ -44,6 +46,7 @@ class IngestToProjectAction
         private readonly bool $wakeAgent = true,
         private readonly ?string $body = null,
         private readonly array $storedFiles = [],
+        private readonly bool $outsideContent = false,
     ) {
     }
 
@@ -102,9 +105,10 @@ class IngestToProjectAction
 
         if ($this->wakeAgent) {
             WakeAgentForProjectJob::dispatch(
-                $this->project,
-                WakeAgentForProjectJob::REASON_INGEST,
-                $this->body ?? $this->content,
+                project: $this->project,
+                reason: WakeAgentForProjectJob::REASON_INGEST,
+                triggerMessage: $this->body ?? $this->content,
+                outsideContent: $this->outsideContent,
             );
         }
 

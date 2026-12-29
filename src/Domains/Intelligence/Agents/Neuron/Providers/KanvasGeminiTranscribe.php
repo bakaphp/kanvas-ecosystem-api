@@ -20,17 +20,28 @@ use Override;
 class KanvasGeminiTranscribe extends KanvasGemini
 {
     /**
-     * Diarization and word timestamps can be combined, but with word timestamps on the model has
-     * returned a whole two-speaker recording as one speaker (measured 2026-11-15), so it is opt-in.
+     * `gemini-transcribe-1` returns speakers and word timestamps in one request. Its predecessor
+     * (`gemini-3.5-transcribe`) returned a whole two-speaker recording as one speaker with timestamps
+     * on (measured 2026-11-15): an agent that still names it turns them off in its config.
+     *
+     * @param list<string> $languageCodes BCP-47, most likely first
+     * @param list<string> $vocabulary terms to spell right, at most 1000
      */
     public function __construct(
         string $key,
         string $model,
         bool $diarization = true,
-        bool $wordTimestamps = false,
+        bool $wordTimestamps = true,
         ?HttpClientInterface $httpClient = null,
+        array $languageCodes = [],
+        array $vocabulary = [],
     ) {
-        $options = array_filter(['diarization' => $diarization, 'wordTimestamp' => $wordTimestamps]);
+        $options = array_filter([
+            'diarization' => $diarization,
+            'wordTimestamp' => $wordTimestamps,
+            'languageCodes' => array_values($languageCodes),
+            'customVocabulary' => array_values($vocabulary),
+        ]);
 
         parent::__construct(
             key: $key,

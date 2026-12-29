@@ -18,6 +18,7 @@ class CompleteMeetingRecordingUploadAction
         protected readonly int $partsCount,
         protected readonly ?int $durationMs = null,
         protected readonly ?array $channelMap = null,
+        protected readonly ?array $transcriptionHints = null,
     ) {
     }
 
@@ -55,6 +56,7 @@ class CompleteMeetingRecordingUploadAction
             $upload->parts_count = $this->partsCount;
             $upload->duration_ms = $this->durationMs ?? $upload->duration_ms;
             $upload->channel_map = $this->channelMap ?? $upload->channel_map;
+            $upload->transcription_hints = $this->transcriptionHints ?? $upload->transcription_hints;
             $upload->error_code = null;
             $upload->saveOrFail();
 

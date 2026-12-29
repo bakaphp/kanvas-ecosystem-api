@@ -26,13 +26,13 @@ use Override;
     description: 'Transcribes a recorded meeting into speaker-labelled segments.',
     provider: 'neuron',
     role: 'Meeting Transcriber',
-    config: ['transcription' => ['diarization' => true, 'word_timestamps' => false]],
+    config: ['transcription' => ['diarization' => true, 'word_timestamps' => true]],
 )]
 class TranscriptAgent extends BaseKanvasAgent
 {
     use RunsSingleTurn;
 
-    public const string DEFAULT_MODEL = 'gemini-3.5-transcribe';
+    public const string DEFAULT_MODEL = 'gemini-transcribe-1';
 
     /**
      * A speaker turn is one segment, and a long monologue is cut so every segment fits the 16000
@@ -55,9 +55,7 @@ class TranscriptAgent extends BaseKanvasAgent
             $mimeType,
         ));
 
-        $reply = $this->for($threadId)->chat($message)->getMessage();
-
-        return self::parse((string) $reply?->getContent());
+        return self::parse($this->singleTurn($message, $threadId));
     }
 
     /**
@@ -101,15 +99,24 @@ class TranscriptAgent extends BaseKanvasAgent
                 continue;
             }
 
+            $start = isset($segment['start_ms']) ? (int) $segment['start_ms'] : null;
+            $end = isset($segment['end_ms']) ? (int) $segment['end_ms'] : null;
             $pieces = self::split($text);
-            $timed = count($pieces) === 1;
+            // Measured on the pieces, not the turn: the cut drops the whitespace between them.
+            $length = max(1, array_sum(array_map(mb_strlen(...), $pieces)));
+            $written = 0;
 
+            // A turn too long for one row is cut, and each piece takes its share of the turn's time.
             foreach ($pieces as $piece) {
+                $from = $written;
+                $written += mb_strlen($piece);
+                $timed = $start !== null && $end !== null && $end >= $start;
+
                 $segments[] = [
                     'speaker_label' => isset($segment['speaker']) ? (string) $segment['speaker'] : null,
                     'text' => $piece,
-                    'start_ms' => $timed && isset($segment['start_ms']) ? (int) $segment['start_ms'] : null,
-                    'end_ms' => $timed && isset($segment['end_ms']) ? (int) $segment['end_ms'] : null,
+                    'start_ms' => $timed ? $start + intdiv(($end - $start) * $from, $length) : $start,
+                    'end_ms' => $timed ? $start + intdiv(($end - $start) * $written, $length) : $end,
                 ];
             }
         }

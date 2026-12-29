@@ -51,6 +51,7 @@ class MeetingRecordingUpload extends BaseModel
         return [
             'status' => RecordingUploadStatusEnum::class,
             'channel_map' => Json::class,
+            'transcription_hints' => Json::class,
             'parts_count' => 'integer',
             'completed_at' => 'datetime',
         ];

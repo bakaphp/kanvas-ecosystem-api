@@ -15,7 +15,7 @@ class MeetingTranscriptQuery
     public function segments(mixed $root, array $request): Builder
     {
         return MeetingTranscriptSegment::query()
-            ->where('meeting_transcripts_id', $this->ownedTranscript($request['transcript_id'])->getId())
+            ->where('meeting_transcripts_id', $this->readableTranscript($request['transcript_id'])->getId())
             ->orderBy('position');
     }
 }

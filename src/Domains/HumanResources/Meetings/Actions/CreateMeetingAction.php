@@ -35,6 +35,8 @@ class CreateMeetingAction
         $meeting->users_id = $this->data->user->getId();
         $meeting->people_id = $this->data->people?->getId();
         $meeting->title = $this->data->title;
+        $meeting->template = $this->data->template;
+        $meeting->source = $this->data->source;
         $meeting->started_at = $this->data->startedAt;
         $meeting->ended_at = $this->data->endedAt;
 

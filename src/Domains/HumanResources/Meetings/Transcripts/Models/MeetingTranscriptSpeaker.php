@@ -19,10 +19,18 @@ use Kanvas\HumanResources\Meetings\Models\BaseModel;
  * @property string $source_key
  * @property string $provider_label
  * @property string|null $display_name
+ * @property bool $is_named_by_user
  */
 class MeetingTranscriptSpeaker extends BaseModel
 {
     protected $table = 'meeting_transcript_speakers';
+
+    protected function casts(): array
+    {
+        return [
+            'is_named_by_user' => 'boolean',
+        ];
+    }
 
     public function transcript(): BelongsTo
     {

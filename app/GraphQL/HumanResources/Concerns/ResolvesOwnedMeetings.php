@@ -37,6 +37,21 @@ trait ResolvesOwnedMeetings
         );
     }
 
+    /**
+     * For a read: the owner's, or one the person was given. A write takes `ownedTranscript()`.
+     */
+    protected function readableTranscript(mixed $id): MeetingTranscript
+    {
+        $ctx = $this->actingContext();
+
+        return MeetingTranscript::getByIdVisibleTo(
+            (int) $id,
+            $ctx->user,
+            $ctx->company,
+            $ctx->app
+        );
+    }
+
     protected function ownedSpeaker(mixed $id): MeetingTranscriptSpeaker
     {
         $ctx = $this->actingContext();

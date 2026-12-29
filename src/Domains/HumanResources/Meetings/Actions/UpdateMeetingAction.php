@@ -21,6 +21,7 @@ class UpdateMeetingAction
         $this->meeting->started_at = $this->data->startedAt;
         $this->meeting->ended_at = $this->data->endedAt;
         $this->meeting->people_id = $this->data->people?->getId();
+        $this->meeting->template = $this->data->template;
         $this->meeting->saveOrFail();
 
         return $this->meeting;

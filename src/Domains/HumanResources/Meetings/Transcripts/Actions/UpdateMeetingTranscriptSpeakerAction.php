@@ -18,6 +18,7 @@ class UpdateMeetingTranscriptSpeakerAction
     public function execute(): MeetingTranscriptSpeaker
     {
         $this->speaker->display_name = Str::trimToNull($this->displayName);
+        $this->speaker->is_named_by_user = $this->speaker->display_name !== null;
         $this->speaker->saveOrFail();
 
         return $this->speaker;

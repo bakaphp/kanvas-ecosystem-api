@@ -11,6 +11,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\HumanResources\Meetings\Recordings\Enums\RecordingUploadStatusEnum;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUpload;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUploadPart;
+use Kanvas\HumanResources\Meetings\Recordings\Services\RecordingContainerDetector;
 
 class StoreMeetingRecordingUploadPartAction
 {
@@ -58,6 +59,15 @@ class StoreMeetingRecordingUploadPartAction
 
         if ($this->upload->sizeBytes() + $this->file->getSize() > (int) config('meetings.recording_upload.max_bytes')) {
             throw new ValidationException('This recording is larger than the limit');
+        }
+
+        // The first part opens the file: one that is not the recording its upload said is refused
+        // now, not after every other part has been sent. The joined file is checked whole later.
+        if ($this->index === 0) {
+            new RecordingContainerDetector()->sniff(
+                (string) file_get_contents($this->file->getRealPath(), length: RecordingContainerDetector::HEAD_BYTES),
+                $this->upload->mime_type
+            );
         }
 
         // The row first: the unique index picks one winner per part, and only the winner writes the

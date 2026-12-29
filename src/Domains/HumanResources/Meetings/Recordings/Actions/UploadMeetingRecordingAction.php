@@ -12,6 +12,7 @@ use Kanvas\HumanResources\Meetings\Recordings\DataTransferObject\MeetingRecordin
 use Kanvas\HumanResources\Meetings\Recordings\Enums\RecordingUploadStatusEnum;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecording;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUpload;
+use Kanvas\HumanResources\Meetings\Recordings\Services\RecordingContainerDetector;
 use Kanvas\HumanResources\Meetings\Transcripts\Jobs\TranscribeMeetingJob;
 use Throwable;
 
@@ -27,8 +28,8 @@ class UploadMeetingRecordingAction
     /**
      * Stores the audio on the default disk under a key the server mints, then attaches it. The client
      * sends the sha256 of the file it recorded: a retry of the same file is answered with the stored
-     * recording without storing it again, and bytes that do not hash to it are refused. A new recording
-     * is queued for transcription.
+     * recording without storing it again, and bytes that do not hash to it are refused, as is a file
+     * that is not the kind of recording its mime type says. A new recording is queued for transcription.
      */
     public function execute(): MeetingRecording
     {
@@ -53,11 +54,18 @@ class UploadMeetingRecordingAction
             throw new ValidationException('The uploaded recording does not match its sha256');
         }
 
+        // Before anything is stored or queued: the extension of the key is the container found in the
+        // bytes, never the client's file name or mime type.
+        $container = new RecordingContainerDetector()->detect(
+            $this->file->getRealPath(),
+            (string) $this->input['mime_type']
+        );
+
         $disk = (string) config('filesystems.default');
         $storageKey = Storage::disk($disk)->putFileAs(
             'meetings/' . $this->meeting->apps_id . '/' . $this->meeting->companies_id . '/' . $this->meeting->uuid,
             $this->file,
-            $sha256 . '.webm'
+            $sha256 . '.' . $container->value
         );
 
         if ($storageKey === false) {
@@ -72,6 +80,7 @@ class UploadMeetingRecordingAction
                     'storage_key' => $storageKey,
                     'size_bytes' => $this->file->getSize(),
                     'sha256' => $sha256,
+                    'container' => $container,
                 ]),
             )->execute();
         } catch (Throwable $e) {

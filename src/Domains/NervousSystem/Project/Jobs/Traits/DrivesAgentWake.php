@@ -59,6 +59,7 @@ trait DrivesAgentWake
         bool $unattended = true,
         ?Users $conversationHuman = null,
         ?Plan $answersAskerOf = null,
+        bool $outsideContent = false,
     ): ?array {
         $startedAt = microtime(true);
 
@@ -82,6 +83,7 @@ trait DrivesAgentWake
                 unattended: $unattended,
                 conversationHuman: $conversationHuman,
                 answersAskerOf: $answersAskerOf,
+                outsideContent: $outsideContent,
             )->execute();
         } catch (RunInFlightException $e) {
             // Another turn is alive on this thread: not a failed wake, one that runs once the thread

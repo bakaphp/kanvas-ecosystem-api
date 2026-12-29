@@ -10,6 +10,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\HumanResources\Meetings\Models\Meeting;
 use Kanvas\HumanResources\Meetings\Notes\Actions\GenerateMeetingNotesAction;
 use Kanvas\HumanResources\Meetings\Notes\Actions\SaveMeetingNoteAction;
+use Kanvas\HumanResources\Meetings\Notes\Actions\UpdateMeetingActionItemAction;
 use Kanvas\HumanResources\Meetings\Notes\Agents\MeetingNotesAgent;
 use Kanvas\HumanResources\Meetings\Notes\DataTransferObject\MeetingNote as MeetingNoteData;
 use Kanvas\HumanResources\Meetings\Notes\Services\MeetingNotesAgentService;
@@ -156,5 +157,92 @@ class GenerateMeetingNotesTest extends TestCase
 
         $this->assertSame(2, $transcript->speakers()->count());
         $this->assertSame(2, $transcript->segments()->distinct()->count('meeting_transcript_speakers_id'));
+    }
+
+    private function report(array $actionItems): string
+    {
+        return json_encode([
+            'headline' => 'Subida por partes lista',
+            'overview' => 'Se revisó la subida y quedó aprobada.',
+            'key_points' => ['La subida funciona', ''],
+            'decisions' => ['Se despliega el viernes'],
+            'key_questions' => [
+                ['question' => '¿Quién prueba en S3?', 'answer' => '', 'at_seconds' => 12],
+                ['question' => '¿Cuándo sale?', 'answer' => 'El viernes', 'at_seconds' => null],
+            ],
+            'chapters' => [['title' => 'Subida', 'summary' => 'Estado', 'start_seconds' => 0, 'end_seconds' => 60]],
+            'action_items' => $actionItems,
+            'sentiment' => 'Positive',
+            'score' => 140,
+        ]);
+    }
+
+    public function testTheReportIsStoredAsDataAndARewriteKeepsWhatThePersonDidToAnActionItem(): void
+    {
+        $meeting = $this->meeting();
+        $first = $this->report([
+            ['text' => 'Probar la subida en S3', 'owner' => 'Frederick', 'due_at' => '2026-12-31', 'at_seconds' => 30],
+            ['text' => 'Avisar al cliente', 'owner' => ['Ana', 'Luis'], 'due_at' => 'pronto', 'at_seconds' => null],
+            ['text' => 'Borrar los archivos viejos'],
+        ]);
+
+        $note = new GenerateMeetingNotesAction($this->transcript($meeting), $this->agentAnswering("```json\n" . $first . "\n```"))->execute();
+        $insights = $meeting->insights()->firstOrFail();
+        $items = $meeting->actionItems()->get();
+
+        $this->assertStringContainsString("# Subida por partes lista\n\nSe revisó la subida y quedó aprobada.", $note->body);
+        $this->assertStringContainsString('- Frederick: Probar la subida en S3 (2026-12-31)', $note->body);
+        $this->assertSame(['La subida funciona'], $insights->key_points);
+        $this->assertNull($insights->key_questions[0]['answer']);
+        $this->assertSame(12000, $insights->key_questions[0]['at_ms']);
+        $this->assertSame(['positive', 100], [$insights->sentiment, $insights->score]);
+        $this->assertSame([30000, null, null], $items->pluck('at_ms')->all());
+        $this->assertNull($items[1]->due_at);
+
+        $done = $this->graphQL('
+            mutation($id: ID!) { updateMeetingActionItem(id: $id, is_done: true) { id is_done owner } }
+        ', ['id' => $items[0]->getId()])->assertSuccessful()->json('data.updateMeetingActionItem');
+        $this->assertSame([true, 'Frederick'], [$done['is_done'], $done['owner']]);
+        new UpdateMeetingActionItemAction($items[1], ['owner' => 'Ana'])->execute();
+
+        $second = $this->report([
+            ['text' => 'Avisar al cliente hoy', 'owner' => 'Luis'],
+            ['text' => 'Probar la subida en S3.', 'owner' => 'Otro'],
+            ['text' => 'Escribir la guía'],
+        ]);
+        new GenerateMeetingNotesAction($this->transcript($meeting), $this->agentAnswering($second))->execute();
+        $after = $meeting->actionItems()->get();
+
+        $this->assertSame(
+            ['Avisar al cliente', 'Probar la subida en S3.', 'Escribir la guía'],
+            $after->pluck('text')->all()
+        );
+        $this->assertSame([$items[1]->getId(), $items[0]->getId()], $after->take(2)->pluck('id')->all());
+        $this->assertSame('Ana', $after[0]->owner);
+        $this->assertTrue($after[1]->is_done);
+        $this->assertSame(1, $meeting->insights()->count());
+
+        $read = $this->graphQL('
+            query($id: Mixed!) {
+                meetings(where: { column: ID, operator: EQ, value: $id }) {
+                    data { insights { headline key_questions { question answer at_ms } action_items { text is_done } } }
+                }
+            }
+        ', ['id' => $meeting->getId()])->assertSuccessful()->json('data.meetings.data.0.insights');
+        $this->assertSame('Subida por partes lista', $read['headline']);
+        $this->assertNull($read['key_questions'][0]['answer']);
+        $this->assertCount(3, $read['action_items']);
+    }
+
+    public function testANoteRewrittenAsProseDoesNotKeepTheReportOfTheOlderVersion(): void
+    {
+        $meeting = $this->meeting();
+        new GenerateMeetingNotesAction($this->transcript($meeting), $this->agentAnswering($this->report([])))->execute();
+        $this->assertSame(1, $meeting->insights()->count());
+
+        $note = new GenerateMeetingNotesAction($this->transcript($meeting), $this->agentAnswering('## Resumen en prosa'))->execute();
+
+        $this->assertSame('## Resumen en prosa', $note->body);
+        $this->assertSame(0, $meeting->insights()->count());
     }
 }

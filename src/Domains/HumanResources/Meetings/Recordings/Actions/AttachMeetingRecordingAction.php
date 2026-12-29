@@ -42,10 +42,12 @@ class AttachMeetingRecordingAction
             $recording->storage_disk = $this->data->storageDisk;
             $recording->storage_key = $this->data->storageKey;
             $recording->mime_type = $this->data->mimeType;
+            $recording->container = $this->data->container;
             $recording->size_bytes = $this->data->sizeBytes;
             $recording->sha256 = $this->data->sha256;
             $recording->duration_ms = $this->data->durationMs;
             $recording->channel_map = $this->data->channelMap;
+            $recording->transcription_hints = $this->data->transcriptionHints;
             $recording->uploaded_at = now();
             $recording->saveOrFail();
 

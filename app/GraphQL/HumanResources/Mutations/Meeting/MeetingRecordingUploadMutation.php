@@ -9,6 +9,7 @@ use Kanvas\HumanResources\Meetings\Recordings\Actions\CompleteMeetingRecordingUp
 use Kanvas\HumanResources\Meetings\Recordings\Actions\StartMeetingRecordingUploadAction;
 use Kanvas\HumanResources\Meetings\Recordings\Actions\StoreMeetingRecordingUploadPartAction;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUpload;
+use Kanvas\HumanResources\Meetings\Recordings\Support\TranscriptionHints;
 
 class MeetingRecordingUploadMutation
 {
@@ -45,6 +46,7 @@ class MeetingRecordingUploadMutation
             (int) $input['parts'],
             isset($input['duration_ms']) ? (int) $input['duration_ms'] : null,
             $input['channel_map'] ?? null,
+            TranscriptionHints::fromInput($input),
         )->execute();
     }
 

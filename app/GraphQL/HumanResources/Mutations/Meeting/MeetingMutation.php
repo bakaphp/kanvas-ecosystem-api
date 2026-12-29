@@ -11,6 +11,7 @@ use Kanvas\HumanResources\Meetings\DataTransferObject\Meeting as MeetingData;
 use Kanvas\HumanResources\Meetings\Models\Meeting;
 use Kanvas\HumanResources\Meetings\Recordings\Actions\UploadMeetingRecordingAction;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecording;
+use Kanvas\HumanResources\Meetings\Retention\Actions\ConfirmMeetingParticipantsNotifiedAction;
 
 class MeetingMutation
 {
@@ -20,19 +21,36 @@ class MeetingMutation
     {
         $ctx = $this->actingContext();
 
-        return new CreateMeetingAction(
+        $meeting = new CreateMeetingAction(
             MeetingData::from($ctx->app, $ctx->user, $ctx->company, $request['input']),
         )->execute();
+
+        return $this->confirmParticipantsNotified($meeting, $request['input']);
     }
 
     public function update(mixed $rootValue, array $request): Meeting
     {
         $meeting = $this->ownedMeeting($request['id']);
 
-        return new UpdateMeetingAction(
+        $meeting = new UpdateMeetingAction(
             $meeting,
             MeetingData::forUpdate($meeting, $request['input']),
         )->execute();
+
+        return $this->confirmParticipantsNotified($meeting, $request['input']);
+    }
+
+    /**
+     * `participants_notified: true` on create or update is the person acting saying so. Anything
+     * else records nothing, so a later update never clears a confirmation.
+     */
+    protected function confirmParticipantsNotified(Meeting $meeting, array $input): Meeting
+    {
+        if (($input['participants_notified'] ?? false) !== true) {
+            return $meeting;
+        }
+
+        return new ConfirmMeetingParticipantsNotifiedAction($meeting, $this->actingContext()->user)->execute();
     }
 
     public function uploadRecording(mixed $rootValue, array $request): MeetingRecording

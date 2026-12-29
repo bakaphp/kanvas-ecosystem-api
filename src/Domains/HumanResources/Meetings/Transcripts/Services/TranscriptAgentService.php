@@ -113,17 +113,20 @@ class TranscriptAgentService
         }
 
         $options = $agent?->config['transcription'] ?? [];
+        $hints = $meeting->recording()->first()?->transcription_hints ?? [];
 
         return new KanvasGeminiTranscribe(
             key: $key,
             model: $model,
             diarization: (bool) ($options['diarization'] ?? true),
-            wordTimestamps: (bool) ($options['word_timestamps'] ?? false),
+            wordTimestamps: (bool) ($options['word_timestamps'] ?? true),
             httpClient: new GuzzleHttpClient(
                 timeout: self::HTTP_TIMEOUT,
                 connectTimeout: 30,
                 handler: LlmHttpRetryService::handlerStack(),
             ),
+            languageCodes: $hints['language_codes'] ?? [],
+            vocabulary: $hints['vocabulary'] ?? [],
         );
     }
 }

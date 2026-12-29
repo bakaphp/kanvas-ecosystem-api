@@ -8,9 +8,14 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
+use Kanvas\Companies\Models\CompaniesBranches;
+use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\HumanResources\Meetings\Enums\MeetingSourceEnum;
 use Kanvas\HumanResources\Meetings\Models\Meeting as MeetingModel;
+use Kanvas\HumanResources\Meetings\Templates\Services\MeetingNoteTemplateService;
+use Kanvas\Users\Models\UserCompanyApps;
 use Spatie\LaravelData\Data;
 
 class Meeting extends Data
@@ -24,6 +29,8 @@ class Meeting extends Data
         public readonly ?Carbon $startedAt = null,
         public readonly ?Carbon $endedAt = null,
         public readonly ?People $people = null,
+        public readonly MeetingSourceEnum $source = MeetingSourceEnum::EXTENSION,
+        public readonly ?string $template = null,
     ) {
         if ($startedAt !== null && $endedAt !== null && $endedAt->lt($startedAt)) {
             throw new ValidationException('A meeting cannot end before it starts');
@@ -36,6 +43,8 @@ class Meeting extends Data
         CompanyInterface $company,
         array $data,
     ): self {
+        $company = self::companyOfBranch($data['branch_uuid'] ?? null, $user, $app) ?? $company;
+
         return new self(
             app: $app,
             company: $company,
@@ -45,6 +54,8 @@ class Meeting extends Data
             startedAt: self::parseDate($data['started_at'] ?? null),
             endedAt: self::parseDate($data['ended_at'] ?? null),
             people: self::findPeople($data['people_id'] ?? null, $company, $app),
+            source: MeetingSourceEnum::from((string) ($data['source'] ?? MeetingSourceEnum::EXTENSION->value)),
+            template: new MeetingNoteTemplateService()->assertUsable($data['template'] ?? null, $app, $company),
         );
     }
 
@@ -65,7 +76,37 @@ class Meeting extends Data
             people: array_key_exists('people_id', $data)
                 ? self::findPeople($data['people_id'], $meeting->company, $meeting->app)
                 : $meeting->people,
+            source: $meeting->source,
+            // Sent as null it goes back to the company's default; left out it keeps the one chosen.
+            template: array_key_exists('template', $data)
+                ? new MeetingNoteTemplateService()->assertUsable($data['template'], $meeting->app, $meeting->company)
+                : $meeting->template,
         );
+    }
+
+    /**
+     * A branch the request names is where the meeting goes, or the request fails. The location header
+     * is not enough for that: a branch it cannot use is dropped without a word and the meeting would
+     * land in the person's default company.
+     */
+    protected static function companyOfBranch(mixed $uuid, UserInterface $user, AppInterface $app): ?CompanyInterface
+    {
+        if ($uuid === null) {
+            return null;
+        }
+
+        $branch = CompaniesBranches::query()->where('uuid', (string) $uuid)->where('is_deleted', 0)->first();
+
+        $company = $branch?->company;
+        $isOfApp = $company !== null && UserCompanyApps::query()
+            ->where('companies_id', $company->getId())
+            ->where('apps_id', $app->getId())
+            ->where('is_deleted', 0)
+            ->exists();
+
+        return $isOfApp && LocationContext::canActIn($user, $company)
+            ? $company
+            : throw new ValidationException('This branch cannot be used for the meeting');
     }
 
     /**

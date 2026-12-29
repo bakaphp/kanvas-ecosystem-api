@@ -16,10 +16,12 @@ use Kanvas\HumanResources\Meetings\Recordings\Actions\AttachMeetingRecordingActi
 use Kanvas\HumanResources\Meetings\Recordings\DataTransferObject\MeetingRecording as MeetingRecordingData;
 use Kanvas\HumanResources\Meetings\Transcripts\Actions\CreateMeetingTranscriptAction;
 use Kanvas\HumanResources\Meetings\Transcripts\Actions\TranscribeMeetingAction;
+use Kanvas\HumanResources\Meetings\Transcripts\Actions\UpdateMeetingTranscriptSpeakerAction;
 use Kanvas\HumanResources\Meetings\Transcripts\Agents\TranscriptAgent;
 use Kanvas\HumanResources\Meetings\Transcripts\DataTransferObject\MeetingTranscript as MeetingTranscriptData;
 use Kanvas\HumanResources\Meetings\Transcripts\Exceptions\TranscriptProviderException;
 use Kanvas\HumanResources\Meetings\Transcripts\Jobs\TranscribeMeetingJob;
+use Kanvas\HumanResources\Meetings\Transcripts\Services\SpeakerHintService;
 use Kanvas\HumanResources\Meetings\Transcripts\Services\TranscriptAgentService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
@@ -36,13 +38,13 @@ class TranscribeMeetingTest extends TestCase
 
     protected $connectionsToTransact = [null, 'hr', 'intelligence'];
 
-    private function recordedMeeting(): Meeting
+    private function recordedMeeting(array $recording = [], int $channels = 1): Meeting
     {
         $audio = sys_get_temp_dir() . '/meeting-test-' . uniqid() . '.webm';
         $made = Process::run([
             'ffmpeg', '-y', '-loglevel', 'error',
             '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
-            '-c:a', 'libopus', $audio,
+            '-ac', (string) $channels, '-c:a', 'libopus', $audio,
         ]);
 
         if ($made->failed()) {
@@ -67,6 +69,7 @@ class TranscribeMeetingTest extends TestCase
                 'mime_type' => 'audio/webm',
                 'size_bytes' => filesize($audio),
                 'sha256' => hash_file('sha256', $audio),
+                ...$recording,
             ]),
         )->execute();
         unlink($audio);
@@ -268,5 +271,127 @@ class TranscribeMeetingTest extends TestCase
 
         $this->assertSame('Seguimos.', $first[0]['text']);
         $this->assertSame('Seguimos.', $second[0]['text']);
+    }
+
+    public function testSpeakerHintsNameTheSpeakersAndATypedNameSurvivesANewVersion(): void
+    {
+        Bus::fake([GenerateMeetingNotesJob::class]);
+        $meeting = $this->recordedMeeting([
+            'vocabulary' => ['Kanvas', ' Kanvas ', 'Lumen'],
+            'speaker_hints' => [
+                ['name' => 'Ana', 'start_ms' => 0, 'end_ms' => 2000],
+                ['name' => 'Luis', 'start_ms' => 2000, 'end_ms' => 120000],
+                ['name' => '', 'start_ms' => 0, 'end_ms' => 10],
+            ],
+        ]);
+        $agent = $this->agentAnswering(json_encode(['segments' => [
+            ['speaker' => 'spk:0', 'text' => 'Buenos días.', 'start_ms' => 0, 'end_ms' => 1500],
+            ['speaker' => 'spk:1', 'text' => 'Hola.', 'start_ms' => 2100, 'end_ms' => 3000],
+            ['speaker' => 'spk:0', 'text' => 'Sin tiempos.'],
+            ['speaker' => 'spk:1', 'text' => str_repeat('Una frase larga. ', 400), 'start_ms' => 4000, 'end_ms' => 104000],
+        ]]));
+
+        $transcript = new TranscribeMeetingAction($meeting, $agent)->execute();
+        $segments = $transcript->segments()->with('speaker')->orderBy('position')->get();
+        $speakers = $transcript->speakers()->orderBy('id')->get();
+
+        $this->assertSame(['Kanvas', 'Lumen'], $meeting->recording()->first()->transcription_hints['vocabulary']);
+        $this->assertCount(2, $meeting->recording()->first()->transcription_hints['speaker_hints']);
+        $this->assertSame(['Ana', 'Luis'], $speakers->pluck('display_name')->all());
+        $this->assertSame(['named'], $speakers->pluck('source_key')->unique()->values()->all());
+        $this->assertSame('Ana', $segments[2]->speaker->display_name);
+        $long = $segments->slice(3)->values();
+        $this->assertGreaterThan(1, $long->count());
+        $this->assertSame(4000, $long->first()->start_ms);
+        $this->assertSame(104000, $long->last()->end_ms);
+        $this->assertSame($long->pluck('start_ms')->all(), $long->pluck('start_ms')->sort()->values()->all());
+        $this->assertNotContains(null, $long->pluck('start_ms')->all());
+
+        new UpdateMeetingTranscriptSpeakerAction($speakers[0], 'Ana María')->execute();
+        $again = new TranscribeMeetingAction($meeting, $agent)->execute();
+        $renamed = $again->speakers()->where('provider_label', 'Ana')->firstOrFail();
+
+        $this->assertSame(2, $again->version);
+        $this->assertSame('Ana María', $renamed->display_name);
+        $this->assertTrue($renamed->is_named_by_user);
+        $this->assertFalse($again->speakers()->where('provider_label', 'Luis')->firstOrFail()->is_named_by_user);
+    }
+
+    public function testEachNamedChannelIsTranscribedApartAndTheMicrophoneIsTheOwner(): void
+    {
+        Bus::fake([GenerateMeetingNotesJob::class]);
+        $meeting = $this->recordedMeeting(
+            [
+                'channel_map' => ['0' => 'system', '1' => 'microphone'],
+                'speaker_hints' => [['name' => 'Frederick', 'start_ms' => 50000, 'end_ms' => 60000, 'is_owner' => true]],
+            ],
+            2
+        );
+        $agent = $this->agentAnswering(json_encode(['segments' => [
+            ['speaker' => 'spk:0', 'text' => 'Hola.', 'start_ms' => 100, 'end_ms' => 500],
+        ]]));
+
+        $transcript = new TranscribeMeetingAction($meeting, $agent)->execute();
+        $segments = $transcript->segments()->with('speaker')->orderBy('position')->get();
+
+        $this->assertSame([0, 1], $segments->pluck('channel')->all());
+        $this->assertSame('part-1-ch0', $segments[0]->speaker->source_key);
+        $this->assertNull($segments[0]->speaker->display_name);
+        $this->assertSame('Frederick', $segments[1]->speaker->display_name);
+    }
+
+    public function testChannelsTheModelGaveNoTimesForAreReadAsOneMix(): void
+    {
+        Bus::fake([GenerateMeetingNotesJob::class]);
+        $meeting = $this->recordedMeeting(['channel_map' => ['0' => 'system', '1' => 'microphone']], 2);
+        $agent = $this->agentAnswering(json_encode(['segments' => [['speaker' => 'spk:0', 'text' => 'Hola.']]]));
+
+        $transcript = new TranscribeMeetingAction($meeting, $agent)->execute();
+        $segments = $transcript->segments()->with('speaker')->orderBy('position')->get();
+
+        $this->assertCount(1, $segments);
+        $this->assertNull($segments[0]->channel);
+        $this->assertSame('full', $segments[0]->speaker->source_key);
+    }
+
+    public function testARecordingWithoutTheChannelsItNamesIsReadAsOneMix(): void
+    {
+        Bus::fake([GenerateMeetingNotesJob::class]);
+        $meeting = $this->recordedMeeting(['channel_map' => ['0' => 'system', '1' => 'microphone']]);
+        $agent = $this->agentAnswering(json_encode(['segments' => [['speaker' => 'spk:0', 'text' => 'Hola.']]]));
+
+        $transcript = new TranscribeMeetingAction($meeting, $agent)->execute();
+
+        $this->assertSame([null], $transcript->segments()->pluck('channel')->all());
+        $this->assertSame('full', $transcript->speakers()->firstOrFail()->source_key);
+    }
+
+    public function testACaptionNeverMovesAVoiceAcrossTheRecordersOwnChannel(): void
+    {
+        $segment = static fn (int $channel, int $start, int $end): array => [
+            'text' => 'Hola.',
+            'speaker_label' => 'spk:0',
+            'source_key' => 'part-1-ch' . $channel,
+            'start_ms' => $start,
+            'end_ms' => $end,
+            'channel' => $channel,
+        ];
+        $hints = [
+            ['name' => 'Ana', 'start_ms' => 0, 'end_ms' => 10000, 'is_owner' => false],
+            ['name' => 'Fred', 'start_ms' => 20000, 'end_ms' => 30000, 'is_owner' => true],
+        ];
+
+        $named = new SpeakerHintService()->name(
+            [$segment(1, 2000, 6000), $segment(0, 21000, 29000), $segment(0, 1000, 9000)],
+            $hints,
+            [1],
+        );
+
+        // On the microphone under Ana's caption: still the recorder. On the call under the recorder's: not them.
+        $this->assertSame('Fred', $named[0]['display_name']);
+        $this->assertSame(['Ana', 'Ana'], [$named[1]['display_name'], $named[2]['display_name']]);
+
+        $unnamedOwner = new SpeakerHintService()->name([$segment(1, 2000, 6000)], [$hints[0]], [1]);
+        $this->assertArrayNotHasKey('display_name', $unnamedOwner[0]);
     }
 }

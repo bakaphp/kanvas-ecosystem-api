@@ -13,6 +13,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Kanvas\HumanResources\Meetings\Recordings\Actions\AssembleMeetingRecordingUploadAction;
 use Kanvas\HumanResources\Meetings\Recordings\Enums\RecordingUploadStatusEnum;
+use Kanvas\HumanResources\Meetings\Recordings\Exceptions\UnsupportedRecordingFormatException;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUpload;
 use Throwable;
 
@@ -48,7 +49,16 @@ class AssembleMeetingRecordingJob implements ShouldQueue, ShouldBeUniqueUntilPro
         $this->overwriteAppService($this->upload->meeting->app);
 
         // Another worker holds the join, or died holding it: come back instead of ending as done.
-        if (new AssembleMeetingRecordingUploadAction($this->upload)->execute() === null) {
+        try {
+            $recording = new AssembleMeetingRecordingUploadAction($this->upload)->execute();
+        } catch (UnsupportedRecordingFormatException $e) {
+            // The same bytes are refused every time: no retry.
+            $this->fail($e);
+
+            return;
+        }
+
+        if ($recording === null) {
             $this->release(self::BUSY_RETRY_SECONDS);
         }
     }

@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Kanvas\HumanResources\Meetings\Transcripts\Actions;
 
 use Baka\Support\Str;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\HumanResources\Meetings\Transcripts\Enums\MeetingTranscriptStatusEnum;
 use Kanvas\HumanResources\Meetings\Transcripts\Models\MeetingTranscript;
 use Kanvas\HumanResources\Meetings\Transcripts\Models\MeetingTranscriptSegment;
 use Kanvas\HumanResources\Meetings\Transcripts\Models\MeetingTranscriptSpeaker;
+use Kanvas\HumanResources\Meetings\Transcripts\Services\SpeakerHintService;
 
 class StoreMeetingTranscriptSegmentsAction
 {
@@ -18,7 +20,7 @@ class StoreMeetingTranscriptSegmentsAction
     protected const int INSERT_CHUNK = 500;
 
     /**
-     * @param array<int, array{text: string, speaker_label?: string|null, source_key?: string|null, start_ms?: int|null, end_ms?: int|null, channel?: int|null}> $segments in transcript order
+     * @param array<int, array{text: string, speaker_label?: string|null, source_key?: string|null, start_ms?: int|null, end_ms?: int|null, channel?: int|null, display_name?: string|null}> $segments in transcript order
      */
     public function __construct(
         protected readonly MeetingTranscript $transcript,
@@ -53,7 +55,11 @@ class StoreMeetingTranscriptSegmentsAction
                 $rows[] = [
                     'meeting_transcripts_id' => $this->transcript->getId(),
                     'meeting_transcript_speakers_id' => $label !== null
-                        ? $speakerIds[$sourceKey][$label] ??= $this->speakerId($sourceKey, $label)
+                        ? $speakerIds[$sourceKey][$label] ??= $this->speakerId(
+                            $sourceKey,
+                            $label,
+                            $segment['display_name'] ?? null
+                        )
                         : null,
                     'position' => $position,
                     'start_ms' => isset($segment['start_ms']) ? (int) $segment['start_ms'] : null,
@@ -74,12 +80,41 @@ class StoreMeetingTranscriptSegmentsAction
         });
     }
 
-    protected function speakerId(string $sourceKey, string $label): int
+    /**
+     * A new speaker takes the name it arrives with, unless a person already renamed that same named
+     * speaker in an earlier version of the meeting's transcript: what they typed wins.
+     */
+    protected function speakerId(string $sourceKey, string $label, ?string $displayName): int
     {
-        return MeetingTranscriptSpeaker::query()->firstOrCreate([
+        $speaker = MeetingTranscriptSpeaker::query()->firstOrCreate([
             'meeting_transcripts_id' => $this->transcript->getId(),
             'source_key' => $sourceKey,
             'provider_label' => $label,
-        ])->getId();
+        ]);
+
+        if ($speaker->wasRecentlyCreated) {
+            $typed = $sourceKey === SpeakerHintService::SOURCE_KEY ? $this->nameTypedBefore($label) : null;
+            $speaker->display_name = $typed ?? $displayName;
+            $speaker->is_named_by_user = $typed !== null;
+            $speaker->saveOrFail();
+        }
+
+        return $speaker->getId();
+    }
+
+    protected function nameTypedBefore(string $label): ?string
+    {
+        return MeetingTranscriptSpeaker::query()
+            ->whereHas(
+                'transcript',
+                fn (Builder $transcript) => $transcript
+                    ->where('meetings_id', $this->transcript->meetings_id)
+                    ->where('id', '<>', $this->transcript->getId())
+            )
+            ->where('source_key', SpeakerHintService::SOURCE_KEY)
+            ->where('provider_label', $label)
+            ->where('is_named_by_user', true)
+            ->orderByDesc('id')
+            ->value('display_name');
     }
 }

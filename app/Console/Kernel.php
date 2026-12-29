@@ -30,6 +30,8 @@ use App\Console\Commands\Ecosystem\Users\DeleteUsersRequestedCommand;
 use App\Console\Commands\Ecosystem\Users\DetectSignupAnomalyCommand;
 use App\Console\Commands\Event\GenerateUpcomingTimeSlotsCommand;
 use App\Console\Commands\Guild\GuildDailyLeadsDigestCommand;
+use App\Console\Commands\HumanResources\PurgeMeetingRecordingsCommand;
+use App\Console\Commands\HumanResources\PurgeStaleMeetingUploadsCommand;
 use App\Console\Commands\ImportPromptsFromDocsCommand;
 use App\Console\Commands\Insurance\SendInsuranceInstallmentRemindersCommand;
 use App\Console\Commands\Insurance\SendInsurancePolicyRemindersCommand;
@@ -134,6 +136,10 @@ class Kernel extends ConsoleKernel
         // Guild daily lead summaries are opt-in per active app/company pair.
         $schedule->command(GuildDailyLeadsDigestCommand::class)->dailyAt('08:00')->withoutOverlapping(720)->onOneServer();
         $schedule->command(PruneAgentMemoryCommand::class)->dailyAt('03:30')->withoutOverlapping(720)->onOneServer();
+
+        // Meetings — audio past its company's retention, and uploads in parts nobody completed.
+        $schedule->command(PurgeMeetingRecordingsCommand::class)->dailyAt('04:15')->withoutOverlapping(720)->onOneServer();
+        $schedule->command(PurgeStaleMeetingUploadsCommand::class)->dailyAt('04:30')->withoutOverlapping(720)->onOneServer();
 
         $schedule->command(SendInsurancePolicyRemindersCommand::class)->dailyAt('09:00')->withoutOverlapping(720)->onOneServer();
         $schedule->command(SendInsuranceInstallmentRemindersCommand::class)->dailyAt('09:05')->withoutOverlapping(720)->onOneServer();

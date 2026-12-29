@@ -12,6 +12,7 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
@@ -23,11 +24,13 @@ use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecording;
 use Kanvas\HumanResources\Meetings\Transcripts\Jobs\TranscribeMeetingJob;
 use Kanvas\HumanResources\Meetings\Transcripts\Models\MeetingTranscript;
 use Kanvas\HumanResources\Meetings\Transcripts\Models\MeetingTranscriptSpeaker;
+use Tests\GraphQL\HumanResources\Meetings\Concerns\MakesRecordingFiles;
 use Tests\TestCase;
 
 class MeetingGraphQLTest extends TestCase
 {
     use DatabaseTransactions;
+    use MakesRecordingFiles;
 
     protected $connectionsToTransact = [null, 'hr', 'crm'];
 
@@ -260,10 +263,10 @@ class MeetingGraphQLTest extends TestCase
             ->assertGraphQLErrorMessage('The uploaded recording does not match its sha256');
         $this->assertSame([], Storage::disk($disk)->allFiles());
 
-        $recording = $this->uploadRecording($meeting['id'], 'audio bytes')
+        $recording = $this->uploadRecording($meeting['id'], $this->recordingBytes())
             ->assertSuccessful()
             ->json('data.uploadMeetingRecording');
-        $retry = $this->uploadRecording($meeting['id'], 'audio bytes')
+        $retry = $this->uploadRecording($meeting['id'], $this->recordingBytes())
             ->assertSuccessful()
             ->json('data.uploadMeetingRecording');
 
@@ -279,7 +282,7 @@ class MeetingGraphQLTest extends TestCase
         );
 
         $this->assertSame(['id' => $meeting['id'], 'status' => 'UPLOADED'], $recording['meeting']);
-        $this->assertEquals(strlen('audio bytes'), $recording['size_bytes']);
+        $this->assertEquals(strlen($this->recordingBytes()), $recording['size_bytes']);
         $this->assertSame($disk, $stored->storage_disk);
         $this->assertSame([$stored->storage_key], Storage::disk($disk)->allFiles());
         $this->assertStringContainsString($meeting['uuid'], $stored->storage_key);
@@ -306,10 +309,12 @@ class MeetingGraphQLTest extends TestCase
         Bus::fake([TranscribeMeetingJob::class]);
         $meeting = $this->createMeeting();
 
-        $this->uploadRecording($meeting['id'], 'mp4 bytes', mimeType: 'video/mp4')
+        $this->uploadRecording($meeting['id'], 'avi bytes', mimeType: 'video/x-msvideo')
             ->assertGraphQLValidationKeys(['input.mime_type']);
+        $this->uploadRecording($meeting['id'], 'mp4 bytes', mimeType: 'video/mp4')
+            ->assertGraphQLErrorMessage('The recording is not a WebM, MP4/M4A, MP3, WAV or Ogg file');
 
-        $recording = $this->uploadRecording($meeting['id'], 'video bytes', mimeType: 'video/webm')
+        $recording = $this->uploadRecording($meeting['id'], $this->recordingBytes(), mimeType: 'video/webm')
             ->assertSuccessful()
             ->json('data.uploadMeetingRecording');
 
@@ -663,5 +668,44 @@ class MeetingGraphQLTest extends TestCase
         }
 
         $this->assertFalse($found);
+    }
+
+    private function createMeetingInBranch(string $uuid, string $branchUuid): TestResponse
+    {
+        return $this->graphQL('
+            mutation($input: MeetingInput!) {
+                createMeeting(input: $input) { id company { id } }
+            }
+        ', ['input' => ['uuid' => $uuid, 'title' => 'Client call', 'branch_uuid' => $branchUuid]]);
+    }
+
+    public function testAMeetingIsCreatedInTheCompanyOfTheBranchItNamesOrNotAtAll(): void
+    {
+        $other = Companies::factory()->create();
+        $otherBranch = CompaniesBranches::query()->where('companies_id', $other->getId())->first()
+            ?? CompaniesBranches::query()->create([
+                'companies_id' => $other->getId(),
+                'users_id' => auth()->user()->getId(),
+                'name' => 'Main',
+            ]);
+        $outside = (string) Str::uuid();
+
+        $refused = $this->createMeetingInBranch($outside, (string) $otherBranch->uuid);
+        $this->assertStringContainsString('This branch cannot be used', (string) $refused->json('errors.0.message'));
+        $unknown = $this->createMeetingInBranch($outside, (string) Str::uuid());
+        $this->assertStringContainsString('This branch cannot be used', (string) $unknown->json('errors.0.message'));
+        $this->assertFalse(Meeting::query()->where('uuid', $outside)->exists());
+
+        $other->associateUser(auth()->user(), 1, $otherBranch);
+        $inside = (string) Str::uuid();
+        $created = $this->createMeetingInBranch($inside, (string) $otherBranch->uuid)->assertSuccessful();
+
+        $this->assertSame((string) $other->getId(), $created->json('data.createMeeting.company.id'));
+        $this->assertSame($other->getId(), Meeting::query()->where('uuid', $inside)->firstOrFail()->companies_id);
+
+        $moved = $this->graphQL('
+            mutation($input: MeetingInput!) { createMeeting(input: $input) { id } }
+        ', ['input' => ['uuid' => $inside, 'title' => 'Client call']]);
+        $this->assertStringContainsString('This meeting uuid cannot be used', (string) $moved->json('errors.0.message'));
     }
 }

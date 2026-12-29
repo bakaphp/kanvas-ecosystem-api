@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace Kanvas\HumanResources\Meetings\Agents\Concerns;
 
+use Closure;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use NeuronAI\Agent\AgentResources;
 use NeuronAI\Chat\History\ChatHistory;
 use NeuronAI\Chat\History\InMemoryMessageStore;
+use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Chat\Messages\SystemMessage;
+use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Providers\AIProviderInterface;
 use NeuronAI\Tools\ToolRegistry;
+use Throwable;
 
 /**
  * For a `BaseKanvasAgent` that does one job per call (transcribe this audio, write these notes): one
@@ -23,12 +27,49 @@ trait RunsSingleTurn
     private ?AIProviderInterface $singleTurnProvider = null;
     private string $singleTurnProviderName = 'gemini';
 
+    /** @var (Closure(?Message): void)|null */
+    private ?Closure $replyListener = null;
+
     public function runWith(AIProviderInterface $provider, string $providerName): static
     {
         $this->singleTurnProvider = $provider;
         $this->singleTurnProviderName = $providerName;
 
         return $this;
+    }
+
+    /**
+     * Called with every reply as it arrives, before it is parsed, so a run that was paid for is
+     * counted even when its answer turns out to be unusable. The reply carries the usage the provider
+     * reported (`getUsage()`), or none.
+     *
+     * @param Closure(?Message): void $listener
+     */
+    public function onReply(Closure $listener): static
+    {
+        $this->replyListener = $listener;
+
+        return $this;
+    }
+
+    /**
+     * One message in, the reply's text out. Neuron refuses to move a bound agent to another thread,
+     * so every call runs on a copy bound to its own.
+     */
+    protected function singleTurn(UserMessage $message, string $threadId): string
+    {
+        $reply = $this->for($threadId)->chat($message)->getMessage();
+
+        if ($this->replyListener !== null) {
+            try {
+                ($this->replyListener)($reply);
+            } catch (Throwable $e) {
+                // Whoever listens (usage recording) must never cost the caller the answer it has.
+                report($e);
+            }
+        }
+
+        return (string) $reply?->getContent();
     }
 
     public function providerName(): string

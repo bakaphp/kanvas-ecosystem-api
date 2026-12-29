@@ -67,6 +67,33 @@ class MeetingTranscript extends BaseModel
         );
     }
 
+    public function scopeFromMeetingVisibleTo(
+        Builder $query,
+        UserInterface $user,
+        CompanyInterface $company,
+        AppInterface $app
+    ): Builder {
+        return $query->whereHas(
+            'meeting',
+            fn (Builder $meeting) => $meeting->visibleTo($user, $company, $app)
+        );
+    }
+
+    /**
+     * For a read. A write looks the transcript up with `getByIdFromOwner`.
+     */
+    public static function getByIdVisibleTo(
+        mixed $id,
+        UserInterface $user,
+        CompanyInterface $company,
+        AppInterface $app
+    ): self {
+        return self::query()
+            ->whereKey($id)
+            ->fromMeetingVisibleTo($user, $company, $app)
+            ->first() ?? throw new ModelNotFoundException('No meeting transcript found with ID ' . $id);
+    }
+
     public static function getByIdFromOwner(
         mixed $id,
         UserInterface $user,
@@ -77,5 +104,32 @@ class MeetingTranscript extends BaseModel
             ->whereKey($id)
             ->fromMeetingOwner($user, $company, $app)
             ->first() ?? throw new ModelNotFoundException('No meeting transcript found with ID ' . $id);
+    }
+
+    /**
+     * What each speaker is called wherever the transcript is read: the name a person gave, else
+     * "Speaker N", the unnamed ones numbered in order of appearance. The provider's own label ("spk:0") says nothing
+     * to a reader, and the same label in two chunks of a long recording is two rows, so two numbers.
+     * One numbering for the notes, a delivery and an agent's read, so "Speaker 2" is one voice in all.
+     *
+     * @return array<int, string> by speaker id
+     */
+    public function speakerNames(): array
+    {
+        $order = $this->segments()
+            ->whereNotNull('meeting_transcript_speakers_id')
+            ->groupBy('meeting_transcript_speakers_id')
+            ->reorder()
+            ->orderByRaw('MIN(position)')
+            ->pluck('meeting_transcript_speakers_id');
+        $named = $this->speakers()->pluck('display_name', 'id');
+        $names = [];
+        $unnamed = 0;
+
+        foreach ($order as $speakerId) {
+            $names[(int) $speakerId] = $named[$speakerId] ?? 'Speaker ' . ++$unnamed;
+        }
+
+        return $names;
     }
 }

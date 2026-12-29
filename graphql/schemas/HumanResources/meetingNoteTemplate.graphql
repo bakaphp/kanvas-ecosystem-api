@@ -1,0 +1,61 @@
+# What the Meeting Notes agent is asked to dwell on for one kind of meeting. It never changes the
+# shape of the report (MeetingInsights).
+type MeetingNoteTemplate {
+    # Null for a built-in template the company has no row of its own for.
+    id: ID
+    slug: String!
+    name: String!
+    # Empty for `general`: the agent's own instructions are that template.
+    guidance: String!
+    # The template of a meeting that names none. Exactly one per company: its own, else `general`.
+    is_default: Boolean!
+    is_built_in: Boolean!
+    updated_at: DateTime
+}
+
+input MeetingNoteTemplateInput {
+    # Lowercase letters, digits, "-" and "_". Left out, made from the name. The slug of a built-in
+    # template (general, project, client, daily, interview) replaces that template for the company.
+    slug: String @rules(apply: ["max:64"])
+    name: String! @rules(apply: ["max:255"])
+    # What the report should emphasise. May be left out only on a built-in slug, to keep its text
+    # and make it the default.
+    guidance: String @rules(apply: ["max:4000"])
+    is_default: Boolean
+}
+
+input UpdateMeetingNoteTemplateInput {
+    name: String @rules(apply: ["max:255"])
+    guidance: String @rules(apply: ["max:4000"])
+    is_default: Boolean
+}
+
+extend type Query @guard {
+    # The built-in templates as my company has them, then the ones it wrote.
+    meetingNoteTemplates: [MeetingNoteTemplate!]!
+        @field(
+            resolver: "App\\GraphQL\\HumanResources\\Queries\\Meeting\\MeetingNoteTemplateQuery@list"
+        )
+}
+
+extend type Mutation @guardByAdmin {
+    createMeetingNoteTemplate(
+        input: MeetingNoteTemplateInput!
+    ): MeetingNoteTemplate!
+        @field(
+            resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingNoteTemplateMutation@create"
+        )
+    updateMeetingNoteTemplate(
+        id: ID!
+        input: UpdateMeetingNoteTemplateInput!
+    ): MeetingNoteTemplate!
+        @field(
+            resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingNoteTemplateMutation@update"
+        )
+    # A built-in template goes back to its own text; a meeting left on a deleted template follows
+    # the company's default.
+    deleteMeetingNoteTemplate(id: ID!): Boolean!
+        @field(
+            resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingNoteTemplateMutation@delete"
+        )
+}

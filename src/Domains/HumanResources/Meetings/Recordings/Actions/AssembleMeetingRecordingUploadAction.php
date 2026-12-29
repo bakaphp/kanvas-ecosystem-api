@@ -9,10 +9,13 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\HumanResources\Meetings\Recordings\DataTransferObject\MeetingRecording as MeetingRecordingData;
+use Kanvas\HumanResources\Meetings\Recordings\Enums\RecordingContainerEnum;
 use Kanvas\HumanResources\Meetings\Recordings\Enums\RecordingUploadStatusEnum;
+use Kanvas\HumanResources\Meetings\Recordings\Exceptions\UnsupportedRecordingFormatException;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecording;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUpload;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUploadPart;
+use Kanvas\HumanResources\Meetings\Recordings\Services\RecordingContainerDetector;
 use Kanvas\HumanResources\Meetings\Transcripts\Jobs\TranscribeMeetingJob;
 use RuntimeException;
 use Throwable;
@@ -98,8 +101,10 @@ class AssembleMeetingRecordingUploadAction
             }
 
             $sha256 = hash_final($hash);
+            fflush($joined);
+            $container = $this->containerOf(stream_get_meta_data($joined)['uri']);
             $storageKey = 'meetings/' . $meeting->apps_id . '/' . $meeting->companies_id . '/' . $meeting->uuid
-                . '/' . $sha256 . '.webm';
+                . '/' . $sha256 . '.' . $container->value;
 
             rewind($joined);
 
@@ -122,6 +127,8 @@ class AssembleMeetingRecordingUploadAction
                     'sha256' => $sha256,
                     'duration_ms' => $this->upload->duration_ms,
                     'channel_map' => $this->upload->channel_map,
+                    'transcription_hints' => $this->upload->transcription_hints,
+                    'container' => $container,
                 ]),
             )->execute();
         } catch (Throwable $e) {
@@ -144,6 +151,23 @@ class AssembleMeetingRecordingUploadAction
         }
 
         return $recording;
+    }
+
+    /**
+     * A file that is not a recording is not going to become one: the upload fails here with its own
+     * code, before anything is stored as the meeting's recording or queued for a transcript.
+     */
+    protected function containerOf(string $path): RecordingContainerEnum
+    {
+        try {
+            return new RecordingContainerDetector()->detect($path, $this->upload->mime_type);
+        } catch (UnsupportedRecordingFormatException $e) {
+            $this->upload->status = RecordingUploadStatusEnum::FAILED;
+            $this->upload->error_code = UnsupportedRecordingFormatException::ERROR_CODE;
+            $this->upload->saveOrFail();
+
+            throw $e;
+        }
     }
 
     /**
