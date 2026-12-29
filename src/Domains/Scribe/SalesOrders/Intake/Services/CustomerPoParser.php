@@ -651,11 +651,16 @@ class CustomerPoParser
         array $skipPatterns
     ): array {
         $all = $records;
-        $first = $this->linesFromRows($records, $mapping, $skipPatterns);
+        $carried = null;
+        $first = $this->linesFromRows(
+            $records,
+            $mapping,
+            $skipPatterns,
+            $carried
+        );
         $items = $this->itemsIn($first);
         $numbers = array_filter(array_column($first, 'poNumber'));
         $read = [$this->sheetKey($first, array_values($numbers)[0] ?? null, $records)];
-        $carried = ($first[array_key_last($first)] ?? null)?->poNumber;
         $warnings = [];
         $doubts = [];
 
@@ -677,16 +682,33 @@ class CustomerPoParser
             }
 
             $more = $this->underColumns($more, $mapping);
-            $lines = $this->linesFromRows($more, $mapping, $skipPatterns, $carried);
+            $next = $carried;
+            $lines = $this->linesFromRows(
+                $more,
+                $mapping,
+                $skipPatterns,
+                $next
+            );
+
+            if ($lines === []) {
+                if ($next !== $carried) {
+                    $carried = $next;
+                    array_push($all, ...$more);
+                }
+
+                continue;
+            }
 
             $seen = $this->sheetKey($this->linesFromRows($more, $mapping, $skipPatterns), $carried, $more);
 
-            if ($lines === [] || in_array($seen, $read, true)) {
+            if (in_array($seen, $read, true)) {
                 continue;
             }
 
             // Appended, an unfilled order form would outnumber the lines asked for and make the whole PO unreadable.
-            if (! array_any($lines, static fn (ParsedCustomerPoLine $line): bool => $line->readable)) {
+            $ownNumbers = array_filter(array_column($lines, 'poNumber'));
+            if (array_diff($ownNumbers, $numbers) === []
+                && ! array_any($lines, static fn (ParsedCustomerPoLine $line): bool => $line->readable)) {
                 $doubts[] = "Sheet \"{$sheet['name']}\" has products with no quantity, so its lines were left out.";
 
                 continue;
@@ -701,15 +723,13 @@ class CustomerPoParser
                 continue;
             }
 
-            $ownNumbers = array_filter(array_column($lines, 'poNumber'));
-
             // A sheet with PO numbers of its own is another order, not a continuation to tell a person about.
             if ($ownNumbers === [] || array_intersect($ownNumbers, $numbers) !== []) {
                 $warnings[] = "Lines were also read from sheet \"{$sheet['name']}\".";
             }
 
             array_push($numbers, ...array_values($ownNumbers));
-            $carried = $lines[array_key_last($lines)]->poNumber;
+            $carried = $next;
             $read[] = $seen;
             array_push($all, ...$more);
             array_push($items, ...$moreItems);
@@ -1267,7 +1287,7 @@ class CustomerPoParser
         array $rows,
         array $mapping,
         array $skipPatterns,
-        ?string $poNumber = null
+        ?string &$poNumber = null
     ): array {
         $lines = [];
 

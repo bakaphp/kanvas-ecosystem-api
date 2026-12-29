@@ -148,6 +148,38 @@ class DiscountFreeShippingRuleTest extends TestCase
         ]], [], $this->appKeyHeader())->assertJsonPath('data.updateDiscount.name', 'Renamed coupon');
     }
 
+    public function testRenamingWithoutAValuePreservesDiscountFlags(): void
+    {
+        $type = DiscountType::firstOrCreate(['name' => 'Percentage'], ['description' => 'Percentage off']);
+        $id = $this->createDiscountWith($type, [
+            'value' => 10,
+            'is_percentage' => true,
+            'is_active' => false,
+            'is_one_per_customer' => true,
+        ])->json('data.createDiscount.id');
+
+        $this->graphQL(
+            'mutation($id: ID!, $input: DiscountInput!) {
+                updateDiscount(id: $id, input: $input) { name }
+            }',
+            ['id' => $id, 'input' => [
+                'name' => 'Renamed coupon',
+                'description' => 'Renamed coupon',
+                'discount_type_id' => $type->getId(),
+            ]],
+            [],
+            $this->appKeyHeader()
+        )->assertJsonPath('data.updateDiscount.name', 'Renamed coupon');
+
+        $this->assertDatabaseHas(Discount::class, [
+            'id' => $id,
+            'value' => 10,
+            'is_percentage' => true,
+            'is_active' => false,
+            'is_one_per_customer' => true,
+        ]);
+    }
+
     public function testACappedDiscountTurnedIntoFreeShippingLosesItsCap(): void
     {
         $percentage = DiscountType::firstOrCreate(['name' => 'Percentage'], ['description' => 'Percentage off']);

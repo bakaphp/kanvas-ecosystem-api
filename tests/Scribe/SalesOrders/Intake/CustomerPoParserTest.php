@@ -16,6 +16,8 @@ use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPo;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPoLine;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoParser;
@@ -560,6 +562,61 @@ CSV));
 
         $this->assertSame([4.0, 6.0], array_column($po->lines, 'quantity'));
         $this->assertStringContainsString('repeats products', implode(' ', $po->warnings));
+    }
+
+    public function testNumberlessPoKeysFollowTheAddressDateAndPriceAcrossRetries(): void
+    {
+        $order = static fn (string $street, string $date, float $price): ParsedCustomerPo => new ParsedCustomerPo(
+            status: CustomerPoParseStatusEnum::PARSED,
+            format: 'pdf',
+            lines: [new ParsedCustomerPoLine(
+                position: 1,
+                raw: [],
+                sku: 'ABC',
+                quantity: 2,
+                unitPrice: $price,
+            )],
+            poDate: $date,
+            buyerName: 'Buyer',
+            shipTo: ['street' => $street, 'zip' => '89501'],
+        );
+        $orders = [
+            $order('Main', '2026-01-01', 5),
+            $order('Oak', '2026-01-01', 5),
+            $order('Main', '2026-01-02', 5),
+            $order('Main', '2026-01-01', 6),
+        ];
+        $keys = ParsedCustomerPo::keysInFile($orders);
+
+        $this->assertCount(4, array_unique($keys));
+        $this->assertSame(array_reverse($keys), ParsedCustomerPo::keysInFile(array_reverse($orders)));
+    }
+
+    public function testANumberOnlySheetHeadsTheNextSheet(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            "PO#,UPC,Qty\n101,,",
+            "PO#,UPC,Qty\n,4511338002490,6",
+        ));
+
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testASeparatePoWithNoQuantitiesIsAssessedOnItsOwn(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            "PO#,UPC,Qty\n101,4511338008225,",
+        ));
+
+        $this->assertTrue($po->isParsed());
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertFalse($po->others[0]->isParsed());
     }
 
     public function testATableWithAPoNumberColumnIsOneOrderPerNumber(): void

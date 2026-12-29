@@ -93,6 +93,20 @@ final class VehicleOptionsTest extends TestCase
         ]);
     }
 
+    public function testOptionsUseTheAppAccountWhenTheDealerHasNone(): void
+    {
+        $key = ConfigurationEnum::ACCOUNT_NUMBER->value;
+        auth()->user()->getCurrentCompany()->del($key);
+        $app = app(Apps::class);
+        $app->set($key, 'test_account');
+
+        try {
+            $this->askFor($this->ownServer())->assertJsonPath('data.vehicleOptions.0.items', ['Back-Up Camera']);
+        } finally {
+            $app->del($key);
+        }
+    }
+
     public function testAVehicleNotPublishedInTheChannelIsNotRead(): void
     {
         VariantsChannels::where('products_variants_id', $this->variant->getId())->update(['is_published' => 0]);

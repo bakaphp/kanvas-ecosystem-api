@@ -21,7 +21,13 @@ final class VehicleOptionsService
     {
         $vin = (string) $variant->sku;
 
-        if ($vin === '' || empty($variant->company->get(ConfigurationEnum::ACCOUNT_NUMBER->value))) {
+        if ($vin === '') {
+            return [];
+        }
+
+        $accountNumber = $variant->company->get(ConfigurationEnum::ACCOUNT_NUMBER->value)
+            ?? $variant->app->get(ConfigurationEnum::ACCOUNT_NUMBER->value);
+        if (empty($accountNumber)) {
             return [];
         }
 

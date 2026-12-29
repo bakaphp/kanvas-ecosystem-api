@@ -604,6 +604,35 @@ class CustomerPoInboxTest extends TestCase
         $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
     }
 
+    public function testEachUnregisteredPoHasItsOwnReviewNotification(): void
+    {
+        $data = $this->twoPos('4511338002490', 'Nobody Known')->extracted;
+        $data['customer_name'] = 'Another Unknown Buyer';
+        $po = new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: $data,
+        );
+        $log = $this->ingest('pdf', $po, from: 'Rep <rep@unknown.test>');
+
+        $entries = $log->inbound_metadata['other_sales_orders'];
+        $this->assertSame(['5100', '5101'], array_column($entries, 'po_number'));
+        Notification::assertSentToTimes($this->user, CustomerPoIntakeNotification::class, 2);
+        foreach ($entries as $entry) {
+            $this->assertSame(CustomerPoIntakeResult::NEEDS_ATTENTION, $entry['outcome']);
+            $this->assertNotEmpty($entry['problems']);
+            Notification::assertSentTo(
+                $this->user,
+                CustomerPoIntakeNotification::class,
+                fn (CustomerPoIntakeNotification $mail): bool => in_array(
+                    "PO {$entry['po_number']}",
+                    $mail->getData()['details'],
+                    true
+                )
+            );
+        }
+    }
+
     public function testAFurtherPoWithAnUnknownClientKeepsTheFileWaiting(): void
     {
         $black = $this->variant('4511338002490');
@@ -644,6 +673,12 @@ class CustomerPoInboxTest extends TestCase
             array_column($named->all(), 'outcome'),
             'The client named for the waiting PO never registers the first one again.'
         );
+        $log->refresh();
+        $this->assertEquals($named->salesOrder->getId(), $log->linked_entity_id);
+        $this->assertEquals([[
+            'sales_order_id' => $named->others[0]->salesOrder->getId(),
+            'outcome' => CustomerPoIntakeResult::CREATED,
+        ]], $log->inbound_metadata['other_sales_orders']);
         $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
     }
 

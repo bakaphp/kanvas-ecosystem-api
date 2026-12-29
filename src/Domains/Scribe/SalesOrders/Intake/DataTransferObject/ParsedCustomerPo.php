@@ -53,16 +53,12 @@ final readonly class ParsedCustomerPo
      */
     public static function keysInFile(array $file): array
     {
-        $seen = [];
-
-        return array_map(static function (self $po) use (&$seen): string {
-            $key = $po->poNumber === null
+        return array_map(
+            static fn (self $po): string => $po->poNumber === null
                 ? '#' . $po->contentHash()
-                : Str::lowerTrim("{$po->poNumber}|{$po->buyerKey()}");
-            $seen[$key] = ($seen[$key] ?? 0) + 1;
-
-            return $seen[$key] === 1 ? $key : "{$key}|{$seen[$key]}";
-        }, $file);
+                : Str::lowerTrim("{$po->poNumber}|{$po->buyerKey()}"),
+            $file
+        );
     }
 
     public function buyerKey(): string
@@ -74,14 +70,16 @@ final readonly class ParsedCustomerPo
     {
         $asked = array_map(
             static fn (ParsedCustomerPoLine $line): string => Str::lowerTrim(
-                ($line->upc ?? $line->sku ?? $line->customerCode ?? $line->description) . '|' . $line->quantity
+                ($line->upc ?? $line->sku ?? $line->customerCode ?? $line->description)
+                . "|{$line->quantity}|{$line->quantityUnit}|{$line->unitPrice}|{$line->lineTotal}"
             ),
             $this->lines
         );
         sort($asked);
-        $shipTo = Str::lowerTrim((string) ($this->shipTo['zip'] ?? ''));
+        $shipTo = array_map(static fn (?string $value): string => Str::lowerTrim((string) $value), $this->shipTo);
+        ksort($shipTo);
 
-        return sha1((string) json_encode([$this->buyerKey(), $shipTo, $asked]));
+        return sha1((string) json_encode([$this->buyerKey(), $shipTo, $this->poDate, $this->statedTotal, $asked]));
     }
 
     public function asUnreadable(string $reason): self

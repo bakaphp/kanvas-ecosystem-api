@@ -66,7 +66,7 @@ class ReceiveCustomerPoAction
         );
 
         if ($result->salesOrder !== null && ! $waits) {
-            $this->settleWaiting($result->salesOrder, $hash);
+            $this->settleWaiting($result, $hash);
         }
 
         return $result;
@@ -76,11 +76,11 @@ class ReceiveCustomerPoAction
      * Best-effort: the sales order is made, and a list that failed to update must not be reported back as a PO
      * that could not be received.
      */
-    private function settleWaiting(SalesOrder $salesOrder, ?string $hash): void
+    private function settleWaiting(CustomerPoIntakeResult $result, ?string $hash): void
     {
         try {
             new SettleWaitingCustomerPoAction(
-                $salesOrder,
+                $result,
                 $hash,
                 $this->submission->file,
                 $this->submission->submittedBy
