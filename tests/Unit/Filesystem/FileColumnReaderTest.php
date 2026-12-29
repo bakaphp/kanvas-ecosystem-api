@@ -9,9 +9,23 @@ use Kanvas\Filesystem\Services\FileColumnReader;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCaseUnit;
+use Tests\Traits\BuildsDocumentFixtures;
 
 final class FileColumnReaderTest extends TestCaseUnit
 {
+    use BuildsDocumentFixtures;
+
+    public function testAColumnOfAnExcel2WorkbookIsReadAsStored(): void
+    {
+        $bytes = self::biff2Bytes(
+            [['Due'], [[44803.0, 1]]],
+            ['General', 'yyyy-mm-dd'],
+            pack('vvv', 0x0022, 2, 1),
+        );
+
+        $this->assertSame(['44803'], new FileColumnReader()->column($bytes, 'Due'));
+    }
+
     public function testReadsAColumnFromASemicolonFileInWindows1252(): void
     {
         $csv = "Nivel;Persona;Empresa;\xC1rea;Email;Estado\n"

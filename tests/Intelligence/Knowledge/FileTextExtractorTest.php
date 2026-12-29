@@ -8,6 +8,8 @@ use DateTimeImmutable;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
+use Kanvas\Filesystem\Support\Excel\Biff2Reader;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -55,6 +57,130 @@ class FileTextExtractorTest extends TestCase
             // Says nothing either way, so the bytes are read to find out — they, not the name, pick the parser.
             'no extension' => ['noext', true],
         ];
+    }
+
+    public function testAnExcel2WorkbookIsReadLikeAnyOtherSpreadsheet(): void
+    {
+        $bytes = self::biff2Bytes(
+            [
+                ['Code', 'Description', 'Qty', 'Price', 'Due'],
+                ['0012', "Caf\xE9 marker", 6, 3.25, [46265.0, 1]],
+                ['0013', null, 40000, 0.5, null],
+            ],
+            ['General', 'yyyy-mm-dd'],
+        );
+        $extractor = new FileTextExtractor();
+
+        $this->assertSame('xls', $extractor->formatOf($bytes));
+        $this->assertSame(
+            [[
+                'name' => 'Worksheet',
+                'rows' => [
+                    ['Code', 'Description', 'Qty', 'Price', 'Due'],
+                    ['0012', 'Café marker', '6', '3.25', '2026-08-31'],
+                    ['0013', null, '40000', '0.5', null],
+                ],
+                'partial' => false,
+            ]],
+            $extractor->sheetRows($bytes, 'xls'),
+        );
+    }
+
+    public function testAnExcel2FormulaReadsAsTheValueItWasSavedWith(): void
+    {
+        $formula = static fn (int $column, string $result): string => pack('vv', 0x0006, 17)
+            . pack('vv', 1, $column) . "\x00\x00\x00" . $result . "\x00\x00";
+        $bytes = self::biff2Bytes(
+            [['Total', 'Note']],
+            records: $formula(0, pack('e', 19.5))
+                . $formula(1, "\x00\x00\x00\x00\x00\x00\xFF\xFF")
+                . pack('vv', 0x0007, 3) . "\x02ok",
+        );
+
+        $this->assertSame("# Sheet: Worksheet\nTotal\tNote\n19.5\tok", new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    public function testAnExcel2WorkbookKeepsItsOwnCodePageAndDateSystem(): void
+    {
+        $bytes = self::biff2Bytes(
+            [["Caf\x82", [44803.0, 1]]],
+            ['General', 'yyyy-mm-dd'],
+            pack('vvv', 0x0042, 2, 437) . pack('vvv', 0x0022, 2, 1),
+        );
+
+        $this->assertSame("# Sheet: Worksheet\nCafé\t2026-08-31", new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    public function testAnExcel2ErrorCellKeepsItsRow(): void
+    {
+        $record = static fn (int $type, int $row, string $value): string => pack('vv', $type, 7 + strlen($value))
+            . pack('vv', $row, 0) . "\x00\x00\x00" . $value;
+        $bytes = self::biff2Bytes(
+            [['Qty']],
+            records: $record(0x0005, 1, "\x2A\x01")
+                . $record(0x0006, 2, "\x02\x00\x07\x00\x00\x00\xFF\xFF\x00\x00")
+                . $record(0x0004, 3, "\x04#N/A"),
+        );
+
+        $this->assertSame(
+            "# Sheet: Worksheet\nQty\n#N/A\n#DIV/0!\n#N/A",
+            new FileTextExtractor()->extractFromBytes($bytes),
+        );
+
+        $path = (string) tempnam(sys_get_temp_dir(), 'biff2');
+        file_put_contents($path, $bytes);
+        $sheet = new Biff2Reader()->load($path)->getActiveSheet();
+        unlink($path);
+
+        $this->assertSame(
+            [DataType::TYPE_ERROR, DataType::TYPE_ERROR, DataType::TYPE_STRING],
+            array_map(fn (string $at): string => $sheet->getCell($at)->getDataType(), ['A2', 'A3', 'A4']),
+        );
+    }
+
+    #[DataProvider('formatsInThe1904DateSystem')]
+    public function testOnlyAnExcel2DateIsMovedFromThe1904DateSystem(string $format, float $value, string $shown): void
+    {
+        $bytes = self::biff2Bytes([[[$value, 1]]], ['General', $format], pack('vvv', 0x0022, 2, 1));
+
+        $this->assertSame("# Sheet: Worksheet\n" . $shown, new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    /** @return array<string, array{0: string, 1: float, 2: string}> */
+    public static function formatsInThe1904DateSystem(): array
+    {
+        return [
+            'an elapsed time stays' => ['[h]:mm', 0.5, '12:00'],
+            'quoted brackets are not an elapsed time' => ['yyyy-mm-dd "[s]"', 44803.0, '2026-08-31 [s]'],
+            'another sign may hold the elapsed time' => ['yyyy-mm-dd;[h]:mm', 44803.0, '2026-08-31'],
+        ];
+    }
+
+    #[DataProvider('brokenExcel2Records')]
+    public function testABrokenExcel2RecordReadsAsNothing(string $record): void
+    {
+        $bytes = self::biff2Bytes([['Code']], records: $record);
+
+        $this->assertSame([], new FileTextExtractor()->sheetRows($bytes, 'xls'));
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function brokenExcel2Records(): array
+    {
+        $at = "\x01\x00\x00\x00\x00\x00\x00";
+
+        return [
+            'a flag record without its flag' => [pack('vv', 0x0005, 7) . $at],
+            'a text longer than its record' => [pack('vv', 0x0004, 10) . $at . "\x05ab"],
+        ];
+    }
+
+    public function testACutExcel2WorkbookIsNotReadAsAShorterOne(): void
+    {
+        $bytes = substr(self::biff2Bytes([['Code', 'Qty'], ['A-1', 6]]), 0, -8);
+
+        $this->assertSame('', new FileTextExtractor()->extractFromBytes($bytes));
+        $this->assertSame([], new FileTextExtractor()->sheetRows($bytes, 'xls'));
     }
 
     /** The tool's error copy names these, so a drift here silently misleads every agent. */
