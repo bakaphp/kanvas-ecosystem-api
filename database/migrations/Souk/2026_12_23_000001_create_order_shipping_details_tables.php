@@ -18,7 +18,7 @@ return new class () extends Migration {
             $table->unsignedBigInteger('shipping_tiers_id')->nullable();
             $table->string('shipping_service', 128);
             $table->decimal('customer_amount', 10, 2)->default(0);
-            $table->decimal('carrier_amount', 10, 2)->default(0);
+            $table->decimal('carrier_amount', 10, 2)->nullable();
             $table->char('currency', 3);
             $table->unsignedBigInteger('free_shipping_rules_id')->nullable();
             $table->string('free_shipping_reason', 32)->nullable();

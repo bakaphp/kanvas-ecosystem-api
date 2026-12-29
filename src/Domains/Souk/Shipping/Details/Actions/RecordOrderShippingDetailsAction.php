@@ -47,7 +47,7 @@ class RecordOrderShippingDetailsAction
                 'companies_id' => $this->order->companies_id,
                 'shipping_tiers_id' => $this->tierId(),
                 'customer_amount' => Money::cents(Money::of($this->customerAmount)),
-                'carrier_amount' => Money::cents(Money::of($this->carrierAmount())),
+                'carrier_amount' => $this->carrierAmount(),
                 'currency' => $this->currency(),
                 'free_shipping_rules_id' => $this->freeShippingRuleId(),
                 'free_shipping_reason' => $this->shipping[ShippingConditionEnum::FREE_SHIPPING_REASON->value] ?? null,
@@ -69,13 +69,17 @@ class RecordOrderShippingDetailsAction
         return strtoupper((string) ($this->shipping[ShippingConditionEnum::CURRENCY->value] ?? $this->order->currency));
     }
 
-    private function carrierAmount(): float
+    private function carrierAmount(): ?float
     {
-        return (float) (
-            $this->shipping[ShippingConditionEnum::CARRIER_AMOUNT->value]
+        $amount = $this->shipping[ShippingConditionEnum::CARRIER_AMOUNT->value]
             ?? $this->shipping[ShippingConditionEnum::QUOTED_AMOUNT->value]
-            ?? $this->customerAmount
-        );
+            ?? null;
+
+        if ($amount === null && isset($this->shipping[ShippingConditionEnum::TIER->value])) {
+            return null;
+        }
+
+        return Money::cents(Money::of((float) ($amount ?? $this->customerAmount)));
     }
 
     private function freeShippingRuleId(): ?int

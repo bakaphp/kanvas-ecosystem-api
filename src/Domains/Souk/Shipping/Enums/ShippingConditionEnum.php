@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Shipping\Enums;
 
+use Illuminate\Support\Arr;
+
 enum ShippingConditionEnum: string
 {
     case NAME = 'Shipping';
@@ -51,8 +53,16 @@ enum ShippingConditionEnum: string
         return [
             self::TIER->value => $source[self::TIER->value],
             self::TIER_NAME->value => $source[self::TIER_NAME->value] ?? null,
-            self::CARRIER_AMOUNT->value => $source[self::CARRIER_AMOUNT->value] ?? null,
         ];
+    }
+
+    public static function withoutTierCost(array $shipping): array
+    {
+        if (! isset($shipping[self::TIER->value])) {
+            return $shipping;
+        }
+
+        return Arr::except($shipping, [self::QUOTED_AMOUNT->value, self::CARRIER_AMOUNT->value]);
     }
 
     private static function freeShippingKeys(): array

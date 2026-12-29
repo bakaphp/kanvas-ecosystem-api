@@ -14,6 +14,7 @@ use Kanvas\Souk\Shipping\Details\Actions\GetShippingMarginReportAction;
 use Kanvas\Souk\Shipping\Details\Actions\RecordOrderShippingDetailsAction;
 use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
+use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Tests\Souk\Concerns\CreatesDeliveryOrder;
 use Tests\Souk\Concerns\CreatesFreeShippingRules;
 use Tests\Souk\Concerns\CreatesShippingTiers;
@@ -175,7 +176,7 @@ final class OrderShippingDetailsTest extends TestCase
 
     public function testTheBackfillSkipsAnOrderWithBrokenMetadataAndGoesOn(): void
     {
-        $broken = $this->orderWithShipping(100.0, ['provider' => ['not a name']]);
+        $broken = $this->orderWithShipping(100.0, ['provider' => ['not a name'], 'quoted_at' => '2026-03-15T10:00:00+00:00']);
         $valid = $this->orderWithShipping(100.0, $this->plainShipping());
 
         new BackfillOrderShippingDetailsAction(app(Apps::class), 10)->execute();
@@ -213,6 +214,32 @@ final class OrderShippingDetailsTest extends TestCase
         $this->assertSame('100.00', $detail->carrier_amount);
         $this->assertNotNull($detail->shipping_tiers_id);
         $this->assertCount(0, $withoutShipping->shippingDetails()->get());
+    }
+
+    public function testATierRowRebuiltWithoutItsCostIsUnknownAndLeftOutOfTheMarginReport(): void
+    {
+        $this->createShippingTier($this->company);
+        $shipping = ShippingConditionEnum::withoutTierCost($this->tierShipping(carrierAmount: 100.0));
+        $order = $this->orderWithShipping(110.0, $shipping);
+
+        new BackfillOrderShippingDetailsAction(app(Apps::class), 10)->execute();
+
+        $detail = $order->shippingDetails()->firstOrFail();
+        $this->assertSame('110.00', $detail->customer_amount);
+        $this->assertNull($detail->carrier_amount);
+        $this->assertNull($detail->margin());
+        $this->assertSame([], $this->report());
+    }
+
+    public function testTheBackfillSkipsShippingMetadataThatCheckoutDidNotWrite(): void
+    {
+        $sentByTheShopper = $this->plainShipping();
+        unset($sentByTheShopper['quoted_at']);
+        $order = $this->orderWithShipping(100.0, $sentByTheShopper);
+
+        new BackfillOrderShippingDetailsAction(app(Apps::class), 10)->execute();
+
+        $this->assertCount(0, $order->shippingDetails()->get());
     }
 
     public function testTheBackfilledRowKeepsTheOrderCreationDate(): void
@@ -335,6 +362,7 @@ final class OrderShippingDetailsTest extends TestCase
             'service' => 'std',
             'quoted_amount' => 100.0,
             'currency' => 'DOP',
+            'quoted_at' => '2026-03-15T10:00:00+00:00',
         ];
     }
 

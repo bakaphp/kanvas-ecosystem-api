@@ -68,6 +68,7 @@ class GetShippingMarginReportAction
             ->fromApp($this->app->getId())
             ->fromCompany($this->company->getId())
             ->notDeleted()
+            ->whereNotNull('order_shipping_details.carrier_amount')
             ->leftJoin(
                 'shipping_tiers',
                 'shipping_tiers.id',

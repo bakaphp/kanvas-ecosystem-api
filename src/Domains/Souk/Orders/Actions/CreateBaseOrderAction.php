@@ -379,7 +379,7 @@ class CreateBaseOrderAction
 
         $metadata = Str::jsonToArray($metadata);
         $metadata = is_array($metadata) ? $metadata : [];
-        $metadata['shipping'] = [
+        $metadata['shipping'] = ShippingConditionEnum::withoutTierCost([
             ShippingConditionEnum::PROVIDER->value => $providerShipping[ShippingConditionEnum::PROVIDER->value],
             ShippingConditionEnum::SERVICE->value => $providerShipping[ShippingConditionEnum::SERVICE->value] ?? null,
             ShippingConditionEnum::QUOTED_AMOUNT->value => $providerShipping[ShippingConditionEnum::QUOTED_AMOUNT->value] ?? null,
@@ -387,7 +387,7 @@ class CreateBaseOrderAction
             ShippingConditionEnum::QUOTED_AT->value => $providerShipping[ShippingConditionEnum::QUOTED_AT->value] ?? null,
             ...ShippingConditionEnum::freeShippingValues($providerShipping),
             ...ShippingConditionEnum::tierValues($providerShipping),
-        ];
+        ]);
 
         if (! empty($providerShipping[ShippingConditionEnum::BOOKING_META->value])) {
             $metadata['shipping'][ShippingConditionEnum::BOOKING_META->value] = $providerShipping[ShippingConditionEnum::BOOKING_META->value];

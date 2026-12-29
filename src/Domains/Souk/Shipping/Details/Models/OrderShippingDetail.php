@@ -27,7 +27,7 @@ use Override;
  * @property int|null $shipping_tiers_id
  * @property string $shipping_service
  * @property string $customer_amount
- * @property string $carrier_amount
+ * @property string|null $carrier_amount
  * @property string $currency
  * @property int|null $free_shipping_rules_id
  * @property string|null $free_shipping_reason
@@ -90,8 +90,12 @@ class OrderShippingDetail extends BaseModel
             ->orderBy('id');
     }
 
-    public function margin(): float
+    public function margin(): ?float
     {
+        if ($this->carrier_amount === null) {
+            return null;
+        }
+
         return Money::cents(Money::of($this->customer_amount)->minus(Money::of($this->carrier_amount)));
     }
 
