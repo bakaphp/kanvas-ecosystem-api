@@ -43,7 +43,7 @@ trait ConfirmsLeadOutsideConversation
     }
 
     /**
-     * The person agrees to one action on one lead, so the token is bound to those two and not to the
+     * The person agrees to one action on one customer's lead, so the token is bound to those and not to the
      * wording: a plan prompt or a message replayed a word off would otherwise be asked about again.
      *
      * @return array<string, mixed>|null the answer to return instead of acting, null when the write may go on
@@ -69,7 +69,11 @@ trait ConfirmsLeadOutsideConversation
 
         $answer = $this->requireConfirmation(
             action: 'lead_outside_conversation',
-            arguments: ['lead_id' => $lead->getId(), 'action' => $action],
+            arguments: [
+                'lead_id' => $lead->getId(),
+                'people_id' => (int) $lead->people_id,
+                'action' => $action,
+            ],
             confirmationToken: $confirmationToken,
             summary: sprintf(
                 'Lead %d belongs to %s, not to %s, the customer of this conversation. Asked to %s.',

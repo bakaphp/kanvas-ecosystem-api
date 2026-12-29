@@ -744,7 +744,7 @@ There is no approved path for a free-text external recipient.
 does not catch it when the rep owns both. A tool on `Neuron/Tools/Concerns/ConfirmsLeadOutsideConversation`
 gets the record the conversation is on from the agent (`conversationRecord()`, through `fillKanvasContext()`), and when the
 lead belongs to another person it answers `confirmation_required` with both names and acts only on a
-later turn where the person says yes (`RequiresTurnConfirmation`, bound to the lead and the action). A
+later turn where the person says yes (`RequiresTurnConfirmation`, bound to the lead, its customer and the action). A
 lead of the same person is never asked about, a tool with no conversation record acts as before, and a
 customer-facing agent is refused outright with no names. On it today: `set_lead_follow_up_plan`,
 `cancel_lead_follow_up_plan`, `set_lead_follow_up_enabled`, `send_lead_sms`, `send_lead_email`. A new

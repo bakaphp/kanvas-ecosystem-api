@@ -131,6 +131,47 @@ final class LeadOutsideConversationConfirmationTest extends TestCase
         $this->assertNotNull($otherLead->refresh()->getFollowUpPlan());
     }
 
+    public function testAYesDoesNotCoverTheLeadOnceItIsAnotherCustomers(): void
+    {
+        $conversationLead = $this->seedLead();
+        $otherLead = $this->seedLead();
+        $ask = fn (string $turnId, string $said): array => $this->planTool($conversationLead, $turnId, $said)
+            ->__invoke(lead_id: $otherLead->getId(), channel: 'sms', prompt: self::BODY);
+
+        $ask('turn-1', 'Follow up with the other one');
+        Lead::query()->whereKey($otherLead->getId())->update(['people_id' => $this->seedLead()->people_id]);
+
+        $this->assertSame('confirmation_required', $ask('turn-2', 'yes')['status']);
+        $this->assertNull($otherLead->refresh()->getFollowUpPlan());
+    }
+
+    public function testAYesWithTheTokenOfAnotherLeadIsAskedAgain(): void
+    {
+        $conversationLead = $this->seedLead();
+        $otherLead = $this->seedLead();
+        $thirdLead = $this->seedLead();
+        $ask = fn (Lead $lead, string $turnId, string $said, ?string $token = null): array => $this
+            ->planTool($conversationLead, $turnId, $said)
+            ->__invoke(
+                lead_id: $lead->getId(),
+                channel: 'sms',
+                prompt: self::BODY,
+                confirmation_token: $token,
+            );
+
+        $ask($otherLead, 'turn-1', 'Follow up with both');
+        $third = $ask($thirdLead, 'turn-1', 'Follow up with both');
+        $result = $ask(
+            $otherLead,
+            'turn-2',
+            'yes',
+            $third['confirmation_token']
+        );
+
+        $this->assertSame('confirmation_required', $result['status'], json_encode($result));
+        $this->assertNull($otherLead->refresh()->getFollowUpPlan());
+    }
+
     public function testANoCancelsTheRequest(): void
     {
         $conversationLead = $this->seedLead();

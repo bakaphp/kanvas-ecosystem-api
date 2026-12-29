@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Concerns;
 
+use Baka\Support\Str;
 use Kanvas\Intelligence\Agents\Enums\ConfirmationReplyEnum;
 use Kanvas\Intelligence\Agents\Enums\ToolConfirmationResultEnum;
 use Kanvas\Intelligence\Agents\Services\ToolConfirmationTokens;
@@ -39,8 +40,9 @@ trait RequiresTurnConfirmation
         }
 
         // History between turns keeps the agent's words, not its tool results, so the token is gone by the turn
-        // that confirms. Past the check above the person's own yes stands for it.
-        if ($this->personSaid !== null) {
+        // that confirms. Past the check above the person's own yes stands for it. A token that does come is
+        // checked as it is: it may be for something else.
+        if (Str::trimToNull($confirmationToken) === null && $this->personSaid !== null) {
             $confirmationToken = $tokens->pendingToken(
                 $this->turnThreadId,
                 $this->confirmingUserId(),
