@@ -9,6 +9,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\VinSolution\DataTransferObject\Lead as VinSolutionLead;
+use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Guild\Customers\DataTransferObject\People;
 use Kanvas\Users\Models\UserConfig;
@@ -94,6 +95,19 @@ final class LeadDealerTeamTest extends TestCaseUnit
         $this->assertSame($second->getId(), VinSolutionLead::resolveDealerTeamUserId($company, 42));
     }
 
+    public function testCompanyTwelveDoesNotMatchCompanyOneHundredTwenty(): void
+    {
+        $company = new Companies();
+        $company->id = 12;
+        $other = new Companies();
+        $other->id = 120;
+        $user = $this->mappedUser($company, 42);
+        $otherUser = $this->mappedUser($other, 42);
+
+        $this->assertGreaterThan($user->getId(), $otherUser->getId());
+        $this->assertSame($user->getId(), VinSolutionLead::resolveDealerTeamUserId($company, 42));
+    }
+
     public function testAgentFollowsOnceWithoutReplacingTheSalesRep(): void
     {
         $company = $this->company();
@@ -138,7 +152,11 @@ final class LeadDealerTeamTest extends TestCaseUnit
     {
         $company = $this->company();
         $lead = $this->lead($company, []);
-        $this->assertSame([CustomFieldEnum::LEADS->value => 123], $lead->custom_fields);
+        $this->assertSame([
+            CustomFieldEnum::LEADS->value => 123,
+            CustomFieldEnum::LEAD_BD_AGENT->value => null,
+            CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value => null,
+        ], $lead->custom_fields);
         $this->assertSame([], $lead->followers);
 
         $deleted = $this->mappedUser($company, 42);
@@ -149,6 +167,7 @@ final class LeadDealerTeamTest extends TestCaseUnit
             $this->assertSame([
                 CustomFieldEnum::LEADS->value => 123,
                 CustomFieldEnum::LEAD_BD_AGENT->value => 'Bea Agent',
+                CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value => null,
             ], $lead->custom_fields);
             $this->assertSame([], $lead->followers);
         }
@@ -167,7 +186,7 @@ final class LeadDealerTeamTest extends TestCaseUnit
         $user = Users::factory()->create();
         UserConfig::insert([
             'users_id' => $user->getId(),
-            'name' => CustomFieldEnum::USER->value . '_' . $company->getId() . '_test',
+            'name' => ConfigurationEnum::getUserKey($company, $user),
             'value' => (string) $vinId,
         ]);
 

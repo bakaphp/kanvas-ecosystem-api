@@ -98,6 +98,19 @@ final class VehicleEmailBlocksTest extends TestCase
         $this->assertSame([1, 0, 0, 0, 0, 0], $timesShown('Civic', 6));
     }
 
+    public function testRequestedVehicleOmitsPhotosWithUnsafeSchemes(): void
+    {
+        $vehicle = $this->vehicle('C-Class', 12958, photos: 0);
+        $vehicle->addFileFromUrl('javascript:alert(1)//x.jpg', 'photo-0', $this->kanvasApp);
+        $vehicle->addFileFromUrl('ftp://photos.example.com/y.jpg', 'photo-1', $this->kanvasApp);
+
+        $html = $this->emailTo($this->lead($vehicle), self::LETTER);
+
+        $this->assertStringContainsString('2018 Mercedes-Benz C-Class C 300', $html);
+        $this->assertStringNotContainsString('javascript:', $html);
+        $this->assertStringNotContainsString('ftp://', $html);
+    }
+
     public function testEveryPhotoOfTheRequestedVehicleOpensAtFullSize(): void
     {
         $html = $this->emailTo($this->lead($this->vehicle('C-Class', 12958, photos: 5)), self::LETTER);

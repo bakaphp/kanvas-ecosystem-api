@@ -130,12 +130,13 @@ class Lead extends DataTransferObjectLead
         return [
             'leads_owner_id' => $ownerId,
             'followers' => $agent && $agent->getId() !== $ownerId ? [$agent] : [],
-            'custom_fields' => array_filter([
+            'custom_fields' => [
                 CustomFieldEnum::LEADS->value => $leadId,
-                CustomFieldEnum::LEAD_MANAGER->value => self::getManagerName($dealerTeam),
+                ...array_filter([CustomFieldEnum::LEAD_MANAGER->value => self::getManagerName($dealerTeam)]),
+                // Sync only upserts supplied fields, so keep nulls to clear the previous agent.
                 CustomFieldEnum::LEAD_BD_AGENT->value => self::getBdAgentName($dealerTeam),
                 CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value => $agent?->getId(),
-            ]),
+            ],
         ];
     }
 
@@ -145,7 +146,9 @@ class Lead extends DataTransferObjectLead
             return null;
         }
 
-        return UserConfig::where('name', 'LIKE', CustomFieldEnum::USER->value . '_' . $company->getId() . '%')
+        $prefix = CustomFieldEnum::USER->value . '_' . $company->getId() . '_';
+
+        return UserConfig::where('name', 'LIKE', Str::escapeLike($prefix) . '%')
             ->where('value', $vinUserId)
             ->orderBy('users_id', 'DESC')
             ->value('users_id');
