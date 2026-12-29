@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\PdfIngest\Services;
 
 use Baka\Http\SafeUrlFetcher;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\JsonSchema\Types\ArrayType;
+use Illuminate\JsonSchema\Types\ObjectType;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
@@ -94,31 +97,24 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
                         'bill_to_tax_id' => $s->string()->description('The tax id printed with the bill-to (RNC, cédula, EIN), digits and dashes as printed. Empty when not present.'),
                         'po_number' => $s->string()->description('Purchase order number on a customer_po. Empty otherwise.'),
                         'customer_email' => $s->string()->description('On a customer_po: the customer\'s email as printed. Empty otherwise.'),
-                        'ship_to' => $s->object([
-                            'name' => $s->string(),
-                            'address' => $s->string(),
-                            'address_2' => $s->string(),
-                            'city' => $s->string(),
-                            'state' => $s->string(),
-                            'zip' => $s->string(),
-                            'country' => $s->string(),
-                            'phone' => $s->string(),
-                        ])->description('On a customer_po: where the goods go, when printed. Empty fields otherwise.'),
+                        'ship_to' => self::shipToSchema($s)
+                            ->description('On a customer_po: where the goods go, when printed. Empty fields otherwise.'),
                         'payment_reference' => $s->string()->description('Transfer / check / payment reference on a remittance_advice. Empty otherwise.'),
                         'referenced_invoice_numbers' => $s->array()
                             ->description('On a remittance_advice: OUR invoice numbers the customer says this payment covers. Empty otherwise.')
                             ->items($s->string()),
-                        'line_items' => $s->array()
-                            ->description('The document lines as printed (vendor_invoice and customer_po).')
+                        'line_items' => self::lineItemsSchema($s)
+                            ->description('The document lines as printed (vendor_invoice and customer_po).'),
+                        'other_purchase_orders' => $s->array()
+                            ->description('On a customer_po file holding several purchase orders, each with its own PO number: every one after the first. Empty otherwise.')
                             ->items($s->object([
-                                'description' => $s->string(),
-                                'qty' => $s->number(),
-                                'unit_price' => $s->number(),
-                                'line_total' => $s->number(),
-                                'upc' => $s->string()->description('Barcode (UPC/EAN/GTIN) of the item when printed, digits only. Empty otherwise.'),
-                                'sku' => $s->string()->description('The supplier\'s item number when printed. Empty otherwise.'),
-                                'customer_code' => $s->string()->description('On a customer_po: the customer\'s own item code. Empty otherwise.'),
-                                'quantity_unit' => $s->string()->description('The unit of qty as printed ("each", "box", "2 boxes - 6 items"). Empty otherwise.'),
+                                'po_number' => $s->string(),
+                                'issue_date' => $s->string()->description('YYYY-MM-DD or empty.'),
+                                'customer_name' => $s->string()->description('Only when it is another customer than the first PO\'s. Empty otherwise.'),
+                                'customer_email' => $s->string()->description('That other customer\'s email. Empty otherwise.'),
+                                'ship_to' => self::shipToSchema($s),
+                                'notes' => $s->string(),
+                                'line_items' => self::lineItemsSchema($s),
                             ])),
                     ]),
                 ],
@@ -137,6 +133,34 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
         }
 
         return $this->mapToResult((array) $response->structured);
+    }
+
+    private static function lineItemsSchema(JsonSchema $s): ArrayType
+    {
+        return $s->array()->items($s->object([
+            'description' => $s->string(),
+            'qty' => $s->number(),
+            'unit_price' => $s->number(),
+            'line_total' => $s->number(),
+            'upc' => $s->string()->description('Barcode (UPC/EAN/GTIN) of the item when printed, digits only. Empty otherwise.'),
+            'sku' => $s->string()->description('The supplier\'s item number when printed. Empty otherwise.'),
+            'customer_code' => $s->string()->description('On a customer_po: the customer\'s own item code. Empty otherwise.'),
+            'quantity_unit' => $s->string()->description('The unit of qty as printed ("each", "box", "2 boxes - 6 items"). Empty otherwise.'),
+        ]));
+    }
+
+    private static function shipToSchema(JsonSchema $s): ObjectType
+    {
+        return $s->object([
+            'name' => $s->string(),
+            'address' => $s->string(),
+            'address_2' => $s->string(),
+            'city' => $s->string(),
+            'state' => $s->string(),
+            'zip' => $s->string(),
+            'country' => $s->string(),
+            'phone' => $s->string(),
+        ]);
     }
 
     /**
@@ -191,6 +215,9 @@ Classification rules (apply STRICTLY in order — return the FIRST that matches)
        Read every line: the barcode into upc, our item number into sku, the customer's own code
        into customer_code, the quantity and its unit as printed (qty + quantity_unit), the price
        and line total as printed. The PO date goes in issue_date, the delivery address in ship_to.
+       One file can hold several purchase orders, each with its own PO number: the first goes in
+       po_number and line_items, every other one in other_purchase_orders with only its own lines.
+       Pages that carry the same PO number are one PO, never two.
      - credit_request — a credit application or credit request form from a customer: "Credit
        Application", "Solicitud de crédito", trade references and requested credit limit.
      Put the customer's name in customer_name.

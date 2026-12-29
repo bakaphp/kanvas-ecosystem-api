@@ -98,6 +98,22 @@ class CustomerPoIntakeNotifier
             $recipient,
             $log->from_email,
         );
+
+        foreach ((array) ($log->inbound_metadata[RouteCustomerPoAction::OTHER_ORDERS] ?? []) as $other) {
+            $order = SalesOrder::query()
+                ->whereKey($other['sales_order_id'])
+                ->where('companies_id', $log->companies_id)
+                ->first();
+
+            if ($order !== null) {
+                $this->intake(
+                    new CustomerPoIntakeResult(outcome: $other['outcome'], salesOrder: $order),
+                    Companies::getById((int) $log->companies_id),
+                    $recipient,
+                    $log->from_email,
+                );
+            }
+        }
     }
 
     public function quoteFailed(SalesOrder $salesOrder, string $error): void

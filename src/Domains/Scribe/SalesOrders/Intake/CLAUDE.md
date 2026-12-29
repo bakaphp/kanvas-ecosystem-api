@@ -73,6 +73,22 @@ a PO that needs a person (unreadable, unknown client), or a quote the ERP refuse
 lands in the owner's in-app notifications; the sender is never written to, since a rep who forwards a PO is not
 the customer.
 
+## A file can hold several POs
+
+Each one is its own sales order (`ParsedCustomerPo::$others`, `CustomerPoIntakeResult::all()`):
+- A PDF or picture: the classifier lists the further ones in `other_purchase_orders`; entries sharing a PO number
+  and naming no other customer are one PO.
+- A spreadsheet or CSV: a column titled "PO#", "PO Number", "P.O. No" or "Purchase Order #" splits the lines by
+  its value. A blank cell belongs to the number above it.
+- Word files and typed text are still read as one PO.
+- Each PO is judged and received on its own: one that fails or cannot be read leaves the others registered.
+- A client named by a person is for every PO still to be made. When those print different customers it needs the
+  PO number too (`submit_customer_po`'s `po_number`), and with a number it is that PO's only. A number two
+  unmade POs share names neither, and a number the file does not hold registers nothing.
+
+The inbox log links one order (a new one first) and keeps the rest in `inbound_metadata.other_sales_orders`, so
+the owner gets one mail per PO. While any PO of the file made no order, the file waits.
+
 ## A PO that made no sales order waits on the inbox log
 
 Unknown client, unreadable file or a failed intake: no sales order, so the record is the `pdf_ingest_log` row
@@ -344,7 +360,10 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   unknown client, leaves no order.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
-  file is not read twice.
+  file is not read twice. A file of several POs records how many it held (`orders_in_file`): with fewer standing
+  it is read again, and the orders already made are found before any client is picked, by the number and customer
+  the file printed (`po_in_file`), or with no number by what it asks
+  for, so a second reading in another order still knows each one.
 
 ## Setup: opt-in, never part of the accounting setup
 
