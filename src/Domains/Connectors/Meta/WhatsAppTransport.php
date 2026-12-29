@@ -123,7 +123,7 @@ class WhatsAppTransport implements Transport
     public function conversationOf(Message $message): ?ConversationRef
     {
         $raw = $message->message['raw_data'] ?? null;
-        $sender = is_array($raw) ? self::senderOf($raw) : null;
+        $sender = is_array($raw) ? self::counterpartOf($raw) : null;
 
         if ($message->messageType?->verb !== self::MESSAGE_VERB
             || $sender === null
@@ -154,6 +154,24 @@ class WhatsAppTransport implements Transport
         $userId = (string) ($message['from_user_id'] ?? '');
 
         return self::isUserId($userId) ? $userId : null;
+    }
+
+    /**
+     * The customer's end of a message Meta delivered. An echo of what we typed on the number's own
+     * app carries them as `to` / `to_user_id`, and our number as `from`.
+     *
+     * @param array<string, mixed> $message
+     */
+    public static function counterpartOf(array $message): ?string
+    {
+        if (! isset($message['to']) && ! isset($message['to_user_id'])) {
+            return self::senderOf($message);
+        }
+
+        return self::senderOf([
+            'from' => $message['to'] ?? '',
+            'from_user_id' => $message['to_user_id'] ?? '',
+        ]);
     }
 
     public static function isUserId(string $address): bool

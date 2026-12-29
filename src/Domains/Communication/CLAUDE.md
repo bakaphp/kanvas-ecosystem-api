@@ -341,6 +341,14 @@ provisioner point the vendor at the company's communication receiver, whose job 
 It files under a cache lock on the vendor's message id (`filingLockKey()`), so a message handed over
 twice at once is filed once and the second delivery reads as a redelivery.
 
+**Our own side, typed outside Kanvas.** A vendor can report a message a teammate wrote on its side
+(`InboundMessage::fromUs`, with `from` still the customer): Respond.io's inbox, and Meta's
+`smb_message_echoes` for a number that is also on the WhatsApp Business app (the Meta app must be
+subscribed to that webhook field; `revoke` and `edit` echoes are dropped). It is filed in the
+customer's conversation and linked to the person on file and their current lead, so both histories
+and the agent have it. Nobody is created, no lead is opened, no consent is read, and nothing answers
+it. It carries no `from_human`: that flag is what delivers a person's reply, and this one already left.
+
 ## A removed address hides its channel
 
 `channels.is_public` (default 1) says whether a channel is offered as a place to send from. When a
