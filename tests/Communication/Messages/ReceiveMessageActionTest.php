@@ -517,6 +517,41 @@ final class ReceiveMessageActionTest extends TestCase
     }
 
     /**
+     * What a teammate typed outside Kanvas is still part of the person's conversation and their
+     * lead's, so both show it and the agent reads it.
+     */
+    public function testOurOwnSideIsFiledOnThePersonAndTheirLeadAsOnFile(): void
+    {
+        $this->claim($this->connection('fake', '+18095550700'));
+        $first = $this->receive($this->inbound('+18095550718', 'wamid.20', 'Hola'));
+        $lead = Message::getById($first['message_id'])->entity(Lead::class);
+
+        $result = $this->receive(new InboundMessage(
+            provider: 'fake',
+            channel: ChannelTypeEnum::WHATSAPP,
+            inboundIdentity: '+18095550700',
+            from: '+18095550718',
+            providerMessageId: 'wamid.21',
+            conversationSlug: SessionChannelService::createChannelSlug('whatsapp', '+18095550718'),
+            messageVerb: 'fake-whatsapp',
+            messageSlug: 'fake-wamid-21',
+            text: 'Typed on the phone',
+            fromUs: true
+        ));
+
+        $message = Message::getById($result['message_id']);
+
+        $this->assertSame($first['channel_id'], $result['channel_id']);
+        $this->assertSame($lead->getId(), $message->entity(Lead::class)?->getId());
+        $this->assertSame($lead->people_id, $message->entity(People::class)?->getId());
+        $this->assertTrue(
+            $message->channels()->where('slug', 'like', 'lead-channel-%')->exists(),
+            'the lead\'s history has it too'
+        );
+        $this->assertFalse($message->tags()->where('name', 'engagement')->exists());
+    }
+
+    /**
      * Whoever writes in is answered in that conversation. The lead their message opened is not a
      * new lead to reach out to: a first message on top of the answer is a second one, by text.
      */
