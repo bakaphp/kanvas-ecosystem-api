@@ -62,7 +62,7 @@ final class EnableImportModuleActionTest extends TestCase
     {
         $products = SystemModulesRepository::findImportable(Products::class);
 
-        $this->assertNotNull($products, 'Run the 2026_12_10_100000_enable_products_import_module migration.');
+        $this->assertNotNull($products, 'Run the 2026_12_29_100000_add_weight_to_products_import_module migration.');
         $this->assertSame($products->getId(), new EnableProductImportModuleAction()->execute()->getId());
         $this->assertSame('Products', $products->name);
         $this->assertSame(ImportProductFromFilesystemAction::MAPPER_FIELDS, $products->fields);
