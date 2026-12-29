@@ -74,6 +74,9 @@ trait HashTableTrait
             );
         }
 
+        $isAudited = $this->isAuditedSetting($key);
+        $previousValue = $isAudited ? $this->getRawValue($key) : null;
+
         // Set in Redis first
         $this->setInRedis($key, $value);
 
@@ -97,6 +100,10 @@ trait HashTableTrait
             [$primaryKey, 'name'], // unique columns
             ['value', 'is_public', 'updated_at'] // columns to update on conflict
         );
+
+        if ($isAudited) {
+            $this->auditSettingChange($key, $previousValue, $this->getRawValue($key));
+        }
 
         return true;
     }
@@ -161,8 +168,11 @@ trait HashTableTrait
     /**
      * Get all the setting of a given record.
      */
-    public function getAllSettings(bool $onlyPublicSettings = false, bool $publicFormat = false, bool $fromRedis = true): array
-    {
+    public function getAllSettings(
+        bool $onlyPublicSettings = false,
+        bool $publicFormat = false,
+        bool $fromRedis = true
+    ): array {
         if ($fromRedis && ! empty($listOfSettings = $this->getAllFromRedis())) {
             return $this->formatSettingsOutput($listOfSettings, $onlyPublicSettings, $publicFormat);
         }
@@ -265,8 +275,11 @@ trait HashTableTrait
     /**
      * Format settings output based on requirements.
      */
-    protected function formatSettingsOutput(array $settings, bool $onlyPublicSettings = false, bool $publicFormat = false): array
-    {
+    protected function formatSettingsOutput(
+        array $settings,
+        bool $onlyPublicSettings = false,
+        bool $publicFormat = false
+    ): array {
         // If no filtering or formatting is needed, return as-is
         if (! $onlyPublicSettings && ! $publicFormat) {
             return $settings;
@@ -334,11 +347,23 @@ trait HashTableTrait
         );
     }
 
+    protected function isAuditedSetting(string $key): bool
+    {
+        return false;
+    }
+
+    protected function auditSettingChange(string $key, mixed $previousValue, mixed $currentValue): void
+    {
+    }
+
     /**
      * Delete element.
      */
     public function deleteHash(string $key): bool
     {
+        $isAudited = $this->isAuditedSetting($key);
+        $previousValue = $isAudited ? $this->getRawValue($key) : null;
+
         // Redis first and regardless of the row: a value cached without one (a rolled-back write)
         // would otherwise be read back forever.
         $cached = (bool) Redis::hDel(
@@ -347,11 +372,14 @@ trait HashTableTrait
         );
 
         $this->createSettingsModel();
-        if ($record = $this->getSettingsByKey($key)) {
-            return $record->delete();
+        $record = $this->getSettingsByKey($key);
+        $isDeleted = $record ? (bool) $record->delete() : $cached;
+
+        if ($isAudited) {
+            $this->auditSettingChange($key, $previousValue, null);
         }
 
-        return $cached;
+        return $isDeleted;
     }
 
     public function del(string $key): bool
@@ -381,6 +409,10 @@ trait HashTableTrait
 
         foreach ($settings as $setting) {
             $setting->delete();
+
+            if ($this->isAuditedSetting($setting->name)) {
+                $this->auditSettingChange($setting->name, $setting->value, null);
+            }
         }
 
         return true;

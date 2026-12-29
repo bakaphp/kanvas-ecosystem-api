@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\Auth;
 use InvalidArgumentException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Actions\CompaniesTotalBranchesAction;
+use Kanvas\Companies\Actions\RecordCompanySettingChangeAction;
 use Kanvas\Companies\Actions\SetUsersCountAction as CompaniesSetUsersCountAction;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Enums\Defaults;
@@ -129,6 +130,22 @@ class Companies extends BaseModel implements CompanyInterface, Customer, Exposes
     protected static function newFactory()
     {
         return CompaniesFactory::new();
+    }
+
+    protected function isAuditedSetting(string $key): bool
+    {
+        return in_array($key, config('kanvas.audited_company_settings', []), true);
+    }
+
+    protected function auditSettingChange(string $key, mixed $previousValue, mixed $currentValue): void
+    {
+        new RecordCompanySettingChangeAction(
+            company: $this,
+            key: $key,
+            previousValue: $previousValue,
+            currentValue: $currentValue,
+            causer: auth()->user()
+        )->execute();
     }
 
     /**

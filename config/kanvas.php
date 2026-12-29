@@ -1,6 +1,11 @@
 <?php
 
+use Kanvas\Companies\Enums\ConfigurationEnum;
+
 return [
+    'audited_company_settings' => [
+        ConfigurationEnum::SPECIAL_DAYS->value,
+    ],
     'application' => [ //@todo migration to app
         'routes' => [
             'prefix' => 'v1',
