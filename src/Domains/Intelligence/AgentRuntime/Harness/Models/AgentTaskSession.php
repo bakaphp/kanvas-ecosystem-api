@@ -316,9 +316,9 @@ class AgentTaskSession extends BaseModel
      */
     public function testsReport(): ?string
     {
-        $tests = $this->handoffData()['tests'] ?? null;
+        $tests = $this->reportedTests();
 
-        if (! is_array($tests) || ! array_key_exists('passed', $tests)) {
+        if ($tests === null) {
             return null;
         }
 
@@ -334,6 +334,24 @@ class AgentTaskSession extends BaseModel
         return $verdict
             . ($summary !== null ? ': ' . $summary : '')
             . ($command !== null ? ' (`' . $command . '`)' : '');
+    }
+
+    /** Not a failing suite: the runner itself would not start on this machine. */
+    public function testsCouldNotRun(): bool
+    {
+        $tests = $this->reportedTests();
+
+        return $tests !== null && $tests['passed'] === null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function reportedTests(): ?array
+    {
+        $tests = $this->handoffData()['tests'] ?? null;
+
+        return is_array($tests) && array_key_exists('passed', $tests) ? $tests : null;
     }
 
     /**
