@@ -201,6 +201,21 @@ class LeadConfigurationService
     }
 
     /**
+     * The minutes a company adds to the stage's follow-up interval while the lead is in support
+     * mode, where a person is expected to answer first. Zero for any other mode, and for a value
+     * that is not a positive number, so a typo in the setting never holds every lead back.
+     */
+    public function getFollowUpSupportDelayMinutes(Lead $lead): int
+    {
+        $value = $lead->company->get(ConfigurationEnum::LEAD_FOLLOW_UP_SUPPORT_DELAY_MINUTES->value);
+        if (! is_numeric($value) || (int) $value <= 0) {
+            return 0;
+        }
+
+        return $lead->isAiSupport() ? (int) $value : 0;
+    }
+
+    /**
      * A person turned follow-up on for this lead by hand (ApplyAiModeAction pins it), so the
      * automatic follow-up's admin config — start date, lead-type default — no longer applies to it.
      */
