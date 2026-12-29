@@ -158,6 +158,11 @@ the dealer declares a rule on it in its integration (eLead's and VinSolutions' `
 Telling the managers the AI answered is an app default rule (`NotifyManagersOfFirstAnswerActivity`), on for
 a company with `ai_stop_the_clock_notifications_enabled`.
 
+A first message held in support mode reads it when its wait ends (`SendDelayMessageCommand`): it is dropped
+when anything but a `first-message` was the first answer, when the CRM says contacted, or when the lead has
+an upcoming appointment. A rep's text through an agent is saved with that agent's id and never writes
+`guild_lead_contacted`, so that field alone does not show it.
+
 ## Contacted is two fields
 
 `guild_lead_contacted` (`waiting` / `contacted`) mixed two facts and is deprecated: still written by
