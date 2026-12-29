@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\SalesAssist\SyncCrmLead;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -100,6 +101,21 @@ final class CrmLeadSyncActivityTest extends TestCase
 
         $this->assertSame('validation_failed', $response->json('errors.0.extensions.reason'));
         $this->assertSame('lead.source.name', $response->json('errors.0.extensions.field'));
+    }
+
+    public function testMissingFirstNameReturnsTheValidationErrorWithoutReporting(): void
+    {
+        Exceptions::fake();
+        $params = $this->params();
+        unset($params['customer']['firstname']);
+
+        $response = $this->callActivity($params);
+
+        $this->assertSame('validation_failed', $response->json('errors.0.extensions.reason'));
+        $this->assertSame('customer.firstname', $response->json('errors.0.extensions.field'));
+        $this->assertSame('customer.firstname is required to create it', $response->json('errors.0.message'));
+        $this->assertNull($response->json('data.runWorkflowFromEntity'));
+        Exceptions::assertNothingReported();
     }
 
     public function testARequestWithoutAClientIdIsRefused(): void

@@ -16,6 +16,31 @@ final class CrmLeadSyncDtoTest extends TestCase
 {
     use DatabaseTransactions;
 
+    public function testMissingAndBlankFirstNamesNormalizeToNull(): void
+    {
+        foreach ([[], ['firstname' => null], ['firstname' => ''], ['firstname' => " \t\n "]] as $names) {
+            $data = $this->build(['customer' => $names + ['lastname' => 'Perez']]);
+
+            $this->assertNull($data->customer->normalizedFirstname());
+            $this->assertFalse($data->customer->hasBothNames());
+        }
+    }
+
+    public function testContactDetailsAloneDoNotSatisfyBothNames(): void
+    {
+        $data = $this->build(['customer' => ['emails' => ['contact@example.com']]]);
+
+        $this->assertFalse($data->customer->hasBothNames());
+    }
+
+    public function testFirstNameNormalizationCollapsesWhitespace(): void
+    {
+        $data = $this->build(['customer' => ['firstname' => '  Ana   Maria  ', 'lastname' => 'Perez']]);
+
+        $this->assertSame('ana maria', $data->customer->normalizedFirstname());
+        $this->assertTrue($data->customer->hasBothNames());
+    }
+
     public function testTheFullRequestBecomesTypedSections(): void
     {
         $data = $this->build([
