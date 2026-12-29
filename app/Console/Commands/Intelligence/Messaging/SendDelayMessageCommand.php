@@ -153,11 +153,10 @@ class SendDelayMessageCommand extends Command
         }
 
         if ($this->hasBeenContactedBySalesAgent($lead, $company)) {
-            $message->setUnlock();
-            $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
             $crmIdMissing = ! $lead->hasBeenContacted() && $this->isMissingOpportunityId($lead, $company);
-            $lead->set(
-                AgentReachOutConfigEnum::REASON->value,
+            $this->drop(
+                $message,
+                $lead,
                 $crmIdMissing ? 'crm_id_missing' : 'contacted_by_salesperson_before_delay'
             );
             $this->info('Lead ID ' . $lead->getId() . ($crmIdMissing
@@ -167,11 +166,9 @@ class SendDelayMessageCommand extends Command
             return;
         }
 
-        $reasonNotToSend = $this->reasonNotToSend($lead, $company);
+        $reasonNotToSend = $message->hasTag(['first-message']) ? $this->reasonNotToSend($lead, $company) : null;
         if ($reasonNotToSend !== null) {
-            $message->setUnlock();
-            $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
-            $lead->set(AgentReachOutConfigEnum::REASON->value, $reasonNotToSend);
+            $this->drop($message, $lead, $reasonNotToSend);
             $this->info('Lead ID ' . $lead->getId() . ' no longer needs a first message: ' . $reasonNotToSend);
 
             return;
@@ -194,22 +191,27 @@ class SendDelayMessageCommand extends Command
         $this->sendDelayedMessage($lead, $message, $messageContent);
     }
 
+    private function drop(Message $message, Lead $lead, string $reason): void
+    {
+        $message->setUnlock();
+        $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
+        $lead->set(AgentReachOutConfigEnum::REASON->value, $reason);
+    }
+
     /**
      * What happened on the lead while its first message was held. The text and the email of one first
-     * message are held apart, so the one that left first is not an answer that stops the other.
+     * message are held apart: the one that left first does not stop the other, and neither does the
+     * CRM, which says contacted because of it.
      */
     private function reasonNotToSend(Lead $lead, Companies $company): ?string
     {
         $answer = (array) $lead->get(LeadsEnumsConfigurationEnum::FIRST_ANSWER->value);
 
-        if ($answer !== []) {
-            $answeredWith = Message::query()->find((int) ($answer['message_id'] ?? 0));
-
-            return $answeredWith?->hasTag(['first-message']) ? null : 'answered_before_delay';
-        }
+        $answeredWith = $answer !== [] ? Message::query()->find((int) ($answer['message_id'] ?? 0)) : null;
+        $isOurFirstMessage = $answeredWith?->hasTag(['first-message']) ?? false;
 
         return match (true) {
-            $lead->isConnectedOnCrm() => 'answered_before_delay',
+            ! $isOurFirstMessage && ($answer !== [] || $lead->isConnectedOnCrm()) => 'answered_before_delay',
             ResourceAppointmentService::upcoming($lead, $company->getTimezoneOrUtc())->isNotEmpty()
                 => 'appointment_booked_before_delay',
             default => null,

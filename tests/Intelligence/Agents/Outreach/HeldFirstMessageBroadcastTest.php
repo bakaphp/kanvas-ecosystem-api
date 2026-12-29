@@ -144,6 +144,18 @@ final class HeldFirstMessageBroadcastTest extends TestCase
         $held = $this->reachOut($lead, deferDelivery: true);
         $first = $this->reachOut($lead, deferDelivery: false);
         $lead->markFirstAnswered(new FirstAnswer(messageId: $first->getId(), agentId: 1));
+        $lead->setConnectedOnCrm(true);
+
+        $this->runDueMessage($lead, $held);
+
+        $this->assertWasSent($lead, $held);
+    }
+
+    public function testAHeldMessageThatIsNotAFirstMessageStillGoesOutToAnAnsweredCustomer(): void
+    {
+        $lead = $this->lead();
+        $held = $this->reachOut($lead, deferDelivery: true, tags: ['agent-reach-out', 'missed-appointment']);
+        $lead->setConnectedOnCrm(true);
 
         $this->runDueMessage($lead, $held);
 
@@ -257,8 +269,11 @@ final class HeldFirstMessageBroadcastTest extends TestCase
         return $lead;
     }
 
-    private function reachOut(Lead $lead, bool $deferDelivery): Message
-    {
+    private function reachOut(
+        Lead $lead,
+        bool $deferDelivery,
+        array $tags = ['agent-reach-out', 'first-message']
+    ): Message {
         $agentType = AgentType::factory()
             ->withAppId($lead->app->getId())
             ->create([
@@ -283,6 +298,7 @@ final class HeldFirstMessageBroadcastTest extends TestCase
             channelType: 'email',
             recipient: 'prospect@kanvas.dev',
             deferDelivery: $deferDelivery,
+            tags: $tags,
         )->execute();
     }
 }
