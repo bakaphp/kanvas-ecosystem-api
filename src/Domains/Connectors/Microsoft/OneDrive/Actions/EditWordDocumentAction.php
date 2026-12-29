@@ -6,7 +6,6 @@ namespace Kanvas\Connectors\Microsoft\OneDrive\Actions;
 
 use Kanvas\Connectors\Microsoft\OneDrive\Actions\Concerns\EditsOneDriveDocument;
 use Kanvas\Connectors\Microsoft\OneDrive\Documents\WordDocument;
-use Kanvas\Connectors\Microsoft\OneDrive\Enums\OneDriveDocumentTypeEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Enums\OneDriveErrorReasonEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Exceptions\OneDriveException;
 use Kanvas\Connectors\Microsoft\OneDrive\OneDriveClient;
@@ -19,33 +18,37 @@ class EditWordDocumentAction
         private readonly OneDriveClient $client,
         private readonly string $pathOrId,
         private readonly array $replacements,
-        private readonly array $appendParagraphs
+        private readonly array $appendParagraphs,
+        private readonly array $insertions = [],
+        private readonly array $expectedMatches = []
     ) {
     }
 
     public function execute(): array
     {
-        if ($this->replacements === [] && $this->appendParagraphs === []) {
+        if ($this->replacements === [] && $this->appendParagraphs === [] && $this->insertions === []) {
             throw new OneDriveException(OneDriveErrorReasonEnum::REQUEST_FAILED, 'Nothing to change');
         }
 
-        $downloaded = $this->downloadForEdit($this->client, $this->pathOrId, OneDriveDocumentTypeEnum::WORD);
-        $bytes = $downloaded['content'];
         $replaced = [];
+        $item = $this->editWord($this->client, $this->pathOrId, function (string $bytes) use (&$replaced) {
+            if ($this->replacements !== []) {
+                ['bytes' => $bytes, 'replaced' => $replaced] = WordDocument::replaceText(
+                    $bytes,
+                    $this->replacements,
+                    $this->expectedMatches
+                );
+            }
 
-        if ($this->replacements !== []) {
-            $result = WordDocument::replaceText($bytes, $this->replacements);
-            $bytes = $result['bytes'];
-            $replaced = $result['replaced'];
-        }
+            if ($this->insertions !== []) {
+                $bytes = WordDocument::insertParagraphs($bytes, $this->insertions);
+            }
 
-        if ($this->appendParagraphs !== []) {
-            $bytes = WordDocument::appendParagraphs($bytes, $this->appendParagraphs);
-        }
+            return $this->appendParagraphs === []
+                ? $bytes
+                : WordDocument::appendParagraphs($bytes, $this->appendParagraphs);
+        });
 
-        return [
-            'item' => $this->replaceEdited($this->client, $downloaded['item'], $bytes),
-            'replaced' => $replaced,
-        ];
+        return ['item' => $item, 'replaced' => $replaced];
     }
 }
