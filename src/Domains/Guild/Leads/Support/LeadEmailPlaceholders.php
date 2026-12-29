@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Support;
 
 use Baka\Support\AllowedClass;
+use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Guild\Customers\Exceptions\NothingToSendException;
 use Kanvas\Guild\Leads\Contracts\LeadEmailBlocks;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Social\Channels\Events\ChannelMessageUpdatedEvent;
+use Kanvas\Social\Messages\Models\Message;
 
 final class LeadEmailPlaceholders
 {
@@ -64,6 +67,26 @@ final class LeadEmailPlaceholders
         return $subject !== null ? $content->withSubject($subject) : $content;
     }
 
+    /** @param array<string, mixed> $result */
+    public static function linkDelivery(Message $message, string $content, array $result): void
+    {
+        $outcome = ($result['success'] ?? true) === false
+            ? []
+            : self::outcomeIn($content, $result['block_items'] ?? []);
+
+        // After linking, saving this copy could undo a provider event.
+        if ($outcome !== []) {
+            $message->message = [...$message->getMessage(), self::MESSAGE_KEY => $outcome];
+            $message->saveQuietly();
+        }
+
+        new LinkDeliveryMessageAction($message)->execute($result);
+
+        if ($outcome !== []) {
+            ChannelMessageUpdatedEvent::dispatchOnChannelsOf($message);
+        }
+    }
+
     public static function isAllThereIs(string $text): bool
     {
         return trim($text) !== '' && self::isEmpty(self::remove($text, []));
@@ -99,7 +122,9 @@ final class LeadEmailPlaceholders
      */
     private static function isEmpty(string $text): bool
     {
-        return trim(strip_tags($text, '<img>')) === '';
+        $visible = html_entity_decode(strip_tags($text, '<img>'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return preg_match('/^\s*$/u', $visible) === 1;
     }
 
     /**

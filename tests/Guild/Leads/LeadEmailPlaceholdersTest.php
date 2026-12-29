@@ -6,7 +6,9 @@ namespace Tests\Guild\Leads;
 
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Guild\Customers\Exceptions\NothingToSendException;
+use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
+use Kanvas\Social\Channels\Models\Channel;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Communication\Fixtures\FakeLeadEmailBlocks;
 use Tests\TestCase;
@@ -40,6 +42,23 @@ final class LeadEmailPlaceholdersTest extends TestCase
         ];
     }
 
+    public function testTheSmsNoticeCannotTurnAPlaceholderIntoAMessage(): void
+    {
+        $body = SmsOptOutNoticeService::forOutreach(new Channel(), '[UNFILLED]', firstTouch: true);
+        $this->expectException(NothingToSendException::class);
+
+        LeadEmailPlaceholders::withoutUnfilled(Content::text($body));
+    }
+
+    public function testAFirstMessageWithAnImageStillGetsItsNotice(): void
+    {
+        $body = SmsOptOutNoticeService::forOutreach(new Channel(), '[UNFILLED]<img src="car.jpg">', firstTouch: true);
+        $sent = LeadEmailPlaceholders::withoutUnfilled(Content::text($body));
+
+        $this->assertStringContainsString('<img src="car.jpg">', $sent->text);
+        $this->assertStringContainsString(SmsOptOutNoticeService::NOTICE, $sent->text);
+    }
+
     #[DataProvider('emptyMessages')]
     public function testNothingButPlaceholdersIsNotAMessage(string $text): void
     {
@@ -57,6 +76,8 @@ final class LeadEmailPlaceholdersTest extends TestCase
         return [
             'plain' => ['[UNFILLED]'],
             'written as HTML' => ['<p>[UNFILLED]</p>'],
+            'HTML space' => ['<p>[UNFILLED]</p><p>&nbsp;</p>'],
+            'Unicode space' => ["[UNFILLED]\u{00A0}"],
         ];
     }
 }

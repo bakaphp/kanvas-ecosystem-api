@@ -104,7 +104,7 @@ class RouteCustomerPoAction
         $this->log->rejected_reason = $problems === [] ? null : implode(' ', $problems);
 
         $unlinked = array_values(array_filter(
-            $made,
+            $results,
             static fn (CustomerPoIntakeResult $each): bool => $each !== $linked
         ));
 
@@ -112,7 +112,11 @@ class RouteCustomerPoAction
             $this->log->inbound_metadata = [
                 ...(array) $this->log->inbound_metadata,
                 self::OTHER_ORDERS => array_map(
-                    static fn (CustomerPoIntakeResult $each): array => [
+                    static fn (CustomerPoIntakeResult $each): array => $each->salesOrder === null ? [
+                        'po_number' => $each->parsed?->poNumber,
+                        'outcome' => $each->outcome,
+                        'problems' => $each->problems,
+                    ] : [
                         'sales_order_id' => $each->salesOrder->getId(),
                         'outcome' => $each->outcome,
                     ],

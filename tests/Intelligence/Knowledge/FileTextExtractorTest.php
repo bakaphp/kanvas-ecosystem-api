@@ -150,6 +150,9 @@ class FileTextExtractorTest extends TestCase
     public static function formatsInThe1904DateSystem(): array
     {
         return [
+            'positive number with negative date' => ['0;yyyy-mm-dd', 10.0, '10'],
+            'condition chooses a number' => ['[>=100]yyyy-mm-dd;0', 10.0, '10'],
+            'condition chooses a date' => ['[<100]0;yyyy-mm-dd', 44803.0, '2026-08-31'],
             'an elapsed time stays' => ['[h]:mm', 0.5, '12:00'],
             'quoted brackets are not an elapsed time' => ['yyyy-mm-dd "[s]"', 44803.0, '2026-08-31 [s]'],
             'another sign may hold the elapsed time' => ['yyyy-mm-dd;[h]:mm', 44803.0, '2026-08-31'],

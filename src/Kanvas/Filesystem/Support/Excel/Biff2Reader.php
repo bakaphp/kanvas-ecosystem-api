@@ -202,19 +202,44 @@ final class Biff2Reader extends BaseReader
     /** A raw read and an elapsed time ([h]:mm) keep the stored number. */
     private function showsADate(string $format, float $value): bool
     {
-        if ($this->getReadDataOnly() || ! Date::isDateTimeFormatCode($format)) {
+        if ($this->getReadDataOnly()) {
             return false;
         }
 
         // Quoted or escaped text is not a token, and each sign has its own section.
         $sections = explode(';', (string) preg_replace('/"[^"]*"|\\\\./', '', $format));
-        $section = match ($value <=> 0) {
-            1 => $sections[0],
-            -1 => $sections[1] ?? $sections[0],
-            0 => $sections[2] ?? $sections[0],
-        };
+        $section = $sections[0];
+        $firstBySign = isset($sections[2]) ? $value > 0 : $value >= 0;
+        if (isset($sections[1]) && ! $this->matchesSection($section, $value, $firstBySign)) {
+            $section = $sections[1];
+            if (isset($sections[2]) && ! $this->matchesSection($section, $value, $value < 0)) {
+                $section = $sections[2];
+            }
+        }
 
-        return preg_match('/\[[hms]+\]/i', $section) === 0;
+        $tokens = (string) preg_replace('/\[[^]]*\]/', '', $section);
+
+        return preg_match('/\[[hms]+\]/i', $section) === 0
+            && Date::isDateTimeFormatCode($tokens)
+            && preg_match('/[yd]|(?<![:m])m++(?!:)/i', $tokens) === 1;
+    }
+
+    private function matchesSection(string $section, float $value, bool $default): bool
+    {
+        if (preg_match('/\[(<=|>=|<>|=|<|>)([+-]?[\d.]+(?:E[+-]?\d+)?)\]/i', $section, $condition) !== 1) {
+            return $default;
+        }
+
+        $threshold = (float) $condition[2];
+
+        return match ($condition[1]) {
+            '<' => $value < $threshold,
+            '>' => $value > $threshold,
+            '<=' => $value <= $threshold,
+            '>=' => $value >= $threshold,
+            '=' => $value === $threshold,
+            '<>' => $value !== $threshold,
+        };
     }
 
     /**

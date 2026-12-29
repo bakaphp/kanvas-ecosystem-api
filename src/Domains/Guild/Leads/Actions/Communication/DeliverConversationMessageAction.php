@@ -9,7 +9,6 @@ use Illuminate\Support\Collection;
 use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Communication\Communication;
 use Kanvas\Communication\Connections\Models\Connection;
-use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\EmailOptions;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
@@ -32,7 +31,6 @@ use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
-use Kanvas\Social\Channels\Events\ChannelMessageUpdatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
 use Kanvas\Social\Messages\Models\Message;
@@ -177,7 +175,7 @@ final class DeliverConversationMessageAction
             throw $exception;
         }
 
-        $this->recordSent($content, $result);
+        LeadEmailPlaceholders::linkDelivery($this->message, $content, $result);
         // On the message by now; the result is kept with every run of the rule.
         unset($result['block_items']);
 
@@ -283,7 +281,7 @@ final class DeliverConversationMessageAction
             return $this->failed($exception->getMessage());
         }
 
-        $this->recordSent($content, $result);
+        LeadEmailPlaceholders::linkDelivery($this->message, $content, $result);
 
         if ($result['success'] === false) {
             return $result['opted_out']
@@ -367,31 +365,6 @@ final class DeliverConversationMessageAction
             'attempt_uuid' => $delivery?->uuid,
             'operation_id' => $delivery?->request_id,
         ];
-    }
-
-    /**
-     * The placeholders' outcome goes on the message before its delivery is linked: from then on the
-     * provider's events rewrite the message, and this copy of it would undo them.
-     *
-     * @param array<string, mixed> $result
-     */
-    private function recordSent(string $content, array $result): void
-    {
-        $outcome = ($result['success'] ?? true) === false
-            ? []
-            : LeadEmailPlaceholders::outcomeIn($content, $result['block_items'] ?? []);
-
-        if ($outcome !== []) {
-            $this->message->message = [...$this->message->getMessage(), LeadEmailPlaceholders::MESSAGE_KEY => $outcome];
-            $this->message->saveQuietly();
-        }
-
-        new LinkDeliveryMessageAction($this->message)->execute($result);
-
-        if ($outcome !== []) {
-            // An accepted send is not pushed, and whoever has the conversation open still sees the placeholders.
-            ChannelMessageUpdatedEvent::dispatchOnChannelsOf($this->message);
-        }
     }
 
     /**
