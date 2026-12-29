@@ -99,13 +99,13 @@ class SetMachineOwnerCommand extends Command
 
         /** @var Agent $owner */
         foreach ($owners as $owner) {
-            $owner->own_machine_id = null;
-            $owner->saveOrFail();
-            $machine->emitLedgerEvent('machine.owner_removed', payload: ['agent_id' => $owner->getId()]);
-
             if ((int) $owner->get(AgentCustomFieldEnum::MACHINE_ID->value) === $machine->getId()) {
                 $owner->del(AgentCustomFieldEnum::MACHINE_ID->value);
             }
+
+            $owner->own_machine_id = null;
+            $owner->saveOrFail();
+            $machine->emitLedgerEvent('machine.owner_removed', payload: ['agent_id' => $owner->getId()]);
         }
 
         $this->info(

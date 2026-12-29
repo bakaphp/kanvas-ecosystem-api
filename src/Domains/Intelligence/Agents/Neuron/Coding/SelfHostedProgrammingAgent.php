@@ -265,13 +265,10 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
     private function ownRoleBlock(string $builtIn): string
     {
         $builtInLines = array_map(trim(...), explode("\n", $builtIn));
-        $role = implode("\n", array_filter(
-            explode("\n", implode("\n", array_map(
-                fn (string $section): string => $this->agent?->roleSection($section, "\n") ?? '',
-                ['background', 'steps', 'output'],
-            ))),
-            fn (string $line): bool => ! in_array(trim($line), $builtInLines, true),
-        ));
+        $role = collect(['background', 'steps', 'output'])
+            ->flatMap(fn (string $section): array => explode("\n", $this->agent?->roleSection($section, "\n") ?? ''))
+            ->reject(fn (string $line): bool => in_array(trim($line), $builtInLines, true))
+            ->implode("\n");
 
         return $role === ''
             ? ''
