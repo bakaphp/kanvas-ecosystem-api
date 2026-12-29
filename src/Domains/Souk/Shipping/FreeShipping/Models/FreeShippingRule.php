@@ -8,6 +8,7 @@ use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Souk\Models\BaseModel;
@@ -56,6 +57,21 @@ class FreeShippingRule extends BaseModel
     public function conditions(): HasMany
     {
         return $this->hasMany(FreeShippingRuleCondition::class, 'free_shipping_rules_id');
+    }
+
+    public function scopeWithCompany(Builder $query): Builder
+    {
+        return $query->with('company');
+    }
+
+    public function startsAtInCompanyTimezone(): ?Carbon
+    {
+        return $this->starts_at?->setTimezone($this->company->getTimezoneOrUtc());
+    }
+
+    public function endsAtInCompanyTimezone(): ?Carbon
+    {
+        return $this->ends_at?->setTimezone($this->company->getTimezoneOrUtc());
     }
 
     public function snapshot(): array

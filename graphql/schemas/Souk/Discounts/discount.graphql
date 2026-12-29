@@ -82,7 +82,7 @@ input DiscountInput {
     name: String!
     description: String!
     discount_type_id: ID!
-    value: Float!
+    value: Float
     is_percentage: Boolean = false
     min_order_value: Float
     max_discount_amount: Float

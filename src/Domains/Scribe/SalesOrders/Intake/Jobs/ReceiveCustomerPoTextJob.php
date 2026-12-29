@@ -66,12 +66,14 @@ final class ReceiveCustomerPoTextJob implements ShouldQueue
             notify: $this->notifyUser,
         ))->execute();
 
-        new CustomerPoIntakeNotifier()->intake(
-            $result,
-            $this->company,
-            $this->notifyUser ?? $submitter,
-            $this->fromEmail,
-        );
+        foreach ($result->all() as $each) {
+            new CustomerPoIntakeNotifier()->intake(
+                $each,
+                $this->company,
+                $this->notifyUser ?? $submitter,
+                $this->fromEmail,
+            );
+        }
     }
 
     private function dedupeKey(): string

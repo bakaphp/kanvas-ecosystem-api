@@ -7,7 +7,9 @@ namespace Tests\Scribe\SalesOrders\Intake;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\DismissWaitingCustomerPoTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListWaitingCustomerPosTool;
@@ -564,6 +566,261 @@ class CustomerPoInboxTest extends TestCase
     /**
      * A spreadsheet never reaches the classifier: an empty fake throws if it is asked.
      */
+    public function testAFileWithTwoPosMakesASalesOrderForEach(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $file = $this->file('pdf');
+        $po = $this->twoPos($black->barcode);
+
+        $log = $this->ingest('pdf', $po, file: $file);
+
+        $this->assertSame(PdfIngestStatusEnum::ENTITY_CREATED, $log->status, (string) $log->rejected_reason);
+        $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
+        Notification::assertSentToTimes($this->user, CustomerPoIntakeNotification::class, 2);
+
+        $sentAgain = $this->ingest('pdf', $po, file: $file);
+
+        $this->assertSame(PdfIngestStatusEnum::IGNORED_DUPLICATE, $sentAgain->status);
+        $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
+        $this->assertSame(
+            [CustomerPoIntakeResult::DUPLICATE],
+            array_column($sentAgain->inbound_metadata['other_sales_orders'], 'outcome')
+        );
+        Notification::assertSentToTimes($this->user, CustomerPoIntakeNotification::class, 4);
+
+        $second = SalesOrder::query()
+            ->where('companies_id', $this->seller->getId())
+            ->where('customer_po_number', '5101')
+            ->firstOrFail();
+        new CancelSalesOrderAction($second, 'The quantities were wrong')->execute();
+        $afterCancel = $this->ingest('pdf', $po, file: $file);
+
+        $this->assertSame(
+            PdfIngestStatusEnum::ENTITY_CREATED,
+            $afterCancel->status,
+            (string) $afterCancel->rejected_reason
+        );
+        $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
+    }
+
+    public function testAFurtherPoWithAnUnknownClientKeepsTheFileWaiting(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+
+        $file = $this->file('pdf');
+        $po = $this->twoPos($black->barcode, 'Nobody Known');
+
+        // An unknown sender, so each PO is told apart by the name printed on it.
+        $log = $this->ingest('pdf', $po, from: 'Rep <rep@unknown.test>', file: $file);
+
+        $this->assertSame(PdfIngestStatusEnum::NEEDS_REVIEW, $log->status);
+        $this->assertNull($log->linked_entity_id);
+        $this->assertSame(['5100'], $this->standingPoNumbers());
+        $this->assertStringContainsString('Nobody Known', (string) $log->rejected_reason);
+        $this->assertStringContainsString('Already a sales order: ', (string) $log->rejected_reason);
+        $this->assertContains($log->id, $this->waitingIds());
+
+        $other = Organization::create([
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => $this->seller->getId(),
+            'users_id' => $this->user->getId(),
+            'name' => 'Branch ' . uniqid(),
+        ]);
+        $named = new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'chat',
+            file: $file,
+            client: $other,
+            extracted: $po->extracted,
+            contentHash: (string) $log->content_sha256,
+        ))->execute();
+
+        $this->assertSame(
+            [CustomerPoIntakeResult::DUPLICATE, CustomerPoIntakeResult::CREATED],
+            array_column($named->all(), 'outcome'),
+            'The client named for the waiting PO never registers the first one again.'
+        );
+        $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
+    }
+
+    public function testTheFirstPoFailingDoesNotStopTheSecond(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $po = $this->twoPos($black->barcode);
+        $extracted = $po->extracted;
+        $extracted['line_items'] = [['description' => 'NOT IN THE CATALOG', 'qty' => 1, 'unit_price' => -1]];
+
+        $result = $this->receive($extracted, $this->file('pdf'));
+
+        $this->assertSame(
+            [CustomerPoIntakeResult::NEEDS_ATTENTION, CustomerPoIntakeResult::CREATED],
+            array_column($result->all(), 'outcome')
+        );
+        $this->assertInstanceOf(ValidationException::class, $result->error);
+        $this->assertSame(['5101'], $this->standingPoNumbers());
+    }
+
+    public function testANamedClientOfAFileOfTwoCustomersIsOnlyTheNamedPos(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $po = $this->twoPos($black->barcode, 'Nobody Known');
+        $extracted = [...$po->extracted, 'customer_name' => 'Somebody Unknown'];
+        $file = $this->file('pdf');
+
+        $unnamed = $this->receive($extracted, $file, $this->customer);
+
+        $this->assertSame([], $this->standingPoNumbers(), 'One client is never guessed for two customers.');
+        $this->assertStringContainsString('name the PO number', implode(' ', $unnamed->problems));
+
+        $this->receive(
+            $extracted,
+            $file,
+            $this->customer,
+            '5101'
+        );
+
+        $this->assertSame(['5101'], $this->standingPoNumbers());
+    }
+
+    public function testANumberTwoCustomersShareNamesNeitherPo(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $lines = [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]];
+        $extracted = [
+            'customer_name' => 'Somebody Unknown',
+            'po_number' => '5100',
+            'line_items' => $lines,
+            'other_purchase_orders' => [
+                ['po_number' => '5100', 'customer_name' => 'Nobody Known', 'line_items' => $lines],
+            ],
+        ];
+
+        $result = $this->receive(
+            $extracted,
+            $this->file('pdf'),
+            $this->customer,
+            '5100'
+        );
+
+        $this->assertSame([], $this->standingPoNumbers());
+        $this->assertSame(
+            [CustomerPoIntakeResult::NEEDS_ATTENTION, CustomerPoIntakeResult::NEEDS_ATTENTION],
+            array_column($result->all(), 'outcome')
+        );
+    }
+
+    public function testPosWithNoNumberAreToldApartWhateverOrderTheyAreReadIn(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $known = ['customer_name' => $this->customer->name, 'line_items' => [['upc' => $black->barcode, 'qty' => 3]]];
+        $unknown = ['customer_name' => 'Nobody Known', 'line_items' => [['upc' => $black->barcode, 'qty' => 9]]];
+        $file = $this->file('pdf');
+
+        $this->receive([...$known, 'other_purchase_orders' => [$unknown]], $file);
+        $again = $this->receive([...$unknown, 'other_purchase_orders' => [$known]], $file);
+
+        $this->assertSame(
+            [CustomerPoIntakeResult::NEEDS_ATTENTION, CustomerPoIntakeResult::DUPLICATE],
+            array_column($again->all(), 'outcome')
+        );
+        $this->assertSame(1, SalesOrder::query()->where('companies_id', $this->seller->getId())->count());
+    }
+
+    public function testAClientNamedForAPoTheFileDoesNotHoldGoesToNoPo(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+
+        $result = $this->receive(
+            $this->twoPos($black->barcode)->extracted,
+            $this->file('pdf'),
+            $this->customer,
+            '999'
+        );
+
+        $this->assertSame(CustomerPoIntakeResult::NEEDS_ATTENTION, $result->outcome);
+        $this->assertStringContainsString('no PO 999', implode(' ', $result->problems));
+        $this->assertSame([], $this->standingPoNumbers());
+    }
+
+    public function testOnePoRegisteredTwiceDoesNotCountAsTwoPosOfTheFile(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $lines = [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]];
+        $hash = hash('sha256', uniqid());
+
+        foreach (['5100', '5101'] as $number) {
+            $made = $this->receive(['po_number' => $number, 'line_items' => $lines], $this->file('pdf'), $this->customer);
+            $made->salesOrder->set(ReceiveCustomerPoAction::CONTENT_HASH_FIELD, $hash);
+            $made->salesOrder->set(ReceiveCustomerPoAction::INTAKE_FIELD, ['orders_in_file' => 2, 'po_in_file' => 'same']);
+        }
+
+        $this->assertTrue(ReceiveCustomerPoAction::lacksOrders($this->seller, $hash));
+    }
+
+    /**
+     * @param array<string, mixed> $extracted
+     */
+    private function receive(
+        array $extracted,
+        Filesystem $file,
+        ?Organization $client = null,
+        ?string $clientPoNumber = null
+    ): CustomerPoIntakeResult {
+        return new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'chat',
+            file: $file,
+            client: $client,
+            extracted: $extracted,
+            contentHash: hash('sha256', $file->name),
+            clientPoNumber: $clientPoNumber,
+        ))->execute();
+    }
+
+    private function twoPos(string $barcode, ?string $secondCustomer = null): PdfClassificationResult
+    {
+        $lines = [['upc' => $barcode, 'qty' => 3, 'unit_price' => 2.90]];
+
+        return new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => $this->customer->name,
+                'po_number' => '5100',
+                'line_items' => $lines,
+                'other_purchase_orders' => [
+                    ['po_number' => '5101', 'customer_name' => $secondCustomer, 'line_items' => $lines],
+                ],
+            ],
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function standingPoNumbers(): array
+    {
+        return SalesOrder::query()
+            ->where('companies_id', $this->seller->getId())
+            ->standing()
+            ->whereIn('customer_po_number', ['5100', '5101'])
+            ->orderBy('customer_po_number')
+            ->pluck('customer_po_number')
+            ->all();
+    }
+
     private function ingest(
         string $fileType,
         ?PdfClassificationResult $classified,
