@@ -70,6 +70,8 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
         $this->agentUserBefore = $this->company->get(self::AGENT_USER_SETTING);
         $this->company->del(self::AGENT_USER_SETTING);
         auth()->user()->set(CompanyEmailSignature::TITLE_SETTING, 'Internet Sales');
+        // A person's own phone comes before the lot's: without one, the lot's is what these tests read.
+        auth()->user()->forceFill(['phone_number' => null])->saveQuietly();
     }
 
     /**
@@ -86,6 +88,8 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
         auth()->user()->del(CompanyEmailSignature::TITLE_SETTING);
         auth()->user()->del(UserEmailSignature::SETTING);
+        // The test user is shared by the whole run: its row rolls back, the instance in memory does not.
+        auth()->user()->forceFill(['phone_number' => null])->syncOriginalAttribute('phone_number');
 
         foreach ($this->signers as $signer) {
             $signer->del(CompanyEmailSignature::TITLE_SETTING);
@@ -107,6 +111,21 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
         $this->assertStringContainsString('Example Toyota', $signature);
         $this->assertStringContainsString('207-555-0111', $signature);
         $this->assertStringNotContainsString('Example Select', $signature);
+    }
+
+    public function testAPersonWithTheirOwnPhoneShowsItInsteadOfTheLots(): void
+    {
+        auth()->user()->forceFill(['phone_number' => '2075550199'])->saveQuietly();
+
+        new SendMessageToLeadAction($this->lead('toyota'))
+            ->sentByUser(auth()->user())
+            ->execute(channel: 'email', message: 'Hello', signature: false);
+
+        $signature = $this->sentSignature(templateSignOff: false);
+
+        $this->assertStringContainsString('Example Toyota', $signature);
+        $this->assertStringContainsString('207-555-0199', $signature);
+        $this->assertStringNotContainsString('207-555-0111', $signature);
     }
 
     public function testTheBuiltSignatureReplacesTheOneThePersonTyped(): void

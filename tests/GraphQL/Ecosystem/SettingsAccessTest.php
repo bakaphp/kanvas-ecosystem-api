@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Testing\TestResponse;
 use Kanvas\AccessControlList\Enums\RolesEnums;
+use Kanvas\Approvals\Services\CompanyAuthorityService;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Users\Actions\SwitchCompanyBranchAction;
 use Kanvas\Users\Models\Users;
@@ -44,14 +45,28 @@ class SettingsAccessTest extends TestCase
         parent::tearDown();
     }
 
-    public function testAMemberDoesNotChangeTheCompanySettings(): void
+    public static function refusedMemberProvider(): array
     {
-        $this->actingAs($this->member(RolesEnums::USER), 'api');
+        return [
+            'member' => [RolesEnums::USER],
+            'rep' => [RolesEnums::AGENT],
+            'BDCManager only' => ['BDCManager'],
+            'permission only' => [RolesEnums::USER, true],
+        ];
+    }
 
-        $this->assertRefused($this->setField($this->company));
-        $this->assertRefused($this->deleteField($this->company));
-        $this->assertRefused($this->updateCompany($this->customField('changed')));
-        $this->assertSame('kept', $this->company->get($this->name));
+    #[DataProvider('refusedMemberProvider')]
+    public function testAMemberDoesNotChangeTheCompanySettings(RolesEnums|string $role, bool $grantView = false): void
+    {
+        $member = $this->member($role);
+        if ($grantView) {
+            Bouncer::allow($member)->to('view-full-customer-list');
+            Bouncer::refreshFor($member);
+            $this->assertTrue($member->can('view-full-customer-list'));
+        }
+        $this->actingAs($member, 'api');
+
+        $this->assertCompanySettingsRefused();
     }
 
     public function testAMemberStillReadsTheCompanySettingsAndUpdatesTheRest(): void
@@ -62,11 +77,23 @@ class SettingsAccessTest extends TestCase
         $this->updateCompany(['phone' => '8095550100'])->assertGraphQLErrorFree();
     }
 
-    #[DataProvider('authorityProvider')]
-    public function testTheOwnerAndAnAdminChangeTheCompanySettings(bool $isOwner): void
+    public static function companyAuthorityProvider(): array
     {
-        $this->actingAs($isOwner ? $this->owner : $this->member(RolesEnums::ADMIN), 'api');
+        return [
+            'owner' => [null, CompanyAuthorityService::OWNER],
+            'admin' => [RolesEnums::ADMIN, CompanyAuthorityService::ADMIN],
+            'Managers' => [RolesEnums::MANAGER, null],
+            'Manager' => [RolesEnums::MANAGER_SINGULAR, null],
+        ];
+    }
 
+    #[DataProvider('companyAuthorityProvider')]
+    public function testAuthorizedUsersChangeTheCompanySettings(?RolesEnums $role, ?string $approvalAuthority): void
+    {
+        $user = $role === null ? $this->owner : $this->member($role);
+        $this->actingAs($user, 'api');
+
+        $this->assertSame($approvalAuthority, CompanyAuthorityService::authorityOf($this->company, $user));
         $this->assertManages($this->company);
 
         $this->updateCompany($this->customField('again'))->assertGraphQLErrorFree();
@@ -110,6 +137,21 @@ class SettingsAccessTest extends TestCase
         return ['owner' => [true], 'admin' => [false]];
     }
 
+    public function testAManagerOfAnotherCompanyIsRefused(): void
+    {
+        $this->actingAs($this->userWithRole(RolesEnums::MANAGER), 'api');
+
+        $this->assertCompanySettingsRefused();
+    }
+
+    private function assertCompanySettingsRefused(): void
+    {
+        $this->assertRefused($this->setField($this->company));
+        $this->assertRefused($this->deleteField($this->company));
+        $this->assertRefused($this->updateCompany($this->customField('changed')));
+        $this->assertSame('kept', $this->company->get($this->name));
+    }
+
     public function testAnAdminOfAnotherCompanyIsRefused(): void
     {
         $this->actingAs($this->userWithRole(RolesEnums::ADMIN), 'api');
@@ -132,7 +174,7 @@ class SettingsAccessTest extends TestCase
     /**
      * Works in the company: a user is looked up in the current company of whoever asks.
      */
-    private function member(RolesEnums $role): Users
+    private function member(RolesEnums|string $role): Users
     {
         $user = $this->userWithRole($role);
         $branch = $this->company->defaultBranch;
@@ -143,11 +185,14 @@ class SettingsAccessTest extends TestCase
         return $user;
     }
 
-    private function userWithRole(RolesEnums $role): Users
+    private function userWithRole(RolesEnums|string $role): Users
     {
         $user = $this->createUser();
-        Bouncer::sync($user)->roles([$role->value]);
+        $name = $role instanceof RolesEnums ? $role->value : $role;
+        Bouncer::role()->firstOrCreate(['name' => $name]);
+        Bouncer::sync($user)->roles([$name]);
         Bouncer::refreshFor($user);
+        $this->assertTrue($user->isAn($name), $name);
 
         return $user;
     }

@@ -68,7 +68,10 @@ class SyncRoadsideAssistanceStatusesAction
 
             $this->syncTransitions($orderType, $definition, $statuses);
 
-            $orderType->updateQuietly(['total_statuses' => count($statuses)]);
+            $orderType->updateQuietly([
+                'total_statuses' => count($statuses),
+                'config' => [...$orderType->config ?? [], OrderTypes::UPDATABLE_AFTER_PAYMENT => true],
+            ]);
         });
 
         return $this->summary;

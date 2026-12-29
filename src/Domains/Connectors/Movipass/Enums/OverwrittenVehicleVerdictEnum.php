@@ -6,8 +6,7 @@ namespace Kanvas\Connectors\Movipass\Enums;
 
 enum OverwrittenVehicleVerdictEnum: string
 {
-    case RESTORE = 'restore';
-    case CLEAR = 'clear';
+    case WRONG = 'wrong';
     case OK = 'ok';
     case STAFF = 'staff';
 }
