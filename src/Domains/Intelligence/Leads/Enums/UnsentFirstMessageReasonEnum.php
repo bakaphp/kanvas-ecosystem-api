@@ -31,6 +31,7 @@ enum UnsentFirstMessageReasonEnum: string
     case SOURCE_NOT_ALLOWED = 'the agent does not write to this lead source';
     case SALESPERSON_ANSWERED = 'a salesperson answered first';
     case SALESPERSON_FIRST_IN_SUPPORT = 'support mode: salesperson got there first';
+    case APPOINTMENT_BOOKED_IN_SUPPORT = 'support mode: an appointment was booked first';
     case ALREADY_CONTACTED = 'already contacted';
     case NOTHING_STARTED_IT = 'nothing started it (came in late or by the command?)';
     case NEVER_STARTED_THEN_CONTACTED = 'nothing started it, and a salesperson contacted the lead later';
@@ -64,6 +65,8 @@ enum UnsentFirstMessageReasonEnum: string
             $saved === 'do_not_contact' => self::DO_NOT_CONTACT,
             $saved === 'no_contact_info' => self::NO_CONTACT_INFO,
             $saved === 'contacted_by_salesperson_before_delay' => self::SALESPERSON_FIRST_IN_SUPPORT,
+            $saved === 'answered_before_delay' => self::ALREADY_CONTACTED,
+            $saved === 'appointment_booked_before_delay' => self::APPOINTMENT_BOOKED_IN_SUPPORT,
             $saved === 'crm_id_missing' => self::NOT_IN_CRM,
             str_starts_with($saved, 'source_not_allowed') => self::SOURCE_NOT_ALLOWED,
             default => null,
