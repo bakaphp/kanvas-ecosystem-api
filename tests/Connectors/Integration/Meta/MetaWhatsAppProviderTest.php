@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
@@ -78,6 +79,7 @@ final class MetaWhatsAppProviderTest extends TestCase
     private const string WABA_ID = '102290129340398';
     private const string USER_ID = 'DO.1632950178139894';
     private const string PARENT_USER_ID = 'US.ENT.11815799212886844830';
+    private const string ONE_PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
     /**
      * The app's own Meta settings, put back after each test: the test app is the same app a local
@@ -524,6 +526,150 @@ final class MetaWhatsAppProviderTest extends TestCase
         ];
 
         $this->assertSame([], $this->deliver($payload));
+    }
+
+    /**
+     * A number that is also on the WhatsApp Business app: what a teammate types on the phone is
+     * reported as an echo, with our number as `from` and the customer as `to`.
+     */
+    public function testAMessageTypedOnTheNumbersOwnAppIsFiledInTheCustomersConversation(): void
+    {
+        $this->metaConnection();
+        $inbound = $this->deliver($this->inboundPayload('wamid.EC0', '18095550221', 'Hola'));
+        $lead = Message::query()->findOrFail($inbound[0]['message_id'])->entity(Lead::class);
+
+        $result = $this->deliver($this->echoPayload('wamid.EC1', '18095550221', 'Te escribo desde el celular'));
+
+        $message = Message::query()->findOrFail($result[0]['message_id']);
+
+        $this->assertSame($inbound[0]['channel_id'], $result[0]['channel_id']);
+        $this->assertSame('Te escribo desde el celular', $message->message['content']);
+        $this->assertTrue($message->message['from_me']);
+        $this->assertTrue($result[0]['is_from_me']);
+        $this->assertSame('+18095550221', $message->message['communication']['thread']);
+        $this->assertSame($lead->getId(), $message->entity(Lead::class)?->getId());
+        $this->assertSame($lead->people_id, $message->entity(People::class)?->getId());
+        $this->assertSame(1, Lead::query()->where('people_id', $lead->people_id)->count());
+    }
+
+    public function testAFileSentFromTheNumbersOwnAppIsDownloadedOntoTheMessageAndTheLead(): void
+    {
+        $this->metaConnection();
+        $inbound = $this->deliver($this->inboundPayload('wamid.EC5', '18095550225', 'Hola'));
+        $lead = Message::query()->findOrFail($inbound[0]['message_id'])->entity(Lead::class);
+        $payload = $this->echoPayload('wamid.EC6', '18095550225', 'x');
+        $payload['entry'][0]['changes'][0]['value']['message_echoes'][0] = [
+            'from' => '18095550100',
+            'to' => '18095550225',
+            'id' => 'wamid.EC6',
+            'timestamp' => '1700000000',
+            'type' => 'image',
+            'image' => ['caption' => 'La foto del carro', 'mime_type' => 'image/png', 'id' => '998877665544'],
+        ];
+        // Whatever disk the app stores on, nothing leaves the test.
+        Storage::fake('s3');
+        Storage::partialMock()->shouldReceive('build')->andReturn(Storage::fake('meta-echoes'));
+        Http::fake([
+            'graph.facebook.com/*/998877665544' => Http::response([
+                'url' => 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=998877665544',
+                'mime_type' => 'image/png',
+            ]),
+            'lookaside.fbsbx.com/*' => Http::response(base64_decode(self::ONE_PIXEL_PNG)),
+        ]);
+
+        $result = $this->deliver($payload);
+
+        $message = Message::query()->findOrFail($result[0]['message_id']);
+
+        $this->assertSame('La foto del carro', $message->message['content']);
+        $this->assertSame(1, $message->getFiles()->count());
+        $this->assertSame(1, $lead->getFiles()->count());
+    }
+
+    public function testAConversationOpenedFromTheAppBelongsToThePersonOnFile(): void
+    {
+        $this->metaConnection();
+        $people = $this->personWithCellphone('+18095550226');
+
+        $result = $this->deliver($this->echoPayload('wamid.EC7', '18095550226', 'Le escribo de la tienda'));
+
+        $this->assertSame($people->getId(), $this->personBehind($result)->getId());
+        $this->assertSame(
+            $people->getId(),
+            Message::query()->findOrFail($result[0]['message_id'])->entity(People::class)?->getId()
+        );
+    }
+
+    /**
+     * Meta can keep the customer's number to itself: the echo then names them by its own id alone.
+     */
+    public function testAnEchoToAUserIdIsFiledOnThePersonKnownByIt(): void
+    {
+        $this->metaConnection();
+        $inbound = $this->deliver($this->inboundFromUserId('wamid.EC8', self::USER_ID, 'Hola'));
+        $payload = $this->echoPayload('wamid.EC9', '18095550227', 'Hola, soy de la tienda');
+        unset($payload['entry'][0]['changes'][0]['value']['contacts']);
+        unset($payload['entry'][0]['changes'][0]['value']['message_echoes'][0]['to']);
+        $payload['entry'][0]['changes'][0]['value']['message_echoes'][0]['to_user_id'] = self::USER_ID;
+
+        $result = $this->deliver($payload);
+
+        $this->assertSame($inbound[0]['channel_id'], $result[0]['channel_id']);
+        $this->assertSame(
+            $this->personBehind($inbound)->getId(),
+            Message::query()->findOrFail($result[0]['message_id'])->entity(People::class)?->getId()
+        );
+    }
+
+    public function testAnEchoOfAMessageKanvasSentIsNotFiledAgain(): void
+    {
+        $this->fakeGraph(['messages' => [['id' => 'wamid.OUT9']]]);
+        $this->metaConnection(default: true);
+        $this->communication()->send(
+            $this->personWithCellphone('+18095550228'),
+            'Your quote is ready',
+            channels: ['whatsapp'],
+            sync: true
+        );
+
+        $this->assertSame([], $this->deliver($this->echoPayload('wamid.OUT9', '18095550228', 'Your quote is ready')));
+    }
+
+    public function testAMessageTypedOnTheAppToSomeoneNotOnFileCreatesNobody(): void
+    {
+        $this->metaConnection();
+        $people = People::query()->fromCompany($this->currentCompany()->getId())->count();
+
+        $result = $this->deliver($this->echoPayload('wamid.EC2', '18095550222', 'Hola, le escribo de la tienda'));
+
+        $this->assertNotNull($result[0]['message_id']);
+        $this->assertSame($people, People::query()->fromCompany($this->currentCompany()->getId())->count());
+    }
+
+    public function testAnEchoOfAnEditOrADeleteIsNotAMessage(): void
+    {
+        $this->metaConnection();
+        $payload = $this->echoPayload('wamid.EC3', '18095550223', 'x');
+        $payload['entry'][0]['changes'][0]['value']['message_echoes'][0] = [
+            'from' => '18095550100',
+            'to' => '18095550223',
+            'id' => 'wamid.EC3',
+            'type' => 'revoke',
+            'revoke' => ['original_message_id' => 'wamid.EC1'],
+        ];
+
+        $this->assertSame([], $this->deliver($payload));
+    }
+
+    public function testTheSharedCallbackTakesAnEchoForTheCompanyThatClaimsTheNumber(): void
+    {
+        $this->metaConnection();
+        $receiver = $this->receiver();
+        $before = $receiver->webhookCalls()->count();
+
+        $this->postToCallback(json_encode($this->echoPayload('wamid.EC4', '18095550224', 'Hola')))->assertOk();
+
+        $this->assertSame($before + 1, $receiver->webhookCalls()->count());
     }
 
     public function testASendGoesOutFromTheNumberAndItsStatusesNeverRegress(): void
@@ -1204,6 +1350,24 @@ final class MetaWhatsAppProviderTest extends TestCase
             'contacts' => [['profile' => ['name' => 'Ana'], 'wa_id' => $from]],
             'messages' => [['from' => $from, 'id' => $id, 'timestamp' => '1700000000', 'type' => 'text', 'text' => ['body' => $text]]],
         ]);
+    }
+
+    private function echoPayload(string $id, string $to, string $text): array
+    {
+        $payload = $this->payload([
+            'contacts' => [['profile' => ['name' => 'Ana'], 'wa_id' => $to]],
+            'message_echoes' => [[
+                'from' => '18095550100',
+                'to' => $to,
+                'id' => $id,
+                'timestamp' => '1700000000',
+                'type' => 'text',
+                'text' => ['body' => $text],
+            ]],
+        ]);
+        $payload['entry'][0]['changes'][0]['field'] = 'smb_message_echoes';
+
+        return $payload;
     }
 
     private function inboundFromUserId(string $id, string $userId, string $text): array
