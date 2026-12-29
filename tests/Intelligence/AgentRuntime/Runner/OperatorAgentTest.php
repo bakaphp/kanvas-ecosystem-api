@@ -101,6 +101,24 @@ class OperatorAgentTest extends TestCase
         }
     }
 
+    public function testAnAgentCreatedWithACopyOfTheBuiltInPromptDoesNotRepeatIt(): void
+    {
+        [, , $user] = $this->context();
+
+        foreach ([OperatorAgent::class, SelfHostedProgrammingAgent::class] as $class) {
+            $handler = new $class();
+            $agent = $this->agentOf($handler);
+            $agent->update(['instructions' => new $class()->instructions() . "\nAlways ask Sam before a release."]);
+            $handler->setConfiguration($agent, user: $user);
+            $prompt = $handler->instructions();
+
+            $this->assertSame(1, substr_count($prompt, 'COMPUTERS:'), $class);
+            $this->assertSame(1, substr_count($prompt, 'Always ask Sam before a release.'), $class);
+        }
+
+        $this->assertSame(1, substr_count($prompt, 'You do not edit files yourself'));
+    }
+
     public function testTheOperatorHasEveryToolOfASystemUser(): void
     {
         $this->assertSame(

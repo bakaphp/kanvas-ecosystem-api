@@ -37,6 +37,11 @@ class OperatorAgent extends SystemUserAgent
     #[Override]
     public function instructions(): string
     {
+        // The type catalog stores this text and the console copies it into new agents, where it would repeat.
+        if ($this->agent === null) {
+            return parent::instructions();
+        }
+
         $computer = <<<'PROMPT'
             USING A COMPUTER:
             - Do your own job, described above, with your usual tools. When the work is in an app or a website that
