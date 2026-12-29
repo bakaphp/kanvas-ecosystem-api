@@ -168,6 +168,53 @@ CSV;
         $this->assertSame($this->user->getId(), $layout->configuration['confirmed_by_users_id']);
     }
 
+    public function testAPagedReportOrdersOnlyItsProducts(): void
+    {
+        $this->fakeColumnMap([
+            'upc' => 'Reorder #',
+            'description' => 'Description',
+            'quantity' => 'Quantity',
+            'unit_price' => 'Cost US',
+        ]);
+
+        $po = $this->parser()->parseBytes(<<<'CSV'
+Reorder #,Description,Quantity,Cost US
+4511338002575,MARKER 1PC,3,3.14
+,B14 LIGHT BLUE,,
+4511338002858,MARKER 1PC,3,3.14
+08/19/2026 4:55 PM,,,
+PURCHASE ORDER - OPEN,,,
+,,CHEAPEST,
+Reorder #,Description,Quantity,Cost US
+,E00 COTTON PEARL,,
+4511338002964,MARKER 1PC,,3.14
+4511338003251,MARKER 1PC,3,3.14
+MARKERSET,,,3.14
+,,9,
+CSV);
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame([3.0, 3.0, null, 3.0, null], array_column($po->lines, 'quantity'));
+        $this->assertSame('MARKER 1PC B14 LIGHT BLUE', $po->lines[0]->description);
+        $this->assertSame('MARKER 1PC E00 COTTON PEARL', $po->lines[1]->description);
+    }
+
+    public function testARowOfWordsStaysItsOwnLineWhenNoColumnHoldsCodes(): void
+    {
+        $this->fakeColumnMap(['description' => 'Description', 'quantity' => 'Quantity']);
+
+        $po = $this->parser()->parseBytes(<<<'CSV'
+Description,Quantity,Notes
+RED MARKER,3,
+BLUE MARKER,,
+Description,Quantity,Notes
+GREEN MARKER,2,
+CSV);
+
+        $this->assertContains('BLUE MARKER', array_column($po->lines, 'description'));
+        $this->assertContains('RED MARKER', array_column($po->lines, 'description'));
+    }
+
     public function testReadsAnExcelFileWithTheSameLayout(): void
     {
         $this->fakeColumnMap(self::T1015_MAP, skip: ['GRAND TOTAL']);

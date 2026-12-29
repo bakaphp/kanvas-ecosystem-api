@@ -42,6 +42,11 @@ final readonly class ParsedCustomerPoLine
         return self::fromArray([...$this->toArray(), 'po_number' => $poNumber]);
     }
 
+    public function alsoDescribedAs(string $more): self
+    {
+        return self::fromArray([...$this->toArray(), 'description' => trim("{$this->description} {$more}")]);
+    }
+
     /**
      * How many units the unit label says the whole line is: "2 boxes - 6 items" is 6, "1 box - 3 items" is 3.
      */
