@@ -57,6 +57,66 @@ class FileTextExtractorTest extends TestCase
         ];
     }
 
+    public function testAnExcel2WorkbookIsReadLikeAnyOtherSpreadsheet(): void
+    {
+        $bytes = self::biff2Bytes(
+            [
+                ['Code', 'Description', 'Qty', 'Price', 'Due'],
+                ['0012', "Caf\xE9 marker", 6, 3.25, [46265.0, 1]],
+                ['0013', null, 40000, 0.5, null],
+            ],
+            ['General', 'yyyy-mm-dd'],
+        );
+        $extractor = new FileTextExtractor();
+
+        $this->assertSame('xls', $extractor->formatOf($bytes));
+        $this->assertSame(
+            [[
+                'name' => 'Worksheet',
+                'rows' => [
+                    ['Code', 'Description', 'Qty', 'Price', 'Due'],
+                    ['0012', 'Café marker', '6', '3.25', '2026-08-31'],
+                    ['0013', null, '40000', '0.5', null],
+                ],
+                'partial' => false,
+            ]],
+            $extractor->sheetRows($bytes, 'xls'),
+        );
+    }
+
+    public function testAnExcel2FormulaReadsAsTheValueItWasSavedWith(): void
+    {
+        $formula = static fn (int $column, string $result): string => pack('vv', 0x0006, 17)
+            . pack('vv', 1, $column) . "\x00\x00\x00" . $result . "\x00\x00";
+        $bytes = self::biff2Bytes(
+            [['Total', 'Note']],
+            records: $formula(0, pack('e', 19.5))
+                . $formula(1, "\x00\x00\x00\x00\x00\x00\xFF\xFF")
+                . pack('vv', 0x0007, 3) . "\x02ok",
+        );
+
+        $this->assertSame("# Sheet: Worksheet\nTotal\tNote\n19.5\tok", new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    public function testAnExcel2WorkbookKeepsItsOwnCodePageAndDateSystem(): void
+    {
+        $bytes = self::biff2Bytes(
+            [["Caf\x82", [44803.0, 1]]],
+            ['General', 'yyyy-mm-dd'],
+            pack('vvv', 0x0042, 2, 437) . pack('vvv', 0x0022, 2, 1),
+        );
+
+        $this->assertSame("# Sheet: Worksheet\nCafé\t2026-08-31", new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    public function testACutExcel2WorkbookIsNotReadAsAShorterOne(): void
+    {
+        $bytes = substr(self::biff2Bytes([['Code', 'Qty'], ['A-1', 6]]), 0, -8);
+
+        $this->assertSame('', new FileTextExtractor()->extractFromBytes($bytes));
+        $this->assertSame([], new FileTextExtractor()->sheetRows($bytes, 'xls'));
+    }
+
     /** The tool's error copy names these, so a drift here silently misleads every agent. */
     public function testTheSupportedListIsTheOneTheToolAdvertises(): void
     {
