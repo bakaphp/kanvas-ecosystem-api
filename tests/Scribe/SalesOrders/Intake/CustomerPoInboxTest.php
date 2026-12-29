@@ -23,6 +23,7 @@ use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
+use Kanvas\Scribe\PdfIngest\Jobs\ProcessAccountingPdfJob;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
 use Kanvas\Scribe\PdfIngest\Notifications\InboxUnreadDocumentNotification;
 use Kanvas\Scribe\SalesOrders\Actions\CancelSalesOrderAction;
@@ -229,6 +230,58 @@ class CustomerPoInboxTest extends TestCase
         Exceptions::assertReported(fn (RuntimeException $reported): bool => $reported === $failure);
         $this->assertOwnerToldItNeedsReview();
         Notification::assertNotSentTo($this->user, InboxUnreadDocumentNotification::class);
+    }
+
+    public function testAPoLeftPendingByARunThatDiedIsReadByTheNextOne(): void
+    {
+        Exceptions::fake();
+        $file = $this->file('pdf');
+        $dead = $this->pendingRow($file, 'dead-run');
+        $po = $this->twoPos($this->variant('4511338002490')->barcode);
+
+        $redelivered = $this->ingest(
+            'pdf',
+            $po,
+            file: $file,
+            messageId: 'dead-run'
+        );
+
+        $this->assertSame(PdfIngestStatusEnum::PENDING, $redelivered->status);
+        $this->assertSame([], $this->standingPoNumbers());
+
+        $log = $this->ingest(
+            'pdf',
+            $po,
+            file: $file,
+            messageId: 'dead-run',
+            isRetry: true
+        );
+
+        $this->assertSame($dead->getKey(), $log->getKey());
+        $this->assertSame(PdfIngestStatusEnum::ENTITY_CREATED, $log->status);
+        $this->assertSame(['5100', '5101'], $this->standingPoNumbers());
+    }
+
+    public function testAPoTheQueueGaveUpOnStopsBeingReadAndWaits(): void
+    {
+        Exceptions::fake();
+        $file = $this->file('pdf');
+        $log = $this->pendingRow($file, 'dead-run');
+        Notification::fake();
+
+        new ProcessAccountingPdfJob(
+            app: $this->kanvasApp,
+            company: $this->seller,
+            pdf: $file,
+            messageId: 'dead-run',
+            actingUser: $this->user,
+            customerPoInbox: true,
+            notifyUser: $this->user,
+        )->failed(new RuntimeException('The job was killed.'));
+
+        $this->assertSame(PdfIngestStatusEnum::FAILED, $log->refresh()->status);
+        $this->assertContains($log->getKey(), $this->waitingIds());
+        $this->assertOwnerToldItNeedsReview();
     }
 
     public function testAFileTypeNobodyCanReadIsRefusedAndDoesNotWait(): void
@@ -862,7 +915,9 @@ class CustomerPoInboxTest extends TestCase
         ?string $from = null,
         ?Filesystem $file = null,
         ?Throwable $failure = null,
-        bool $customerPoInbox = true
+        bool $customerPoInbox = true,
+        ?string $messageId = null,
+        bool $isRetry = false
     ): PdfIngestLog {
         $classifier = new FakePdfClassifier();
 
@@ -879,7 +934,7 @@ class CustomerPoInboxTest extends TestCase
                 app: $this->kanvasApp,
                 company: $this->seller,
                 pdf: $file ?? $this->file($fileType),
-                messageId: 'po-inbox-' . uniqid(),
+                messageId: $messageId ?? 'po-inbox-' . uniqid(),
                 fromEmail: $from ?? 'Buyer <' . $this->clientCompany->email . '>',
                 customerPoInbox: $customerPoInbox,
                 notifyUser: $this->user,
@@ -887,7 +942,24 @@ class CustomerPoInboxTest extends TestCase
             user: $this->user,
             classifier: $classifier,
             hasher: new FakePdfContentHasher(),
+            isRetry: $isRetry,
         )->execute();
+    }
+
+    private function pendingRow(Filesystem $file, string $messageId): PdfIngestLog
+    {
+        $log = $this->ingest(
+            'pdf',
+            null,
+            file: $file,
+            failure: new RuntimeException('Gone.'),
+            messageId: $messageId
+        );
+        $log->status = PdfIngestStatusEnum::PENDING;
+        $log->document_type = PdfIngestDocumentTypeEnum::UNKNOWN;
+        $log->saveOrFail();
+
+        return $log;
     }
 
     private function file(string $fileType): Filesystem
