@@ -8,6 +8,7 @@ use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
@@ -463,11 +464,13 @@ final class SyncCrmLeadActionTest extends TestCase
 
     public function testAnUnresolvedSalespersonStopsTheCreateAndLeavesNothing(): void
     {
+        Exceptions::fake();
         $email = $this->uniqueEmail();
         $input = $this->payload(['customer' => ['emails' => [$email]]]);
         $input['lead']['salesperson'] = ['id' => 1, 'name' => 'Nobody, Atall ' . uniqid()];
 
         $this->expectsError(CrmLeadSyncException::OWNER_NOT_FOUND, fn () => $this->sync($input));
+        Exceptions::assertReported(CrmLeadSyncException::class);
 
         $this->assertNothingWasCreated($email, $input['identity']['lead_id']);
     }
@@ -507,29 +510,98 @@ final class SyncCrmLeadActionTest extends TestCase
 
     public function testAMissingTypeNameStopsTheCreate(): void
     {
+        Exceptions::fake();
         $email = $this->uniqueEmail();
         $input = $this->payload(['customer' => ['emails' => [$email]]]);
         $input['lead']['type'] = ['id' => 6, 'name' => null];
 
         $this->expectsError(CrmLeadSyncException::VALIDATION_FAILED, fn () => $this->sync($input), 'lead.type.name');
+        Exceptions::assertReported(CrmLeadSyncException::class);
 
         $this->assertNothingWasCreated($email, $input['identity']['lead_id']);
     }
 
     public function testAMissingSourceNameStopsTheCreate(): void
     {
+        Exceptions::fake();
         $input = $this->payload();
         $input['lead']['source'] = null;
 
         $this->expectsError(CrmLeadSyncException::VALIDATION_FAILED, fn () => $this->sync($input), 'lead.source.name');
+        Exceptions::assertReported(CrmLeadSyncException::class);
     }
 
     public function testNewPeopleNeedBothNames(): void
     {
+        Exceptions::fake();
         $input = $this->payload();
         $input['customer']['lastname'] = null;
 
         $this->expectsError(CrmLeadSyncException::VALIDATION_FAILED, fn () => $this->sync($input), 'customer.lastname');
+        Exceptions::assertReported(CrmLeadSyncException::class);
+    }
+
+    public static function missingFirstNames(): array
+    {
+        return [
+            'section omitted' => [null],
+            'surname and contacts only' => [[]],
+            'null' => [['firstname' => null]],
+            'empty' => [['firstname' => '']],
+            'whitespace' => [['firstname' => " \t\n "]],
+            'person only' => [[], true],
+        ];
+    }
+
+    #[DataProvider('missingFirstNames')]
+    public function testMissingFirstNameRefusesCreationWithoutReporting(?array $names, bool $personOnly = false): void
+    {
+        Exceptions::fake();
+        $input = $this->payload();
+
+        if ($names === null) {
+            unset($input['customer']);
+        } else {
+            unset($input['customer']['firstname']);
+            $input['customer'] = $names + $input['customer'];
+        }
+
+        if ($personOnly) {
+            $input['identity']['lead_id'] = null;
+            unset($input['lead']);
+        }
+
+        $app = app(Apps::class);
+        $company = $this->company();
+        $people = People::query()->fromApp($app)->fromCompany($company);
+        $leads = Lead::query()->fromApp($app)->fromCompany($company);
+        $peopleBefore = $people->count();
+        $leadsBefore = $leads->count();
+
+        $this->expectsError(
+            CrmLeadSyncException::VALIDATION_FAILED,
+            fn () => $this->sync($input),
+            'customer.firstname'
+        );
+
+        $this->assertSame($peopleBefore, $people->count());
+        $this->assertSame($leadsBefore, $leads->count());
+        Exceptions::assertNotReported(CrmLeadSyncException::class);
+    }
+
+    public function testClientIdReusesThePersonWithoutAnIncomingFirstName(): void
+    {
+        $input = $this->payload();
+        unset($input['customer']['firstname']);
+        $person = $this->createPeople('Ana', 'Perez', $this->uniqueEmail());
+        $person->set(CustomFieldEnum::CLIENT_ID->value, $input['identity']['client_id']);
+
+        $result = $this->sync($input);
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::CREATED_LEAD, $result->outcome);
+        $this->assertFalse($result->peopleCreated);
+        $this->assertSame($person->getId(), $result->people->getId());
+        $this->assertSame('Ana', $person->refresh()->firstname);
     }
 
     public function testOpeningALeadNeedsNoneOfWhatACreateNeeds(): void

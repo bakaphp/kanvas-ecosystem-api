@@ -79,11 +79,15 @@ class CrmLeadSyncException extends LightHouseCustomException
     }
 
     /**
-     * Only the errors that stop a create the dealer expected to happen go to Sentry; the rest are the
-     * caller's to fix and would only be noise.
+     * A missing first name is incomplete input the caller can correct. Other validation failures
+     * and unresolved owners remain reportable.
      */
     public function shouldReport(): bool
     {
+        if ($this->reason === self::VALIDATION_FAILED && $this->field === 'customer.firstname') {
+            return false;
+        }
+
         return in_array($this->reason, [self::OWNER_NOT_FOUND, self::VALIDATION_FAILED], true);
     }
 

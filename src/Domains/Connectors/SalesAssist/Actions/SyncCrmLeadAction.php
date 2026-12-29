@@ -98,9 +98,8 @@ class SyncCrmLeadAction
     }
 
     /**
-     * What a create needs is only checked when the plan creates: opening or adopting a lead works with
-     * whatever the CRM managed to send, and a plan with no lead needs nothing of one. Errors that stop a
-     * create the dealer expected go to Sentry.
+     * Check creation requirements only for records the plan creates. A missing first name still
+     * prevents person creation, but unlike the other refusals here it is not reported.
      */
     private function validate(CrmLeadPlan $plan): ?int
     {
