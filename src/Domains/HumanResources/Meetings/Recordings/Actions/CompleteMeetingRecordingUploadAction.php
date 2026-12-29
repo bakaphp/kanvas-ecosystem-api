@@ -9,6 +9,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\HumanResources\Meetings\Recordings\Enums\RecordingUploadStatusEnum;
 use Kanvas\HumanResources\Meetings\Recordings\Jobs\AssembleMeetingRecordingJob;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUpload;
+use Kanvas\HumanResources\Meetings\Transcripts\Jobs\TranscribeMeetingJob;
 
 class CompleteMeetingRecordingUploadAction
 {
@@ -62,6 +63,10 @@ class CompleteMeetingRecordingUploadAction
 
         if ($upload->status === RecordingUploadStatusEnum::ASSEMBLING) {
             AssembleMeetingRecordingJob::dispatchFor($upload);
+        }
+
+        if ($upload->status === RecordingUploadStatusEnum::COMPLETED) {
+            TranscribeMeetingJob::dispatchIfNeverTranscribed($upload->meeting);
         }
 
         return $upload;

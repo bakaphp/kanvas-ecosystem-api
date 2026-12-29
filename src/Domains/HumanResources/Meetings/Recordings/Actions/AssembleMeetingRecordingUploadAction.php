@@ -45,6 +45,8 @@ class AssembleMeetingRecordingUploadAction
             $this->upload->refresh();
 
             if ($this->upload->status === RecordingUploadStatusEnum::COMPLETED) {
+                TranscribeMeetingJob::dispatchIfNeverTranscribed($this->upload->meeting);
+
                 return $this->upload->meeting->recording()->first();
             }
 

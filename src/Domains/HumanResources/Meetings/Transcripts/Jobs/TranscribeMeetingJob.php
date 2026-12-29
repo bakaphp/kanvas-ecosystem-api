@@ -90,4 +90,16 @@ class TranscribeMeetingJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
             $pending->afterResponse();
         }
     }
+
+    /**
+     * The way back for a recording whose job was never queued or was lost: a client's retry of the
+     * upload or of its completion asks again, and the job's unique lock drops the duplicates. That lock
+     * also outlives a push that failed, so the retry only queues once it has run out (`$uniqueFor`).
+     */
+    public static function dispatchIfNeverTranscribed(Meeting $meeting): void
+    {
+        if (! $meeting->transcripts()->exists()) {
+            self::dispatchFor($meeting);
+        }
+    }
 }

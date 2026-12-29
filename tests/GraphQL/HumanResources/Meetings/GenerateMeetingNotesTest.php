@@ -146,4 +146,15 @@ class GenerateMeetingNotesTest extends TestCase
         );
         $this->assertSame('gemini', $handler->providerName());
     }
+
+    public function testSpeakersWhoseSourceAndLabelJoinToTheSameTextStayApart(): void
+    {
+        $transcript = new StoreMeetingTranscriptSegmentsAction($this->transcript($this->meeting(), false), [
+            ['text' => 'Uno.', 'speaker_label' => 'c', 'source_key' => 'a|b'],
+            ['text' => 'Dos.', 'speaker_label' => 'b|c', 'source_key' => 'a'],
+        ])->execute();
+
+        $this->assertSame(2, $transcript->speakers()->count());
+        $this->assertSame(2, $transcript->segments()->distinct()->count('meeting_transcript_speakers_id'));
+    }
 }

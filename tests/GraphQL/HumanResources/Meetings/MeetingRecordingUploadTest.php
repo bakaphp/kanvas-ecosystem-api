@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\HumanResources\Meetings;
 
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
@@ -345,5 +346,20 @@ class MeetingRecordingUploadTest extends TestCase
 
         $this->assertSame(['parts_received' => 1, 'size_bytes' => 4, 'status' => 'OPEN'], $answer);
         $this->assertSame('AAAA', Storage::disk($this->disk)->get($upload->partKey(0)));
+    }
+
+    public function testCompletingAgainQueuesATranscriptThatWasNeverQueued(): void
+    {
+        $upload = $this->start($this->meeting());
+        $this->sendPart($upload, 0, 'AAAA');
+        new CompleteMeetingRecordingUploadAction($upload, 1)->execute();
+        new AssembleMeetingRecordingUploadAction($upload)->execute();
+        Bus::assertDispatchedTimes(TranscribeMeetingJob::class, 1);
+        // The lost job's unique lock has run out: until then a second one is dropped as a duplicate.
+        new UniqueLock(Cache::driver())->release(new TranscribeMeetingJob($upload->meeting));
+
+        new CompleteMeetingRecordingUploadAction($upload->refresh(), 1)->execute();
+
+        Bus::assertDispatchedTimes(TranscribeMeetingJob::class, 2);
     }
 }

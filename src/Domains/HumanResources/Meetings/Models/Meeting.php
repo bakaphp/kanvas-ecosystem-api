@@ -77,6 +77,7 @@ class Meeting extends BaseModel
 
     /**
      * A meeting is private to the user who recorded it, so every read and write goes through its owner.
+     * The company goes in by id: given the model, an app key with no branch widens it to every company.
      */
     public function scopeFromOwner(
         Builder $query,
@@ -86,7 +87,7 @@ class Meeting extends BaseModel
     ): Builder {
         return $query
             ->fromApp($app)
-            ->fromCompany($company)
+            ->fromCompany($company->getId())
             ->where($this->getTable() . '.users_id', $user->getId());
     }
 

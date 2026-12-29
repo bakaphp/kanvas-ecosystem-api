@@ -41,6 +41,9 @@ class TranscriptAgent extends BaseKanvasAgent
     private const int SEGMENT_CHARS = 4000;
 
     /**
+     * A long recording is one call per chunk, each on its own thread, and Neuron refuses to move a
+     * bound agent to another thread: every call runs on a copy bound to its thread.
+     *
      * @return list<array{speaker_label: ?string, text: string, start_ms: ?int, end_ms: ?int}>
      */
     public function transcribe(string $audioPath, string $mimeType, string $threadId): array
@@ -52,7 +55,7 @@ class TranscriptAgent extends BaseKanvasAgent
             $mimeType,
         ));
 
-        $reply = $this->setThreadId($threadId)->chat($message)->getMessage();
+        $reply = $this->for($threadId)->chat($message)->getMessage();
 
         return self::parse((string) $reply?->getContent());
     }

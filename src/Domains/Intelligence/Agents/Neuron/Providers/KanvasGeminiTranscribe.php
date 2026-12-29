@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Providers;
 
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\SystemMessage;
+use NeuronAI\Exceptions\ProviderException;
 use NeuronAI\HttpClient\HttpClientInterface;
 use NeuronAI\Providers\AIProviderInterface;
 use Override;
@@ -56,8 +57,15 @@ class KanvasGeminiTranscribe extends KanvasGemini
         // Silence comes back as a finished candidate with no parts at all: that is "nobody spoke", not
         // a failure. Any other finish reason is left for the parent to judge.
         $candidate = $result['candidates'][0] ?? null;
+        $finishReason = $candidate['finishReason'] ?? null;
 
-        if ($candidate !== null && (isset($candidate['content']['parts']) || ($candidate['finishReason'] ?? null) === 'STOP')) {
+        // A reply cut short (MAX_TOKENS, SAFETY, ...) still carries the turns that fit: stored, it would
+        // be a transcript missing its end with nothing to say so.
+        if (isset($candidate['content']['parts']) && $finishReason !== null && $finishReason !== 'STOP') {
+            throw new ProviderException('The transcription was cut short: ' . $finishReason);
+        }
+
+        if ($candidate !== null && (isset($candidate['content']['parts']) || $finishReason === 'STOP')) {
             $result['candidates'][0]['content'] = [
                 'role' => 'model',
                 'parts' => [[

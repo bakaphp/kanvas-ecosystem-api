@@ -36,10 +36,7 @@ class UploadMeetingRecordingAction
         $existing = $this->meeting->recording()->first();
 
         if ($existing !== null && $existing->sha256 === $sha256) {
-            // The retry is also the way back for a recording whose job was never queued or was lost.
-            if (! $this->meeting->transcripts()->exists()) {
-                TranscribeMeetingJob::dispatchFor($this->meeting);
-            }
+            TranscribeMeetingJob::dispatchIfNeverTranscribed($this->meeting);
 
             return $existing;
         }

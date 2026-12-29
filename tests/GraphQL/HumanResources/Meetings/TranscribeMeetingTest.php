@@ -26,6 +26,7 @@ use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasGeminiTranscribe;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use NeuronAI\Chat\Messages\ContentBlocks\AudioContent;
+use NeuronAI\Exceptions\ProviderException;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\TestCase;
 
@@ -159,6 +160,12 @@ class TranscribeMeetingTest extends TestCase
         $silence = ['candidates' => [['finishReason' => 'STOP', 'index' => 0]]];
         $this->assertSame('{"segments":[]}', $provider->read($silence));
 
+        $this->expectException(ProviderException::class);
+        $provider->read(['candidates' => [[
+            'finishReason' => 'MAX_TOKENS',
+            'content' => ['role' => 'model', 'parts' => [['audioTranscription' => ['text' => 'Hola a']]]],
+        ]]]);
+
         $this->assertTrue(KanvasGeminiTranscribe::supports('gemini-3.5-transcribe'));
         $this->assertFalse(KanvasGeminiTranscribe::supports('gemini-3.8-flash'));
     }
@@ -244,5 +251,22 @@ class TranscribeMeetingTest extends TestCase
 
         $this->assertSame(TranscriptAgent::DEFAULT_MODEL, $handler->resolvedModelName());
         $this->assertSame('gemini', $handler->providerName());
+    }
+
+    public function testOneAgentTranscribesEveryChunkOfALongRecording(): void
+    {
+        $agent = $this->agentAnswering(json_encode(['segments' => [['speaker' => 'spk:0', 'text' => 'Seguimos.']]]));
+        $chunk = tempnam(sys_get_temp_dir(), 'chunk');
+        file_put_contents($chunk, 'audio');
+
+        try {
+            $first = $agent->transcribe($chunk, 'audio/webm', 'meeting-transcript-1-0');
+            $second = $agent->transcribe($chunk, 'audio/webm', 'meeting-transcript-1-1');
+        } finally {
+            unlink($chunk);
+        }
+
+        $this->assertSame('Seguimos.', $first[0]['text']);
+        $this->assertSame('Seguimos.', $second[0]['text']);
     }
 }

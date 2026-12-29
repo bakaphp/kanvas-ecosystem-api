@@ -43,7 +43,7 @@ input MeetingRecordingUploadCompleteInput {
     # How many parts the recording has: indexes 0 to parts - 1 must all have arrived.
     parts: Int! @rules(apply: ["integer", "min:1"])
     duration_ms: Float @rules(apply: ["integer", "min:0"])
-    channel_map: Mixed
+    channel_map: Mixed @rules(apply: ["nullable", "array"])
 }
 
 type Meeting {
@@ -145,7 +145,7 @@ input MeetingRecordingUploadInput {
     mime_type: String! @rules(apply: ["in:audio/webm,video/webm"])
     sha256: String! @rules(apply: ["regex:/^[A-Fa-f0-9]{64}$/"])
     duration_ms: Float @rules(apply: ["integer", "min:0"])
-    channel_map: Mixed
+    channel_map: Mixed @rules(apply: ["nullable", "array"])
 }
 
 input MeetingTranscriptInput {

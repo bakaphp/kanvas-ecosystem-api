@@ -31,7 +31,7 @@ class MeetingNotesAgent extends BaseKanvasAgent
 
     public function write(string $brief, string $threadId): string
     {
-        $reply = $this->setThreadId($threadId)->chat(new UserMessage($brief))->getMessage();
+        $reply = $this->for($threadId)->chat(new UserMessage($brief))->getMessage();
 
         return trim((string) $reply?->getContent());
     }

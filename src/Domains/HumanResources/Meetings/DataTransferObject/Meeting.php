@@ -8,7 +8,6 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
-use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\HumanResources\Meetings\Models\Meeting as MeetingModel;
@@ -78,11 +77,14 @@ class Meeting extends Data
             return null;
         }
 
-        try {
-            return People::getByIdFromCompanyApp((int) $id, $company, $app);
-        } catch (ModelNotFoundException) {
-            throw new ValidationException('No person found with ID ' . $id);
-        }
+        // By company id: given the model, an app key with no branch widens the lookup to every company.
+        $people = People::query()
+            ->fromApp($app)
+            ->fromCompany($company->getId())
+            ->notDeleted()
+            ->find((int) $id);
+
+        return $people ?? throw new ValidationException('No person found with ID ' . $id);
     }
 
     protected static function parseDate(mixed $value): ?Carbon

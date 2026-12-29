@@ -10,7 +10,9 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\HumanResources\Meetings\Models\Meeting;
@@ -213,7 +215,8 @@ class MeetingGraphQLTest extends TestCase
         string $meetingId,
         string $content,
         ?string $sha256 = null,
-        string $mimeType = 'audio/webm'
+        string $mimeType = 'audio/webm',
+        mixed $channelMap = ['0' => 'microphone', '1' => 'system']
     ): TestResponse {
         return $this->multipartGraphQL(
             [
@@ -232,7 +235,7 @@ class MeetingGraphQLTest extends TestCase
                         'mime_type' => $mimeType,
                         'sha256' => $sha256 ?? hash('sha256', $content),
                         'duration_ms' => 61000,
-                        'channel_map' => ['0' => 'microphone', '1' => 'system'],
+                        'channel_map' => $channelMap,
                     ],
                 ],
             ],
@@ -621,5 +624,44 @@ class MeetingGraphQLTest extends TestCase
         ', ['id' => $meeting['id'], 'body' => $body])->assertSuccessful();
 
         $this->assertSame($body, MeetingNote::query()->where('meetings_id', $meeting['id'])->firstOrFail()->body);
+    }
+
+    public function testAChannelMapThatIsNotAMapIsRefusedAsInput(): void
+    {
+        Storage::fake((string) config('filesystems.default'));
+        $meeting = $this->createMeeting();
+
+        $response = $this->uploadRecording($meeting['id'], 'audio', channelMap: 7);
+
+        $this->assertStringContainsString('Validation failed', (string) $response->json('errors.0.message'));
+    }
+
+    public function testAnAppKeyDoesNotOpenTheUsersMeetingsOfAnotherCompany(): void
+    {
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+        $elsewhere = Meeting::query()->create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $company->getId() + 999999,
+            'users_id' => $user->getId(),
+            'title' => 'Another company',
+        ]);
+        $branch = app()->bound(CompaniesBranches::class) ? app(CompaniesBranches::class) : null;
+        app()->instance(AppKey::class, new AppKey());
+        app()->forgetInstance(CompaniesBranches::class);
+        app()->offsetUnset(CompaniesBranches::class);
+
+        try {
+            $found = Meeting::query()->fromOwner($user, $company, app(Apps::class))->whereKey($elsewhere->getId())->exists();
+        } finally {
+            app()->forgetInstance(AppKey::class);
+            app()->offsetUnset(AppKey::class);
+
+            if ($branch !== null) {
+                app()->instance(CompaniesBranches::class, $branch);
+            }
+        }
+
+        $this->assertFalse($found);
     }
 }

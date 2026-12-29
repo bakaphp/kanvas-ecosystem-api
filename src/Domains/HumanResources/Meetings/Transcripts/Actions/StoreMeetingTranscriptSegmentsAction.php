@@ -53,7 +53,7 @@ class StoreMeetingTranscriptSegmentsAction
                 $rows[] = [
                     'meeting_transcripts_id' => $this->transcript->getId(),
                     'meeting_transcript_speakers_id' => $label !== null
-                        ? $speakerIds[$sourceKey . '|' . $label] ??= $this->speakerId($sourceKey, $label)
+                        ? $speakerIds[$sourceKey][$label] ??= $this->speakerId($sourceKey, $label)
                         : null,
                     'position' => $position,
                     'start_ms' => isset($segment['start_ms']) ? (int) $segment['start_ms'] : null,
