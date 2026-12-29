@@ -539,6 +539,12 @@ whose request no longer matches is left out of the payload, tool calls and text 
 that one piece of reasoning. A block reloaded without a stamp (a stored row's `aws_redacted_reasoning`)
 is always left out. Cache points are excluded from the fingerprint and tools are compared as a set.
 Anything new that edits a request mid-turn is covered by the same check, with no code of its own.
+
+A reply can hold several thinking blocks, and each must come back after the same one it followed
+(KANVAS-ECOSYSTEM-7B3). `BedrockStreamState` keeps a block that streamed only a signature, which Neuron
+drops. When Claude refuses a signature anyway, `forgetRefusedReasoning()` clears the stamps and the request
+goes out once more with no reasoning in it; a `Claude refused its own reasoning` warning in the log means
+the guard missed a case.
 `KanvasBedrockReasoningBindingTest`.
 
 ## Unknown tool calls have two halves
