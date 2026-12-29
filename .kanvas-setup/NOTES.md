@@ -1,6 +1,6 @@
 # Docker-only Baka verification
 
-Only ONE Kanvas backend job can run at a time on this setup.
+Only ONE Kanvas backend job can run at a time on this machine, whichever agent runs it: Docker has 6 GB.
 
 Run from `.kanvas-setup/` with Bash, Git, tar and Docker Compose:
 
@@ -10,9 +10,10 @@ Run from `.kanvas-setup/` with Bash, Git, tar and Docker Compose:
 ./test.sh --testsuite=Baka --colors=never
 ```
 
-Compose project: `kanvas-agent-493-bakaphp-kanvas-ecosystem-api`.
+Compose project: `kanvas-agent-<agent id>-bakaphp-kanvas-ecosystem-api`. `project.sh` reads the id
+from the checkout's path, so each agent has its own containers and database.
 Setup keeps project-specific `.env` and `.app.env` files under
-`~/.kanvas/agents/493/` outside the checkout. It seeds only an empty main
+`~/.kanvas/agents/<agent id>/` outside the checkout. It seeds only an empty main
 database. Subsequent runs reuse credentials and apply pending migrations.
 
 PHP reads the live checkout, including `phpunit.xml`, at `/var/www/html`.
