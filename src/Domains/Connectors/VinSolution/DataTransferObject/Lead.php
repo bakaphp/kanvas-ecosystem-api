@@ -30,6 +30,9 @@ use Throwable;
 
 class Lead extends DataTransferObjectLead
 {
+    // RoleName is assumed from the VinSolutions UI label; confirm it against a real contact response.
+    private const BD_AGENT_ROLE = 'BD Agent';
+
     public static function fromVinLeadArray(
         array $data,
         Dealer $dealer,
@@ -119,6 +122,7 @@ class Lead extends DataTransferObjectLead
             'custom_fields' => array_filter([
                 CustomFieldEnum::LEADS->value => $data['LeadId'],
                 CustomFieldEnum::LEAD_MANAGER->value => self::getManagerName($customer->dealerTeam),
+                CustomFieldEnum::LEAD_BD_AGENT->value => self::getBdAgentName($customer->dealerTeam),
             ]),
         ]);
     }
@@ -173,13 +177,28 @@ class Lead extends DataTransferObjectLead
 
     public static function getManagerName(array $dealerTeam): ?string
     {
-        return Str::trimToNull((string) (self::teamMember($dealerTeam, 'Manager')['FullName'] ?? ''));
+        return self::teamMemberName($dealerTeam, 'Manager');
+    }
+
+    public static function getBdAgentName(array $dealerTeam): ?string
+    {
+        return self::teamMemberName($dealerTeam, self::BD_AGENT_ROLE);
+    }
+
+    private static function teamMemberName(array $dealerTeam, string $role): ?string
+    {
+        return Str::trimToNull((string) (self::teamMember($dealerTeam, $role)['FullName'] ?? ''));
     }
 
     private static function teamMember(array $dealerTeam, string $role): ?array
     {
         foreach ($dealerTeam as $teamMember) {
-            if (trim((string) ($teamMember['RoleName'] ?? '')) === $role) {
+            $roleName = trim((string) ($teamMember['RoleName'] ?? ''));
+            $matches = $role === self::BD_AGENT_ROLE
+                ? strcasecmp(Str::squish($roleName), $role) === 0
+                : $roleName === $role;
+
+            if ($matches) {
                 return $teamMember;
             }
         }

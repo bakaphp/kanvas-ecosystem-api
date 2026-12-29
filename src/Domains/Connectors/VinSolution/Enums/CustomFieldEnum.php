@@ -17,6 +17,10 @@ enum CustomFieldEnum: string
      * so the names it already saved stay readable.
      */
     case LEAD_MANAGER = 'VIN_LEAD_MANAGER_TEMP';
+    /**
+     * The BD Agent's name from the customer's dealer team.
+     */
+    case LEAD_BD_AGENT = 'VIN_SOLUTION_LEAD_BD_AGENT';
     case LEADS_SOURCE_ID = 'VIN_SOLUTION_LEADS_SOURCE_ID';
     case LEADS_PAGINATION = 'VIN_SOLUTION_LEADS_PAGINATION';
     case OVERDUE_KEYWORD = 'overdue';
