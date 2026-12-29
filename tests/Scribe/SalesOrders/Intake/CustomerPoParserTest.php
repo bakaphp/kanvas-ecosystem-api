@@ -16,6 +16,8 @@ use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPo;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPoLine;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoParser;
@@ -23,6 +25,7 @@ use Kanvas\Users\Models\Users;
 use Laravel\Ai\AiManager;
 use Laravel\Ai\Enums\Lab;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -415,6 +418,100 @@ CSV));
         );
     }
 
+    public function testOnlyTheFilledRowsOfAnOrderFormAreTheOrder(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes(
+            "UPC,SKU,QTY\n,WIDGET-1,\n,WIDGET-2,3\n,WIDGET-3,0\n,WIDGET-4,\n,WIDGET-5,#VALUE!\n"
+            . ",WIDGET-6,+0\n,WIDGET-7,24\n,WIDGET-8,-0"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-2', 'WIDGET-5', 'WIDGET-7'], array_column($po->lines, 'sku'));
+        $this->assertSame([1, 2, 3], array_column($po->lines, 'position'));
+        $this->assertFalse($po->lines[1]->readable, 'A broken formula is a quantity asked for, not an empty row.');
+        $this->assertContains('5 rows with no quantity were left out, as on an order form.', $po->warnings);
+    }
+
+    public function testADivisionByZeroIsNotAnEmptyRow(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+        StructuredRead::fake([['lines' => []]]);
+
+        $po = $this->parser()->parseBytes("UPC,SKU,QTY\n,WIDGET-1,3\n,WIDGET-2,#DIV/0!\n,WIDGET-3,#DIV/0!");
+
+        $this->assertSame(CustomerPoParseStatusEnum::UNREADABLE, $po->status);
+        $this->assertCount(3, $po->lines);
+    }
+
+    public function testAZeroInAccountingFormatIsAnEmptyRowOfAnOrderForm(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+        $book = new Spreadsheet();
+        $sheet = $book->getActiveSheet();
+        $sheet->fromArray(
+            [['UPC', 'SKU', 'QTY'], [null, 'WIDGET-1', 0], [null, 'WIDGET-2', 3], [null, 'WIDGET-3', 0]],
+            strictNullComparison: true
+        );
+        $sheet->getStyle('C2:C4')->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_ACCOUNTING_USD);
+
+        $po = $this->parser()->parseBytes($this->bytesOf($book));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-2'], array_column($po->lines, 'sku'));
+    }
+
+    public function testAFewEmptyQuantitiesStayOnThePoForAPerson(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes("UPC,SKU,QTY\n,WIDGET-1,3\n,WIDGET-2,24\n,WIDGET-3,");
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(3, $po->lines);
+        $this->assertFalse($po->lines[2]->readable);
+    }
+
+    public function testEachPoOfAFormIsJudgedOnItsOwnRows(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes(
+            "PO#,UPC,Qty\n100,4511338002490,4\n100,4511338002483,\n100,4511338002506,\n101,4511338008225,"
+        );
+
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertContains('2 rows of PO 100 with no quantity were left out, as on an order form.', $po->warnings);
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame(CustomerPoParseStatusEnum::UNREADABLE, $po->others[0]->status);
+    }
+
+    public function testALineAboveTheFirstPoNumberStaysOnItWhenEveryNumberedRowIsEmpty(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes(
+            "PO#,UPC,Qty\n,4511338002490,4\n100,4511338002483,\n,4511338002506,\n101,4511338008225,6"
+        );
+
+        $this->assertSame('100', $po->poNumber);
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testADoubtfulOrderFormStillSaysHowManyRowsWereLeftOut(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+        StructuredRead::fake([['lines' => []]]);
+
+        $po = $this->parser()->parseBytes("UPC,SKU,QTY\n123,WIDGET-1,3\n456,WIDGET-2,\n789,WIDGET-3,");
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertContains('2 rows with no quantity were left out, as on an order form.', $po->warnings);
+    }
+
     public function testASheetWithOtherColumnsIsLeftOutAndSaidSo(): void
     {
         $this->fakeColumnMap(self::SHEET_MAP);
@@ -560,6 +657,61 @@ CSV));
 
         $this->assertSame([4.0, 6.0], array_column($po->lines, 'quantity'));
         $this->assertStringContainsString('repeats products', implode(' ', $po->warnings));
+    }
+
+    public function testNumberlessPoKeysFollowTheAddressDateAndPriceAcrossRetries(): void
+    {
+        $order = static fn (string $street, string $date, float $price): ParsedCustomerPo => new ParsedCustomerPo(
+            status: CustomerPoParseStatusEnum::PARSED,
+            format: 'pdf',
+            lines: [new ParsedCustomerPoLine(
+                position: 1,
+                raw: [],
+                sku: 'ABC',
+                quantity: 2,
+                unitPrice: $price,
+            )],
+            poDate: $date,
+            buyerName: 'Buyer',
+            shipTo: ['street' => $street, 'zip' => '89501'],
+        );
+        $orders = [
+            $order('Main', '2026-01-01', 5),
+            $order('Oak', '2026-01-01', 5),
+            $order('Main', '2026-01-02', 5),
+            $order('Main', '2026-01-01', 6),
+        ];
+        $keys = ParsedCustomerPo::keysInFile($orders);
+
+        $this->assertCount(4, array_unique($keys));
+        $this->assertSame(array_reverse($keys), ParsedCustomerPo::keysInFile(array_reverse($orders)));
+    }
+
+    public function testANumberOnlySheetHeadsTheNextSheet(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            "PO#,UPC,Qty\n101,,",
+            "PO#,UPC,Qty\n,4511338002490,6",
+        ));
+
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testASeparatePoWithNoQuantitiesIsAssessedOnItsOwn(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            "PO#,UPC,Qty\n101,4511338008225,",
+        ));
+
+        $this->assertTrue($po->isParsed());
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertFalse($po->others[0]->isParsed());
     }
 
     public function testATableWithAPoNumberColumnIsOneOrderPerNumber(): void
@@ -1304,6 +1456,11 @@ CSV));
             }
         }
 
+        return $this->bytesOf($book);
+    }
+
+    private function bytesOf(Spreadsheet $book): string
+    {
         $path = tempnam(sys_get_temp_dir(), 'po');
         new Xlsx($book)->save($path);
         $bytes = (string) file_get_contents($path);

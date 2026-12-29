@@ -23,8 +23,12 @@ class OneDriveRootFolderTest extends TestCase
         return new OneDriveClient('token', rootFolder: '/Clientes');
     }
 
-    private function item(string $id, string $name, string $parent, bool $folder = false): array
-    {
+    private function item(
+        string $id,
+        string $name,
+        string $parent,
+        bool $folder = false
+    ): array {
         return [
             'id' => $id,
             'name' => $name,
@@ -111,6 +115,32 @@ class OneDriveRootFolderTest extends TestCase
         $this->assertReason(OneDriveErrorReasonEnum::OUTSIDE_ALLOWED_FOLDER, fn () => $this->client()->createFolder('X', 'Nueva'));
 
         Http::assertNotSent(fn (Request $r) => $r->method() !== 'GET');
+    }
+
+    public function test_nothing_is_copied_moved_or_restored_across_the_folder_boundary(): void
+    {
+        $inside = ['id' => 'IN', 'name' => 'a.docx', 'parentReference' => ['path' => '/drive/root:/Clientes', 'id' => 'C']];
+        $outside = ['id' => 'OUT', 'name' => 'Privado', 'folder' => [], 'parentReference' => ['path' => '/drive/root:']];
+        Http::fake(['*/items/IN' => Http::response($inside), '*/items/OUT' => Http::response($outside)]);
+        $client = new OneDriveClient('token', rootFolder: '/Clientes');
+
+        foreach ([
+            fn () => $client->copy('OUT', '/', 'x'),
+            fn () => $client->copy('IN', 'OUT'),
+            fn () => $client->move('IN', 'OUT'),
+            fn () => $client->move('OUT', null, 'x'),
+            fn () => $client->listVersions('OUT'),
+            fn () => $client->restoreVersion('OUT', '1.0'),
+        ] as $call) {
+            try {
+                $call();
+                $this->fail('OneDriveException was not thrown');
+            } catch (OneDriveException $e) {
+                $this->assertSame(OneDriveErrorReasonEnum::OUTSIDE_ALLOWED_FOLDER, $e->reason);
+            }
+        }
+
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
     }
 
     public function test_the_configured_folder_itself_cannot_be_deleted(): void

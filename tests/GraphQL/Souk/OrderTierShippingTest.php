@@ -28,7 +28,7 @@ class OrderTierShippingTest extends ShippingOrderBase
         $carrierPrice = (float) $this->shippingQuotes()['ems']['amount'];
         $this->createShippingTierOffer(
             $this->createShippingTier($this->company),
-            ['services' => ['inposdom:ems'], 'markup_percent' => 10]
+            ['services' => ['inposdom:ems'], 'pricing_mode' => 'carrier_plus', 'markup_percent' => 10]
         );
         $applied = $this->graphQL('
             mutation applyShippingTier($tier: String!, $destination: ShippingDestinationInput!) {

@@ -58,6 +58,46 @@ final class MachineComputerTest extends TestCase
         $this->assertCount(1, $noca->requestsTo('/screenshot/'), 'the click used the state the model saw');
     }
 
+    public function testEveryDisplayCanBeSeenAndTheLastOneIsKept(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine, displays: [
+            ['display_id' => '7', 'primary' => false],
+            ['display_id' => '9', 'primary' => true],
+        ]);
+        $computer = new MachineComputerService($machine, $noca, viewer: 'one');
+
+        $this->assertSame(['display' => 1, 'displays' => 2], array_intersect_key(
+            $computer->screenshot(),
+            ['display' => true, 'displays' => true]
+        ));
+        $computer->screenshot(2);
+        $computer->click(100, 50);
+        $computer->keys('cmd+n');
+        new MachineComputerService($machine, $noca, viewer: 'another')->screenshot();
+
+        $this->assertSame(
+            ['9', '7', '7', '9'],
+            array_column(array_column($noca->requestsTo('/screenshot/'), 'query'), 'display_id'),
+            'main, second, second again for the shortcut, and main for another conversation'
+        );
+        $this->assertSame('state-2', $noca->requestsTo('/mouse/click')[0]['body']['state_id']);
+
+        $nowMain = $this->noca($machine, displays: [
+            ['display_id' => '7', 'primary' => true],
+            ['display_id' => '9', 'primary' => false],
+        ]);
+        new MachineComputerService($machine, $nowMain, viewer: 'one')->screenshot();
+        $unplugged = $this->noca($machine, displays: [['display_id' => '9', 'primary' => true]]);
+        new MachineComputerService($machine, $unplugged, viewer: 'one')->screenshot();
+
+        $this->assertSame('7', $nowMain->requestsTo('/screenshot/')[0]['query']['display_id']);
+        $this->assertSame('9', $unplugged->requestsTo('/screenshot/')[0]['query']['display_id']);
+
+        $this->expectExceptionMessage('has no display 3; it has 2.');
+        $computer->screenshot(3);
+    }
+
     /**
      * NOCA reports why beside the result's execution, as error: {code, message}.
      */
@@ -441,6 +481,7 @@ final class MachineComputerTest extends TestCase
         ?string $screenshotError = null,
         ?string $actionReason = null,
         ?string $shellOutput = null,
+        array $displays = [['display_id' => '1', 'primary' => true]],
     ): RunnerCommandService {
         $canvas = imagecreatetruecolor(2560, 1600);
         ob_start();
@@ -454,7 +495,8 @@ final class MachineComputerTest extends TestCase
             $cleanupStatus,
             $screenshotError,
             $actionReason,
-            $shellOutput
+            $shellOutput,
+            $displays
         ) extends RunnerCommandService {
             /** @var list<array{method: string, path: string, query: mixed, body: mixed}> */
             public array $requests = [];
@@ -472,6 +514,7 @@ final class MachineComputerTest extends TestCase
                 private readonly ?string $screenshotError,
                 private readonly ?string $actionReason,
                 private readonly ?string $shellOutput,
+                private readonly array $displays,
             ) {
                 parent::__construct($machine);
             }
@@ -509,7 +552,7 @@ final class MachineComputerTest extends TestCase
             private function answer(string $path): array
             {
                 if ($path === '/screenshot/screen') {
-                    return ['ok' => true, 'data' => ['displays' => [['display_id' => '1', 'primary' => true]]]];
+                    return ['ok' => true, 'data' => ['displays' => $this->displays]];
                 }
 
                 if ($path === '/screenshot/') {

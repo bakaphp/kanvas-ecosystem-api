@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Shipping\Support;
 
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingService;
 
 final class ShippingServiceKey
 {
@@ -27,7 +28,7 @@ final class ShippingServiceKey
 
     public static function isValid(mixed $service): bool
     {
-        return is_string($service) && preg_match('/^[^:\s]+:[^:\s]+$/', trim($service)) === 1;
+        return is_string($service) && ShippingService::isValidCode(trim($service));
     }
 
     public static function canonical(string $service): string

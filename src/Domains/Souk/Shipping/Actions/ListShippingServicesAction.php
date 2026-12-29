@@ -30,7 +30,9 @@ class ListShippingServicesAction
             }
 
             foreach ($provider->services() as $service) {
-                $services[$service->code()] ??= $service;
+                if (ShippingService::isValidCode($service->code())) {
+                    $services[$service->code()] ??= $service;
+                }
             }
         }
 

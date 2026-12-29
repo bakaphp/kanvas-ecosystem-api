@@ -14,10 +14,12 @@ use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Exceptions\NothingToSendException;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
+use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
@@ -268,12 +270,15 @@ final class SendMessageToPeopleAction
 
     /**
      * One message on one channel to this person, waited on: the single place a person is written to
-     * through Communication, for the lead send as well. Nothing is thrown and nothing is filed. Null
+     * through Communication, for the lead send as well. A refusal is not thrown and nothing is filed. Null
      * when no connection could carry it; a delivery that was refused or skipped comes back as it
-     * is, for a caller that reports why in its own words.
+     * is, for a caller that reports why in its own words. A placeholder nothing filled is taken out
+     * here, so nothing a person writes shows one to a customer on any channel.
      *
      * @param string|null $fromAccount the company's number or mailbox to send from, when it is not
      *                                 the one the speaker owns or the channel's default
+     *
+     * @throws NothingToSendException when the placeholders were all the message had
      */
     public function deliver(
         ChannelTypeEnum $channel,
@@ -283,6 +288,8 @@ final class SendMessageToPeopleAction
         ?string $fromAccount = null,
         ?Tracking $tracking = null
     ): ?Delivery {
+        $content = LeadEmailPlaceholders::withoutUnfilled(is_string($content) ? Content::text($content) : $content);
+
         return Communication::for($this->people->app, $this->people->company)
             ->send(
                 $this->people,

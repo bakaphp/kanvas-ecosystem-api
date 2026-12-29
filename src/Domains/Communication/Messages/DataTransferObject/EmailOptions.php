@@ -24,6 +24,8 @@ final readonly class EmailOptions
      *                         is noted
      * @param bool $trackOpens asks the provider to report when the email is read, when it can
      * @param bool $important marks the email high priority for the recipient's mail client
+     * @param array<string, array{html: string, text: string}> $blocks what stands in the email where the
+     *                                                               text has the placeholder it is keyed by
      */
     public function __construct(
         public array $cc = [],
@@ -34,7 +36,8 @@ final readonly class EmailOptions
         public ?int $leadId = null,
         public ?int $campaignRecipientId = null,
         public bool $trackOpens = false,
-        public bool $important = false
+        public bool $important = false,
+        public array $blocks = []
     ) {
     }
 
@@ -50,6 +53,7 @@ final readonly class EmailOptions
             'campaign_recipient_id' => $this->campaignRecipientId,
             'track_opens' => $this->trackOpens,
             'important' => $this->important,
+            'blocks' => $this->blocks,
         ];
     }
 
@@ -64,7 +68,8 @@ final readonly class EmailOptions
             leadId: isset($data['lead_id']) ? (int) $data['lead_id'] : null,
             campaignRecipientId: isset($data['campaign_recipient_id']) ? (int) $data['campaign_recipient_id'] : null,
             trackOpens: (bool) ($data['track_opens'] ?? false),
-            important: (bool) ($data['important'] ?? false)
+            important: (bool) ($data['important'] ?? false),
+            blocks: (array) ($data['blocks'] ?? [])
         );
     }
 }

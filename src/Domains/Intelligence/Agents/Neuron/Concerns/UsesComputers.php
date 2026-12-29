@@ -57,6 +57,7 @@ trait UsesComputers
             - {$machine->name} is yours, the way a work computer is a person's. run_on_machine runs any command or script
               on it, also when nobody is in the conversation. This replaces anything above that says you cannot run
               commands or use a terminal; repository changes still go through a coding job.
+            - Other agents may work on it too: leave their files, windows and running programs alone.
             - When no tool does what the work needs, write a script. If it fails, read the output, fix it and run it
               again. Save the ones worth keeping, and look in your tools folder before writing a new one.
             - A refusal is an answer: never use a script to get around one. Merging, deploying to production, opening

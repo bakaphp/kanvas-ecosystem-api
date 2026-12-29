@@ -11,6 +11,8 @@ use Kanvas\Connectors\ChromeData\DataTransferObject\VehicleData;
 use Kanvas\Connectors\ChromeData\Enums\ConfigurationEnum;
 use Kanvas\Connectors\ChromeData\Services\VehicleService;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
+use ReflectionProperty;
 use Tests\TestCase;
 
 final class VehicleServiceTest extends TestCase
@@ -99,6 +101,52 @@ final class VehicleServiceTest extends TestCase
         $this->assertEquals(4, $result->engine->cylinders);
         $this->assertEquals('Inline', $result->engine->type);
         $this->assertEquals('Gasoline', $result->engine->fuelType);
+    }
+
+    #[Group('serial')]
+    public function testTheEquipmentIsWhatEveryTrimTheVinFitsHas(): void
+    {
+        $app = app(Apps::class);
+        $app->set(ConfigurationEnum::ACCOUNT_NUMBER->value, 'test_account');
+        $app->set(ConfigurationEnum::ACCOUNT_SECRET->value, 'test_secret');
+        $standard = fn (string $header, string $description, array|int $styleId): object => (object) [
+            'header' => (object) ['_' => $header, 'id' => 1],
+            'description' => $description,
+            'styleId' => $styleId,
+        ];
+
+        $mockClient = Mockery::mock(Client::class);
+        $mockClient->shouldReceive('describeVehicleByVin')->once()->andReturn((object) [
+            'style' => [(object) ['id' => '1'], (object) ['id' => 2]],
+            'standard' => [
+                $standard('MECHANICAL', '17.4 Gal. Fuel Tank', [1, 2]),
+                $standard('SAFETY-INTERIOR', 'Back-Up Camera', [1, 2]),
+                $standard('ENTERTAINMENT', '10 Speakers', [1, 2]),
+                $standard('EXTERIOR', 'LED Brakelights', [1, 2]),
+                $standard('EXTERIOR', 'Only On The Second Trim', 2),
+            ],
+            'factoryOption' => [
+                (object) [
+                    'description' => ['PREMIUM PACKAGE', 'The long text'],
+                    'styleId' => [1, 2],
+                    'installed' => (object) ['cause' => 'OptionCodeBuild'],
+                ],
+                (object) ['description' => 'NOT ON THIS CAR', 'styleId' => [1, 2]],
+            ],
+        ]);
+
+        $service = new VehicleService($app);
+        new ReflectionProperty($service, 'client')->setValue($service, $mockClient);
+
+        $this->assertSame([
+            'Technical' => ['17.4 Gal. Fuel Tank'],
+            'Safety' => ['Back-Up Camera'],
+            'Other' => ['PREMIUM PACKAGE'],
+            'Interior' => ['10 Speakers'],
+            'Exterior' => ['LED Brakelights'],
+        ], $service->getVehicleInfoByVin('TESTEQUIPMENT', skipCache: true)->equipment);
+
+        Redis::del('chromedata:vin:TESTEQUIPMENT');
     }
 
     public function testGetVehicleInfoByVinUsesCache(): void

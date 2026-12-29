@@ -19,6 +19,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SnoozeNervousSystemTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendEmailToUserTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendSlackDirectMessageTool;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\RecordTaskAskAction;
 use Kanvas\NervousSystem\Plan\Actions\SnoozeTaskAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
@@ -158,6 +159,49 @@ class ReplyMatchingTest extends TestCase
         $this->assertStringContainsString('A reply arriving is not, by itself, the answer', $joined);
     }
 
+    public function test_an_agent_is_not_shown_what_another_agent_waits_for(): void
+    {
+        $marketing = $this->makeAgent();
+        $billing = $this->makeAgent();
+        $charlie = static::$cachedUser;
+        $quote = $this->makeTask($this->makePlan([], $billing), TaskStatusEnum::WAITING);
+        $delegated = $this->makeTask($this->makePlan([], $marketing), TaskStatusEnum::WAITING);
+        $delegated->agent_id = $billing->getId();
+        $delegated->saveQuietly();
+
+        foreach ([$quote, $delegated] as $task) {
+            new RecordTaskAskAction($task, $charlie)->execute();
+        }
+
+        $review = $this->makeTask($this->makePlan([], $marketing), TaskStatusEnum::WAITING);
+        $this->assertSame(
+            [$delegated->getId()],
+            new RecordTaskAskAction($review, $charlie)->execute()->modelKeys(),
+            'Its other open asks do not include another agent\'s.'
+        );
+
+        $forMarketing = implode("\n", $this->contextLinesFor($marketing, $charlie));
+        $forBilling = implode("\n", $this->contextLinesFor($billing, $charlie));
+
+        $this->assertStringNotContainsString('task #' . $quote->getId() . ' ', $forMarketing);
+        $this->assertStringContainsString('task #' . $delegated->getId() . ' ', $forMarketing);
+        $this->assertStringContainsString('task #' . $quote->getId() . ' ', $forBilling);
+        $this->assertStringContainsString('task #' . $delegated->getId() . ' ', $forBilling);
+    }
+
+    public function test_a_task_asked_in_this_conversation_is_shown_whoever_asked(): void
+    {
+        $agent = $this->makeAgent();
+        $task = $this->makeTask($this->makePlan(), TaskStatusEnum::WAITING);
+        new RecordTaskAskAction($task, static::$cachedUser, 987654)->execute();
+        $session = new Session();
+        $session->channel_id = 987654;
+
+        $lines = implode("\n", $this->contextLinesFor($agent, static::$cachedUser, $session));
+
+        $this->assertStringContainsString('task #' . $task->getId() . ' ', $lines);
+    }
+
     public function test_a_person_who_owes_nothing_gets_no_waiting_block(): void
     {
         $agent = $this->makeAgent();
@@ -259,11 +303,12 @@ class ReplyMatchingTest extends TestCase
     /**
      * @return list<string>
      */
-    private function contextLinesFor($agent, Users $human): array
+    private function contextLinesFor($agent, Users $human, ?Session $session = null): array
     {
         $neuron = new SalesNeuronAgentStub();
         $neuron->setConfiguration($agent, $human, $human);
         $neuron->setConversationHuman($human);
+        $neuron->setSession($session);
 
         return new ReflectionMethod($neuron, 'waitingOnPersonLines')->invoke($neuron);
     }

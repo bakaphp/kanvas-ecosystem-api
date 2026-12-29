@@ -468,11 +468,11 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
         }
     }
 
-    public function revertToStatus(UserInterface $user, string $statusSlug): bool
+    public function revertToStatus(UserInterface $user, string $statusSlug, string $fromStatusSlug): bool
     {
         $orderStatus = $this->statusBySlug($statusSlug);
 
-        if (! $orderStatus) {
+        if (! $orderStatus || $this->refresh()->orderStatus?->slug !== $fromStatusSlug) {
             return false;
         }
 
@@ -483,7 +483,7 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
             revert: true
         )->execute(true);
 
-        return $result['status'] === 'success';
+        return ($result['transitioned'] ?? false) === true;
     }
 
     private function statusBySlug(string $statusSlug): ?OrderStatus
