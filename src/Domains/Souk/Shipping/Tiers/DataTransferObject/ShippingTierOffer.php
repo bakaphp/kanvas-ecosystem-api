@@ -96,18 +96,28 @@ class ShippingTierOffer extends Data
         );
     }
 
-    public function normalizedServices(): array
+    public function toOfferAttributes(): array
     {
-        return ShippingServiceKey::normalize($this->services);
+        return [
+            'services' => ShippingServiceKey::normalize($this->services),
+            'pricing_mode' => $this->pricingMode->value,
+            'markup_percent' => $this->markupPercent,
+            'markup_amount' => $this->markupAmount,
+            'markup_currency' => $this->markupCurrency,
+            'reference_weight' => $this->referenceWeight,
+            'is_default' => $this->isDefault,
+        ];
     }
 
     private static function destinationsOf(ShippingTierOfferModel $offer): array
     {
         return $offer->destinations
-            ->map(fn (ShippingTierOfferDestination $row): ShippingTierDestination => ShippingTierDestination::fromInput([
-                'type' => $row->type,
-                'value' => $row->value,
-            ]))
+            ->map(
+                fn (ShippingTierOfferDestination $row): ShippingTierDestination => ShippingTierDestination::fromInput([
+                    'type' => $row->type,
+                    'value' => $row->value,
+                ])
+            )
             ->all();
     }
 

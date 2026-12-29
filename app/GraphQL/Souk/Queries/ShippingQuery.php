@@ -115,16 +115,15 @@ class ShippingQuery
 
     private function previewRegion(Apps $app, CompanyInterface $company, mixed $regionId): Regions
     {
+        $regions = new RegionResolutionService($app);
+
         if ($regionId === null) {
-            return new RegionResolutionService($app)->forCompany($company)
+            return $regions->forCompany($company)
                 ?? throw new ValidationException('No default region configured for this company: send region_id');
         }
 
-        return Regions::query()
-            ->fromApp($app->getId())
-            ->whereIn('companies_id', [AppEnums::GLOBAL_COMPANY_ID->getValue(), $company->getId()])
-            ->notDeleted()
-            ->findOrFail((int) $regionId);
+        return $regions->visibleTo($company)->where('id', (int) $regionId)->first()
+            ?? throw new ValidationException('Unknown region for this company');
     }
 
     private function previewResponse(ShippingTierOfferPreview $preview): array

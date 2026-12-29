@@ -35,6 +35,8 @@ class PreviewShippingTierOfferAction
 
     public function execute(): ShippingTierOfferPreview
     {
+        ValidateShippingTierOfferAction::assertValidReferenceWeight($this->referenceWeight);
+
         $services = $this->validatedServices();
         $quotes = new GetShippingQuotesAction(
             app: $this->app,

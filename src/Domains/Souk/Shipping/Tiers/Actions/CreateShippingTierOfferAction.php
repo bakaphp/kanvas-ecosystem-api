@@ -24,7 +24,7 @@ class CreateShippingTierOfferAction
             $offer->companies_id = $this->data->company->getId();
             $offer->users_id = $this->data->user->getId();
             $offer->shipping_tiers_id = $this->data->tier->getId();
-            $this->fill($offer);
+            $offer->fill($this->data->toOfferAttributes());
             $offer->saveOrFail();
 
             new SyncShippingTierOfferChildrenAction($offer, $this->data)->execute();
@@ -33,16 +33,5 @@ class CreateShippingTierOfferAction
         });
 
         return $offer->load(['tier', 'destinations', 'prices']);
-    }
-
-    private function fill(ShippingTierOffer $offer): void
-    {
-        $offer->services = $this->data->normalizedServices();
-        $offer->pricing_mode = $this->data->pricingMode->value;
-        $offer->markup_percent = $this->data->markupPercent;
-        $offer->markup_amount = $this->data->markupAmount;
-        $offer->markup_currency = $this->data->markupCurrency;
-        $offer->reference_weight = $this->data->referenceWeight;
-        $offer->is_default = $this->data->isDefault;
     }
 }

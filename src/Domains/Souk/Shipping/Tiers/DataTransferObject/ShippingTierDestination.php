@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Shipping\Tiers\DataTransferObject;
 
-use Baka\Support\Str;
 use Kanvas\Souk\Shipping\Tiers\Enums\ShippingTierDestinationTypeEnum;
 
 final readonly class ShippingTierDestination
@@ -16,7 +15,7 @@ final readonly class ShippingTierDestination
     public static function fromInput(array $input): self
     {
         $type = ShippingTierDestinationTypeEnum::from(strtolower((string) $input['type']));
-        $value = Str::trimToNull((string) ($input['value'] ?? '')) ?? '';
+        $value = trim((string) ($input['value'] ?? ''));
 
         return new self($type, $type === ShippingTierDestinationTypeEnum::COUNTRY ? strtoupper($value) : $value);
     }

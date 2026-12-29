@@ -21,7 +21,7 @@ class BackfillOrderShippingDetailsCommand extends Command
     {
         $apps = $this->argument('app_id') === null
             ? Apps::query()->where('is_deleted', 0)->get()
-            : Apps::query()->whereKey((int) $this->argument('app_id'))->get();
+            : [Apps::getById((int) $this->argument('app_id'))];
 
         foreach ($apps as $app) {
             $this->overwriteAppService($app);

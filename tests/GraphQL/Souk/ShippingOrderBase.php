@@ -155,8 +155,11 @@ abstract class ShippingOrderBase extends OrderBase
         return array_column($quotes, null, 'service_code');
     }
 
-    protected function applyShippingQuote(string $service = 'ems', string $country = 'US', string $provider = 'inposdom'): TestResponse
-    {
+    protected function applyShippingQuote(
+        string $service = 'ems',
+        string $country = 'US',
+        string $provider = 'inposdom'
+    ): TestResponse {
         return $this->graphQL('
             mutation applyShippingQuote($provider: String!, $service: String!, $destination: ShippingDestinationInput!) {
                 applyShippingQuote(provider: $provider, service: $service, destination: $destination) {

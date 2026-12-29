@@ -21,13 +21,7 @@ class UpdateShippingTierOfferAction
         new ValidateShippingTierOfferAction($this->data, $this->offer)->execute();
 
         DB::connection('commerce')->transaction(function (): void {
-            $this->offer->services = $this->data->normalizedServices();
-            $this->offer->pricing_mode = $this->data->pricingMode->value;
-            $this->offer->markup_percent = $this->data->markupPercent;
-            $this->offer->markup_amount = $this->data->markupAmount;
-            $this->offer->markup_currency = $this->data->markupCurrency;
-            $this->offer->reference_weight = $this->data->referenceWeight;
-            $this->offer->is_default = $this->data->isDefault;
+            $this->offer->fill($this->data->toOfferAttributes());
             $this->offer->saveOrFail();
 
             new SyncShippingTierOfferChildrenAction($this->offer, $this->data)->execute();

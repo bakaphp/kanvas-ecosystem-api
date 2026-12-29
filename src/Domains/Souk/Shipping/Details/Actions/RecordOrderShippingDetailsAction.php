@@ -9,6 +9,7 @@ use Baka\Support\Str;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
 use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
 use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 
@@ -48,7 +49,7 @@ class RecordOrderShippingDetailsAction
                 'customer_amount' => Money::cents(Money::of($this->customerAmount)),
                 'carrier_amount' => Money::cents(Money::of($this->carrierAmount())),
                 'currency' => $this->currency(),
-                'free_shipping_rules_id' => $this->shipping[ShippingConditionEnum::FREE_SHIPPING_RULE_ID->value] ?? null,
+                'free_shipping_rules_id' => $this->freeShippingRuleId(),
                 'free_shipping_reason' => $this->shipping[ShippingConditionEnum::FREE_SHIPPING_REASON->value] ?? null,
                 'created_at' => $this->order->created_at,
                 'updated_at' => $this->order->created_at,
@@ -75,6 +76,25 @@ class RecordOrderShippingDetailsAction
             ?? $this->shipping[ShippingConditionEnum::QUOTED_AMOUNT->value]
             ?? $this->customerAmount
         );
+    }
+
+    /**
+     * An order placed without a provider quote keeps the shopper's own metadata, so the id may name another company's rule.
+     */
+    private function freeShippingRuleId(): ?int
+    {
+        $ruleId = $this->shipping[ShippingConditionEnum::FREE_SHIPPING_RULE_ID->value] ?? null;
+
+        if (! is_numeric($ruleId)) {
+            return null;
+        }
+
+        return FreeShippingRule::withTrashed()
+            ->fromApp((int) $this->order->apps_id)
+            ->fromCompany((int) $this->order->companies_id)
+            ->whereKey((int) $ruleId)
+            ->first()
+            ?->getId();
     }
 
     private function tierId(): ?int

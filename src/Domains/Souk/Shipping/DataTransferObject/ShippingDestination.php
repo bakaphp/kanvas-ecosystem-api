@@ -32,7 +32,9 @@ class ShippingDestination extends Data
     public static function forAddress(Address $address, string $fallbackCountryCode): self
     {
         $country = Str::trimToNull($address->country);
-        $countryCode = $country === null ? $fallbackCountryCode : (Countries::findByCodeOrName($country)?->code ?? $country);
+        $countryCode = $country === null
+            ? $fallbackCountryCode
+            : (Countries::findByCodeOrName($country)?->code ?? $country);
 
         return self::forInput([
             'country' => strtoupper($countryCode),

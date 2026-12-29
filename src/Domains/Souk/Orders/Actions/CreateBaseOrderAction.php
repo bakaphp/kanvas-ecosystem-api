@@ -511,7 +511,8 @@ class CreateBaseOrderAction
             return null;
         }
 
-        $quoted = RequoteCartShippingAction::providerSelection($this->cart)[ShippingConditionEnum::DESTINATION->value] ?? [];
+        $selection = RequoteCartShippingAction::providerSelection($this->cart);
+        $quoted = $selection[ShippingConditionEnum::DESTINATION->value] ?? [];
 
         return ShippingDestination::forAddress($this->shippingAddress, (string) ($quoted['country'] ?? ''));
     }
