@@ -122,6 +122,8 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
 - **A machine can belong to agents** (`agents.own_machine_id`, set only by `kanvas:coding:machine-owner`,
   never by GraphQL or a custom field). One agent has one machine, several agents can share one, and they share its
   account and disk too; the screen is one conversation's at a time (`MachineComputerService::takeTheScreen()`).
+  A Mac can have several monitors: `display` 1 is the main one, and `computer_screenshot` stays on the last one the
+  conversation looked at. `open_on_machine` reports `front_app`, because macOS may open an app behind the one in use.
   There its coding jobs run `SessionConfigBuilder::OWN_MACHINE_BASH_RULES` (everything
   but pushing and merging), and the Engineer and the Operator get `run_on_machine`
   (`MachineShellService`): their own scripts through kanvas-agent, kept in `~/.kanvas/agents/<id>/tools`, outside every

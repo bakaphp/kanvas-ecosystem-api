@@ -20,26 +20,27 @@ class ComputerScreenshotTool extends MachineComputerTool
     protected ?string $description = 'See the screen of a computer from list_machines so you can work on it: '
         . 'returns the screen as an image. computer_click and computer_scroll take x and y in THIS image\'s '
         . 'pixels, measured from its top-left corner. Take a new one after every few actions and whenever you are '
-        . 'unsure what is showing; '
-        . 'describe only what you can see. Needs the desktop worker on that machine.';
+        . 'unsure what is showing. '
+        . '`displays` says how many monitors there are: a window you cannot find may be on another one. '
+        . 'Describe only what you can see. Needs the desktop worker on that machine.';
 
     #[Override]
     protected function properties(): array
     {
-        return [$this->machineProperty()];
+        return [$this->machineProperty(), $this->displayProperty('the one you looked at last')];
     }
 
     /**
      * @return array<string, mixed>|ToolOutput
      */
-    public function __invoke(?int $machine_id = null): array|ToolOutput
+    public function __invoke(?int $machine_id = null, ?int $display = null): array|ToolOutput
     {
-        return $this->onMachine($machine_id, function (MachineComputerService $computer): ToolOutput {
-            $shot = $computer->screenshot();
+        return $this->onMachine($machine_id, function (MachineComputerService $computer) use ($display): ToolOutput {
+            $shot = $computer->screenshot($display);
 
             return new ToolOutput([
                 new TextContent((string) json_encode(
-                    $this->ok(['width' => $shot['width'], 'height' => $shot['height']])
+                    $this->ok(array_diff_key($shot, ['image' => true]))
                 )),
                 new ImageContent(base64_encode($shot['image']), SourceType::BASE64, 'image/jpeg'),
             ]);

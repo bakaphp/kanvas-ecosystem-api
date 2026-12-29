@@ -101,9 +101,34 @@ class OpenOnMachineTool extends Tool implements RequiresSystemAgent
             );
         }
 
-        return $this->ok([
-            'machine' => $machine->name,
-            'opened' => array_filter(['app' => Str::trimToNull($app), 'target' => Str::trimToNull($target)]),
-        ]);
+        return $this->ok(
+            [
+                'machine' => $machine->name,
+                'opened' => array_filter(['app' => Str::trimToNull($app), 'target' => Str::trimToNull($target)]),
+                'front_app' => $result['front_app'],
+            ],
+            guidance: $this->isInFront(Str::trimToNull($app), $result['front_app'])
+                ? null
+                : $result['front_app'] . ' is in front, not ' . $app . '. Find its window with computer_screenshot, on '
+                    . 'every monitor, and click it before you type or press keys.'
+        );
+    }
+
+    /**
+     * macOS shortens some names ("Visual Studio Code" runs as "Code"), so either may hold the other, as whole words:
+     * "Code" in front is not Xcode.
+     */
+    private function isInFront(?string $app, ?string $front): bool
+    {
+        if ($app === null || $front === null) {
+            return true;
+        }
+
+        $holds = fn (string $name, string $other): bool => preg_match(
+            '/(?<!\w)' . preg_quote($other, '/') . '(?!\w)/iu',
+            $name
+        ) === 1;
+
+        return $holds($app, $front) || $holds($front, $app);
     }
 }

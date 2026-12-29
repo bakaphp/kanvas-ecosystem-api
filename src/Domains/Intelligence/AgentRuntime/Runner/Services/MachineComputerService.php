@@ -78,13 +78,12 @@ class MachineComputerService
     }
 
     /**
-     * @return array{image: string, width: int, height: int}
+     * @param int|null $display 1 is the main one; null, the one this conversation last looked at
+     * @return array{image: string, width: int, height: int, display: int, displays: int}
      */
-    public function screenshot(): array
+    public function screenshot(?int $display = null): array
     {
-        $state = $this->observe();
-
-        return ['image' => $state['image'], 'width' => $state['width'], 'height' => $state['height']];
+        return array_diff_key($this->observe($display), ['state_id' => true, 'scale' => true]);
     }
 
     /**
@@ -264,13 +263,28 @@ class MachineComputerService
     }
 
     /**
-     * @return array{state_id: string, image: string, width: int, height: int, scale: float}
+     * @return array{
+     *     state_id: string, image: string, width: int, height: int, scale: float, display: int, displays: int
+     * }
      */
-    private function observe(): array
+    private function observe(?int $display = null): array
     {
-        $screen = $this->request('GET', '/screenshot/screen');
-        $displayId = $this->primaryDisplay((array) ($screen['displays'] ?? []));
-        $data = $this->request('GET', '/screenshot/', ['display_id' => $displayId, 'media_type' => 'image/jpeg']);
+        $displays = $this->displayIds();
+
+        if ($display !== null && ! isset($displays[$display - 1])) {
+            throw new ValidationException(
+                $this->machine->name . ' has no display ' . $display . '; it has ' . count($displays) . '.'
+            );
+        }
+
+        $display ??= (int) Cache::get($this->displayKey(), 1);
+        // The one last looked at may have been unplugged since.
+        $display = isset($displays[$display - 1]) ? $display : 1;
+        $data = $this->request(
+            'GET',
+            '/screenshot/',
+            ['display_id' => $displays[$display - 1], 'media_type' => 'image/jpeg']
+        );
         $state = (array) ($data['state'] ?? []);
         $stateId = (string) ($state['header']['state_id'] ?? '');
 
@@ -283,22 +297,32 @@ class MachineComputerService
         $scale = $captureWidth > 0 && $image['width'] > 0 ? $captureWidth / $image['width'] : 1.0;
 
         Cache::put($this->stateKey(), ['state_id' => $stateId, 'scale' => $scale, 'taken_at' => now()->getTimestamp()], 60);
+        Cache::put($this->displayKey(), $display, now()->addDay());
 
-        return ['state_id' => $stateId, ...$image, 'scale' => $scale];
+        return [
+            'state_id' => $stateId,
+            ...$image,
+            'scale' => $scale,
+            'display' => $display,
+            'displays' => count($displays),
+        ];
     }
 
     /**
-     * @param array<int, mixed> $displays
+     * The main display first, then the others in macOS's order: the numbering `screencapture -D` uses.
+     *
+     * @return non-empty-list<string>
      */
-    private function primaryDisplay(array $displays): string
+    private function displayIds(): array
     {
-        foreach ($displays as $display) {
-            if (is_array($display) && ($display['primary'] ?? false) === true) {
-                return (string) $display['display_id'];
-            }
-        }
+        $screen = $this->request('GET', '/screenshot/screen');
+        $ids = collect((array) ($screen['displays'] ?? []))
+            ->sortByDesc(fn (array $display): bool => ($display['primary'] ?? false) === true)
+            ->map(fn (array $display): string => (string) $display['display_id'])
+            ->values()
+            ->all();
 
-        return (string) ($displays[0]['display_id'] ?? '1');
+        return $ids === [] ? ['1'] : $ids;
     }
 
     /**
@@ -511,6 +535,11 @@ class MachineComputerService
     private function stateKey(): string
     {
         return 'machine-computer-state:' . $this->machine->getId() . ':' . $this->viewer;
+    }
+
+    private function displayKey(): string
+    {
+        return 'machine-computer-display:' . $this->machine->getId() . ':' . $this->viewer;
     }
 
     private function commands(): RunnerCommandService
