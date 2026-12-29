@@ -16,6 +16,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Scribe\PdfIngest\Actions\ProcessAccountingPdfAction;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Users\Models\Users;
+use Throwable;
 
 /**
  * Queued wrapper around ProcessAccountingPdfAction.
@@ -57,8 +58,18 @@ final class ProcessAccountingPdfJob implements ShouldQueue
     public function handle(): void
     {
         $this->overwriteAppService($this->app);
+        $this->ingestion()->execute();
+    }
 
-        new ProcessAccountingPdfAction(
+    public function failed(Throwable $e): void
+    {
+        $this->overwriteAppService($this->app);
+        $this->ingestion()->giveUp($e);
+    }
+
+    private function ingestion(): ProcessAccountingPdfAction
+    {
+        return new ProcessAccountingPdfAction(
             input: new PdfIngestInput(
                 app: $this->app,
                 company: $this->company,
@@ -72,6 +83,7 @@ final class ProcessAccountingPdfJob implements ShouldQueue
                 notifyUser: $this->notifyUser,
             ),
             user: $this->actingUser,
-        )->execute();
+            isRetry: $this->attempts() > 1,
+        );
     }
 }

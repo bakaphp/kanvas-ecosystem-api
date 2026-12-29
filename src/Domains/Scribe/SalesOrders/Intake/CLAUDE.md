@@ -100,6 +100,8 @@ read it, so never rebuild the filter beside it.
   the PO inbox keeps the row as a `customer_po`, since everything sent there is one until read otherwise.
   `submit_customer_po` on its file, or the same email again, reads it again. A file type nobody can read is
   refused and does not wait.
+- **A run that dies does not leave the row "Being read".** The queue's next attempt reads a `pending` row again,
+  and when it gives up `ProcessAccountingPdfJob::failed()` closes the row as never read.
 - **A person finishes one by telling the agent the client.** `list_customer_pos_waiting` gives the row's file and
   sender, `submit_customer_po` reads that file again with `customer_organization_id`. There is no mutation.
 - **The row closes itself.** `ReceiveCustomerPoAction` ends by running `SettleWaitingCustomerPoAction` whenever it
