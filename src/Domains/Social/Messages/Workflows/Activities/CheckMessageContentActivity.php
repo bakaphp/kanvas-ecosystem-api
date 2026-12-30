@@ -62,8 +62,9 @@ class CheckMessageContentActivity extends KanvasActivity implements WorkflowActi
 
                 if ($isFlagged) {
                     $entity->is_public = 0;
-                    $entity->is_deleted = 1;
                     $entity->saveOrFail();
+                    // Not through the is_deleted flag: only a delete moves its channels back to the message before.
+                    $entity->delete();
 
                     return [
                         'message' => 'Message content is not allowed, message has been set to private and deleted',

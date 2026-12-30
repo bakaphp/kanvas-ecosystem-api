@@ -12,8 +12,10 @@ use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\PromptMine\Handlers\PromptMineHandler;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\Messages\Workflows\Activities\CheckMessageContentActivity;
+use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use PHPUnit\Framework\Attributes\Group;
@@ -82,6 +84,32 @@ final class CheckMessageContentActivityTest extends TestCase
         $stored = Message::withoutGlobalScopes()->find($message->getId());
         $this->assertSame(0, (int) $stored->is_public, 'The takedown must reach the database');
         $this->assertSame(1, (int) $stored->is_deleted);
+    }
+
+    public function testAChannelWhoseLastMessageIsTakenDownGoesBackToTheOneBefore(): void
+    {
+        Http::fake(['api.sightengine.com/*' => Http::response($this->imageResult(sexualDisplay: 0.93))]);
+        $message = $this->childMessage();
+        $root = $message->parent;
+        $root->created_at = now()->subMinute();
+        $root->saveQuietly();
+        $user = auth()->user();
+        $channel = Channel::create([
+            'apps_id' => $message->apps_id,
+            'companies_id' => $message->companies_id,
+            'users_id' => $user->getId(),
+            'name' => 'Moderation test',
+            'slug' => 'moderation-test-' . $message->getId(),
+            'description' => 'test',
+            'entity_namespace' => Users::class,
+            'entity_id' => $user->getId(),
+        ]);
+        $channel->addMessage($root);
+        $channel->addMessage($message);
+
+        $this->runActivity($message);
+
+        $this->assertSame($root->getId(), (int) $channel->fresh()->last_message_id);
     }
 
     public function testACleanMessageIsLeftAlone(): void
