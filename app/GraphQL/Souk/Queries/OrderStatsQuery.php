@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Queries;
 
+use Baka\Contracts\CompanyInterface;
 use Baka\Support\DateHelper;
 use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Support\Carbon;
@@ -33,7 +34,7 @@ class OrderStatsQuery
         ResolveInfo $resolveInfo
     ): array {
         $app = app(Apps::class);
-        $this->assertCanReadAppOrders($app);
+        $reportCompany = $this->resolveReportCompany($app);
 
         $input = $args['input'];
         $this->assertValidPeriod($input);
@@ -70,6 +71,7 @@ class OrderStatsQuery
             userEmail: $userEmail,
             excludeStates: $excludeStates,
             excludeMode: $excludeMode,
+            company: $reportCompany,
         )->execute(
             date: $date,
             startDate: $startDate,
@@ -89,7 +91,7 @@ class OrderStatsQuery
         ResolveInfo $resolveInfo
     ): array {
         $app = app(Apps::class);
-        $this->assertCanReadAppOrders($app);
+        $reportCompany = $this->resolveReportCompany($app);
 
         $input = $args['input'];
         $this->assertValidPeriod($input);
@@ -125,6 +127,7 @@ class OrderStatsQuery
             $reference,
             $orderNumber,
             $metadataFilter,
+            $reportCompany,
         )->execute(
             $date,
             $startDate,
@@ -166,7 +169,7 @@ class OrderStatsQuery
         ResolveInfo $resolveInfo
     ): array {
         $app = app(Apps::class);
-        $this->assertCanReadAppOrders($app);
+        $reportCompany = $this->resolveReportCompany($app);
         $input = $args['input'];
         $this->assertValidPeriod($input);
 
@@ -187,13 +190,14 @@ class OrderStatsQuery
             providerCompanyIds: $this->resolveProviderCompanyIds($app, $input),
             metadata: $args['metadata'] ?? [],
             includeSummary: $input['includeSummary'] ?? true,
+            company: $reportCompany,
         )->execute();
     }
 
     public function exportFinancialReport(mixed $root, array $args): array
     {
         $app = app(Apps::class);
-        $this->assertCanReadAppOrders($app);
+        $reportCompany = $this->resolveReportCompany($app);
         $this->assertValidPeriod($args['input']);
         $user = auth()->user();
 
@@ -204,25 +208,28 @@ class OrderStatsQuery
                 $this->resolveProviderCompanyIds($app, $args['input']),
                 $args['input'],
                 $args['metadata'] ?? [],
+                $reportCompany,
             ),
         )->execute();
     }
 
     /**
-     * Without the provider model nothing narrows these reports, they cover every order in the app.
+     * Without the provider model nothing narrows these reports, so a non-admin only reads their own company.
      */
-    private function assertCanReadAppOrders(Apps $app): void
+    private function resolveReportCompany(Apps $app): ?CompanyInterface
     {
         /** @var Users $user */
         $user = auth()->user();
 
         if ($app->get('B2B_MAIN_COMPANY_ID') !== null || $user->isAdmin()) {
-            return;
+            return null;
         }
 
         if (! $user->can('order-reports') || ! $this->worksForAppCompany($app, $user)) {
             throw new AuthorizationException('Only an admin can read the order reports of this app.');
         }
+
+        return $user->getCurrentCompany();
     }
 
     private function worksForAppCompany(Apps $app, Users $user): bool
