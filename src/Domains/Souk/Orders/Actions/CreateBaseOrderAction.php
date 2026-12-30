@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Repositories\CompaniesRepository;
 use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
@@ -68,6 +69,10 @@ class CreateBaseOrderAction
 
     public function execute(): ModelsOrder
     {
+        foreach ($this->requestedCompanies() as $requestedCompany) {
+            CompaniesRepository::userAssociatedToCompany($requestedCompany, $this->user);
+        }
+
         $this->requoteShipping();
 
         if ($this->billingAddress !== null) {
@@ -210,6 +215,20 @@ class CreateBaseOrderAction
         $this->cart->clear();
 
         return $order;
+    }
+
+    protected function requestedCompanies(): array
+    {
+        $metadata = Str::jsonToArray($this->request['input']['metadata'] ?? []);
+        $key = ResolveCorporateOrderCreatorAction::COMPANY_METADATA_KEY;
+
+        return array_map(
+            fn (mixed $id): Companies => Companies::getById((int) $id),
+            array_values(array_unique(array_filter([
+                data_get($metadata, $key),
+                data_get($metadata, 'data.' . $key),
+            ])))
+        );
     }
 
     protected function attachTaxSnapshot(ModelsOrder $order): void
