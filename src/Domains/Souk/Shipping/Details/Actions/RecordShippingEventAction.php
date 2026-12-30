@@ -19,6 +19,7 @@ class RecordShippingEventAction
         protected ?string $description,
         protected ?string $location,
         protected Carbon $occurredAt,
+        protected bool $fromCarrier = true,
     ) {
     }
 
@@ -27,7 +28,7 @@ class RecordShippingEventAction
         return DB::connection('commerce')->transaction(function (): ?OrderShippingEvent {
             $this->detail->lockAndRefresh();
 
-            if ($this->alreadyRecorded()) {
+            if ($this->alreadyRecorded() || $this->repeatsTheCarrier()) {
                 return null;
             }
 
@@ -35,7 +36,7 @@ class RecordShippingEventAction
 
             $event = $this->detail->events()->create([
                 'status' => $this->status ?? $this->detail->status,
-                'is_mapped' => $this->status !== null,
+                'is_mapped' => $this->fromCarrier && $this->status !== null,
                 'raw_code' => $this->rawCode,
                 'description' => $this->description,
                 'location' => $this->location,
@@ -58,8 +59,17 @@ class RecordShippingEventAction
             ->exists();
     }
 
+    private function repeatsTheCarrier(): bool
+    {
+        return ! $this->fromCarrier && $this->detail->status === $this->status;
+    }
+
     private function movesStatus(): bool
     {
+        if (! $this->fromCarrier) {
+            return true;
+        }
+
         if ($this->status === null || ($this->detail->status->isFinal() && ! $this->status->isFinal())) {
             return false;
         }

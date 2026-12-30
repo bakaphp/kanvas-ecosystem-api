@@ -97,6 +97,13 @@ class OrderShippingDetail extends BaseModel
         $this->refresh();
     }
 
+    public function wasClosedByCarrier(): bool
+    {
+        return $this->events->contains(
+            fn (OrderShippingEvent $event): bool => $event->is_mapped && $event->status->isFinal()
+        );
+    }
+
     public function margin(): ?float
     {
         if ($this->carrier_amount === null) {

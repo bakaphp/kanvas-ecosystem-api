@@ -15,6 +15,7 @@ use Kanvas\Souk\Shipping\Details\Actions\RecordOrderShippingDetailsAction;
 use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Souk\Concerns\CreatesDeliveryOrder;
 use Tests\Souk\Concerns\CreatesFreeShippingRules;
 use Tests\Souk\Concerns\CreatesShippingTiers;
@@ -333,6 +334,30 @@ final class OrderShippingDetailsTest extends TestCase
 
         $this->assertCount(1, $rows);
         $this->assertSame('2026-02', $rows[0]['month']);
+    }
+
+    #[DataProvider('cancelledOrders')]
+    public function testACancelledOrderCountsInTheMarginReportOnlyWhenTheCarrierBilledIt(
+        string $slug,
+        array $overrides
+    ): void {
+        $order = $this->deliveryOrder($this->company, $slug, ['currency' => 'DOP', ...$overrides]);
+        $detail = $this->record($order, $this->plainShipping(), 110.0);
+
+        $this->assertSame([], $this->report());
+
+        $detail->carrier_charge = 90.0;
+        $detail->save();
+
+        $this->assertSame(1, $this->report()[0]['shipments']);
+    }
+
+    public static function cancelledOrders(): array
+    {
+        return [
+            'moved to the cancelled status' => ['cancelled', []],
+            'closed as canceled' => ['verifying', ['status' => 'canceled']],
+        ];
     }
 
     private function report(): array

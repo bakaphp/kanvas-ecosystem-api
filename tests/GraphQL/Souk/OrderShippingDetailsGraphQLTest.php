@@ -15,14 +15,17 @@ use Kanvas\Souk\Shipping\Details\Actions\RecordShippingBookingAction;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingEventAction;
 use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
+use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\Souk\Concerns\CreatesDeliveryOrder;
+use Tests\Souk\Concerns\CreatesFreeShippingRules;
 use Tests\TestCase;
 use Tests\Traits\ReadsOnboardingGraphQL;
 
 final class OrderShippingDetailsGraphQLTest extends TestCase
 {
     use CreatesDeliveryOrder;
+    use CreatesFreeShippingRules;
     use DatabaseTransactions;
     use ReadsOnboardingGraphQL;
 
@@ -110,13 +113,14 @@ final class OrderShippingDetailsGraphQLTest extends TestCase
     public function testTheShipmentCostIsVisibleToAdminsOnly(): void
     {
         $order = $this->orderOfTheUserCompany();
-        $this->shipment($order);
+        $rule = $this->freeWithARule($this->shipment($order));
         $this->assertTrue(auth()->user()->isAdmin());
 
         $shipment = $this->shipmentCosts($order);
 
         $this->assertSame(100.0, (float) $shipment['carrier_amount']);
         $this->assertSame(95.5, (float) $shipment['carrier_charge']);
+        $this->assertSame($rule->name, $shipment['free_shipping_rule']['name']);
     }
 
     public function testAShopperNeverSeesTheShipmentCost(): void
@@ -128,13 +132,14 @@ final class OrderShippingDetailsGraphQLTest extends TestCase
         $order = $this->deliveryOrder($shopper->getCurrentCompany(), 'verifying', ['currency' => 'DOP']);
         $order->users_id = $shopper->getId();
         $order->saveQuietly();
-        $this->shipment($order);
+        $this->freeWithARule($this->shipment($order));
         $this->actingAs($shopper, 'api');
 
         $shipment = $this->shipmentCosts($order);
 
         $this->assertNull($shipment['carrier_amount']);
         $this->assertNull($shipment['carrier_charge']);
+        $this->assertNull($shipment['free_shipping_rule']);
     }
 
     public function testTheMarginReportAnswersForTheUserCompanyOnly(): void
@@ -166,12 +171,21 @@ final class OrderShippingDetailsGraphQLTest extends TestCase
         $this->assertSame('2026-12', $rows[0]['month']);
     }
 
+    private function freeWithARule(OrderShippingDetail $detail): FreeShippingRule
+    {
+        $rule = $this->createFreeShippingRule($detail->order->company);
+        $detail->free_shipping_rules_id = $rule->getId();
+        $detail->save();
+
+        return $rule;
+    }
+
     private function shipmentCosts(Order $order): array
     {
         $response = $this->graphQL('
             query($id: Mixed) {
                 orders(where: { column: ID, operator: EQ, value: $id }) {
-                    data { shipping_details { carrier_amount carrier_charge } }
+                    data { shipping_details { carrier_amount carrier_charge free_shipping_rule { name } } }
                 }
             }', ['id' => $order->getId()]);
 

@@ -75,13 +75,13 @@ class SyncDhlTrackingAction
             $order->set(CustomFieldEnum::TRACKING->value, $shipment);
             $order->set(CustomFieldEnum::TRACKING_UPDATED_AT->value, Carbon::now()->toIso8601String());
 
+            $this->recordShippingEvents($order, $shipment['events'] ?? []);
+
             try {
                 $summary['transitioned'] += (int) $this->applyLatestEvent($order, $shipment['events'] ?? []);
             } catch (Throwable $exception) {
                 report($exception);
             }
-
-            $this->recordShippingEvents($order, $shipment['events'] ?? []);
         }
     }
 
@@ -173,9 +173,9 @@ class SyncDhlTrackingAction
         ];
 
         return EloquentCollection::make($finished)
-            ->load('shippingDetails')
+            ->load('shippingDetails.events')
             ->reject(fn (Order $order): bool => $order->shippingDetails->contains(
-                fn (OrderShippingDetail $detail): bool => $detail->status->isFinal()
+                fn (OrderShippingDetail $detail): bool => $detail->wasClosedByCarrier()
             ))
             ->filter(fn (Order $order): bool => collect($this->storedEvents($order))->contains(
                 fn (array $event): bool => $this->shippingStatusOf($event)?->isFinal() === true

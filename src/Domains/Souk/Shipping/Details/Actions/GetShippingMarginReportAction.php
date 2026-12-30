@@ -8,6 +8,8 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Kanvas\Souk\Orders\Actions\CancelOrderAction;
+use Kanvas\Souk\Orders\Enums\OrderStatusEnum;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 
 class GetShippingMarginReportAction
@@ -62,6 +64,18 @@ class GetShippingMarginReportAction
             ->all();
     }
 
+    private function onlyCancelled(Builder $order): Builder
+    {
+        return $order->where(
+            fn (Builder $query): Builder => $query
+                ->whereIn('status', [OrderStatusEnum::CANCELED->value, CancelOrderAction::CANCELLED_STATUS_SLUG])
+                ->orWhereHas(
+                    'orderStatus',
+                    fn (Builder $status): Builder => $status->where('slug', CancelOrderAction::CANCELLED_STATUS_SLUG)
+                )
+        );
+    }
+
     private function query(): Builder
     {
         return OrderShippingDetail::query()
@@ -69,6 +83,11 @@ class GetShippingMarginReportAction
             ->fromCompany($this->company->getId())
             ->notDeleted()
             ->whereNotNull('order_shipping_details.carrier_amount')
+            ->where(
+                fn (Builder $query): Builder => $query
+                    ->whereNotNull('order_shipping_details.carrier_charge')
+                    ->orWhereDoesntHave('order', $this->onlyCancelled(...))
+            )
             ->leftJoin(
                 'shipping_tiers',
                 'shipping_tiers.id',

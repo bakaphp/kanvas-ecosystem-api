@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Shipping\Details\Actions\CloseOrderShipmentsAction;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingBookingAction;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingEventAction;
 use Kanvas\Souk\Shipping\Details\Actions\ResolveOrderShippingDetailAction;
@@ -307,6 +308,59 @@ final class RecordShippingTrackingTest extends TestCase
         $this->assertSame('tookan:delivery', $delivery->shipping_service);
         $this->assertSame('0.00', $delivery->customer_amount);
         $this->assertSame('0.00', $delivery->carrier_amount);
+    }
+
+    public function testAnOrderMarkedDeliveredByHandClosesItsShipment(): void
+    {
+        $order = $this->deliveryOrder($this->company, 'dispatched', ['currency' => 'DOP']);
+        $detail = new ResolveOrderShippingDetailAction($order, 'fake-a', 'std')->execute();
+
+        $order->transitionToStatus($this->company->user, 'delivered');
+
+        $detail->refresh();
+        $this->assertSame('delivered', $this->statusSlugOf($order));
+        $this->assertSame(ShippingStatusEnum::DELIVERED, $detail->status);
+        $this->assertNotNull($detail->delivered_at);
+        $this->assertSame(['order'], $detail->events->pluck('raw_code')->all());
+    }
+
+    public function testTheCarrierScanCorrectsTheDateOfAShipmentClosedByHand(): void
+    {
+        $detail = $this->detail();
+        $this->close($detail, ShippingStatusEnum::DELIVERED, '2026-12-05 18:00:00');
+
+        $this->event(
+            $detail,
+            ShippingStatusEnum::DELIVERED,
+            'OK',
+            '2026-12-05 14:30:00',
+        );
+
+        $detail->refresh();
+        $this->assertSame('2026-12-05 14:30:00', $detail->delivered_at->toDateTimeString());
+        $this->assertTrue($detail->wasClosedByCarrier());
+    }
+
+    public function testClosingAShipmentTheCarrierAlreadyDeliveredAddsNothing(): void
+    {
+        $detail = $this->detail();
+        $this->event(
+            $detail,
+            ShippingStatusEnum::DELIVERED,
+            'OK',
+            '2026-12-05 14:30:00',
+        );
+
+        $this->close($detail, ShippingStatusEnum::DELIVERED, '2026-12-05 18:00:00');
+
+        $detail->refresh();
+        $this->assertSame('2026-12-05 14:30:00', $detail->delivered_at->toDateTimeString());
+        $this->assertSame(['OK'], $detail->events->pluck('raw_code')->all());
+    }
+
+    private function close(OrderShippingDetail $detail, ShippingStatusEnum $status, string $closedAt): void
+    {
+        new CloseOrderShipmentsAction($detail->order, $status, Carbon::parse($closedAt))->execute();
     }
 
     private function detail(): OrderShippingDetail

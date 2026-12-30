@@ -10,9 +10,12 @@ use Kanvas\Souk\Orders\Models\OrderItem;
 use Kanvas\Souk\Orders\Models\OrderStatus;
 use Kanvas\Souk\Orders\Models\OrderTransitionHistory;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
+use Kanvas\Souk\Shipping\Details\Actions\CloseOrderShipmentsAction;
+use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use RuntimeException;
+use Throwable;
 
 class TransitionOrderStateAction
 {
@@ -128,6 +131,7 @@ class TransitionOrderStateAction
 
             if ($transitioned && ! $this->revert) {
                 $this->fulfillOnStatus();
+                $this->closeShipments($customDate ? Carbon::parse($customDate) : Carbon::now());
                 $this->fireWorkflow($currentOrderStatus);
             }
 
@@ -200,6 +204,21 @@ class TransitionOrderStateAction
         }
 
         $this->order->fulfill();
+    }
+
+    private function closeShipments(Carbon $closedAt): void
+    {
+        $status = ShippingStatusEnum::tryFrom((string) $this->newOrderStatus->slug);
+
+        if ($status?->isFinal() !== true) {
+            return;
+        }
+
+        try {
+            new CloseOrderShipmentsAction($this->order, $status, $closedAt)->execute();
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     private function fireWorkflow($currentOrderStatus): void

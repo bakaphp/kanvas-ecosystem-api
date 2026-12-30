@@ -31,6 +31,7 @@ type OrderShippingDetail {
     free_shipping_reason: String
     free_shipping_rule: FreeShippingRule
         @belongsTo(relation: "freeShippingRule")
+        @adminOnlyField
     tracking_number: String
     tracking_url: String
     status: OrderShippingStatus!
