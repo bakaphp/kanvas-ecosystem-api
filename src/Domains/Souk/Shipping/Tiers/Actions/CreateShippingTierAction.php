@@ -23,9 +23,9 @@ class CreateShippingTierAction
 
     private function create(): ShippingTier
     {
-        new ValidateShippingTierAction($this->data)->execute();
-
         return DB::connection('commerce')->transaction(function (): ShippingTier {
+            new ValidateShippingTierAction($this->data)->execute();
+
             $tier = new ShippingTier();
             $tier->apps_id = $this->data->app->getId();
             $tier->companies_id = $this->data->company->getId();

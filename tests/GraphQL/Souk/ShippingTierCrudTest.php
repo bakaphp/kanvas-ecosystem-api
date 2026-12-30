@@ -9,7 +9,13 @@ use Illuminate\Testing\TestResponse;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Souk\Shipping\Tiers\Actions\CreateShippingTierOfferAction;
+use Kanvas\Souk\Shipping\Tiers\Actions\DeleteShippingTierAction;
+use Kanvas\Souk\Shipping\Tiers\Actions\DeleteShippingTierOfferAction;
 use Kanvas\Souk\Shipping\Tiers\Actions\SeedShippingTiersAction;
+use Kanvas\Souk\Shipping\Tiers\Actions\UpdateShippingTierOfferAction;
+use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTierOffer as ShippingTierOfferData;
 use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 use Kanvas\Souk\Shipping\Tiers\Models\ShippingTierOffer;
 use Kanvas\Souk\Shipping\Tiers\Models\ShippingTierOfferDestination;
@@ -470,6 +476,53 @@ class ShippingTierCrudTest extends TestCase
             'empty code' => [['code' => ''], 'not to be null'],
             'negative position' => [['position' => -1], 'position cannot be negative'],
         ];
+    }
+
+    public function testAnOfferIsRefusedWhenItsTierWasDeletedMeanwhile(): void
+    {
+        $tier = $this->createShippingTier($this->company);
+        $data = ShippingTierOfferData::from(
+            $this->apps,
+            auth()->user(),
+            $this->company,
+            ['shipping_tier_id' => $tier->getId(), 'services' => ['dhl:P'], 'is_default' => true],
+        );
+        new DeleteShippingTierAction($tier)->execute();
+
+        try {
+            new CreateShippingTierOfferAction($data)->execute();
+            $this->fail('The offer was created on a deleted tier');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('no longer exists', $exception->getMessage());
+        }
+
+        $this->assertSame(0, ShippingTierOffer::query()->where('shipping_tiers_id', $tier->getId())->count());
+    }
+
+    public function testAnOfferDeletedMeanwhileCannotBeUpdated(): void
+    {
+        $offer = $this->createShippingTierOffer($this->createShippingTier($this->company));
+        $stale = ShippingTierOffer::query()->findOrFail($offer->getId());
+        $data = ShippingTierOfferData::forUpdate(
+            $stale,
+            $this->apps,
+            $this->company,
+            auth()->user(),
+            ['is_default' => false, 'destinations' => [['type' => 'country', 'value' => 'DO']]],
+        );
+        new DeleteShippingTierOfferAction($offer)->execute();
+
+        try {
+            new UpdateShippingTierOfferAction($stale, $data)->execute();
+            $this->fail('A deleted offer was updated');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('no longer exists', $exception->getMessage());
+        }
+
+        $this->assertSame(
+            0,
+            ShippingTierOfferDestination::query()->where('shipping_tier_offers_id', $offer->getId())->count()
+        );
     }
 
     public function testATierCodeIsUniquePerCompany(): void

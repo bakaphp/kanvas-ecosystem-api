@@ -11,11 +11,14 @@ use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingBookingAction;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingEventAction;
 use Kanvas\Souk\Shipping\Details\Actions\ResolveOrderShippingDetailAction;
+use Kanvas\Souk\Shipping\Details\Concerns\LocksOrderShipping;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 
 class RecordTookanTaskStatusAction
 {
+    use LocksOrderShipping;
+
     public const string SERVICE = 'delivery';
     public const string DELIVERY_JOB_TYPE = '1';
 
@@ -23,6 +26,7 @@ class RecordTookanTaskStatusAction
         protected Order $order,
         protected int $jobStatus,
         protected array $payload = [],
+        protected ?Carbon $occurredAt = null,
     ) {
     }
 
@@ -32,6 +36,12 @@ class RecordTookanTaskStatusAction
             return null;
         }
 
+        return $this->whileOrderIsLocked($this->order, fn (): OrderShippingDetail => $this->record());
+    }
+
+    private function record(): OrderShippingDetail
+    {
+        $occurredAt = $this->occurredAt ?? Carbon::now();
         $detail = new ResolveOrderShippingDetailAction(
             $this->order,
             IntegrationsEnum::TOOKAN->value,
@@ -39,7 +49,7 @@ class RecordTookanTaskStatusAction
         )->execute();
         $status = TookanJobStatusEnum::tryFrom($this->jobStatus);
 
-        $this->recordTask($detail);
+        $this->recordTask($detail, $occurredAt);
 
         if ($this->isRepeatedStatus($detail)) {
             return $detail->refresh();
@@ -51,7 +61,7 @@ class RecordTookanTaskStatusAction
             rawCode: (string) $this->jobStatus,
             description: $status?->name,
             location: Str::trimToNull($this->payload['job_address'] ?? null),
-            occurredAt: Carbon::now(),
+            occurredAt: $occurredAt,
         )->execute();
 
         return $detail->refresh();
@@ -69,7 +79,7 @@ class RecordTookanTaskStatusAction
         return $detail->events()->reorder()->latest('id')->value('raw_code') === (string) $this->jobStatus;
     }
 
-    private function recordTask(OrderShippingDetail $detail): void
+    private function recordTask(OrderShippingDetail $detail, Carbon $occurredAt): void
     {
         $taskId = Str::trimToNull((string) ($this->payload['job_id'] ?? $this->order->get('tookan_task_id')));
         $trackingUrl = Str::trimToNull($this->payload['tracking_link'] ?? $this->order->get('tookan_tracking_link'));
@@ -86,6 +96,7 @@ class RecordTookanTaskStatusAction
             detail: $detail,
             trackingNumber: $taskId,
             trackingUrl: $trackingUrl,
+            bookedAt: $occurredAt,
         )->execute();
     }
 }

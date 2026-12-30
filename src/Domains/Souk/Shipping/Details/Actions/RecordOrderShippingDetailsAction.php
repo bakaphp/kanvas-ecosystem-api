@@ -22,6 +22,11 @@ class RecordOrderShippingDetailsAction
     {
     }
 
+    public static function wasQuotedAtCheckout(Order $order): bool
+    {
+        return isset($order->metadata['shipping'][ShippingConditionEnum::QUOTED_AT->value]);
+    }
+
     public static function fromOrder(Order $order): self
     {
         return new self(

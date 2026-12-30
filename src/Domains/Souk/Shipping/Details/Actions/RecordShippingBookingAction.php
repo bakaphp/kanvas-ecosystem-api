@@ -27,6 +27,8 @@ class RecordShippingBookingAction
         $bookedAt = $this->bookedAt ?? Carbon::now();
 
         DB::connection('commerce')->transaction(function () use ($bookedAt): void {
+            $this->detail->lockAndRefresh();
+
             $wasPending = $this->detail->status === ShippingStatusEnum::PENDING;
 
             $this->detail->tracking_number = $this->trackingNumber ?? $this->detail->tracking_number;

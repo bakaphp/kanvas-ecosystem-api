@@ -7,6 +7,7 @@ namespace Tests\Souk\Integration\Shipping;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingBookingAction;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingEventAction;
 use Kanvas\Souk\Shipping\Details\Actions\ResolveOrderShippingDetailAction;
@@ -70,6 +71,25 @@ final class RecordShippingTrackingTest extends TestCase
         $detail->refresh();
         $this->assertSame(ShippingStatusEnum::IN_TRANSIT, $detail->status);
         $this->assertCount(2, $detail->events);
+    }
+
+    public function testABookingWithACopyLoadedBeforeTheFirstScanKeepsTheNewerStatus(): void
+    {
+        $detail = $this->detail();
+        $stale = OrderShippingDetail::query()->findOrFail($detail->getId());
+        $this->book($detail);
+        $this->event(
+            $detail,
+            ShippingStatusEnum::IN_TRANSIT,
+            'PU',
+            '2026-12-02 10:00:00',
+        );
+
+        $this->book($stale);
+
+        $detail->refresh();
+        $this->assertSame(ShippingStatusEnum::IN_TRANSIT, $detail->status);
+        $this->assertSame(['booking', 'PU'], $detail->events->pluck('raw_code')->all());
     }
 
     public function testAMappedEventMovesTheStatusAndKeepsTheRawCodeAndLocation(): void
@@ -251,7 +271,7 @@ final class RecordShippingTrackingTest extends TestCase
 
     public function testResolvingReusesTheRowOfTheSameProviderAndCreatesOneWhenTheOrderHasNone(): void
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 55.0, 'currency' => 'DOP']);
+        $order = $this->orderCharging(55.0);
 
         $created = new ResolveOrderShippingDetailAction($order, 'tookan', 'delivery')->execute();
         $again = new ResolveOrderShippingDetailAction($order, 'tookan', 'delivery')->execute();
@@ -265,11 +285,44 @@ final class RecordShippingTrackingTest extends TestCase
         $this->assertSame(ShippingStatusEnum::PENDING, $created->refresh()->status);
     }
 
+    public function testASecondCarrierDoesNotCountTheShopperPriceAgain(): void
+    {
+        $order = $this->deliveryOrder($this->company, 'verifying', [
+            'shipping_price_gross_amount' => 100.0,
+            'currency' => 'DOP',
+            'metadata' => ['shipping' => [
+                'provider' => 'fake-a',
+                'service' => 'std',
+                'quoted_amount' => 80.0,
+                'currency' => 'DOP',
+                'quoted_at' => '2026-12-01T10:00:00+00:00',
+            ]],
+        ]);
+
+        $delivery = new ResolveOrderShippingDetailAction($order, 'tookan', 'delivery')->execute();
+
+        $quoted = $order->shippingDetails()->where('shipping_service', 'fake-a:std')->firstOrFail();
+        $this->assertSame('100.00', $quoted->customer_amount);
+        $this->assertSame('80.00', $quoted->carrier_amount);
+        $this->assertSame('tookan:delivery', $delivery->shipping_service);
+        $this->assertSame('0.00', $delivery->customer_amount);
+        $this->assertSame('0.00', $delivery->carrier_amount);
+    }
+
     private function detail(): OrderShippingDetail
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 100.0, 'currency' => 'DOP']);
+        $order = $this->orderCharging(100.0);
 
         return new ResolveOrderShippingDetailAction($order, 'fake-a', 'std')->execute();
+    }
+
+    private function orderCharging(float $shippingPrice): Order
+    {
+        return $this->deliveryOrder(
+            $this->company,
+            'verifying',
+            ['shipping_price_gross_amount' => $shippingPrice, 'currency' => 'DOP']
+        );
     }
 
     private function book(OrderShippingDetail $detail): void

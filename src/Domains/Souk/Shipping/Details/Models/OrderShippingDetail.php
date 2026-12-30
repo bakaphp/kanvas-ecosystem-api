@@ -90,6 +90,13 @@ class OrderShippingDetail extends BaseModel
             ->orderBy('id');
     }
 
+    public function lockAndRefresh(): void
+    {
+        self::query()->whereKey($this->getId())->lockForUpdate()->first(['id']);
+
+        $this->refresh();
+    }
+
     public function margin(): ?float
     {
         if ($this->carrier_amount === null) {

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\Tookan;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Carbon;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Tookan\Actions\RecordTookanTaskStatusAction;
 use Kanvas\Connectors\Tookan\Enums\TookanJobStatusEnum;
+use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
+use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Souk\Concerns\CreatesDeliveryOrder;
 use Tests\TestCase;
@@ -57,7 +60,7 @@ final class RecordTookanTaskStatusActionTest extends TestCase
 
     public function testTheFirstWebhookCreatesTheRowForAnOrderWithoutShippingAndStoresTheTask(): void
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 0.0, 'currency' => 'DOP']);
+        $order = $this->order();
 
         $detail = new RecordTookanTaskStatusAction($order, 0, [
             'job_id' => 98765,
@@ -73,7 +76,7 @@ final class RecordTookanTaskStatusActionTest extends TestCase
 
     public function testTheTimelineFollowsTheRiderToDelivery(): void
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 0.0, 'currency' => 'DOP']);
+        $order = $this->order();
         $payload = ['job_id' => 11, 'job_address' => 'Calle El Sol 12'];
 
         new RecordTookanTaskStatusAction($order, 0, $payload)->execute();
@@ -88,7 +91,7 @@ final class RecordTookanTaskStatusActionTest extends TestCase
 
     public function testAnUnmappedStatusKeepsTheRawCodeWithoutChangingTheStatus(): void
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 0.0, 'currency' => 'DOP']);
+        $order = $this->order();
         new RecordTookanTaskStatusAction($order, 1, ['job_id' => 11])->execute();
 
         $detail = new RecordTookanTaskStatusAction($order, 10, ['job_id' => 11])->execute();
@@ -100,7 +103,7 @@ final class RecordTookanTaskStatusActionTest extends TestCase
 
     public function testARetriedWebhookWithTheSameStatusAddsNoEvent(): void
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 0.0, 'currency' => 'DOP']);
+        $order = $this->order();
         new RecordTookanTaskStatusAction($order, 1, ['job_id' => 12])->execute();
 
         $detail = new RecordTookanTaskStatusAction($order, 1, ['job_id' => 12])->execute();
@@ -110,7 +113,7 @@ final class RecordTookanTaskStatusActionTest extends TestCase
 
     public function testAPickupTaskCallbackDoesNotTouchTheShipment(): void
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 0.0, 'currency' => 'DOP']);
+        $order = $this->order();
         new RecordTookanTaskStatusAction($order, 1, ['job_id' => 21, 'job_type' => '1'])->execute();
 
         $skipped = new RecordTookanTaskStatusAction($order, 2, ['job_id' => 20, 'job_type' => '0'])->execute();
@@ -124,7 +127,7 @@ final class RecordTookanTaskStatusActionTest extends TestCase
 
     public function testALaterTrackingLinkForTheSameTaskIsStored(): void
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 0.0, 'currency' => 'DOP']);
+        $order = $this->order();
         new RecordTookanTaskStatusAction($order, 0, ['job_id' => 31])->execute();
 
         $detail = new RecordTookanTaskStatusAction($order, 1, [
@@ -138,11 +141,53 @@ final class RecordTookanTaskStatusActionTest extends TestCase
 
     public function testAnUnknownStatusCodeIsStoredRawWithoutAMapping(): void
     {
-        $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 0.0, 'currency' => 'DOP']);
+        $order = $this->order();
 
         $detail = new RecordTookanTaskStatusAction($order, 42)->execute();
 
         $this->assertSame(ShippingStatusEnum::PENDING, $detail->status);
         $this->assertSame('42', $detail->events->last()->raw_code);
+    }
+
+    public function testAWebhookProcessedLateDoesNotMoveTheStatusBack(): void
+    {
+        $order = $this->order();
+        $this->recordAt($order, 1, '2026-12-10 10:05:00');
+
+        $detail = $this->recordAt($order, 0, '2026-12-10 10:00:00');
+
+        $this->assertSame(ShippingStatusEnum::IN_TRANSIT, $detail->status);
+        $this->assertSame(['0', 'booking', '1'], $detail->events->pluck('raw_code')->all());
+    }
+
+    public function testAWebhookReplayedAfterALaterOneAddsNoEvent(): void
+    {
+        $order = $this->order();
+        $this->recordAt($order, 0, '2026-12-10 10:00:00');
+        $this->recordAt($order, 1, '2026-12-10 10:05:00');
+
+        $detail = $this->recordAt($order, 0, '2026-12-10 10:00:00');
+
+        $this->assertSame(ShippingStatusEnum::IN_TRANSIT, $detail->status);
+        $this->assertSame(['booking', '0', '1'], $detail->events->pluck('raw_code')->all());
+    }
+
+    private function order(): Order
+    {
+        return $this->deliveryOrder(
+            $this->company,
+            'verifying',
+            ['shipping_price_gross_amount' => 0.0, 'currency' => 'DOP']
+        );
+    }
+
+    private function recordAt(Order $order, int $jobStatus, string $receivedAt): OrderShippingDetail
+    {
+        return new RecordTookanTaskStatusAction(
+            order: $order,
+            jobStatus: $jobStatus,
+            payload: ['job_id' => 51],
+            occurredAt: Carbon::parse($receivedAt),
+        )->execute();
     }
 }

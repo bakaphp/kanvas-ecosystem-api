@@ -6,6 +6,7 @@ namespace Kanvas\Souk\Shipping\Tiers\Actions;
 
 use Illuminate\Support\Facades\DB;
 use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTierOffer as ShippingTierOfferData;
+use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 use Kanvas\Souk\Shipping\Tiers\Models\ShippingTierOffer;
 
 class CreateShippingTierOfferAction
@@ -17,7 +18,7 @@ class CreateShippingTierOfferAction
     public function execute(): ShippingTierOffer
     {
         $offer = DB::connection('commerce')->transaction(function (): ShippingTierOffer {
-            $this->data->tier->lockOffers();
+            ShippingTier::lockOrFail($this->data->tier->getId());
             new ValidateShippingTierOfferAction($this->data)->execute();
 
             $offer = new ShippingTierOffer();

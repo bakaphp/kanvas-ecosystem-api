@@ -49,12 +49,18 @@ class ResolveOrderShippingDetailAction
 
     private function unquoted(): OrderShippingDetail
     {
+        if (RecordOrderShippingDetailsAction::wasQuotedAtCheckout($this->order)) {
+            RecordOrderShippingDetailsAction::fromOrder($this->order)->execute();
+        }
+
+        $priceIsRecorded = $this->order->shippingDetails()->exists();
+
         return OrderShippingDetail::query()->create([
             'apps_id' => $this->order->apps_id,
             'companies_id' => $this->order->companies_id,
             'orders_id' => $this->order->getId(),
             'shipping_service' => ShippingServiceKey::matchKey($this->provider, $this->service ?? 'default'),
-            'customer_amount' => (float) $this->order->shipping_price_gross_amount,
+            'customer_amount' => $priceIsRecorded ? 0 : (float) $this->order->shipping_price_gross_amount,
             'carrier_amount' => 0,
             'currency' => strtoupper((string) $this->order->currency),
         ]);

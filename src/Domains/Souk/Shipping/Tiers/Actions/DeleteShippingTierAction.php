@@ -15,6 +15,10 @@ class DeleteShippingTierAction
 
     public function execute(): bool
     {
-        return DB::connection('commerce')->transaction(fn (): bool => (bool) $this->tier->delete());
+        return DB::connection('commerce')->transaction(function (): bool {
+            ShippingTier::lockOrFail($this->tier->getId());
+
+            return (bool) $this->tier->delete();
+        });
     }
 }

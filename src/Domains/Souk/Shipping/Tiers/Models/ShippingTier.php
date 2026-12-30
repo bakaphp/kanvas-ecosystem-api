@@ -8,6 +8,7 @@ use Baka\Traits\UuidTrait;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Models\BaseModel;
 use Override;
 
@@ -50,9 +51,10 @@ class ShippingTier extends BaseModel
         return $this->hasMany(ShippingTierOffer::class, 'shipping_tiers_id');
     }
 
-    public function lockOffers(): void
+    public static function lockOrFail(int $id): self
     {
-        self::query()->whereKey($this->getId())->lockForUpdate()->first(['id']);
+        return self::query()->whereKey($id)->lockForUpdate()->first()
+            ?? throw new ValidationException('This shipping tier no longer exists');
     }
 
     public static function companyShipsByTier(int $appsId, int $companiesId): bool

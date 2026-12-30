@@ -206,18 +206,23 @@ final class ShippingTierFreeShippingTest extends TestCase
         $rule = $this->createFreeShippingRule($company, ['services' => ['tier:standard', 'fake-b:fast']]);
         $tier = ShippingTier::findByCode(app(Apps::class)->getId(), $company->getId(), 'standard');
 
-        new UpdateShippingTierAction(
-            $tier,
-            ShippingTierData::forUpdate(
-                $tier,
-                app(Apps::class),
-                $company,
-                auth()->user(),
-                ['code' => 'economy']
-            )
-        )->execute();
+        $this->renameTier($company, $tier, 'economy');
 
         $this->assertSame(['tier:economy', 'fake-b:fast'], $rule->refresh()->services);
+    }
+
+    public function testTwoOverlappingRenamesLeaveTheRuleOnTheStoredCode(): void
+    {
+        $company = $this->companyWithTwoTiers();
+        $rule = $this->createFreeShippingRule($company, ['services' => ['tier:standard']]);
+        $first = ShippingTier::findByCode(app(Apps::class)->getId(), $company->getId(), 'standard');
+        $second = ShippingTier::query()->findOrFail($first->getId());
+
+        $this->renameTier($company, $first, 'economy');
+        $this->renameTier($company, $second, 'basic');
+
+        $this->assertSame('basic', ShippingTier::query()->findOrFail($first->getId())->code);
+        $this->assertSame(['tier:basic'], $rule->refresh()->services);
     }
 
     public function testARuleNamingADeletedTierCanStillBeTurnedOff(): void
@@ -261,6 +266,20 @@ final class ShippingTierFreeShippingTest extends TestCase
             array_map(fn (ShippingService $service): string => $service->code(), $services)
         );
         $this->assertSame('Standard', $services[0]->serviceName);
+    }
+
+    private function renameTier(Companies $company, ShippingTier $tier, string $code): void
+    {
+        new UpdateShippingTierAction(
+            $tier,
+            ShippingTierData::forUpdate(
+                $tier,
+                app(Apps::class),
+                $company,
+                auth()->user(),
+                ['code' => $code]
+            )
+        )->execute();
     }
 
     private function companyWithTwoTiers(): Companies

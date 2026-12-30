@@ -37,7 +37,7 @@ class BackfillOrderShippingDetailsAction
 
     private function record(Order $order): bool
     {
-        if (! isset($order->metadata['shipping'][ShippingConditionEnum::QUOTED_AT->value])) {
+        if (! RecordOrderShippingDetailsAction::wasQuotedAtCheckout($order)) {
             return false;
         }
 

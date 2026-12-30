@@ -192,7 +192,12 @@ class PullTaskStatusWebhookJob extends ProcessWebhookJob
     private function recordShippingStatus(Order $order, int $jobStatus, array $payload): void
     {
         try {
-            new RecordTookanTaskStatusAction($order, $jobStatus, $payload)->execute();
+            new RecordTookanTaskStatusAction(
+                order: $order,
+                jobStatus: $jobStatus,
+                payload: $payload,
+                occurredAt: $this->webhookRequest->created_at,
+            )->execute();
         } catch (Throwable $exception) {
             report($exception);
         }

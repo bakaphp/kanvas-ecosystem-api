@@ -25,18 +25,20 @@ class UpdateShippingTierAction
 
     private function update(): ShippingTier
     {
-        new ValidateShippingTierAction($this->data, $this->tier)->execute();
-
         DB::connection('commerce')->transaction(function (): void {
-            $previousCode = $this->tier->code;
+            new ValidateShippingTierAction($this->data, $this->tier)->execute();
+
+            $codeWasChanged = $this->tier->code !== $this->data->code;
+            $storedCode = ShippingTier::lockOrFail($this->tier->getId())->code;
+
             $this->tier->code = $this->data->code;
             $this->tier->name = $this->data->name;
             $this->tier->position = $this->data->position;
             $this->tier->is_active = $this->data->isActive;
             $this->tier->saveOrFail();
 
-            if ($previousCode !== $this->tier->code) {
-                $this->renameInFreeShippingRules($previousCode);
+            if ($codeWasChanged) {
+                $this->renameInFreeShippingRules($storedCode);
             }
         });
 
@@ -54,7 +56,13 @@ class UpdateShippingTierAction
             ->notDeleted()
             ->lockForUpdate()
             ->get()
-            ->filter(fn (FreeShippingRule $rule): bool => in_array($previous, array_map(strtolower(...), $rule->services), true))
+            ->filter(
+                fn (FreeShippingRule $rule): bool => in_array(
+                    $previous,
+                    array_map(strtolower(...), $rule->services),
+                    true
+                )
+            )
             ->each(function (FreeShippingRule $rule) use ($previous, $current): void {
                 $rule->services = array_map(
                     fn (string $service): string => strtolower($service) === $previous ? $current : $service,

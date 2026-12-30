@@ -25,8 +25,7 @@ class RecordShippingEventAction
     public function execute(): ?OrderShippingEvent
     {
         return DB::connection('commerce')->transaction(function (): ?OrderShippingEvent {
-            OrderShippingDetail::query()->whereKey($this->detail->getId())->lockForUpdate()->first();
-            $this->detail->refresh();
+            $this->detail->lockAndRefresh();
 
             if ($this->alreadyRecorded()) {
                 return null;
