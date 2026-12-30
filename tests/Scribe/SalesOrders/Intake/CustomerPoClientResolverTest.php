@@ -116,8 +116,13 @@ class CustomerPoClientResolverTest extends TestCase
 
         $this->assertSame($plain->getId(), $this->foundByName('SLX Arts, Inc.'));
         $this->assertSame($plain->getId(), $this->foundByName('The SLX Arts'));
+        $this->assertSame($plain->getId(), $this->foundByName('S L X ARTS, INC.'));
+        $this->assertNull($this->foundByName('S & L & X Arts'));
         $this->assertSame($dotted->getId(), $this->foundByName('RAM Studio LLC'));
         $this->assertSame($accented->getId(), $this->foundByName('Librairie Etoile Nord Ltd.'));
+
+        $initials = $this->customerNamed('QXZ');
+        $this->assertSame($initials->getId(), $this->foundByName('Q X Z, Inc.'));
     }
 
     public function testANameWithOneWordMoreOrLessFindsNoOne(): void

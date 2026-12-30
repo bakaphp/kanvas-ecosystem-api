@@ -117,11 +117,12 @@ class CustomerPoClientResolver
 
     private function byObviousName(string $name): ?Organization
     {
-        $wanted = self::comparableName($name);
-
-        if (mb_strlen($wanted) < self::MIN_NAME_LENGTH) {
+        // Measured before joining, or "A B C" would be too short to compare.
+        if (mb_strlen(self::comparableName($name, joinInitials: false)) < self::MIN_NAME_LENGTH) {
             return null;
         }
+
+        $wanted = self::comparableName($name);
 
         // In order, so punctuation does not hide a name; a stored "ß", "æ" or "œ" is one character to LIKE.
         $letters = mb_str_split((string) preg_replace('/ss|ae|oe| /', '', $wanted));
@@ -139,10 +140,16 @@ class CustomerPoClientResolver
         return $match === null ? null : $this->customers()->find($match->getId());
     }
 
-    private static function comparableName(string $name): string
+    private static function comparableName(string $name, bool $joinInitials = true): string
     {
-        $plain = Str::lower(Str::ascii(OrganizationNameNormalizerService::normalize($name)));
-        $words = preg_replace('/[^a-z0-9]+/', ' ', str_replace(['.', "'"], '', $plain));
+        $plain = str_replace(['.', "'"], '', Str::lower(Str::ascii(OrganizationNameNormalizerService::normalize($name))));
+
+        // "A B C Supplies" is "ABC Supplies" typed apart.
+        if ($joinInitials) {
+            $plain = (string) preg_replace('/\b([a-z]) (?=[a-z]\b)/', '$1', $plain);
+        }
+
+        $words = preg_replace('/[^a-z0-9]+/', ' ', $plain);
 
         return Str::chopStart(trim($words), 'the ');
     }

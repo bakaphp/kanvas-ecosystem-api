@@ -253,10 +253,12 @@ class ReceiveCustomerPoActionTest extends TestCase
             submittedBy: $this->user,
             source: 'email',
             fileBytes: $this->csv([[$black->barcode, 'Black', 3, '2.90', '8.70']]),
+            senderEmail: 'stranger@nobody.test',
         ))->execute();
 
         $this->assertSame(CustomerPoIntakeResult::NEEDS_ATTENTION, $result->outcome);
         $this->assertStringContainsString('Nobody Known', $result->problems[0]);
+        $this->assertStringContainsString("sender's email stranger@nobody.test", $result->problems[0]);
         $this->assertStringNotContainsString('Similar customers', $result->problems[0]);
         $this->assertSame($before, SalesOrder::query()->where('companies_id', $this->seller->getId())->count());
     }
