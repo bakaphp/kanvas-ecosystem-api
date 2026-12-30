@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Souk\Integration\Shipping;
 
-use Illuminate\Events\Dispatcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Session\ArraySessionHandler;
-use Illuminate\Session\Store;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Inventory\Products\Models\Products;
@@ -19,11 +16,13 @@ use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\Restrictions\CheckShippingRestrictionsAction;
 use Mockery;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
+use Tests\Souk\Concerns\BuildsInMemoryCart;
 use Tests\TestCase;
 use Wearepixel\Cart\Cart;
 
 final class CheckShippingRestrictionsActionTest extends TestCase
 {
+    use BuildsInMemoryCart;
     use DatabaseTransactions;
     use InventoryCases;
 
@@ -94,13 +93,7 @@ final class CheckShippingRestrictionsActionTest extends TestCase
     public function testTheShipmentRequestIsRefusedForARestrictedCartLine(): void
     {
         Countries::firstOrCreate(['code' => 'us'], ['name' => 'United States']);
-        $cart = new Cart(
-            new Store('restriction-cart', new ArraySessionHandler(120)),
-            new Dispatcher(),
-            'restriction-cart',
-            'restriction-cart',
-            ['driver' => 'session', 'format_numbers' => false, 'decimals' => 2, 'round_mode' => 'down'],
-        );
+        $cart = $this->inMemoryCart('restriction-cart');
         $cart->add(1, 'Variant 1', 10.0, 1);
         $variant = $this->variantWith('Box', 'DO');
         $variant->weight = 0.5;

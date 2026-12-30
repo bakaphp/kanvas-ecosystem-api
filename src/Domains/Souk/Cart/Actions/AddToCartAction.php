@@ -61,7 +61,7 @@ class AddToCartAction
 
             // Get attributes from existing cart item if it exists, otherwise from product
             $attributes = $cart->has($variant->getId())
-                ? $cart->get($variant->getId())['attributes']
+                ? $cart->get($variant->getId())->toArray()['attributes']
                 : ($variant->product->attributes ? $variant->product->attributes->map(function ($attribute) {
                     return [
                         $attribute->name => $attribute->value,

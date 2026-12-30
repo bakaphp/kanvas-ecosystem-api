@@ -5,10 +5,7 @@ declare(strict_types=1);
 namespace Tests\Souk\Integration\Shipping;
 
 use Baka\Contracts\CompanyInterface;
-use Illuminate\Events\Dispatcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Session\ArraySessionHandler;
-use Illuminate\Session\Store;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -31,12 +28,14 @@ use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use Kanvas\Workflow\Models\Integrations;
 use Mockery;
 use RuntimeException;
+use Tests\Souk\Concerns\BuildsInMemoryCart;
 use Tests\Souk\Concerns\ImportsShippingRateCards;
 use Tests\TestCase;
 use Wearepixel\Cart\Cart;
 
 final class GetShippingQuotesActionTest extends TestCase
 {
+    use BuildsInMemoryCart;
     use DatabaseTransactions;
     use ImportsShippingRateCards;
 
@@ -297,13 +296,7 @@ final class GetShippingQuotesActionTest extends TestCase
         ?People $people = null
     ): ?ShipmentRequest {
         Countries::firstOrCreate(['code' => 'us'], ['name' => 'United States']);
-        $cart = new Cart(
-            new Store('shipping-cart', new ArraySessionHandler(120)),
-            new Dispatcher(),
-            'shipping-cart',
-            'shipping-cart',
-            ['driver' => 'session', 'format_numbers' => false, 'decimals' => 2, 'round_mode' => 'down'],
-        );
+        $cart = $this->inMemoryCart('shipping-cart');
         $weights = [];
 
         foreach ($lines as [$variantId, $weight, $quantity]) {

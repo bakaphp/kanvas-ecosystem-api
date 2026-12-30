@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\ScrapperApi;
 
-use Illuminate\Events\Dispatcher;
-use Illuminate\Session\ArraySessionHandler;
-use Illuminate\Session\Store;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\ScrapperApi\Actions\AddCostToCartAction;
 use Kanvas\Connectors\ScrapperApi\Enums\ShippingCostEnum;
@@ -15,17 +12,18 @@ use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
-use Wearepixel\Cart\Cart;
+use Tests\Souk\Concerns\BuildsInMemoryCart;
 use Wearepixel\Cart\CartCondition;
 
 class AddCostToCartActionTest extends TestCase
 {
+    use BuildsInMemoryCart;
     use MockeryPHPUnitIntegration;
 
     public function testAggregatesShippingAndOfficialTaxesForACartOverTwoHundredDollars(): void
     {
         $app = $this->enabledApp();
-        $cart = $this->cart('taxed-cart');
+        $cart = $this->inMemoryCart('taxed-cart');
         $cart->add(101, 'First product', 125.0, 2);
         $cart->add(202, 'Second product', 100.0, 1);
 
@@ -98,7 +96,7 @@ class AddCostToCartActionTest extends TestCase
     public function testSkipsTaxesWhenCartSubtotalIsTwoHundredDollarsOrLess(): void
     {
         $app = $this->enabledApp();
-        $cart = $this->cart('untaxed-cart');
+        $cart = $this->inMemoryCart('untaxed-cart');
         $cart->add(303, 'De minimis product', 200.0, 1);
 
         $action = new class ($app, $cart, []) extends AddCostToCartAction {
@@ -144,7 +142,7 @@ class AddCostToCartActionTest extends TestCase
     public function testIgnoresExistingShippingConditionWhenEvaluatingTaxThreshold(): void
     {
         $app = $this->enabledApp();
-        $cart = $this->cart('stale-tax-cart');
+        $cart = $this->inMemoryCart('stale-tax-cart');
         $cart->add(404, 'Remaining product', 100.0, 1);
         $cart->condition(new CartCondition([
             'name' => 'Shipping',
@@ -204,21 +202,5 @@ class AddCostToCartActionTest extends TestCase
         );
 
         return $app;
-    }
-
-    private function cart(string $key): Cart
-    {
-        return new Cart(
-            new Store($key, new ArraySessionHandler(120)),
-            new Dispatcher(),
-            $key,
-            $key,
-            [
-                'driver' => 'session',
-                'format_numbers' => false,
-                'decimals' => 2,
-                'round_mode' => 'down',
-            ],
-        );
     }
 }
