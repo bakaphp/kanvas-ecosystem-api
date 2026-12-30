@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Shipping\DataTransferObject;
 
 use Baka\Support\Str;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
 use Kanvas\Locations\Models\Countries;
 use Spatie\LaravelData\Data;
 
 class ShippingDestination extends Data
 {
+    public const string CITY_REQUIRED_MESSAGE = 'A city is required to ship an order';
+
     public function __construct(
         public readonly string $countryCode,
         public readonly ?string $city = null,
@@ -42,6 +45,13 @@ class ShippingDestination extends Data
             'postal_code' => $address->zip,
             'state' => $address->state,
         ]);
+    }
+
+    public function assertHasCity(): void
+    {
+        if (Str::trimToNull($this->city) === null) {
+            throw new ValidationException(self::CITY_REQUIRED_MESSAGE);
+        }
     }
 
     public function toInput(): array

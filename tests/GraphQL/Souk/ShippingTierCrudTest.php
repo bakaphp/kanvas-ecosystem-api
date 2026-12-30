@@ -605,7 +605,7 @@ class ShippingTierCrudTest extends TestCase
             'pricing_mode' => 'CARRIER_PLUS',
             'markup_percent' => 10,
             'reference_weight' => 2,
-            'destination' => ['country' => 'us'],
+            'destination' => ['country' => 'us', 'city' => 'Miami'],
             'region_id' => (string) $region->getId(),
         ]]), 'shippingTierOfferPreview');
 
@@ -637,7 +637,7 @@ class ShippingTierCrudTest extends TestCase
             'services' => ['fake-a:std'],
             'pricing_mode' => 'FIXED',
             'prices' => [['currency' => 'DOP', 'amount' => 60]],
-            'destination' => ['country' => 'us'],
+            'destination' => ['country' => 'us', 'city' => 'Miami'],
             'region_id' => (string) $region->getId(),
         ]]), 'shippingTierOfferPreview');
 
@@ -654,7 +654,7 @@ class ShippingTierCrudTest extends TestCase
             query($input: ShippingTierOfferPreviewInput!) {
                 shippingTierOfferPreview(input: $input) { margin }
             }
-        ', ['input' => ['services' => ['fake-a:std'], 'destination' => ['country' => 'us']]]);
+        ', ['input' => ['services' => ['fake-a:std'], 'destination' => ['country' => 'us', 'city' => 'Miami']]]);
 
         $this->assertNotNull($response->json('errors.0.message'));
     }

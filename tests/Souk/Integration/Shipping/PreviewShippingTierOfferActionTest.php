@@ -140,6 +140,18 @@ final class PreviewShippingTierOfferActionTest extends TestCase
         );
     }
 
+    public function testADestinationWithoutACityIsRefused(): void
+    {
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage(ShippingDestination::CITY_REQUIRED_MESSAGE);
+
+        $this->preview(
+            ['fake-a:std'],
+            new ShippingTierPricing(ShippingTierPricingModeEnum::CARRIER),
+            destination: new ShippingDestination(countryCode: 'us', city: ' '),
+        );
+    }
+
     private function preview(
         array $services,
         ShippingTierPricing $pricing,
@@ -156,7 +168,7 @@ final class PreviewShippingTierOfferActionTest extends TestCase
             pricing: $pricing,
             services: $services,
             referenceWeight: $referenceWeight,
-            destination: $destination ?? new ShippingDestination(countryCode: 'us'),
+            destination: $destination ?? new ShippingDestination(countryCode: 'us', city: 'Miami'),
         )->execute();
     }
 }

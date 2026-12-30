@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Souk;
 
 use Kanvas\Connectors\ScrapperApi\Enums\ShippingCostEnum;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
 use Wearepixel\Cart\CartCondition;
 
@@ -40,6 +41,21 @@ class ShippingQuoteTest extends ShippingOrderBase
         $this->assertSame('inposdom', $shipping['attributes']['provider']);
         $this->assertSame('ems', $shipping['attributes']['service']);
         $this->assertSame('US', $shipping['attributes']['destination']['country']);
+    }
+
+    public function testQuotingWithoutACityIsRejected(): void
+    {
+        $this->addToCart()->assertSuccessful();
+
+        $response = $this->graphQL('
+            query {
+                shippingQuotes(destination: {country: "US"}) {
+                    service_code
+                }
+            }
+        ', [], [], $this->cartHeaders());
+
+        $this->assertSame(ShippingDestination::CITY_REQUIRED_MESSAGE, $response->json('errors.0.message'));
     }
 
     public function testApplyingAnUnavailableServiceIsRejected(): void

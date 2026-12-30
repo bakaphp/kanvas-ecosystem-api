@@ -167,6 +167,7 @@ class OrderProviderShippingTest extends ShippingOrderBase
                     'customer' => ['email' => fake()->email()],
                     'shipping_address' => [
                         'address' => fake()->address(),
+                        'city' => fake()->city(),
                         'country' => $spain->name,
                     ],
                     'metadata' => ['user_company_id' => $walletCompany->getId()],

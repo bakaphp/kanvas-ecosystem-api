@@ -149,7 +149,7 @@ abstract class ShippingOrderBase extends OrderBase
                 }
             }
         ', [
-            'destination' => ['country' => $country],
+            'destination' => ['country' => $country, 'city' => 'Miami'],
         ], [], $this->cartHeaders())->json('data.shippingQuotes') ?? [];
 
         return array_column($quotes, null, 'service_code');
@@ -173,7 +173,7 @@ abstract class ShippingOrderBase extends OrderBase
         ', [
             'provider' => $provider,
             'service' => $service,
-            'destination' => ['country' => $country],
+            'destination' => ['country' => $country, 'city' => 'Miami'],
         ], [], $this->cartHeaders());
     }
 

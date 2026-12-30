@@ -305,7 +305,7 @@ final class ShippingTierFreeShippingTest extends TestCase
             company: $company,
             region: $this->region(),
             cart: $cart ?? $this->cartWithOneItem(),
-            destination: new ShippingDestination(countryCode: 'us'),
+            destination: new ShippingDestination(countryCode: 'us', city: 'Miami'),
         )->execute();
 
         $byTier = [];
@@ -335,7 +335,7 @@ final class ShippingTierFreeShippingTest extends TestCase
             region: $this->region(),
             cart: $cart,
             tier: $tier,
-            destination: new ShippingDestination(countryCode: 'us'),
+            destination: new ShippingDestination(countryCode: 'us', city: 'Miami'),
         )->execute();
     }
 

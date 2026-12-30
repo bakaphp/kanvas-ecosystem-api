@@ -36,7 +36,7 @@ class OrderTierShippingTest extends ShippingOrderBase
                     id
                 }
             }
-        ', ['tier' => 'standard', 'destination' => ['country' => 'US']], [], $this->cartHeaders());
+        ', ['tier' => 'standard', 'destination' => ['country' => 'US', 'city' => 'Miami']], [], $this->cartHeaders());
         $this->assertNull($applied->json('errors'), (string) $applied->getContent());
 
         $order = $this->orderFromResponse($this->placeOrderFromCart());
