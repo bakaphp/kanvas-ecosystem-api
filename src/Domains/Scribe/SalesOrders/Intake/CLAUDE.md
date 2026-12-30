@@ -36,8 +36,9 @@ Who the PO is from is read off the email printed on it, then the sender's, then 
   (`Organization::findByPersonEmail()`). An organization has several people and a PO carries one of theirs, so a
   customer does not need an email of its own to be found.
 - **Only one answer counts.** A person on file for two organizations names neither, and the PO waits.
-- **The name is an exact match** (case and outer spaces aside): "The Corner Shop" does not find "Corner Shop".
-  Loosening it is not decided (Max, 2026-12-03); a near name can pick the wrong customer.
+- **The name is an exact match** (case and outer spaces aside), and failing that the one customer whose name
+  is the same once a legal ending, accents, punctuation and a leading "The" are set aside: "Corner Shop, Inc."
+  finds "Corner Shop". Two such customers, or one more or one less word, and the PO waits.
   A near name is only listed in the waiting message (`similarNames()`: "Similar customers: …"), never picked.
 - A PO sent by one of the customer's people came from the client, so its authorized signer is ticked.
 
