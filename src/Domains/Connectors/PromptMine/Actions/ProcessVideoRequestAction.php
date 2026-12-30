@@ -9,6 +9,7 @@ use Baka\Support\Str;
 use Exception;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
@@ -21,11 +22,50 @@ class ProcessVideoRequestAction
 {
     protected bool $isGoogleService = false;
 
+    /**
+     * @param string $checkedPrompt never read again from the message: the owner can change it after its check
+     */
     public function __construct(
         protected Message $entity,
         protected AppInterface $app,
+        protected string $checkedPrompt,
         protected array $params = []
     ) {
+    }
+
+    /**
+     * A message is sent and charged once, so ask this before charging. Null when it was not sent yet.
+     */
+    public function submittedRequest(): ?array
+    {
+        $requestId = $this->entity->message['video_request_id'] ?? null;
+
+        if (! $requestId) {
+            return null;
+        }
+
+        return [
+            'result' => true,
+            'model' => $this->entity->message['ai_model']['value'] ?? null,
+            'request_id' => $requestId,
+            'message' => 'Video processing request already submitted. Processing continues asynchronously.',
+            'message_id' => $this->entity->getId(),
+            'status' => 'IN_QUEUE',
+        ];
+    }
+
+    /**
+     * For a request whose check could not be queued: nobody will collect its video, so the next run sends and
+     * charges a new one.
+     */
+    public function forgetRequest(): void
+    {
+        if ($this->submittedRequest() === null) {
+            return;
+        }
+
+        $this->entity->message = Arr::except($this->entity->message, ['video_request_id', 'video_processing_status']);
+        $this->entity->save();
     }
 
     public function execute(): array
@@ -58,20 +98,6 @@ class ProcessVideoRequestAction
         }
 
         try {
-            // Check if we already have a request_id (in case of retry)
-            $existingRequestId = $this->entity->message['video_request_id'] ?? null;
-
-            if ($existingRequestId) {
-                return [
-                    'result' => true,
-                    'model' => $videoModel,
-                    'request_id' => $existingRequestId,
-                    'message' => 'Video processing request already submitted. Processing continues asynchronously.',
-                    'message_id' => $this->entity->getId(),
-                    'status' => 'IN_QUEUE',
-                ];
-            }
-
             $checkedFiles = [];
 
             if ($isImageToVideo) {
@@ -187,7 +213,7 @@ class ProcessVideoRequestAction
         $submitPayload = [
             'operation' => 'submit',
             'model' => $videoModel,
-            'prompt' => $this->entity->message['prompt'] ?? '',
+            'prompt' => $this->checkedPrompt,
             'resolution' => $defaultValues['resolution'] ?? '720p',
         ];
 
@@ -245,7 +271,7 @@ class ProcessVideoRequestAction
         $submitPayload = [
             'operation' => 'submit',
             'model' => $videoModel,
-            'prompt' => $this->entity->message['prompt'] ?? '',
+            'prompt' => $this->checkedPrompt,
         ];
 
         $submitPayload = $this->constructModelPayload($submitPayload, $checkedFiles);

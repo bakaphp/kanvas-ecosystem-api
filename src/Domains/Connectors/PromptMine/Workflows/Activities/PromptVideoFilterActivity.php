@@ -44,6 +44,17 @@ class PromptVideoFilterActivity extends KanvasActivity
             integration: IntegrationsEnum::PROMPT_MINE,
             integrationOperation: function ($entity, $app, $integrationCompany, $additionalParams) use ($params) {
                 $entity->setPrivate();
+                $processVideoAction = new ProcessVideoRequestAction(
+                    $entity,
+                    $app,
+                    (string) ($entity->message['prompt'] ?? ''),
+                    $params
+                );
+                $submittedRequest = $processVideoAction->submittedRequest();
+
+                if ($submittedRequest !== null) {
+                    return $submittedRequest;
+                }
 
                 if (new GeneratedContentModerationService($app)->isPromptBlocked($entity)) {
                     return $this->failWorkflow([
@@ -59,7 +70,6 @@ class PromptVideoFilterActivity extends KanvasActivity
                     $orderCredit = $charge->execute('video');
 
                     // Use the ProcessVideoRequestAction for the core logic
-                    $processVideoAction = new ProcessVideoRequestAction($entity, $app, $params);
                     $result = $processVideoAction->execute();
 
                     if (! ($result['result'] ?? false)) {
@@ -91,6 +101,7 @@ class PromptVideoFilterActivity extends KanvasActivity
                     //report($e);
 
                     $charge->refundDeducted();
+                    $processVideoAction->forgetRequest();
 
                     return $this->failWorkflow([
                         'result' => false,

@@ -18,6 +18,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
+use Kanvas\Connectors\PromptMine\Actions\DetachUncheckedFilesAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Notifications\ImageProcessingPushNotification;
@@ -51,6 +52,11 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
     protected ?string $openaiApiUrl = null;
     protected ?Apps $app = null;
     protected ?MessageOrderFulfillmentAction $charge = null;
+
+    /**
+     * @var array<int, int>
+     */
+    protected array $checkedFileIds = [];
     protected const int MAX_STATUS_CHECKS = 30;
     protected const int STATUS_CHECK_DELAY = 2;
     public $tries = 3;
@@ -134,15 +140,14 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                 $this->charge = new MessageOrderFulfillmentAction($entity);
                 $this->charge->execute('image');
 
+                $this->checkedFileIds = $messageFiles->pluck('filesystem_id')->all();
                 $fileUrl = $messageFiles->first()->url;
                 $fileSystemRecord = null;
                 $processedImageUrl = null;
                 $requestId = null;
 
-                if ($messageFiles->count() > 1) {
-                    //lets add them to params since this is optional
-                    $params['additional_images'] = $messageFiles->slice(1)->map(fn ($file) => $file->url)->toArray();
-                }
+                // Always replaced: whoever starts the workflow can send this param, and nobody checked those pictures.
+                $params['additional_images'] = $messageFiles->slice(1)->map(fn ($file) => $file->url)->toArray();
 
                 try {
                     // Process image based on the model type
@@ -434,7 +439,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
         @unlink($tempFile);
 
         if (! $response->successful()) {
-            $endViaList = $params[‘via’] ?? [‘database’];
+            $endViaList = $params['via'] ?? ['database'];
             $errorProcessingImageNotification = new ImageProcessingPushNotification(
                 user: $entity->user,
                 entity: $entity,
@@ -608,6 +613,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
             $messageCopy['ai_image'] = $cdnImageUrl;
         }
         $entity->message = $messageCopy;
+        new DetachUncheckedFilesAction($entity, $this->checkedFileIds)->execute();
         $entity->is_public = 1;
         $entity->save();
 

@@ -24,6 +24,7 @@ use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
+use Kanvas\Users\Models\UsersAssociatedApps;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -45,11 +46,15 @@ final class VideoProcessingModerationTest extends TestCase
     private const string ENDPOINT = 'https://api.openai.com/v1/moderations';
 
     private mixed $previousOrderCredits = null;
+    private mixed $previousVideoApiUrl = null;
 
     protected function setUp(): void
     {
         parent::setUp();
 
+        $app = app(Apps::class);
+        $this->previousVideoApiUrl = $app->get('PROMPT_VIDEO_API_URL');
+        $app->set('PROMPT_VIDEO_API_URL', 'https://video-proxy.test');
         $this->previousOrderCredits = auth()->user()->get('order_credits');
         config(['ai.providers.openai.key' => 'test-openai-key']);
         Notification::fake();
@@ -62,6 +67,11 @@ final class VideoProcessingModerationTest extends TestCase
 
     protected function tearDown(): void
     {
+        $app = app(Apps::class);
+        $this->previousVideoApiUrl === null
+            ? $app->del('PROMPT_VIDEO_API_URL')
+            : $app->set('PROMPT_VIDEO_API_URL', $this->previousVideoApiUrl);
+
         $user = auth()->user();
         $this->previousOrderCredits === null
             ? $user->del('order_credits')
@@ -344,6 +354,47 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertStringContainsString('checked-input.png', $this->publishedThumbnail($prompt));
     }
 
+    public function testAPictureAttachedWhileTheVideoIsMadeIsNotPublishedWithIt(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        $prompt->addFileFromUrl('https://cdn.example.com/checked-input.png', 'input');
+        $checkedFileId = $prompt->getFiles()->sole()->filesystem_id;
+        $prompt->addFileFromUrl('https://cdn.example.com/added-while-rendering.png', 'image');
+
+        $this->completeVideo($prompt, checkedFiles: [$checkedFileId]);
+
+        $this->assertSame(1, (int) $prompt->fresh()->is_public);
+        $this->assertSame(
+            ['https://cdn.example.com/checked-input.png'],
+            $prompt->fresh()->getFiles()->pluck('url')->all()
+        );
+    }
+
+    public function testAJobQueuedByAnOlderVersionKeepsThePicturesOfItsPost(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        $prompt->addFileFromUrl('https://cdn.example.com/input.png', 'input');
+
+        $this->completeVideo($prompt, checkedFiles: null);
+
+        $this->assertSame(1, (int) $prompt->fresh()->is_public);
+        $this->assertSame('https://cdn.example.com/input.png', $prompt->fresh()->getFiles()->sole()->url);
+    }
+
+    public function testAVideoIsPublishedAndAnnouncedWhenItsAuthorsMessagesCannotBeCounted(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        UsersAssociatedApps::updating(fn (UsersAssociatedApps $profile) => $profile->isDirty('total_messages_count')
+            ? throw new RuntimeException('The database is down')
+            : null);
+
+        $this->completeVideo($prompt);
+
+        $this->assertSame('COMPLETED', $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame(1, (int) $prompt->fresh()->is_public);
+        Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
+    }
+
     public function testAVideoShorterThanTheThumbnailSecondIsPublishedWithAThumbnail(): void
     {
         $prompt = $this->approvedVideoPrompt();
@@ -444,10 +495,7 @@ final class VideoProcessingModerationTest extends TestCase
     public function testTwoJobsThatFindTheSameVideoFinishedPublishItOnce(): void
     {
         $prompt = $this->approvedVideoPrompt();
-        $this->fakeProvider(
-            ['status' => 'COMPLETED'],
-            ['data' => ['video' => ['url' => 'https://v3.fal.media/files/video.mp4']]]
-        );
+        $this->fakeProvider(...$this->finishedVideo());
         $otherJob = VideoProcessingService::claimLock(
             $prompt,
             IntegrationsEnum::PROMPT_MINE->value . '_video_processed_request-1'
@@ -463,6 +511,81 @@ final class VideoProcessingModerationTest extends TestCase
         VideoReviewAgent::assertNeverPrompted();
         $this->assertSame('IN_QUEUE', $prompt->fresh()->message['video_processing_status']);
         $this->assertSame(0, (int) $prompt->fresh()->is_public);
+    }
+
+    /**
+     * @param array<int, string> $chargedModels
+     */
+    #[TestWith([['fal-ai/veo3'], 2])]
+    #[TestWith([[], 1])]
+    public function testAVideoThatWasWithheldIsNeverPublishedByALaterRun(array $chargedModels, int $creditsLeft): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        $this->fakeProvider(['status' => 'FAILED', 'error' => 'The provider is full'], ...$this->finishedVideo());
+
+        $this->checkStatus($prompt, chargedModels: $chargedModels);
+        $this->checkStatus($prompt->fresh(), chargedModels: $chargedModels);
+
+        VideoReviewAgent::assertNeverPrompted();
+        $this->assertSame('FAILED', $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        $this->assertSame(
+            ['video' => ['fal-ai/veo3' => $creditsLeft]],
+            auth()->user()->fresh()->get('order_credits')
+        );
+    }
+
+    #[TestWith(['FAILED', 2])]
+    #[TestWith(['BLOCKED', 1])]
+    public function testADecisionThatCouldNotBeSavedIsCarriedOutByTheNextRun(string $status, int $creditsLeft): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        VideoReviewAgent::fake([$this->agentAnswer('reject', 'violence')])->preventStrayPrompts();
+        $status === 'FAILED'
+            ? $this->fakeProvider(['status' => 'FAILED', 'error' => 'The provider is full'], ...$this->finishedVideo())
+            : $this->fakeProvider(...$this->finishedVideo());
+        $isDown = true;
+        Message::saving(function (Message $message) use (&$isDown, $status): void {
+            if ($isDown && ($message->message['video_processing_status'] ?? null) === $status) {
+                throw new RuntimeException('The database is down');
+            }
+        });
+
+        try {
+            $this->checkStatus($prompt);
+            $this->fail('The first run must tell the queue that it failed');
+        } catch (RuntimeException $e) {
+            $this->assertSame('The database is down', $e->getMessage());
+        }
+
+        $isDown = false;
+        $this->checkStatus($prompt->fresh());
+
+        $this->assertSame($status, $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        $this->assertTrue($prompt->children()->first()->message[$status === 'FAILED' ? 'error' : 'nsfw_flag']);
+        $this->assertSame(
+            ['video' => ['fal-ai/veo3' => $creditsLeft]],
+            auth()->user()->fresh()->get('order_credits')
+        );
+    }
+
+    public function testAFailedCheckLeavesAVideoThatAnotherJobIsPublishing(): void
+    {
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+        Http::fake(['*/api/v2/video/*' => function () use ($prompt) {
+            $prompt->fresh()->set(IntegrationsEnum::PROMPT_MINE->value . '_video_processed_request-1', true);
+
+            return Http::response(['status' => 'FAILED', 'error' => 'The provider is full']);
+        }]);
+
+        $this->checkStatus($prompt);
+
+        $this->assertSame('IN_QUEUE', $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 1]], auth()->user()->fresh()->get('order_credits'));
     }
 
     public function testASecondRequestForTheSamePromptIsRefundedToo(): void
@@ -596,10 +719,30 @@ final class VideoProcessingModerationTest extends TestCase
         }]);
     }
 
-    private function checkStatus(Message $prompt, string $requestId = 'request-1'): void
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function finishedVideo(): array
     {
-        new VideoProcessingService($prompt, app(Apps::class))
-            ->checkVideoProcessingStatus($requestId, 'veo3', $this->chargedParams());
+        return [
+            ['status' => 'COMPLETED'],
+            ['data' => ['video' => ['url' => 'https://v3.fal.media/files/video.mp4']]],
+        ];
+    }
+
+    /**
+     * @param array<int, string> $chargedModels
+     */
+    private function checkStatus(
+        Message $prompt,
+        string $requestId = 'request-1',
+        array $chargedModels = ['fal-ai/veo3']
+    ): void {
+        new VideoProcessingService($prompt, app(Apps::class))->checkVideoProcessingStatus(
+            $requestId,
+            'veo3',
+            [VideoProcessingService::CHARGED_MODELS => $chargedModels]
+        );
     }
 
     /**
@@ -696,9 +839,9 @@ final class VideoProcessingModerationTest extends TestCase
 
     /**
      * @param array<int, string> $chargedModels
-     * @param array<int, int> $checkedFiles
+     * @param array<int, int>|null $checkedFiles null for a job that does not say which files were checked
      */
-    private function completeVideo(Message $prompt, array $chargedModels = [], array $checkedFiles = []): void
+    private function completeVideo(Message $prompt, array $chargedModels = [], ?array $checkedFiles = []): void
     {
         $service = new class ($prompt, app(Apps::class)) extends VideoProcessingService {
             public function complete(string $videoUrl, array $params): void
@@ -709,8 +852,8 @@ final class VideoProcessingModerationTest extends TestCase
 
         $service->complete('https://v3.fal.media/files/video.mp4', [
             VideoProcessingService::CHARGED_MODELS => $chargedModels,
-            VideoProcessingService::CHECKED_FILES => $checkedFiles,
             VideoProcessingService::REQUEST_ID => 'request-1',
+            ...($checkedFiles === null ? [] : [VideoProcessingService::CHECKED_FILES => $checkedFiles]),
         ]);
     }
 

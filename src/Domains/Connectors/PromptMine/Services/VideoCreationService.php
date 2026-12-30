@@ -21,10 +21,19 @@ class VideoCreationService
 
     public function execute(): array
     {
+        // The caller checked this one, and the refresh below can bring another.
+        $checkedPrompt = (string) ($this->entity->message['prompt'] ?? '');
         sleep($this->app->get('PROMPT_VIDEO_WAIT_TIME') ?? 10);
         $this->entity->refresh();
 
         $this->entity->setPrivate();
+
+        $processVideoAction = new ProcessVideoRequestAction($this->entity, $this->app, $checkedPrompt, $this->params ?? []);
+        $submittedRequest = $processVideoAction->submittedRequest();
+
+        if ($submittedRequest !== null) {
+            return $submittedRequest;
+        }
 
         $charge = new MessageOrderFulfillmentAction($this->entity);
 
@@ -32,7 +41,6 @@ class VideoCreationService
             $orderCredit = $charge->execute('video');
 
             // Use the ProcessVideoRequestAction for the core logic
-            $processVideoAction = new ProcessVideoRequestAction($this->entity, $this->app, $this->params);
             $result = $processVideoAction->execute();
 
             if (! ($result['result'] ?? false)) {
@@ -75,6 +83,7 @@ class VideoCreationService
             ];
         } catch (Exception $e) {
             $charge->refundDeducted();
+            $processVideoAction->forgetRequest();
 
             // report($e);
             return [

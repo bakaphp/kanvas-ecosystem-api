@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
+use Kanvas\Connectors\PromptMine\Actions\DetachUncheckedFilesAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
 use Kanvas\Connectors\PromptMine\DataTransferObject\VideoReview;
 use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
@@ -48,8 +49,10 @@ class VideoProcessingService
     private const int MINUTES_BETWEEN_CHECKS = 2;
     private const THUMBNAIL_FRAME_SECONDS = 5;
     private const int CLAIM_LOCK_SECONDS = 30;
+    private const int DECISION_WAIT_SECONDS = 5;
 
     private ?VideoReview $review = null;
+    private bool $hasClaimedVideo = false;
     private bool $hasTriedToPublish = false;
 
     public function __construct(
@@ -67,10 +70,11 @@ class VideoProcessingService
         array $params = []
     ): void {
         $params[self::REQUEST_ID] = $requestId;
-        $key = IntegrationsEnum::PROMPT_MINE->value . '_video_processed_' . $requestId;
+        $key = $this->decisionKey($params);
+        $decision = $this->entity->get($key);
 
         // Check if this video has already been processed
-        if ($this->entity->get($key)) {
+        if ($decision && ! is_array($decision)) {
             return;
         }
 
@@ -86,6 +90,12 @@ class VideoProcessingService
                 return;
             }
 
+            if (is_array($decision)) {
+                $this->carryOut($decision, $params);
+
+                return;
+            }
+
             //$this->validateImageLimit($this->entity, $params);
 
             // Poll for the result with retries
@@ -96,6 +106,7 @@ class VideoProcessingService
                     return;
                 }
 
+                $this->hasClaimedVideo = true;
                 // Process the completed video
                 $this->processCompletedVideo($result['video_url'], $requestId, $params);
             } elseif ($result['status'] === 'FAILED') {
@@ -424,12 +435,62 @@ class VideoProcessingService
         return Cache::lock("prompt-mine:video:{$message->getId()}:{$marker}", self::CLAIM_LOCK_SECONDS);
     }
 
+    private function decisionKey(array $params): string
+    {
+        return IntegrationsEnum::PROMPT_MINE->value . '_video_processed_' . ($params[self::REQUEST_ID] ?? '');
+    }
+
     private function withholdVideo(
         string $status,
         string $reason,
         string $notice,
         array $params
     ): void {
+        $decision = $this->decideToWithhold(['status' => $status, 'reason' => $reason, 'notice' => $notice], $params);
+
+        if ($decision !== null) {
+            $this->carryOut($decision, $params);
+        }
+    }
+
+    /**
+     * Kept before it is carried out: a later run of the job repeats it when it could not be saved, and can never
+     * publish a video that was refunded. The first decision stands, and null means another job is publishing it.
+     *
+     * @param array{status: string, reason: string, notice: string} $decision
+     *
+     * @return array{status: string, reason: string, notice: string}|null
+     */
+    private function decideToWithhold(array $decision, array $params): ?array
+    {
+        $key = $this->decisionKey($params);
+
+        return self::claimLock($this->entity, $key)->block(
+            self::DECISION_WAIT_SECONDS,
+            function () use ($key, $decision): ?array {
+                $taken = $this->entity->get($key);
+
+                if (is_array($taken)) {
+                    return $taken;
+                }
+
+                if ($taken && ! $this->hasClaimedVideo) {
+                    return null;
+                }
+
+                $this->entity->set($key, $decision);
+
+                return $decision;
+            }
+        );
+    }
+
+    /**
+     * @param array{status: string, reason: string, notice: string} $decision
+     */
+    private function carryOut(array $decision, array $params): void
+    {
+        ['status' => $status, 'reason' => $reason, 'notice' => $notice] = $decision;
         $isBlocked = $status === 'BLOCKED';
         $fields = $isBlocked
             ? ['nsfw_flag' => true, 'nsfw_reason' => $reason]
@@ -512,12 +573,17 @@ class VideoProcessingService
         }
 
         $totalDelivery = 0;
-        // The owner can attach another picture while the video is made, and nobody checked that one.
         $thumbnailImageUrl = $this->entity->getFiles()
             ->whereIn('filesystem_id', $params[self::CHECKED_FILES] ?? [])
             ->first() ?? $this->generateThumbnailFromVideo($fileSystemRecord->url);
         $cdnThumbnailUrl = $this->entity->app->get('cloud-cdn') . '/' . $thumbnailImageUrl->path;
         $cdnVideoUrl = $this->entity->app->get('cloud-cdn') . '/' . $fileSystemRecord->path;
+
+        // A job queued by an older version does not say which files were checked.
+        if (isset($params[self::CHECKED_FILES])) {
+            new DetachUncheckedFilesAction($this->entity, $params[self::CHECKED_FILES])->execute();
+        }
+
         $createNuggetMessage = $this->publish([
             'title' => trim($title),
             'type' => 'video-format',

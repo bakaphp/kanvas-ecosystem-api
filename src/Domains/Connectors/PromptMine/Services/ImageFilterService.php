@@ -15,6 +15,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
+use Kanvas\Connectors\PromptMine\Actions\DetachUncheckedFilesAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Notifications\ImageProcessingPushNotification;
@@ -40,6 +41,11 @@ class ImageFilterService
     protected ?string $apiUrl = null;
     protected ?string $openaiApiUrl = null;
     protected ?MessageOrderFulfillmentAction $charge = null;
+
+    /**
+     * @var array<int, int>
+     */
+    protected array $checkedFileIds = [];
     protected const int MAX_STATUS_CHECKS = 50;
     protected const int STATUS_CHECK_DELAY = 2;
 
@@ -125,15 +131,14 @@ class ImageFilterService
         $this->charge = new MessageOrderFulfillmentAction($this->entity);
         $this->charge->execute('image');
 
+        $this->checkedFileIds = $messageFiles->pluck('filesystem_id')->all();
         $fileUrl = $messageFiles->first()->url;
         $fileSystemRecord = null;
         $processedImageUrl = null;
         $requestId = null;
 
-        if ($messageFiles->count() > 1) {
-            //lets add them to params since this is optional
-            $this->params['additional_images'] = $messageFiles->slice(1)->map(fn ($file) => $file->url)->toArray();
-        }
+        // Always replaced: whoever starts the workflow can send this param, and nobody checked those pictures.
+        $this->params['additional_images'] = $messageFiles->slice(1)->map(fn ($file) => $file->url)->toArray();
 
         try {
             // Process image based on the model type
@@ -563,6 +568,7 @@ class ImageFilterService
             ];
         }
 
+        new DetachUncheckedFilesAction($entity, $this->checkedFileIds)->execute();
         $endViaList = $params['via'] ?? ['database'];
 
         try {

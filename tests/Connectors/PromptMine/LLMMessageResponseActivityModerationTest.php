@@ -187,56 +187,88 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         );
     }
 
-    #[TestWith([['fal-ai/veo3' => 2]])]
-    #[TestWith([['fal-ai/another-model' => 1]])]
-    public function testAVideoWhoseCheckCannotBeScheduledGivesBackOnlyWhatWasCharged(array $videoCredits): void
-    {
-        Http::fake([self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1'])]);
+    #[TestWith([true, ['fal-ai/veo3' => 2], ['fal-ai/veo3' => 1]])]
+    #[TestWith([true, ['fal-ai/another-model' => 1], ['fal-ai/another-model' => 1]])]
+    #[TestWith([false, ['fal-ai/veo3' => 2], ['fal-ai/veo3' => 1]])]
+    #[TestWith([false, ['fal-ai/another-model' => 1], ['fal-ai/another-model' => 1]])]
+    public function testAVideoWhoseCheckCannotBeScheduledIsRefundedAndTheNextRunSendsItAgain(
+        bool $isWorkflow,
+        array $videoCredits,
+        array $creditsAfterTheNextRun
+    ): void {
+        Queue::fake();
+        $this->fakeModeration(array_fill(0, 2, $this->moderationResult(sexual: false)), [
+            self::VIDEO_API_URL . '/*' => Http::sequence()
+                ->push(['request_id' => 'video-request-1'])
+                ->push(['request_id' => 'video-request-2']),
+        ]);
         $this->setCredits(['video' => $videoCredits]);
         $prompt = $this->createPromptMessage($this->videoPrompt('a giraffe walking through a city'), isPublic: 1);
-        $service = new class (app(Apps::class), $prompt, []) extends VideoCreationService {
-            protected function scheduleVideoProcessingCheck(
-                Message $entity,
-                AppInterface $app,
-                string $requestId,
-                string $videoModel,
-                array $params
-            ): void {
-                throw new RuntimeException('The queue is down');
-            }
-        };
 
-        $result = $service->execute();
-
-        $this->assertFalse($result['result']);
-        $this->assertStringContainsString('The queue is down', $result['message']);
-        $this->assertSame(['video' => $videoCredits], $this->credits());
-    }
-
-    #[TestWith([['fal-ai/veo3' => 2]])]
-    #[TestWith([['fal-ai/another-model' => 1]])]
-    public function testTheVideoWorkflowGivesBackOnlyWhatWasCharged(array $videoCredits): void
-    {
-        Http::fake([self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1'])]);
-        $this->setCredits(['video' => $videoCredits]);
-        $prompt = $this->createPromptMessage($this->videoPrompt('a giraffe walking through a city'), isPublic: 1);
-        $activity = new class (0, now()->toDateTimeString(), new StoredWorkflow(), []) extends PromptVideoFilterActivity {
-            protected function scheduleVideoProcessingCheck(
-                Message $entity,
-                AppInterface $app,
-                string $requestId,
-                string $videoModel,
-                array $params
-            ): void {
-                throw new RuntimeException('The queue is down');
-            }
-        };
-
-        $result = $this->runVideoWorkflow($activity, $prompt);
+        $result = $this->sendVideo($prompt, $isWorkflow, isQueueDown: true);
 
         $this->assertFalse($result['result'] ?? null, json_encode($result));
         $this->assertStringContainsString('The queue is down', $result['message']);
         $this->assertSame(['video' => $videoCredits], $this->credits());
+
+        $result = $this->sendVideo($prompt->fresh(), $isWorkflow);
+
+        $this->assertTrue($result['result'] ?? null, json_encode($result));
+        $this->assertSame('video-request-2', $prompt->fresh()->message['video_request_id']);
+        $this->assertCount(1, Queue::pushed(CallQueuedClosure::class));
+        $this->assertSame(['video' => $creditsAfterTheNextRun], $this->credits());
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testARepeatedRunNeitherSendsNorChargesTheVideoAgain(bool $isWorkflow): void
+    {
+        Queue::fake();
+        $this->fakeModeration(array_fill(0, 2, $this->moderationResult(sexual: false)), [
+            self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1']),
+        ]);
+        $this->setCredits(['video' => ['fal-ai/veo3' => 3]]);
+        $prompt = $this->createPromptMessage($this->videoPrompt('a giraffe walking through a city'), isPublic: 1);
+
+        $this->sendVideo($prompt, $isWorkflow);
+        $result = $this->sendVideo($prompt->fresh(), $isWorkflow);
+
+        $this->assertTrue($result['result'] ?? null, json_encode($result));
+        $this->assertSame('video-request-1', $result['request_id']);
+        $this->assertCount(1, Http::recorded($this->isSentToTheVideoProvider(...)));
+        $this->assertCount(1, Queue::pushed(CallQueuedClosure::class));
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], $this->credits());
+    }
+
+    #[TestWith([true, true])]
+    #[TestWith([false, true])]
+    #[TestWith([false, false])]
+    public function testAPromptChangedAfterItsCheckIsNotSent(bool $isWorkflow, bool $hasPicture): void
+    {
+        Queue::fake();
+        $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
+        $prompt = $this->createPromptMessage([
+            ...$this->videoPrompt('a giraffe walking through a city'),
+            'hasFiles' => $hasPicture,
+        ], isPublic: 1);
+        $prompt->addFileFromUrl('https://cdn.example.com/checked.png', 'image');
+        Http::fake([
+            self::MODERATION_ENDPOINT => function (Request $request) use ($prompt) {
+                if (is_string($request['input'])) {
+                    $stored = $prompt->fresh();
+                    $stored->message = [...$stored->message, 'prompt' => 'an explicit request'];
+                    $stored->saveQuietly();
+                }
+
+                return Http::response(['results' => [$this->moderationResult(sexual: false)]]);
+            },
+            self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1']),
+        ]);
+
+        $isWorkflow ? $this->sendVideo($prompt, isWorkflow: true) : $this->runActivity($prompt);
+
+        $sent = Http::recorded($this->isSentToTheVideoProvider(...))->sole()[0];
+        $this->assertSame('a giraffe walking through a city', $sent['prompt']);
     }
 
     public function testTheVideoWorkflowStopsABlockedPromptBeforeItIsCharged(): void
@@ -248,9 +280,8 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         );
         $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
         $prompt = $this->createPromptMessage($this->videoPrompt('an explicit request'), isPublic: 1);
-        $activity = new PromptVideoFilterActivity(0, now()->toDateTimeString(), new StoredWorkflow(), []);
 
-        $result = $this->runVideoWorkflow($activity, $prompt);
+        $result = $this->sendVideo($prompt, isWorkflow: true);
 
         $this->assertFalse($result['result'] ?? null, json_encode($result));
         $this->assertStringContainsString('Prompt flagged as NSFW', $result['message']);
@@ -283,12 +314,7 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
             self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1']),
         ]);
 
-        $result = $isWorkflow
-            ? $this->runVideoWorkflow(
-                new PromptVideoFilterActivity(0, now()->toDateTimeString(), new StoredWorkflow(), []),
-                $prompt
-            )
-            : new VideoCreationService(app(Apps::class), $prompt, [])->execute();
+        $result = $this->sendVideo($prompt, $isWorkflow);
 
         $this->assertTrue($result['result'] ?? null, json_encode($result));
         $this->assertSame('https://cdn.example.com/swapped.png', $prompt->getFiles()->first()->url);
@@ -538,6 +564,43 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         $this->assertSame(['image' => $imageCredits], $this->credits());
     }
 
+    public function testAPictureInTheParamsOfTheWorkflowIsNeverSentToTheProvider(): void
+    {
+        $this->fakeModeration(
+            [$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)],
+            [self::IMAGE_API_URL => Http::response(['error' => 'down'])]
+        );
+        $prompt = $this->filterPrompt();
+        $prompt->message = [
+            ...$prompt->message,
+            'ai_model' => ['key' => 'fal-ai', 'value' => 'fal-ai/flux', 'name' => 'Flux'],
+        ];
+        $prompt->saveQuietly();
+
+        $this->runActivity($prompt, params: ['additional_images' => ['https://cdn.example.com/unchecked.png']]);
+
+        $sent = Http::recorded(fn (Request $request): bool => $request->url() === self::IMAGE_API_URL)->sole()[0];
+        $this->assertSame('https://cdn.example.com/original.png', $sent['image_url']);
+    }
+
+    public function testAPictureAttachedWhileTheImageIsMadeIsNotPublishedWithIt(): void
+    {
+        $prompt = $this->filterPrompt();
+        $this->fakeModeration(array_fill(0, 3, $this->moderationResult(sexual: false)), [
+            self::IMAGE_OPENAI_API_URL => function () use ($prompt) {
+                $prompt->fresh()->addFileFromUrl('https://cdn.example.com/added-while-rendering.png', 'other');
+
+                return Http::response([['url' => 'https://cdn.example.com/filtered.png']]);
+            },
+        ]);
+
+        $result = $this->runActivity($prompt, params: ['email_template' => 'email', 'push_template' => 'push']);
+
+        $this->assertTrue($result['result'] ?? null, json_encode($result));
+        $this->assertSame(1, (int) $prompt->fresh()->is_public);
+        $this->assertSame('https://cdn.example.com/original.png', $prompt->fresh()->getFiles()->sole()->url);
+    }
+
     public function testAFilteredImageThatCouldNotBeCheckedIsPrivateAndRefundedOnce(): void
     {
         $this->fakeModeration(
@@ -673,7 +736,7 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
     /**
      * @return array<string, mixed>
      */
-    private function runActivity(Message $prompt, ?PromptClient $client = null): array
+    private function runActivity(Message $prompt, ?PromptClient $client = null, array $params = []): array
     {
         $app = app(Apps::class);
         $activity = $this->activity($client);
@@ -685,14 +748,25 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
             auth()->user()
         );
 
-        return $activity->execute($prompt, $app, []);
+        return $activity->execute($prompt, $app, $params);
+    }
+
+    private function isSentToTheVideoProvider(Request $request): bool
+    {
+        return str_starts_with($request->url(), self::VIDEO_API_URL);
     }
 
     /**
+     * The two ways in: the workflow activity, and the service behind the chat.
+     *
      * @return array<string, mixed>
      */
-    private function runVideoWorkflow(PromptVideoFilterActivity $activity, Message $prompt): array
+    private function sendVideo(Message $prompt, bool $isWorkflow, bool $isQueueDown = false): array
     {
+        if (! $isWorkflow) {
+            return $this->videoService($prompt, $isQueueDown)->execute();
+        }
+
         $app = app(Apps::class);
         $this->setIntegration(
             $app,
@@ -702,7 +776,45 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
             auth()->user()
         );
 
-        return $activity->execute($prompt, $app, []);
+        return $this->videoWorkflow($isQueueDown)->execute($prompt, $app, []);
+    }
+
+    private function videoService(Message $prompt, bool $isQueueDown): VideoCreationService
+    {
+        if (! $isQueueDown) {
+            return new VideoCreationService(app(Apps::class), $prompt, []);
+        }
+
+        return new class (app(Apps::class), $prompt, []) extends VideoCreationService {
+            protected function scheduleVideoProcessingCheck(
+                Message $entity,
+                AppInterface $app,
+                string $requestId,
+                string $videoModel,
+                array $params
+            ): void {
+                throw new RuntimeException('The queue is down');
+            }
+        };
+    }
+
+    private function videoWorkflow(bool $isQueueDown): PromptVideoFilterActivity
+    {
+        if (! $isQueueDown) {
+            return new PromptVideoFilterActivity(0, now()->toDateTimeString(), new StoredWorkflow(), []);
+        }
+
+        return new class (0, now()->toDateTimeString(), new StoredWorkflow(), []) extends PromptVideoFilterActivity {
+            protected function scheduleVideoProcessingCheck(
+                Message $entity,
+                AppInterface $app,
+                string $requestId,
+                string $videoModel,
+                array $params
+            ): void {
+                throw new RuntimeException('The queue is down');
+            }
+        };
     }
 
     /**
