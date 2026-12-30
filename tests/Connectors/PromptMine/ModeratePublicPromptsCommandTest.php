@@ -161,6 +161,76 @@ final class ModeratePublicPromptsCommandTest extends TestCase
         $this->assertArrayNotHasKey('nsfw_flag', $root->fresh()->message, 'Nothing of the original was public');
     }
 
+    public function testAScanByDateFindsAPublicRemixUnderMessagesTheirAuthorDeleted(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => self::EXPLICIT_TEXT]);
+        $reply = $this->createPromptMessage(['prompt' => 'a follow-up'], parentId: $root->getId());
+        $remix = $this->createPromptMessage(['prompt' => self::EXPLICIT_TEXT], parentId: $reply->getId());
+        Message::where('id', $remix->getId())->update(['users_id' => Users::factory()->create()->getId()]);
+        Message::where('id', $root->getId())->update(['created_at' => '2037-02-01 10:00:00']);
+        Message::whereIn('id', [$root->getId(), $reply->getId()])->delete();
+
+        $this->artisan(self::COMMAND, [
+            'app_id' => app(Apps::class)->getId(),
+            '--since' => '2037-02-01',
+            '--apply' => true,
+        ])->assertSuccessful();
+
+        $this->assertSame(0, (int) $remix->fresh()->is_public);
+        $deleted = Message::withTrashed()->findOrFail($root->getId());
+        $this->assertTrue($deleted->is_deleted);
+        $this->assertArrayNotHasKey('nsfw_flag', $deleted->message, 'A deleted message is not touched');
+    }
+
+    public function testAMessageWhoseJsonWasEncodedTwiceIsCheckedAndKeepsItsContent(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => 'placeholder']);
+        $body = json_encode(json_encode(['prompt' => self::EXPLICIT_TEXT, 'title' => 'Señal "uno"']));
+        Message::where('id', $root->getId())->toBase()->update(['message' => $body]);
+
+        $this->runCommand($root, apply: true);
+
+        $this->assertSame(0, (int) $root->fresh()->is_public);
+        $this->assertSame(
+            ['prompt' => self::EXPLICIT_TEXT, 'title' => 'Señal "uno"', 'nsfw_flag' => true],
+            $root->fresh()->message
+        );
+    }
+
+    public function testAPlainTextMessageIsCheckedAndKeepsItsText(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => 'placeholder']);
+        Message::where('id', $root->getId())->toBase()->update(['message' => json_encode(self::EXPLICIT_TEXT)]);
+
+        $this->runCommand($root, apply: true);
+
+        $this->assertSame(0, (int) $root->fresh()->is_public);
+        $this->assertSame(self::EXPLICIT_TEXT, $root->fresh()->message);
+    }
+
+    public function testARunThatStoppedBeforeRenewingTheOriginalIsCompletedByTheNextOne(): void
+    {
+        $this->fakeModeration();
+        Queue::fake();
+        $root = $this->createPromptMessage(['prompt' => 'tell me a story']);
+        $remix = $this->createPromptMessage(
+            ['prompt' => self::EXPLICIT_TEXT, 'nsfw_flag' => true],
+            isPublic: 0,
+            parentId: $root->getId()
+        );
+        Message::where('id', $remix->getId())->update(['users_id' => Users::factory()->create()->getId()]);
+        $this->startSearchJobs();
+
+        $this->runCommand($root);
+        $this->assertSame(0, $this->searchJobsFor($root), 'A dry run changes nothing');
+
+        $this->runCommand($root, apply: true);
+        $this->assertSame(1, $this->searchJobsFor($root));
+    }
+
     public function testHidingARemixRenewsTheSearchRecordOfTheOriginal(): void
     {
         $this->fakeModeration();
@@ -168,14 +238,11 @@ final class ModeratePublicPromptsCommandTest extends TestCase
         $root = $this->createPromptMessage(['prompt' => 'tell me a story']);
         $remix = $this->createPromptMessage(['prompt' => self::EXPLICIT_TEXT], parentId: $root->getId());
         Message::where('id', $remix->getId())->update(['users_id' => Users::factory()->create()->getId()]);
-        // The jobs of these saves have started, or a new one for the same record would not be queued.
-        $lock = new UniqueLock(app(Cache::class));
-        Queue::pushed(TenantAwareMakeSearchable::class)->each(fn ($job) => $lock->release($job));
-        $jobsBefore = $this->searchJobsFor($root);
+        $this->startSearchJobs();
 
         $this->runCommand($root, apply: true);
 
-        $this->assertSame($jobsBefore + 1, $this->searchJobsFor($root));
+        $this->assertSame(1, $this->searchJobsFor($root));
     }
 
     public function testAFailedTakedownLeavesTheRootPublicSoTheNextScanFindsIt(): void
@@ -220,6 +287,16 @@ final class ModeratePublicPromptsCommandTest extends TestCase
 
         $this->assertSame(1, (int) Message::where('id', $root->getId())->value('is_public'));
         Http::assertNothingSent();
+    }
+
+    /**
+     * A new search job for the same record is not queued until the last one starts, so the ones so far have to.
+     */
+    private function startSearchJobs(): void
+    {
+        $lock = new UniqueLock(app(Cache::class));
+        Queue::pushed(TenantAwareMakeSearchable::class)->each(fn ($job) => $lock->release($job));
+        Queue::fake();
     }
 
     private function searchJobsFor(Message $message): int

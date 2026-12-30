@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Connectors\PromptMine;
 
 use Baka\Http\SafeUrlFetcher;
+use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
@@ -53,36 +54,44 @@ class ModeratePublicPromptsCommand extends Command
         $flagged = 0;
         $unavailable = 0;
 
-        // A private root can still have public replies, so postsIn() is what looks at is_public.
-        $query = Message::fromApp($app)->where('is_deleted', 0);
+        // A private or deleted root can still have public replies, so postsIn() is what looks at each message.
+        $query = Message::withTrashed()->fromApp($app);
         $query = $ids !== []
             ? $query->whereIn('id', $ids)
             : $query->where(fn ($root) => $root->whereNull('parent_id')->orWhere('parent_id', 0))
                 ->where('created_at', '>=', Carbon::parse($since)->startOfDay());
 
         $query->orderBy('id')->chunkById(100, function ($messages) use ($moderation, $apply, &$flagged, &$unavailable) {
-            foreach ($messages->flatMap($this->postsIn(...)) as $post) {
-                $ids = $post->implode('id', ', ');
-                $verdict = $this->moderatePost($post, $moderation);
+            foreach ($messages as $root) {
+                $thread = $this->threadOf($root);
 
-                if ($verdict === ModerationVerdictEnum::UNAVAILABLE) {
-                    $unavailable++;
-                    $this->warn("{$ids}: moderation unavailable, left as is");
+                foreach ($this->postsIn($thread) as $post) {
+                    $ids = $post->implode('id', ', ');
+                    $verdict = $this->moderatePost($post, $moderation);
 
-                    continue;
+                    if ($verdict === ModerationVerdictEnum::UNAVAILABLE) {
+                        $unavailable++;
+                        $this->warn("{$ids}: moderation unavailable, left as is");
+
+                        continue;
+                    }
+
+                    if (! $verdict->isBlocked()) {
+                        continue;
+                    }
+
+                    $flagged++;
+
+                    if ($apply) {
+                        $this->takeDown($post);
+                    }
+
+                    $this->line("{$ids}: flagged" . ($apply ? ', made private' : ''));
                 }
-
-                if (! $verdict->isBlocked()) {
-                    continue;
-                }
-
-                $flagged++;
 
                 if ($apply) {
-                    $this->takeDown($post);
+                    $this->renewParentsOfHiddenReplies($thread);
                 }
-
-                $this->line("{$ids}: flagged" . ($apply ? ', made private' : ''));
             }
         });
 
@@ -92,25 +101,40 @@ class ModeratePublicPromptsCommand extends Command
     }
 
     /**
-     * A remix sits under the prompt it copies, whoever made it. Each author's messages are one post, so a
-     * bad remix never hides the original. Walked by parent, because an old message can have no tree path.
+     * Walked by parent, because an old message can have no tree path. Deleted messages are part of the walk:
+     * the remix another author made of one stays public.
      *
-     * @return Collection<int, Collection<int, Message>>
+     * @return Collection<int, Message>
      */
-    private function postsIn(Message $root): Collection
+    private function threadOf(Message $root): Collection
     {
         $level = new Collection([$root]);
         $messages = new Collection();
 
         while ($level->isNotEmpty()) {
             $messages = $messages->concat($level);
-            $level = Message::where('apps_id', $root->apps_id)
+            $level = Message::withTrashed()
+                ->where('apps_id', $root->apps_id)
                 ->whereIn('parent_id', $level->modelKeys())
                 ->whereNotIn('id', $messages->modelKeys())
                 ->get();
         }
 
-        return $messages->groupBy('users_id')
+        return $messages;
+    }
+
+    /**
+     * A remix sits under the prompt it copies, whoever made it. Each author's messages are one post, so a
+     * bad remix never hides the original.
+     *
+     * @param Collection<int, Message> $thread
+     *
+     * @return Collection<int, Collection<int, Message>>
+     */
+    private function postsIn(Collection $thread): Collection
+    {
+        return $thread->where('is_deleted', false)
+            ->groupBy('users_id')
             ->filter(fn (Collection $post): bool => $post->contains('is_public', 1))
             ->values();
     }
@@ -145,9 +169,19 @@ class ModeratePublicPromptsCommand extends Command
     private function takeDown(Collection $post): void
     {
         $post->first()->getConnection()->transaction(fn () => $post->each($this->makePrivate(...)));
+    }
 
-        // The search record of a prompt holds a copy of its replies, and saving a reply does not renew it.
-        Message::whereIn('id', $post->pluck('parent_id')->filter()->diff($post->modelKeys()))
+    /**
+     * The search record of a prompt holds a copy of its replies, and saving a reply does not renew it. Replies
+     * hidden by an earlier run count too, so a run that stopped before this step is completed by the next one.
+     *
+     * @param Collection<int, Message> $thread
+     */
+    private function renewParentsOfHiddenReplies(Collection $thread): void
+    {
+        $hiddenReplies = $thread->filter($this->isHiddenReply(...));
+
+        Message::whereIn('id', $hiddenReplies->pluck('parent_id')->filter()->unique())
             ->get()
             ->filter(fn (Message $parent): bool => $parent->shouldBeSearchable())
             ->each(fn (Message $parent) => $parent->searchable());
@@ -155,9 +189,22 @@ class ModeratePublicPromptsCommand extends Command
 
     private function makePrivate(Message $message): void
     {
+        $body = $this->messageBody($message);
         $message->is_public = 0;
-        $message->message = [...$this->messageData($message), 'nsfw_flag' => true];
+
+        // A plain text has no place for the flag, and it must not be lost.
+        if (is_array($body)) {
+            $message->message = [...$body, 'nsfw_flag' => true];
+        }
+
         $message->saveOrFail();
+    }
+
+    private function isHiddenReply(Message $message): bool
+    {
+        $body = $this->messageBody($message);
+
+        return (int) $message->is_public === 0 && (! is_array($body) || ($body['nsfw_flag'] ?? false) === true);
     }
 
     private function moderateUrl(string $url, GeneratedContentModerationService $moderation): ModerationVerdictEnum
@@ -221,6 +268,16 @@ class ModeratePublicPromptsCommand extends Command
 
     private function messageData(Message $message): array
     {
-        return is_array($message->message) ? $message->message : [];
+        $body = $this->messageBody($message);
+
+        return is_array($body) ? $body : ['prompt' => $body];
+    }
+
+    /**
+     * Some old messages hold their JSON encoded twice, and the cast decodes it once.
+     */
+    private function messageBody(Message $message): mixed
+    {
+        return Str::jsonToArray($message->message);
     }
 }
