@@ -46,7 +46,7 @@ class UpdateLeadAction
 
             $people = PeoplesRepository::getById($this->leadData->people_id, $company);
 
-            if ($this->leadData->status_id !== null) {
+            if ($this->leadData->status_id) {
                 $leadStatus = LeadStatus::getVisibleById($this->leadData->status_id, $this->lead->app, $company);
             }
 
