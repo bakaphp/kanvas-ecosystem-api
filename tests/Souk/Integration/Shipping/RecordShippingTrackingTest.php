@@ -184,6 +184,71 @@ final class RecordShippingTrackingTest extends TestCase
         );
     }
 
+    public function testAnUnmappedScanDoesNotBlockAnEarlierMappedEvent(): void
+    {
+        $detail = $this->detail();
+        $this->book($detail);
+        $this->event(
+            $detail,
+            null,
+            'XX',
+            '2026-12-05 10:00:00',
+        );
+
+        $this->event(
+            $detail,
+            ShippingStatusEnum::DELIVERED,
+            'OK',
+            '2026-12-04 15:30:00',
+        );
+
+        $detail->refresh();
+        $this->assertSame(ShippingStatusEnum::DELIVERED, $detail->status);
+        $this->assertSame('2026-12-04 15:30:00', $detail->delivered_at->toDateTimeString());
+    }
+
+    public function testALateCallbackDoesNotReopenADeliveredShipment(): void
+    {
+        $detail = $this->detail();
+        $this->event(
+            $detail,
+            ShippingStatusEnum::DELIVERED,
+            '2',
+            '2026-12-04 15:30:00',
+        );
+
+        $this->event(
+            $detail,
+            ShippingStatusEnum::IN_TRANSIT,
+            '1',
+            '2026-12-04 15:31:00',
+        );
+
+        $detail->refresh();
+        $this->assertSame(ShippingStatusEnum::DELIVERED, $detail->status);
+        $this->assertCount(2, $detail->events);
+    }
+
+    public function testADeliveredShipmentCanStillBeReturned(): void
+    {
+        $detail = $this->detail();
+        $this->event(
+            $detail,
+            ShippingStatusEnum::DELIVERED,
+            'OK',
+            '2026-12-04 15:30:00',
+        );
+
+        $this->event(
+            $detail,
+            ShippingStatusEnum::RETURNED,
+            'RT',
+            '2026-12-06 09:00:00',
+        );
+
+        $this->assertSame(ShippingStatusEnum::RETURNED, $detail->refresh()->status);
+    }
+
     public function testResolvingReusesTheRowOfTheSameProviderAndCreatesOneWhenTheOrderHasNone(): void
     {
         $order = $this->deliveryOrder($this->company, 'verifying', ['shipping_price_gross_amount' => 55.0, 'currency' => 'DOP']);

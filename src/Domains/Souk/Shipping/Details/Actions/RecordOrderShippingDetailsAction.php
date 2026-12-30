@@ -7,6 +7,7 @@ namespace Kanvas\Souk\Shipping\Details\Actions;
 use Baka\Support\Money;
 use Baka\Support\Str;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Shipping\Details\Concerns\LocksOrderShipping;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
@@ -15,6 +16,8 @@ use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 
 class RecordOrderShippingDetailsAction
 {
+    use LocksOrderShipping;
+
     public function __construct(protected Order $order, protected array $shipping, protected float $customerAmount)
     {
     }
@@ -36,6 +39,11 @@ class RecordOrderShippingDetailsAction
             return null;
         }
 
+        return $this->whileOrderIsLocked($this->order, fn (): OrderShippingDetail => $this->findOrCreate($provider));
+    }
+
+    private function findOrCreate(string $provider): OrderShippingDetail
+    {
         return OrderShippingDetail::query()->firstOrCreate(
             [
                 'orders_id' => $this->order->getId(),

@@ -50,6 +50,11 @@ class ShippingTier extends BaseModel
         return $this->hasMany(ShippingTierOffer::class, 'shipping_tiers_id');
     }
 
+    public function lockOffers(): void
+    {
+        self::query()->whereKey($this->getId())->lockForUpdate()->first(['id']);
+    }
+
     public static function companyShipsByTier(int $appsId, int $companiesId): bool
     {
         return self::query()

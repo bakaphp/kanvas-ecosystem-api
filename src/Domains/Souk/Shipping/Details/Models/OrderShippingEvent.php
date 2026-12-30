@@ -34,6 +34,7 @@ class OrderShippingEvent extends Model
     {
         return [
             'status' => ShippingStatusEnum::class,
+            'is_mapped' => 'boolean',
             'occurred_at' => 'datetime',
         ];
     }

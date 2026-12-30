@@ -11,8 +11,10 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Dhl\Actions\CreateDhlShipmentAction;
 use Kanvas\Connectors\Dhl\Actions\SyncDhlTrackingAction;
+use Kanvas\Connectors\Dhl\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Dhl\Enums\DhlTrackingEventEnum;
 use Kanvas\Regions\Models\Regions;
+use Kanvas\Souk\Orders\Activities\NotifyDeliveryOrderStatusActivity;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
@@ -202,6 +204,7 @@ final class DhlShippingDetailsTest extends TestCase
     public function testAnOrderQuotedBeforeTheDetailsExistedGetsItsRowFromThePoller(): void
     {
         $order = $this->dispatchedOrder('4444444444');
+        $order->set(NotifyDeliveryOrderStatusActivity::TRACKING_URL_FIELD, 'https://dhl.test/4444444444');
         $this->fakeTracking('4444444444', [$this->dhlEvent(
             'NH',
             '2026-11-11',
@@ -215,7 +218,29 @@ final class DhlShippingDetailsTest extends TestCase
         $this->assertSame('dhl:n', $detail->shipping_service);
         $this->assertSame('842.50', $detail->carrier_amount);
         $this->assertSame('4444444444', $detail->tracking_number);
+        $this->assertSame('https://dhl.test/4444444444', $detail->tracking_url);
         $this->assertSame(ShippingStatusEnum::EXCEPTION, $detail->status);
+    }
+
+    public function testADeliveredOrderWhoseShipmentMissedTheLastEventIsRepairedFromTheStoredTracking(): void
+    {
+        $order = $this->dhlOrder($this->company, 'delivered', [
+            'tracking_client_id' => '6666666666',
+            'shipped_date' => now()->toDateTimeString(),
+            'currency' => 'DOP',
+        ]);
+        $quoted = $this->quotedRow($order);
+        $order->set(CustomFieldEnum::EPOD_STORED_AT->value, now()->toIso8601String());
+        $order->set(CustomFieldEnum::TRACKING->value, [
+            'shipmentTrackingNumber' => '6666666666',
+            'events' => [$this->dhlEvent('OK', '2026-11-11', '14:30:00')],
+        ]);
+        Http::fake();
+
+        $this->sync();
+
+        $this->assertSame(ShippingStatusEnum::DELIVERED, $quoted->refresh()->status);
+        Http::assertNothingSent();
     }
 
     public function testAnOrderWithoutAQuoteGetsADefaultRowFromThePoller(): void

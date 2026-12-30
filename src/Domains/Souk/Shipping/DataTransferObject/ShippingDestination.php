@@ -29,10 +29,11 @@ class ShippingDestination extends Data
         );
     }
 
-    public static function forAddress(Address $address, string $fallbackCountryCode): self
+    public static function forAddress(Address $address, string $fallbackCountryCode, ?int $countryId = null): self
     {
         $country = Str::trimToNull($address->country);
-        $countryCode = $country === null
+        $countryCode = $countryId === null ? null : Countries::find($countryId)?->code;
+        $countryCode ??= $country === null
             ? $fallbackCountryCode
             : (Countries::findByCodeOrName($country)?->code ?? $country);
 

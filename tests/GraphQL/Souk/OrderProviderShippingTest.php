@@ -98,6 +98,31 @@ class OrderProviderShippingTest extends ShippingOrderBase
         $this->assertEquals($checkoutAmount, $order->metadata['shipping']['quoted_amount']);
     }
 
+    public function testShippingIsRepricedForACheckoutAddressThatOnlySendsTheCountryId(): void
+    {
+        $spain = Countries::firstOrCreate(['code' => 'es'], ['name' => 'Spain']);
+        $this->addToCart()->assertSuccessful();
+        $this->applyShippingQuote()->assertSuccessful();
+        $checkoutAmount = $this->shippingQuotes('ES')['ems']['amount'];
+
+        $order = $this->orderFromResponse($this->placeOrderFromCart(address: ['country_id' => $spain->getKey()]));
+
+        $this->assertEquals($checkoutAmount, (float) $order->shipping_price_net_amount);
+    }
+
+    public function testShippingSentByTheShopperIsDroppedFromAnOrderWithoutAQuote(): void
+    {
+        $this->addToCart()->assertSuccessful();
+
+        $order = $this->orderFromResponse($this->placeOrderFromCart([
+            'keep' => 'me',
+            'shipping' => ['provider' => 'dhl', 'quoted_amount' => 1, 'quoted_at' => '2026-12-01T00:00:00Z'],
+        ]));
+
+        $this->assertSame('me', $order->metadata['keep']);
+        $this->assertArrayNotHasKey('shipping', $order->metadata);
+    }
+
     public function testOrderCreationFailsWhenTheServiceDoesNotServeTheCheckoutAddress(): void
     {
         $unserved = Countries::firstOrCreate(['code' => 'va'], ['name' => 'Vatican City']);

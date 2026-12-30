@@ -400,6 +400,10 @@ class ShippingTierCrudTest extends TestCase
             'reference weight over the column' => [['reference_weight' => 100000], 'reference_weight must be greater than zero'],
             'carrier with a markup' => [['markup_percent' => 5], 'Markups do not apply to carrier'],
             'carrier with prices' => [['prices' => [['currency' => 'DOP', 'amount' => 1]]], 'Fixed prices do not apply'],
+            'markup with more decimals than are stored' => [
+                ['pricing_mode' => 'CARRIER_PLUS', 'markup_percent' => 10.1234],
+                'markup_percent must be between',
+            ],
             'carrier plus without markup' => [['pricing_mode' => 'CARRIER_PLUS'], 'needs markup_percent, markup_amount or both'],
             'carrier plus negative percent' => [
                 ['pricing_mode' => 'CARRIER_PLUS', 'markup_percent' => -1],

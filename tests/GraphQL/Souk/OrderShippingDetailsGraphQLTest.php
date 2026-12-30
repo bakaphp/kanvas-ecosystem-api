@@ -7,6 +7,7 @@ namespace Tests\GraphQL\Souk;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Souk\Orders\Models\Order;
@@ -14,6 +15,7 @@ use Kanvas\Souk\Shipping\Details\Actions\RecordShippingBookingAction;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingEventAction;
 use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
+use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\Souk\Concerns\CreatesDeliveryOrder;
 use Tests\TestCase;
 use Tests\Traits\ReadsOnboardingGraphQL;
@@ -109,22 +111,35 @@ final class OrderShippingDetailsGraphQLTest extends TestCase
     {
         $order = $this->orderOfTheUserCompany();
         $this->shipment($order);
+        $this->assertTrue(auth()->user()->isAdmin());
 
-        $response = $this->graphQL('
-            query($id: Mixed) {
-                orders(where: { column: ID, operator: EQ, value: $id }) {
-                    data { shipping_details { carrier_amount carrier_charge } }
-                }
-            }', ['id' => $order->getId()]);
+        $shipment = $this->shipmentCosts($order);
 
-        $shipment = $this->graphQLData($response, 'orders')['data'][0]['shipping_details'][0];
-        $isAdmin = auth()->user()->isAdmin();
-        $this->assertSame($isAdmin ? 100.0 : null, $this->decimalOrNull($shipment['carrier_amount']));
-        $this->assertSame($isAdmin ? 95.5 : null, $this->decimalOrNull($shipment['carrier_charge']));
+        $this->assertSame(100.0, (float) $shipment['carrier_amount']);
+        $this->assertSame(95.5, (float) $shipment['carrier_charge']);
+    }
+
+    public function testAShopperNeverSeesTheShipmentCost(): void
+    {
+        $shopper = $this->createUser();
+        Bouncer::sync($shopper)->roles([RolesEnums::USER->value]);
+        Bouncer::refreshFor($shopper);
+        $this->assertFalse($shopper->isAdmin());
+        $order = $this->deliveryOrder($shopper->getCurrentCompany(), 'verifying', ['currency' => 'DOP']);
+        $order->users_id = $shopper->getId();
+        $order->saveQuietly();
+        $this->shipment($order);
+        $this->actingAs($shopper, 'api');
+
+        $shipment = $this->shipmentCosts($order);
+
+        $this->assertNull($shipment['carrier_amount']);
+        $this->assertNull($shipment['carrier_charge']);
     }
 
     public function testTheMarginReportAnswersForTheUserCompanyOnly(): void
     {
+        $this->travelTo(Carbon::parse('2026-12-15 12:00:00'));
         $order = $this->orderOfTheUserCompany();
         $this->shipment($order);
         $otherOrder = $this->deliveryOrder(
@@ -148,7 +163,19 @@ final class OrderShippingDetailsGraphQLTest extends TestCase
         $this->assertSame(110.0, (float) $rows[0]['customer_total']);
         $this->assertSame(100.0, (float) $rows[0]['carrier_total']);
         $this->assertSame(10.0, (float) $rows[0]['margin']);
-        $this->assertSame(Carbon::now()->format('Y-m'), $rows[0]['month']);
+        $this->assertSame('2026-12', $rows[0]['month']);
+    }
+
+    private function shipmentCosts(Order $order): array
+    {
+        $response = $this->graphQL('
+            query($id: Mixed) {
+                orders(where: { column: ID, operator: EQ, value: $id }) {
+                    data { shipping_details { carrier_amount carrier_charge } }
+                }
+            }', ['id' => $order->getId()]);
+
+        return $this->graphQLData($response, 'orders')['data'][0]['shipping_details'][0];
     }
 
     private function orderIds(TestResponse $response): array
@@ -191,10 +218,5 @@ final class OrderShippingDetailsGraphQLTest extends TestCase
         )->execute();
 
         return $detail;
-    }
-
-    private function decimalOrNull(mixed $value): ?float
-    {
-        return $value === null ? null : (float) $value;
     }
 }

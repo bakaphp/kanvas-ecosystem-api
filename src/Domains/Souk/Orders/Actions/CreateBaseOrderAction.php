@@ -373,12 +373,13 @@ class CreateBaseOrderAction
     {
         $metadata = $this->request['input']['metadata'] ?? [];
 
+        $parsed = Str::jsonToArray($metadata);
+
         if ($providerShipping === []) {
-            return $metadata;
+            return is_array($parsed) && isset($parsed['shipping']) ? Arr::except($parsed, 'shipping') : $metadata;
         }
 
-        $metadata = Str::jsonToArray($metadata);
-        $metadata = is_array($metadata) ? $metadata : [];
+        $metadata = is_array($parsed) ? $parsed : [];
         $metadata['shipping'] = ShippingConditionEnum::withoutTierCost([
             ShippingConditionEnum::PROVIDER->value => $providerShipping[ShippingConditionEnum::PROVIDER->value],
             ShippingConditionEnum::SERVICE->value => $providerShipping[ShippingConditionEnum::SERVICE->value] ?? null,
@@ -514,7 +515,13 @@ class CreateBaseOrderAction
         $selection = RequoteCartShippingAction::providerSelection($this->cart);
         $quoted = $selection[ShippingConditionEnum::DESTINATION->value] ?? [];
 
-        return ShippingDestination::forAddress($this->shippingAddress, (string) ($quoted['country'] ?? ''));
+        $countryId = $this->request['input']['shipping_address']['country_id'] ?? null;
+
+        return ShippingDestination::forAddress(
+            $this->shippingAddress,
+            (string) ($quoted['country'] ?? ''),
+            empty($countryId) ? null : (int) $countryId
+        );
     }
 
     private function couponFreedShipping(string $discountCode): bool

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Shipping\Tiers\Actions;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTier as ShippingTierData;
 use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
@@ -15,6 +16,12 @@ class UpdateShippingTierAction
     }
 
     public function execute(): ShippingTier
+    {
+        return Cache::lock(ValidateShippingTierAction::lockKey($this->data), 10)
+            ->block(5, fn (): ShippingTier => $this->update());
+    }
+
+    private function update(): ShippingTier
     {
         new ValidateShippingTierAction($this->data, $this->tier)->execute();
 

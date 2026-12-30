@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\Dhl\Actions;
 
 use Baka\Contracts\AppInterface;
 use Baka\Support\Str;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Companies\Models\Companies;
@@ -19,6 +20,8 @@ use Kanvas\Souk\Orders\Enums\DeliveryOrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\Details\Actions\RecordShippingEventAction;
 use Kanvas\Souk\Shipping\Details\Actions\ResolveOrderShippingDetailAction;
+use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
+use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 use Throwable;
 
 class SyncDhlTrackingAction
@@ -44,6 +47,10 @@ class SyncDhlTrackingAction
 
         foreach ($dispatched->chunk(self::NUMBERS_PER_CALL) as $chunk) {
             $this->syncChunk($chunk->keyBy('tracking_client_id'), $summary);
+        }
+
+        foreach ($this->finishedWithPendingShipping() as $order) {
+            $this->recordShippingEvents($order, $this->storedEvents($order));
         }
 
         foreach ($this->deliveredWithoutEpod() as $order) {
@@ -96,7 +103,7 @@ class SyncDhlTrackingAction
             foreach ($dated as $event) {
                 new RecordShippingEventAction(
                     detail: $detail,
-                    status: DhlTrackingEventEnum::tryFrom((string) ($event['typeCode'] ?? ''))?->shippingStatus(),
+                    status: $this->shippingStatusOf($event),
                     rawCode: (string) ($event['typeCode'] ?? ''),
                     description: Str::trimToNull($event['description'] ?? null),
                     location: Str::trimToNull($event['serviceArea'][0]['description'] ?? null),
@@ -156,6 +163,35 @@ class SyncDhlTrackingAction
         $order->set(CustomFieldEnum::EPOD_STORED_AT->value, Carbon::now()->toIso8601String());
 
         return true;
+    }
+
+    private function finishedWithPendingShipping(): Collection
+    {
+        $finished = [
+            ...$this->ordersIn(DeliveryOrderStatusEnum::DELIVERED),
+            ...$this->ordersIn(DeliveryOrderStatusEnum::RETURNED),
+        ];
+
+        return EloquentCollection::make($finished)
+            ->load('shippingDetails')
+            ->reject(fn (Order $order): bool => $order->shippingDetails->contains(
+                fn (OrderShippingDetail $detail): bool => $detail->status->isFinal()
+            ))
+            ->filter(fn (Order $order): bool => collect($this->storedEvents($order))->contains(
+                fn (array $event): bool => $this->shippingStatusOf($event)?->isFinal() === true
+            ));
+    }
+
+    private function storedEvents(Order $order): array
+    {
+        $shipment = Str::jsonToArray($order->get(CustomFieldEnum::TRACKING->value));
+
+        return is_array($shipment) ? ($shipment['events'] ?? []) : [];
+    }
+
+    private function shippingStatusOf(array $event): ?ShippingStatusEnum
+    {
+        return DhlTrackingEventEnum::tryFrom((string) ($event['typeCode'] ?? ''))?->shippingStatus();
     }
 
     private function deliveredWithoutEpod(): Collection

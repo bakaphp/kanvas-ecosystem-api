@@ -41,6 +41,7 @@ return new class () extends Migration {
             $table->bigIncrements('id');
             $table->unsignedBigInteger('order_shipping_details_id');
             $table->string('status', 32);
+            $table->boolean('is_mapped')->default(1);
             $table->string('raw_code', 64)->nullable();
             $table->string('description', 512)->nullable();
             $table->string('location', 255)->nullable();

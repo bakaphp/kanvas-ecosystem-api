@@ -16,9 +16,10 @@ class CreateShippingTierOfferAction
 
     public function execute(): ShippingTierOffer
     {
-        new ValidateShippingTierOfferAction($this->data)->execute();
-
         $offer = DB::connection('commerce')->transaction(function (): ShippingTierOffer {
+            $this->data->tier->lockOffers();
+            new ValidateShippingTierOfferAction($this->data)->execute();
+
             $offer = new ShippingTierOffer();
             $offer->apps_id = $this->data->app->getId();
             $offer->companies_id = $this->data->company->getId();

@@ -24,15 +24,19 @@ class RecordShippingEventAction
 
     public function execute(): ?OrderShippingEvent
     {
-        if ($this->alreadyRecorded()) {
-            return null;
-        }
+        return DB::connection('commerce')->transaction(function (): ?OrderShippingEvent {
+            OrderShippingDetail::query()->whereKey($this->detail->getId())->lockForUpdate()->first();
+            $this->detail->refresh();
 
-        return DB::connection('commerce')->transaction(function (): OrderShippingEvent {
-            $movesStatus = $this->status !== null && ! $this->isOlderThanTimeline();
+            if ($this->alreadyRecorded()) {
+                return null;
+            }
+
+            $movesStatus = $this->movesStatus();
 
             $event = $this->detail->events()->create([
                 'status' => $this->status ?? $this->detail->status,
+                'is_mapped' => $this->status !== null,
                 'raw_code' => $this->rawCode,
                 'description' => $this->description,
                 'location' => $this->location,
@@ -55,9 +59,18 @@ class RecordShippingEventAction
             ->exists();
     }
 
+    private function movesStatus(): bool
+    {
+        if ($this->status === null || ($this->detail->status->isFinal() && ! $this->status->isFinal())) {
+            return false;
+        }
+
+        return ! $this->isOlderThanTimeline();
+    }
+
     private function isOlderThanTimeline(): bool
     {
-        $latest = $this->detail->events()->reorder()->max('occurred_at');
+        $latest = $this->detail->events()->reorder()->where('is_mapped', 1)->max('occurred_at');
 
         return $latest !== null && $this->occurredAt->lessThan(Carbon::parse($latest));
     }

@@ -18,9 +18,10 @@ class UpdateShippingTierOfferAction
 
     public function execute(): ShippingTierOffer
     {
-        new ValidateShippingTierOfferAction($this->data, $this->offer)->execute();
-
         DB::connection('commerce')->transaction(function (): void {
+            $this->data->tier->lockOffers();
+            new ValidateShippingTierOfferAction($this->data, $this->offer)->execute();
+
             $this->offer->fill($this->data->toOfferAttributes());
             $this->offer->saveOrFail();
 

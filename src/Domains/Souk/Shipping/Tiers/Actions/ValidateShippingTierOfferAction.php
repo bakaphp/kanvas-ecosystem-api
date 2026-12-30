@@ -102,8 +102,13 @@ class ValidateShippingTierOfferAction
         }
 
         if ($this->data->markupPercent !== null
-            && ($this->data->markupPercent < 0 || $this->data->markupPercent > self::MAX_MARKUP_PERCENT)) {
-            throw new ValidationException('markup_percent must be between 0 and ' . self::MAX_MARKUP_PERCENT);
+            && ($this->data->markupPercent < 0
+                || $this->data->markupPercent > self::MAX_MARKUP_PERCENT
+                || self::hasTooManyDecimals($this->data->markupPercent))) {
+            throw new ValidationException(
+                'markup_percent must be between 0 and ' . self::MAX_MARKUP_PERCENT
+                . ' with at most ' . self::AMOUNT_SCALE . ' decimals'
+            );
         }
 
         if ($this->data->markupAmount === null) {

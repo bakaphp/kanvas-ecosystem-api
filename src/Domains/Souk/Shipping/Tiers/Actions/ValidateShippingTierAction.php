@@ -18,6 +18,11 @@ class ValidateShippingTierAction
     {
     }
 
+    public static function lockKey(ShippingTierData $data): string
+    {
+        return 'shipping-tier-codes:' . $data->app->getId() . ':' . $data->company->getId();
+    }
+
     public function execute(): void
     {
         if ($this->data->name === '') {

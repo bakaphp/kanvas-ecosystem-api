@@ -14,4 +14,9 @@ enum ShippingStatusEnum: string
     case EXCEPTION = 'exception';
     case RETURNED = 'returned';
     case CANCELLED = 'cancelled';
+
+    public function isFinal(): bool
+    {
+        return $this === self::DELIVERED || $this === self::RETURNED;
+    }
 }
