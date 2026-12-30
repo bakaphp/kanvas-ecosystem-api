@@ -29,7 +29,7 @@ class RecordShippingBookingAction
         DB::connection('commerce')->transaction(function () use ($bookedAt): void {
             $this->detail->lockAndRefresh();
 
-            $wasPending = $this->detail->status === ShippingStatusEnum::PENDING;
+            $wasPending = in_array($this->detail->status, [ShippingStatusEnum::PENDING, ShippingStatusEnum::BOOKING], true);
 
             $this->detail->tracking_number = $this->trackingNumber ?? $this->detail->tracking_number;
             $this->detail->tracking_url = $this->trackingUrl ?? $this->detail->tracking_url;

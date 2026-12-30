@@ -1,5 +1,6 @@
 enum OrderShippingStatus {
     PENDING @enum(value: "pending")
+    BOOKING @enum(value: "booking")
     BOOKED @enum(value: "booked")
     IN_TRANSIT @enum(value: "in_transit")
     OUT_FOR_DELIVERY @enum(value: "out_for_delivery")
