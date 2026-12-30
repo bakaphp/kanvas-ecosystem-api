@@ -87,23 +87,31 @@ final class PromptImageFilterActivityModerationTest extends TestCase
         Http::fake([self::MODERATION_ENDPOINT => Http::response($this->moderationBody(sexual: true))]);
         $this->setCredits(['image' => ['gpt-image-1' => 2]]);
         $prompt = $this->filterPrompt();
-        $prompt->addFileFromUrl('https://cdn.example.com/explicit-input.png', 'image');
-        $activity = $this->activity();
-        $this->setIntegration(
-            app(Apps::class),
-            IntegrationsEnum::PROMPT_MINE,
-            PromptMineHandler::class,
-            $activity->integrationCompany(app(Apps::class), $prompt),
-            auth()->user()
-        );
 
-        $result = $activity->execute($prompt, app(Apps::class), []);
+        $result = $this->runWithInputImage($prompt);
 
         $this->assertFalse($result['result'], json_encode($result));
         $this->assertStringContainsString('flagged as NSFW', $result['message']);
         $this->assertSame(['image' => ['gpt-image-1' => 2]], $this->credits(), 'A rejected input is never charged');
         $this->assertSame(0, (int) $prompt->fresh()->is_public);
         Http::assertSentCount(1);
+    }
+
+    public function testAnInputImageThatCouldNotBeCheckedIsNeitherUsedNorCharged(): void
+    {
+        Http::fake([self::MODERATION_ENDPOINT => Http::response(['error' => 'down'], 500)]);
+        $this->setCredits(['image' => ['gpt-image-1' => 2]]);
+        $prompt = $this->filterPrompt();
+
+        $result = $this->runWithInputImage($prompt);
+
+        $this->assertFalse($result['result'], json_encode($result));
+        $this->assertStringContainsString('moderation is unavailable', $result['message']);
+        $stored = $prompt->fresh();
+        $this->assertSame(0, (int) $stored->is_public);
+        $this->assertTrue($stored->message['error']);
+        $this->assertArrayNotHasKey('nsfw_flag', $stored->message);
+        $this->assertSame(['image' => ['gpt-image-1' => 2]], $this->credits());
     }
 
     public function testAFlaggedFilteredImageIsNeverPublishedAndKeepsItsCharge(): void
@@ -134,6 +142,21 @@ final class PromptImageFilterActivityModerationTest extends TestCase
         $this->assertTrue($stored->message['error']);
         $this->assertSame(['image' => ['gpt-image-1' => 2]], $this->credits());
         $this->assertSame(0, $stored->children()->count());
+    }
+
+    private function runWithInputImage(Message $prompt): array
+    {
+        $prompt->addFileFromUrl('https://cdn.example.com/input.png', 'image');
+        $activity = $this->activity();
+        $this->setIntegration(
+            app(Apps::class),
+            IntegrationsEnum::PROMPT_MINE,
+            PromptMineHandler::class,
+            $activity->integrationCompany(app(Apps::class), $prompt),
+            auth()->user()
+        );
+
+        return $activity->execute($prompt, app(Apps::class), []);
     }
 
     private function rejectOutput(Message $prompt, ModerationVerdictEnum $verdict): array

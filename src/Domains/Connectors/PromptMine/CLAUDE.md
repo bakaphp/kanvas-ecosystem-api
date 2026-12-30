@@ -36,8 +36,13 @@ Rules that must keep holding:
 - **Give back only what was charged.** A user with no credit for the model still gets the request, so a refund
   that is not tied to the charge creates a free credit. In the same run use
   `MessageOrderFulfillmentAction::refundDeducted()`. The video job runs later, so the charged models travel in its
-  params (`VideoProcessingService::CHARGED_MODELS`) and `VideoProcessingService::refundCredit()` pays them back once,
-  before the save, so a failed save cannot lose it.
+  params (`VideoProcessingService::CHARGED_MODELS`) and `VideoProcessingService::refundCredit()` pays them back once
+  per request, before the save, so a failed save cannot lose it and a job the queue runs again cannot repeat it.
+- **A rejection is final.** Whatever breaks after the review, a blocked video stays `BLOCKED` and paid for.
+- **Publish all or nothing.** The nugget is a second public copy of the video, so it is created in the same
+  transaction as the prompt it belongs to.
+- **Check what the user sends too.** An input picture is published with the post, so one that could not be checked
+  stops the request, the same as an unchecked result.
 - **Every ending goes through `VideoProcessingService::withholdVideo()` or publishing.** A video sent from the
   composer has no chat reply, so the push notification is the only way its owner learns that it failed.
 - **A provider that refuses a video still says `COMPLETED`.** The refusal is only in the answer to the `result`

@@ -188,6 +188,16 @@ final class VideoReviewServiceTest extends TestCase
         $this->assertSame(ModerationVerdictEnum::ALLOWED, $this->review($this->makeVideo())->verdict);
     }
 
+    public function testAVideoWhoseSoundRunsLongerThanItsPictureIsReviewed(): void
+    {
+        $this->fakeFrameScan();
+        VideoReviewAgent::fake([$this->answer('approve', 'none')])->preventStrayPrompts();
+
+        $review = $this->review($this->makeVideo(seconds: 8, soundSeconds: 12));
+
+        $this->assertSame(ModerationVerdictEnum::ALLOWED, $review->verdict);
+    }
+
     public function testAFileThatIsNotAVideoIsNeverApproved(): void
     {
         VideoReviewAgent::fake();

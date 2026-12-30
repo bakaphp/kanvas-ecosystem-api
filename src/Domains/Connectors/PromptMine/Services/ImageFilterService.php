@@ -100,12 +100,24 @@ class ImageFilterService
         $moderation = new GeneratedContentModerationService($this->app);
         $inputImageUrls = $messageFiles->map(fn ($file) => $file->url)->all();
 
-        if ($moderation->checkImageUrls($inputImageUrls)->isBlocked()) {
+        $inputVerdict = $moderation->checkImageUrls($inputImageUrls);
+
+        if ($inputVerdict->isBlocked()) {
             return [
                 'result' => false,
                 'message_id' => $this->entity->getId(),
                 'message' => 'Input image flagged as NSFW by content moderation',
                 'blocked_before_generation' => true,
+            ];
+        }
+
+        // The input is published with the post, so a clean result is not enough.
+        if (! $inputVerdict->isAllowed()) {
+            return [
+                'result' => false,
+                'message_id' => $this->entity->getId(),
+                'message' => 'Content moderation is unavailable, the image was not published',
+                'moderation_unavailable' => true,
             ];
         }
 

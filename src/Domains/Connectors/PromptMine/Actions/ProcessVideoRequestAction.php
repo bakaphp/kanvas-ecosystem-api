@@ -84,12 +84,23 @@ class ProcessVideoRequestAction
 
                 $imageUrlsArray = $messageFiles->map(fn ($file) => $file->url)->toArray();
 
-                if (new GeneratedContentModerationService($this->app)->checkImageUrls($imageUrlsArray)->isBlocked()) {
+                $inputVerdict = new GeneratedContentModerationService($this->app)->checkImageUrls($imageUrlsArray);
+
+                if ($inputVerdict->isBlocked()) {
                     return [
                         'result' => false,
                         'nsfw_flag' => true,
                         'message_id' => $this->entity->getId(),
                         'message' => 'Input image flagged as NSFW by content moderation',
+                    ];
+                }
+
+                // The input is published with the post, so a clean video is not enough.
+                if (! $inputVerdict->isAllowed()) {
+                    return [
+                        'result' => false,
+                        'message_id' => $this->entity->getId(),
+                        'message' => 'Content moderation is unavailable, the video was not created',
                     ];
                 }
 

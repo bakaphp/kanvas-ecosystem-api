@@ -207,7 +207,7 @@ class LLMMessageResponseActivity extends KanvasActivity
                 UpdateUserProfileEvent::dispatch($createMessage->user);
 
                 // Text is free and the video services settle their own charge, so only an image can be owed a credit.
-                if ($hasError && ($totalMessagesInChannel <= 1 || $isModerationUnavailable)) {
+                if ($hasError && $totalMessagesInChannel <= 1) {
                     $this->imageCharge?->refundDeducted();
                 }
 
@@ -526,7 +526,14 @@ class LLMMessageResponseActivity extends KanvasActivity
             return $result;
         }
 
-        return match ($moderation->checkImageUrl($result['response'])) {
+        $verdict = $moderation->checkImageUrl($result['response']);
+
+        // Before the reply is written, so a failed write cannot lose the refund.
+        if ($verdict === ModerationVerdictEnum::UNAVAILABLE) {
+            $this->imageCharge?->refundDeducted();
+        }
+
+        return match ($verdict) {
             ModerationVerdictEnum::ALLOWED => $result,
             ModerationVerdictEnum::BLOCKED => [
                 ...$result,
@@ -741,9 +748,9 @@ class LLMMessageResponseActivity extends KanvasActivity
             ];
         }
 
-        $parseResponse = $previousChatResponse === null ? 'extractImageUrl' : 'extractImageChatUrl';
-        $generateResponse = (string) $promptClient->{$parseResponse}(
-            $generateImage
+        // A later turn with no earlier image to continue is a new image, and each kind has its own format.
+        $generateResponse = (string) (
+            $promptClient->extractImageUrl($generateImage) ?? $promptClient->extractImageChatUrl($generateImage)
         );
 
         $response = [

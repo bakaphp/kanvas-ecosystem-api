@@ -105,12 +105,19 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
 
                 $inputImageUrls = $messageFiles->map(fn ($file) => $file->url)->all();
 
-                if (new GeneratedContentModerationService($this->app)->checkImageUrls($inputImageUrls)->isBlocked()) {
+                $inputVerdict = new GeneratedContentModerationService($this->app)->checkImageUrls($inputImageUrls);
+
+                if ($inputVerdict->isBlocked()) {
                     return $this->failWorkflow([
                         'result' => false,
                         'message_id' => $entity->getId(),
                         'message' => 'Input image flagged as NSFW by content moderation',
                     ]);
+                }
+
+                // The input is published with the post, so a clean result is not enough.
+                if (! $inputVerdict->isAllowed()) {
+                    return $this->rejectProcessedImage($entity, $inputVerdict);
                 }
 
                 // Deduct user credit based on the selected image filter

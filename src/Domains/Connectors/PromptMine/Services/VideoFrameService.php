@@ -11,9 +11,15 @@ use Illuminate\Support\Facades\File;
 
 class VideoFrameService
 {
+    /**
+     * Of the picture, because the sound can run longer than the last frame.
+     */
     public static function duration(string $path): float
     {
-        return (float) FFProbe::create()->format($path)->get('duration');
+        $probe = FFProbe::create();
+        $picture = $probe->streams($path)->videos()->first()?->get('duration');
+
+        return (float) ($picture ?? $probe->format($path)->get('duration'));
     }
 
     /**

@@ -273,6 +273,49 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         );
     }
 
+    public function testAVideoWhoseInputImageCouldNotBeCheckedIsNotCreatedAndIsRefunded(): void
+    {
+        Queue::fake();
+        $this->fakeModeration(
+            [$this->moderationResult(sexual: false)],
+            [self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1'])],
+            unavailableAfter: true
+        );
+        $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
+        $prompt = $this->createPromptMessage([
+            ...$this->videoPrompt('animate this picture'),
+            'hasFiles' => true,
+        ], isPublic: 1);
+        $prompt->addFileFromUrl('https://cdn.example.com/unchecked-input.png', 'image');
+
+        $result = $this->runActivity($prompt);
+
+        $this->assertFalse($result['result'] ?? null, json_encode($result));
+        Queue::assertNotPushed(CallQueuedClosure::class);
+        Http::assertNotSent(fn (Request $request): bool => str_starts_with($request->url(), self::VIDEO_API_URL));
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        $this->assertArrayNotHasKey('nsfw_flag', $prompt->fresh()->message);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], $this->credits());
+    }
+
+    public function testAFilterWhoseInputImageCouldNotBeCheckedIsNeitherRunNorCharged(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false)], unavailableAfter: true);
+        $this->setCredits(['image' => ['gpt-image-1' => 2]]);
+        $prompt = $this->filterPrompt();
+
+        $result = $this->runActivity($prompt);
+
+        $this->assertFalse($result['result'] ?? null, json_encode($result));
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === self::IMAGE_OPENAI_API_URL);
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        $this->assertStringContainsString(
+            'moderation is unavailable',
+            $prompt->children()->first()->message['error_reason']
+        );
+        $this->assertSame(['image' => ['gpt-image-1' => 2]], $this->credits());
+    }
+
     public function testAnExplicitTextReplyIsReplacedAndNeverKeptInTheStoredChatHistory(): void
     {
         $this->fakeModeration([
@@ -383,6 +426,21 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
     }
 
+    public function testALaterTurnStillGetsItsImageWhenTheTurnBeforeHasNone(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)]);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $firstPrompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        $this->attachToChannel($firstPrompt, $prompt);
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/second.png']]);
+        $result = $this->runActivity($prompt, $client);
+
+        $this->assertSame('https://cdn.example.com/second.png', $result['response'] ?? null, json_encode($result));
+        $this->assertSame(1, (int) $prompt->fresh()->is_public);
+    }
+
     public function testAnUncheckedImageInALaterTurnOfTheChatIsRefundedToo(): void
     {
         $this->fakeModeration([$this->moderationResult(sexual: false)], unavailableAfter: true);
@@ -395,6 +453,20 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         $result = $this->runActivity($prompt, $client);
 
         $this->assertFalse($result['result'] ?? null, json_encode($result));
+        $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits(), json_encode($result));
+    }
+
+    public function testAnUncheckedImageIsRefundedEvenWhenItsReplyCannotBeWritten(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false)], unavailableAfter: true);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        Message::creating(fn () => throw new RuntimeException('The database is down'));
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/unchecked.png']]);
+        $this->runActivity($prompt, $client);
+
+        $this->assertSame(0, $prompt->children()->count());
         $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
     }
 
@@ -536,6 +608,10 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
             'entity_namespace' => Users::class,
             'entity_id' => $user->getId(),
         ]);
+
+        // Two prompts saved in the same second are not seen as a previous turn and the next one.
+        $prompts[0]->created_at = now()->subMinute();
+        $prompts[0]->saveQuietly();
 
         foreach ($prompts as $prompt) {
             $channel->messages()->attach($prompt->getId(), ['users_id' => $user->getId()]);

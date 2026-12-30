@@ -11,6 +11,7 @@ use FFMpeg\Coordinate\TimeCode;
 use FFMpeg\FFMpeg;
 use finfo;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
@@ -37,13 +38,14 @@ class VideoProcessingService
 {
     /** Travels in the queued job, because a user can edit the fields of their own message. */
     public const string CHARGED_MODELS = 'charged_models';
+    public const string REQUEST_ID = 'request_id';
 
     private const string STATUS_RETRIES = 'status_retries';
     private const int MAX_STATUS_RETRIES = 15;
     private const int MINUTES_BETWEEN_CHECKS = 2;
     private const THUMBNAIL_FRAME_SECONDS = 5;
 
-    private bool $isCreditRefunded = false;
+    private ?VideoReview $review = null;
 
     public function __construct(
         protected Message $entity,
@@ -59,6 +61,7 @@ class VideoProcessingService
         string $videoModel,
         array $params = []
     ): void {
+        $params[self::REQUEST_ID] = $requestId;
         $key = IntegrationsEnum::PROMPT_MINE->value . '_video_processed_' . $requestId;
 
         // Check if this video has already been processed
@@ -109,8 +112,7 @@ class VideoProcessingService
             }
         } catch (Throwable $e) {
             report($e);
-            $this->withholdVideo(
-                status: 'FAILED',
+            $this->withholdAfterError(
                 reason: 'The video could not be finished',
                 notice: 'We could not finish your video, please try again.',
                 params: $params,
@@ -291,11 +293,11 @@ class VideoProcessingService
         try {
             $tempFile = $this->downloadVideo($videoUrl);
             // Review before the upload: a rejected video never reaches our storage, the feed or followers.
-            $review = $this->videoReview->review($tempFile, $this->generationPrompt());
-            $this->entity->set(CustomFieldEnum::VIDEO_REVIEW->value, $review->toArray());
+            $this->review = $this->videoReview->review($tempFile, $this->generationPrompt());
+            $this->entity->set(CustomFieldEnum::VIDEO_REVIEW->value, $this->review->toArray());
 
-            if (! $review->verdict->isAllowed()) {
-                $this->rejectVideo($review, $params);
+            if (! $this->review->verdict->isAllowed()) {
+                $this->rejectVideo($this->review, $params);
 
                 return;
             }
@@ -306,8 +308,7 @@ class VideoProcessingService
             report($e);
 
             if (! $this->isPublished()) {
-                $this->withholdVideo(
-                    status: 'FAILED',
+                $this->withholdAfterError(
                     reason: 'The video could not be published',
                     notice: 'We could not publish your video, please try again.',
                     params: $params,
@@ -359,16 +360,34 @@ class VideoProcessingService
     }
 
     /**
-     * Several failure paths can run for one video, and the credit was charged once.
+     * A blocked video stays blocked and paid for, whatever breaks after the review.
      */
-    private function refundCredit(array $params): void
+    private function withholdAfterError(string $reason, string $notice, array $params): void
     {
-        if ($this->isCreditRefunded) {
+        if ($this->review?->verdict->isBlocked()) {
+            $this->rejectVideo($this->review, $params);
+
             return;
         }
 
-        new MessageOrderFulfillmentAction($this->entity)->refund('video', $params[self::CHARGED_MODELS] ?? []);
-        $this->isCreditRefunded = true;
+        $this->withholdVideo(status: 'FAILED', reason: $reason, notice: $notice, params: $params);
+    }
+
+    /**
+     * Each request was charged once, and several failure paths or a second run of the job can ask for its credit.
+     * Marked before it is paid, so the worst case is one missing credit and never a free one.
+     */
+    private function refundCredit(array $params): void
+    {
+        $chargedModels = $params[self::CHARGED_MODELS] ?? [];
+        $refundedKey = CustomFieldEnum::VIDEO_REFUNDED->value . '_' . ($params[self::REQUEST_ID] ?? '');
+
+        if ($chargedModels === [] || $this->entity->get($refundedKey)) {
+            return;
+        }
+
+        $this->entity->set($refundedKey, true);
+        new MessageOrderFulfillmentAction($this->entity)->refund('video', $chargedModels);
     }
 
     private function withholdVideo(
@@ -383,7 +402,7 @@ class VideoProcessingService
             : ['error' => true, 'error_reason' => $reason];
 
         $this->entity->message = [
-            ...$this->entity->message,
+            ...Arr::except($this->entity->message, 'ai_video'),
             ...$fields,
             'video_processing_status' => $status,
             'video_error' => $reason,
@@ -461,25 +480,14 @@ class VideoProcessingService
         $totalDelivery = 0;
         $thumbnailImageUrl = $this->entity->getFiles()->first() ?? $this->generateThumbnailFromVideo($fileSystemRecord->url);
         $cdnThumbnailUrl = $this->entity->app->get('cloud-cdn') . '/' . $thumbnailImageUrl->path;
-        // Create a new nugget message with the processed video
         $cdnVideoUrl = $this->entity->app->get('cloud-cdn') . '/' . $fileSystemRecord->path;
-        $createNuggetMessage = (new CreateNuggetMessageAction(
-            parentMessage: $this->entity,
-            messageData: [
-                'title' => trim($title),
-                'type' => 'video-format',
-                'video' => $cdnVideoUrl,
-                'thumbnail' => $cdnThumbnailUrl,
-                'is_posted' => true,
-            ],
-        ))->execute();
-
-        $messageCopy = $this->entity->message;
-        $messageCopy['ai_video'] = $cdnVideoUrl;
-        $messageCopy['video_processing_status'] = 'COMPLETED';
-        $this->entity->message = $messageCopy;
-        $this->entity->is_public = 1;
-        $this->entity->save();
+        $createNuggetMessage = $this->publish([
+            'title' => trim($title),
+            'type' => 'video-format',
+            'video' => $cdnVideoUrl,
+            'thumbnail' => $cdnThumbnailUrl,
+            'is_posted' => true,
+        ]);
 
         $endViaList = $params['via'] ?? ['database'];
 
@@ -523,6 +531,29 @@ class VideoProcessingService
             'processed_video_url' => $processedVideoUrl,
             'request_id' => $requestId,
         ];
+    }
+
+    /**
+     * Both or neither. The nugget goes last, because it is a public copy of a video that a failed save refunds.
+     *
+     * @param array<string, mixed> $nugget
+     */
+    private function publish(array $nugget): Message
+    {
+        return $this->entity->getConnection()->transaction(function () use ($nugget): Message {
+            $this->entity->message = [
+                ...$this->entity->message,
+                'ai_video' => $nugget['video'],
+                'video_processing_status' => 'COMPLETED',
+            ];
+            $this->entity->is_public = 1;
+            $this->entity->save();
+
+            return new CreateNuggetMessageAction(
+                parentMessage: $this->entity,
+                messageData: $nugget,
+            )->execute();
+        });
     }
 
     /**

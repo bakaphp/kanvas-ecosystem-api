@@ -17,11 +17,13 @@ use Kanvas\Connectors\PromptMine\Agents\VideoReviewAgent;
 use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
 use Kanvas\Connectors\PromptMine\Notifications\VideoProcessingPushNotification;
 use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
+use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\Connectors\PromptMine\Concerns\MakesTestVideos;
@@ -327,7 +329,6 @@ final class VideoProcessingModerationTest extends TestCase
 
         $prompt->refresh();
         $this->assertSame('COMPLETED', $prompt->message['video_processing_status'], json_encode($prompt->message));
-        // Read from the record: an app with its own storage settings does not use the faked disk.
         $thumbnail = Filesystem::where('id', '>', $lastFileId)->where('name', 'like', 'thumbnail_%')->first();
         $this->assertNotNull($thumbnail);
         $this->assertGreaterThan(0, (int) $thumbnail->size);
@@ -373,6 +374,77 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
     }
 
+    public function testAJobTheQueueRunsAgainDoesNotRefundTheSameVideoTwice(): void
+    {
+        $this->fakeProvider(['status' => 'FAILED', 'error' => 'The provider is full']);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+        Message::saving(fn (Message $message) => ($message->message['video_processing_status'] ?? null) === 'FAILED'
+            ? throw new RuntimeException('The database is down')
+            : null);
+
+        foreach (['first run', 'second run'] as $run) {
+            try {
+                $this->checkStatus($prompt->fresh());
+                $this->fail("The {$run} must tell the queue that it failed");
+            } catch (RuntimeException $e) {
+                $this->assertSame('The database is down', $e->getMessage());
+            }
+        }
+
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+    }
+
+    public function testASecondRequestForTheSamePromptIsRefundedToo(): void
+    {
+        $this->fakeProvider(['status' => 'FAILED', 'error' => 'The provider is full']);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+
+        $this->checkStatus($prompt, 'request-1');
+        $this->checkStatus($prompt->fresh(), 'request-2');
+
+        $this->assertSame(['video' => ['fal-ai/veo3' => 3]], auth()->user()->fresh()->get('order_credits'));
+    }
+
+    public function testABlockedVideoStaysBlockedAndPaidForWhenItsReviewCannotBeSaved(): void
+    {
+        Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
+        VideoReviewAgent::fake([$this->agentAnswer('reject', 'violence')])->preventStrayPrompts();
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+        AppsCustomFields::saving(fn (AppsCustomFields $field) => $field->name === CustomFieldEnum::VIDEO_REVIEW->value
+            ? throw new RuntimeException('The database is down')
+            : null);
+
+        $this->completeVideo($prompt, chargedModels: ['fal-ai/veo3']);
+
+        $this->assertSame('BLOCKED', $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 1]], auth()->user()->fresh()->get('order_credits'));
+    }
+
+    #[TestWith(['saving'])]
+    #[TestWith(['creating'])]
+    public function testAVideoThatCannotBePublishedLeavesNoPublicCopyBehind(string $brokenStep): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        $brokenStep === 'creating'
+            ? Message::creating(fn () => throw new RuntimeException('The database is down'))
+            : Message::updating(fn (Message $message) => ($message->message['video_processing_status'] ?? null) === 'COMPLETED'
+                ? throw new RuntimeException('The database is down')
+                : null);
+
+        $this->completeVideo($prompt, chargedModels: ['fal-ai/veo3']);
+
+        $prompt->refresh();
+        $this->assertSame('FAILED', $prompt->message['video_processing_status']);
+        $this->assertArrayNotHasKey('ai_video', $prompt->message);
+        $this->assertSame(0, (int) $prompt->is_public);
+        $this->assertSame(1, $prompt->children()->count(), 'Only the chat reply that was already there');
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+    }
+
     public function testAVideoThatIsAlreadyPublishedIsNotRefundedWhenALaterStepFails(): void
     {
         $prompt = $this->approvedVideoPrompt();
@@ -397,10 +469,10 @@ final class VideoProcessingModerationTest extends TestCase
         }]);
     }
 
-    private function checkStatus(Message $prompt): void
+    private function checkStatus(Message $prompt, string $requestId = 'request-1'): void
     {
         new VideoProcessingService($prompt, app(Apps::class))
-            ->checkVideoProcessingStatus('request-1', 'veo3', $this->chargedParams());
+            ->checkVideoProcessingStatus($requestId, 'veo3', $this->chargedParams());
     }
 
     /**
@@ -427,7 +499,10 @@ final class VideoProcessingModerationTest extends TestCase
             ...config('filesystems.disks.s3'),
             'key' => 'test', 'secret' => 'test', 'region' => 'us-east-1', 'bucket' => 'test',
         ]]);
-        Storage::fake('s3');
+        $disk = Storage::fake('s3');
+        // An app with its own bucket builds its disk on demand, and only the driver is common to both.
+        Storage::extend('s3', fn () => $disk);
+        Storage::extend('gcs', fn () => $disk);
         $this->ensureMessageTypes(['memo', 'prompt']);
         [$prompt] = $this->videoPromptWithResponse(['title' => 'A giraffe in the city']);
 
@@ -494,7 +569,7 @@ final class VideoProcessingModerationTest extends TestCase
 
         $service->complete(
             'https://v3.fal.media/files/video.mp4',
-            [VideoProcessingService::CHARGED_MODELS => $chargedModels]
+            [VideoProcessingService::CHARGED_MODELS => $chargedModels, VideoProcessingService::REQUEST_ID => 'request-1']
         );
     }
 
