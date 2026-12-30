@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Handoffs\Models;
 
 use Baka\Traits\UuidTrait;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,6 +15,7 @@ use Illuminate\Support\Collection;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffResolutionTimingEnum;
+use Kanvas\Guild\Leads\Handoffs\Enums\HandoffStageKindEnum;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffUrgencyEnum;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffUserRoleEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -109,17 +111,19 @@ class Handoff extends BaseModel
         return $open ? $query->whereNotNull('open_key') : $query->whereNull('open_key');
     }
 
-    /** Reads the row again under a lock, so what it says holds until the caller's transaction ends. */
-    public function refreshLocked(): self
-    {
-        self::query()->whereKey($this->getKey())->lockForUpdate()->first();
-
-        return $this->refresh();
-    }
-
     public function isOpen(): bool
     {
         return $this->open_key !== null;
+    }
+
+    /** Whether it reached another stage after someone read it: what they concluded is about the stage it left. */
+    public function movedAfter(CarbonInterface $readAt): bool
+    {
+        return array_any(
+            HandoffStageKindEnum::cases(),
+            fn (HandoffStageKindEnum $kind): bool => $kind->timestampColumn() !== null
+                && $this->{$kind->timestampColumn()}?->greaterThan($readAt) === true
+        );
     }
 
     public function scopeIsOverdueIs(Builder $query, bool $overdue): Builder

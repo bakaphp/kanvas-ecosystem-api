@@ -31,7 +31,7 @@ class CancelClosedLeadHandoffAction
 
         return $handoff->getConnection()->transaction(
             // Someone may have closed it between the read and the lock.
-            fn (): ?Handoff => $handoff->refreshLocked()->isOpen()
+            fn (): ?Handoff => $handoff->refreshForUpdate()->isOpen()
                 ? new MoveHandoffAction(
                     handoff: $handoff,
                     to: HandoffStageKindEnum::CANCELLED,

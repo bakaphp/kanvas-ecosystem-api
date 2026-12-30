@@ -308,14 +308,15 @@ final class FollowUpLeadAction
             ? ! $result->send || $result->message === null
             : ! $result->send && ! $result->advanceStage;
 
-        if ($declined) {
+        // Before the stage moves: a lead waiting on someone is not one that reached its goal.
+        $pending = $plan === null && ! $result->send ? $this->settlePending($result, $askedAt) : null;
+
+        if ($pending !== null || $declined) {
             // Agent's "no this turn" is timing feedback, NOT terminal.
             // Skip and let the next cron tick re-evaluate. Terminal exhaustion
             // is operator territory (max_retries hit, handed_off flag, or
             // explicit resetLeadFollowUp). The agent never permanently kills
             // a lead. See FollowUp CLAUDE.md.
-            $pending = $plan === null ? $this->settlePending($result, $askedAt) : null;
-
             return $this->skip($pending ?? 'agent: ' . ($result->reason ?? 'declined'));
         }
 
@@ -437,7 +438,7 @@ final class FollowUpLeadAction
      * as it actually shipped (the SMS opt-out clause may have been added).
      *
      * @param ResolvedChannel[] $targets
-     * @return array{body: string, message: Message, channels: string[], all_succeeded: bool}
+     * @return array{body: string, message: Message, channels: string[], all_succeeded: bool, any_succeeded: bool}
      */
     private function dispatchToTargets(Session $session, array $targets, string $resolvedBody): array
     {
@@ -445,6 +446,7 @@ final class FollowUpLeadAction
         $primaryMessage = null;
         $channels = [];
         $allSucceeded = true;
+        $anySucceeded = false;
 
         foreach ($targets as $target) {
             $body = $this->withSmsOptOutNotice($target, $resolvedBody);
@@ -456,12 +458,19 @@ final class FollowUpLeadAction
                 $message
             );
             $allSucceeded = $allSucceeded && $succeeded;
+            $anySucceeded = $anySucceeded || $succeeded;
             $channels[] = $target->channelType;
             $sentBody ??= $body;
             $primaryMessage ??= $message;
         }
 
-        return ['body' => (string) $sentBody, 'message' => $primaryMessage, 'channels' => $channels, 'all_succeeded' => $allSucceeded];
+        return [
+            'body' => (string) $sentBody,
+            'message' => $primaryMessage,
+            'channels' => $channels,
+            'all_succeeded' => $allSucceeded,
+            'any_succeeded' => $anySucceeded,
+        ];
     }
 
     /**
@@ -1210,7 +1219,7 @@ final class FollowUpLeadAction
     }
 
     /**
-     * @param array{body: string, message: Message, channels: string[], all_succeeded: bool}|null $sent
+     * @param array{body: string, message: Message, channels: string[], all_succeeded: bool, any_succeeded: bool}|null $sent
      */
     private function completeTouch(
         ?array $sent,
@@ -1224,8 +1233,9 @@ final class FollowUpLeadAction
         $this->lead->emitLedgerEvent('lead.follow_up.sent', payload: [
             'stage_id' => $this->lead->pipeline_stage_id,
             'channels' => $sent['channels'] ?? [$primary->channelType],
-            // A touch that only moved the stage is recorded as sent too: these two say which it was.
-            'message_sent' => $sent !== null,
+            // A touch that only moved the stage, or whose send was refused, is recorded as sent too:
+            // these say which it was.
+            'message_sent' => $sent['any_succeeded'] ?? false,
             'message_id' => $sent !== null ? $sent['message']->getId() : null,
             'all_channels_succeeded' => $sent['all_succeeded'] ?? null,
             'template' => $templateName,

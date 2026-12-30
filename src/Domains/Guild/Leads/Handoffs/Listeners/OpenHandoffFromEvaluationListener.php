@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Handoffs\Listeners;
 
 use Baka\Support\Str;
+use Carbon\CarbonInterface;
+use Kanvas\Guild\Leads\Handoffs\Actions\OpenHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffStageKindEnum;
 use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Handoffs\Services\HandoffSettingService;
@@ -49,7 +51,11 @@ class OpenHandoffFromEvaluationListener
             if ($lead === null
                 || ! $lead->hasOpenLeadStatus()
                 || ! HandoffSettingService::isOn($lead, HandoffSettingService::AGENT_OPENS, default: false)
-                || $this->alreadySettled($lead, Str::trimmedStringOrNull($answer['need'] ?? null))) {
+                || $this->alreadySettled(
+                    $lead,
+                    Str::trimmedStringOrNull($answer['need'] ?? null),
+                    WakeAgentForLedgerEventJob::readAt($evaluation)
+                )) {
                 return;
             }
 
@@ -72,11 +78,12 @@ class OpenHandoffFromEvaluationListener
     }
 
     /**
-     * One handoff per incident: nothing new while one waits on a person, and a need a person just
+     * One handoff per incident: nothing new while one waits on a person or when one was closed after
+     * the agent read the conversation, which it could not know, and a need a person just
      * cancelled is not asked for again by the next message of the same conversation. Always a human
      * handoff: the other types change the lead, and that is not the agent's answer to decide.
      */
-    private function alreadySettled(Lead $lead, ?string $need): bool
+    private function alreadySettled(Lead $lead, ?string $need, CarbonInterface $readAt): bool
     {
         if (Handoff::openFor($lead) !== null) {
             return true;
@@ -84,11 +91,15 @@ class OpenHandoffFromEvaluationListener
 
         $last = $lead->handoffs()->orderByDesc('id')->first();
 
+        if ($last?->movedAfter($readAt)) {
+            return true;
+        }
+
         return $last !== null
             && $need !== null
             && $last->stage->kind === HandoffStageKindEnum::CANCELLED
             && $last->closed_by_users_id !== null
             && $last->cancelled_at?->greaterThan(now()->subDays(self::CANCELLED_NEED_DAYS))
-            && mb_strtolower((string) $last->need) === mb_strtolower($need);
+            && mb_strtolower((string) $last->need) === mb_strtolower(mb_substr($need, 0, OpenHandoffAction::NEED_CHARS));
     }
 }

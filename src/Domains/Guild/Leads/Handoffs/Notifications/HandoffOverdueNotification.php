@@ -17,7 +17,7 @@ class HandoffOverdueNotification extends HandOffNotification
     public function __construct(Handoff $handoff, Users $manager)
     {
         $lead = $handoff->lead;
-        $owner = $lead->owner ?? $lead->user;
+        $owner = $handoff->owner ?? $lead->owner ?? $lead->user;
 
         parent::__construct($lead, HandOffTemplateEnum::OVERDUE_EMAIL->value, [
             'lead' => $lead,

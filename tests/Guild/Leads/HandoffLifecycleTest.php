@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Guild\Leads;
 
+use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\AppKey;
@@ -49,6 +50,7 @@ use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\Group;
+use RuntimeException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Stubs\Intelligence\ClassifierNeuronAgentStub;
 use Tests\TestCase;
@@ -808,6 +810,8 @@ final class HandoffLifecycleTest extends TestCase
         new MoveHandoffAction($late, HandoffStageKindEnum::RESOLVED)->execute();
         new MoveHandoffAction($this->handedOff($this->lead()), HandoffStageKindEnum::CANCELLED)->execute();
         $this->handedOff($this->lead());
+        $onTime->update(['need_met' => true]);
+        $late->update(['need_met' => true]);
 
         $report = $this->graphQL(
             'query($from: DateTime!, $to: DateTime!, $user: ID) { leadHandoffOwnerReport(from: $from, to: $to, users_id: $user) {
@@ -821,6 +825,7 @@ final class HandoffLifecycleTest extends TestCase
         )->assertSuccessful()->json('data.leadHandoffOwnerReport');
 
         $this->assertCount(1, $report);
+        $this->assertGreaterThanOrEqual(2, $report[0]['need_met']);
         $this->assertSame((string) auth()->user()->getId(), $report[0]['user']['id']);
         $this->assertGreaterThanOrEqual(4, $report[0]['total']);
         $this->assertGreaterThanOrEqual(1, $report[0]['open']);
@@ -829,7 +834,6 @@ final class HandoffLifecycleTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $report[0]['resolved_on_time']);
         $this->assertGreaterThanOrEqual(1, $report[0]['resolved_late']);
         $this->assertGreaterThanOrEqual(1, $report[0]['cancelled']);
-        $this->assertSame(0, $report[0]['need_met']);
         $this->assertEqualsWithDelta(30, $report[0]['average_late_by_minutes'], 1);
     }
 
@@ -971,10 +975,120 @@ final class HandoffLifecycleTest extends TestCase
         $this->travel(5)->minutes();
         $handoff = $this->handedOff($lead);
 
-        $this->evaluated($lead, $earlier, ['need_met' => true, 'reason' => 'Answered.']);
+        $this->evaluated(
+            $lead,
+            $earlier,
+            ['need_met' => true, 'reason' => 'Answered.'],
+            readAt: $earlier->occurred_at
+        );
 
         $this->assertNull($handoff->refresh()->need_met);
         $this->assertTrue($handoff->isOpen());
+    }
+
+    #[Group('serial')]
+    public function testAnOlderReadingThatFinishesLastDoesNotReplaceANewerVerdict(): void
+    {
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_RESOLVES);
+        $handoff = $this->handedOff($lead);
+        $wrote = $this->customerWrote($lead);
+        $this->travel(10)->minutes();
+
+        $this->evaluated($lead, $wrote, ['need_met' => false, 'reason' => 'Still no price.']);
+        $this->evaluated(
+            $lead,
+            $wrote,
+            ['need_met' => true, 'reason' => 'Read before she asked again.'],
+            readAt: now()->subMinutes(5)
+        );
+
+        $handoff->refresh();
+
+        $this->assertFalse($handoff->need_met);
+        $this->assertSame('Still no price.', $handoff->need_evaluation);
+        $this->assertTrue($handoff->isOpen());
+    }
+
+    #[Group('serial')]
+    public function testAVerdictReadBeforeAPersonMovedTheHandoffIsDropped(): void
+    {
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_RESOLVES);
+        $handoff = $this->handedOff($lead);
+        $wrote = $this->customerWrote($lead);
+        $readAt = now();
+        $this->travel(5)->minutes();
+        new MoveHandoffAction($handoff, HandoffStageKindEnum::ACTION_TAKEN, $this->owner($lead))->execute();
+
+        $this->evaluated($lead, $wrote, ['need_met' => true, 'reason' => 'Got the price.'], $readAt);
+
+        $handoff->refresh();
+
+        $this->assertSame(HandoffStageKindEnum::ACTION_TAKEN, $handoff->stage->kind);
+        $this->assertNull($handoff->need_met);
+    }
+
+    #[Group('serial')]
+    public function testARequestResolvedWhileTheAgentWasReadingIsNotOpenedAgain(): void
+    {
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_OPENS);
+        $handoff = $this->handedOff($lead);
+        $readAt = now();
+        $this->travel(5)->minutes();
+        new MoveHandoffAction($handoff, HandoffStageKindEnum::RESOLVED, $this->owner($lead))->execute();
+
+        $this->evaluated($lead, $this->customerWrote($lead), $this->needsAPerson(), $readAt);
+
+        $this->assertNull(Handoff::openFor($lead));
+    }
+
+    #[Group('serial')]
+    public function testACancelledNeedTooLongForItsColumnIsStillRecognised(): void
+    {
+        $lead = $this->lead();
+        $this->letTheAgent($lead, HandoffSettingService::AGENT_OPENS);
+        $needs = [...$this->needsAPerson(), 'need' => str_repeat('price ', 20)];
+        $this->evaluated($lead, $this->customerWrote($lead), $needs);
+        new MoveHandoffAction(Handoff::openFor($lead), HandoffStageKindEnum::CANCELLED, $this->owner($lead))->execute();
+        $this->travel(5)->minutes();
+
+        $this->evaluated($lead, $this->customerWrote($lead), $needs);
+
+        $this->assertNull(Handoff::openFor($lead));
+    }
+
+    public function testAHandoffWhoseNotificationFailedStaysOpenForTheReminders(): void
+    {
+        $lead = $this->lead();
+        Notification::shouldReceive('send')->andThrow(new RuntimeException('Queue is down'));
+
+        try {
+            new HandOffAction($lead, $this->currentApp())->execute();
+            $this->fail('The failure must still reach the caller.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('Queue is down', $e->getMessage());
+        }
+
+        $handoff = Handoff::openFor($lead);
+
+        $this->assertNotNull($handoff);
+        $this->assertSame(1, $handoff->users()->where('users_id', $this->owner($lead)->getId())->count());
+        $this->assertSame(0, $handoff->users()->whereNotNull('notified_at')->count());
+    }
+
+    public function testTheOverdueAlertNamesWhoTheHandoffWasGeneratedFor(): void
+    {
+        $lead = $this->lead();
+        $handoff = $this->handedOff($lead);
+        $newOwner = Users::factory()->create();
+        $lead->leads_owner_id = $newOwner->getId();
+        $lead->saveOrFail();
+
+        $notification = new HandoffOverdueNotification($handoff->refresh(), auth()->user());
+
+        $this->assertSame(auth()->user()->displayname, $notification->getData()['owner_name']);
     }
 
     #[Group('serial')]
@@ -1141,8 +1255,12 @@ final class HandoffLifecycleTest extends TestCase
      *
      * @param array<string, mixed> $answer
      */
-    private function evaluated(Lead $lead, LedgerEvent $trigger, array $answer): void
-    {
+    private function evaluated(
+        Lead $lead,
+        LedgerEvent $trigger,
+        array $answer,
+        ?CarbonInterface $readAt = null
+    ): void {
         new AppendEventAction(new EventData(
             app: $this->currentApp(),
             company: $lead->company,
@@ -1154,6 +1272,7 @@ final class HandoffLifecycleTest extends TestCase
                 'event_id' => $trigger->id,
                 'event_type' => $trigger->event_type,
                 'answer' => $answer,
+                'read_at' => ($readAt ?? now())->toIso8601String(),
             ],
         ))->execute();
     }

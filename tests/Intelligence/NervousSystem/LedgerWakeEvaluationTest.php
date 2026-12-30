@@ -31,7 +31,7 @@ final class LedgerWakeEvaluationTest extends TestCase
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'intelligence'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'workflow', 'crm', 'social', 'intelligence'];
 
     private const array HANDOFF = [
         'handoff' => true,
@@ -69,6 +69,7 @@ final class LedgerWakeEvaluationTest extends TestCase
         $this->assertCount(1, $evaluated);
         $this->assertEquals(self::HANDOFF, $evaluated[0]->payload['answer']);
         $this->assertFalse($evaluated[0]->payload['repeat']);
+        $this->assertNotEmpty($evaluated[0]->payload['read_at']);
         $this->assertSame($agent->getId(), $evaluated[0]->actor_id);
         $this->assertSame($event->uuid, $evaluated[0]->causation_id);
         $this->assertStringContainsString('Can you run my credit before I drive over?', $content);

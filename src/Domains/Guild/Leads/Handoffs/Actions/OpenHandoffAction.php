@@ -28,7 +28,7 @@ class OpenHandoffAction
     public const string REMINDED_EVENT = 'lead.handoff.reminded';
 
     /** What `need` holds. An agent writes it freely, and one too long must not cost the handoff. */
-    private const int NEED_CHARS = 64;
+    public const int NEED_CHARS = 64;
 
     public function __construct(
         protected readonly HandoffData $data,
@@ -48,34 +48,42 @@ class OpenHandoffAction
         [$urgency, $dueAt] = $this->deadline();
 
         try {
-            $handoff = Handoff::query()->create([
-                'apps_id' => $lead->apps_id,
-                'companies_id' => $lead->companies_id,
-                'users_id' => $this->data->owner->getId(),
-                'leads_id' => $lead->getKey(),
-                'message_id' => $this->data->message?->getId(),
-                'handoff_pipeline_id' => $pipeline->getKey(),
-                'handoff_pipeline_stage_id' => $pipeline->stageOf(HandoffStageKindEnum::GENERATED)->getKey(),
-                'handoff_type' => $this->data->handoffType,
-                'need' => $this->data->need === null ? null : mb_substr($this->data->need, 0, self::NEED_CHARS),
-                'urgency' => $urgency->value,
-                'due_at' => $dueAt,
-                'initial_urgency' => $urgency->value,
-                'initial_due_at' => $dueAt,
-                'summary' => $this->data->summary,
-                'generated_by_agent_id' => $this->data->generatedBy?->getId(),
-                'open_key' => Handoff::openKey($lead),
-            ]);
+            // Together: an open handoff with nobody on it is one nobody can answer.
+            return $lead->getConnection()->transaction(function () use (
+                $lead,
+                $pipeline,
+                $urgency,
+                $dueAt
+            ): Handoff {
+                $handoff = Handoff::query()->create([
+                    'apps_id' => $lead->apps_id,
+                    'companies_id' => $lead->companies_id,
+                    'users_id' => $this->data->owner->getId(),
+                    'leads_id' => $lead->getKey(),
+                    'message_id' => $this->data->message?->getId(),
+                    'handoff_pipeline_id' => $pipeline->getKey(),
+                    'handoff_pipeline_stage_id' => $pipeline->stageOf(HandoffStageKindEnum::GENERATED)->getKey(),
+                    'handoff_type' => $this->data->handoffType,
+                    'need' => $this->data->need === null ? null : mb_substr($this->data->need, 0, self::NEED_CHARS),
+                    'urgency' => $urgency->value,
+                    'due_at' => $dueAt,
+                    'initial_urgency' => $urgency->value,
+                    'initial_due_at' => $dueAt,
+                    'summary' => $this->data->summary,
+                    'generated_by_agent_id' => $this->data->generatedBy?->getId(),
+                    'open_key' => Handoff::openKey($lead),
+                ]);
+
+                $this->involve($handoff);
+
+                return $handoff;
+            });
         } catch (UniqueConstraintViolationException) {
             // Another worker opened it between the read and the insert.
             return $this->remind(Handoff::openFor($lead) ?? throw new LogicException(
                 'The open handoff of lead ' . $lead->getKey() . ' could not be read back.'
             ));
         }
-
-        $this->involve($handoff);
-
-        return $handoff;
     }
 
     private function remind(Handoff $handoff): Handoff
@@ -87,7 +95,7 @@ class OpenHandoffAction
         // Read again under a lock: two requests at once must not lose a reminder, nor one of them
         // put back a deadline the other had just brought closer.
         $stillOpen = $handoff->getConnection()->transaction(function () use ($handoff, $urgency, $dueAt, $now): bool {
-            if (! $handoff->refreshLocked()->isOpen()) {
+            if (! $handoff->refreshForUpdate()->isOpen()) {
                 return false;
             }
 

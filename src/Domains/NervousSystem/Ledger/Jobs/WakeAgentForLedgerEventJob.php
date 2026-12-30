@@ -10,6 +10,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -107,6 +108,7 @@ class WakeAgentForLedgerEventJob implements ShouldQueue
     private function evaluate(Event $event, ?string $instruction): void
     {
         $startedAt = microtime(true);
+        $readAt = now();
 
         try {
             $answer = new EvaluateLedgerEventAction($this->agent, $event, $instruction)->execute();
@@ -132,10 +134,20 @@ class WakeAgentForLedgerEventJob implements ShouldQueue
 
         $this->record($event, self::EVALUATED, [
             'answer' => $answer,
+            'read_at' => $readAt->toIso8601String(),
             'decision_key' => $decisionKey,
             'repeat' => $this->alreadyDecided($event, $decisionKey),
             'duration_ms' => (int) round((microtime(true) - $startedAt) * 1000),
         ]);
+    }
+
+    /**
+     * When the agent read the record its answer is about. Evaluations overlap and finish in any
+     * order, so this, never when one finished, says which answer is newer and what it could have seen.
+     */
+    public static function readAt(Event $evaluation): Carbon
+    {
+        return Carbon::parse($evaluation->payload['read_at'] ?? $evaluation->occurred_at);
     }
 
     /**

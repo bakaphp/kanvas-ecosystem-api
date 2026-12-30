@@ -44,14 +44,15 @@ class ApplyHandoffNeedEvaluationListener
         // The verdict is extra: failing to keep it must not undo the evaluation already on the ledger.
         try {
             $trigger = $this->trigger($evaluation, (int) ($payload['event_id'] ?? 0));
-            $handoff = $trigger === null ? null : $this->handoff($trigger);
+            $readAt = WakeAgentForLedgerEventJob::readAt($evaluation);
+            $handoff = $trigger === null ? null : $this->handoff($trigger, $readAt);
 
             if ($handoff === null) {
                 return;
             }
 
             $handoff->getConnection()->transaction(
-                fn () => $this->apply($handoff->refreshLocked(), $answer, $evaluation->occurred_at ?? now())
+                fn () => $this->apply($handoff->refreshForUpdate(), $answer, $readAt)
             );
         } catch (Throwable $e) {
             report($e);
@@ -61,10 +62,11 @@ class ApplyHandoffNeedEvaluationListener
     /**
      * @param array<string, mixed> $answer
      */
-    private function apply(Handoff $handoff, array $answer, CarbonInterface $evaluatedAt): void
+    private function apply(Handoff $handoff, array $answer, CarbonInterface $readAt): void
     {
-        // Evaluations finish in any order: one older than the verdict already kept is dropped.
-        if ($handoff->need_evaluated_at?->greaterThan($evaluatedAt)) {
+        // Dropped when a newer reading was already kept, or when it moved since this one was read:
+        // that move wakes the agent again, and this verdict is about the stage it left.
+        if ($handoff->need_evaluated_at?->greaterThan($readAt) || $handoff->movedAfter($readAt)) {
             return;
         }
 
@@ -72,7 +74,7 @@ class ApplyHandoffNeedEvaluationListener
             ? mb_substr($answer['reason'], 0, self::REASON_CHARS)
             : null;
         $handoff->need_met = $answer['need_met'];
-        $handoff->need_evaluated_at = $evaluatedAt;
+        $handoff->need_evaluated_at = $readAt;
         $handoff->need_evaluation = $reason;
         $handoff->saveOrFail();
 
@@ -115,11 +117,10 @@ class ApplyHandoffNeedEvaluationListener
     }
 
     /**
-     * The handoff a stage change names, as long as it is still in that stage: a verdict about a
-     * stage it has left would replace the one of the stage it is in now. For anything else that
-     * happened on the lead, the handoff that was already waiting when it happened.
+     * The handoff the agent read (`LeadWakeContextService`): the one a stage change names, else the
+     * one that was open when it read the lead.
      */
-    private function handoff(Event $trigger): ?Handoff
+    private function handoff(Event $trigger, CarbonInterface $readAt): ?Handoff
     {
         $handoffs = Handoff::query()
             ->where('apps_id', $trigger->apps_id)
@@ -128,14 +129,9 @@ class ApplyHandoffNeedEvaluationListener
             ->where('is_deleted', 0);
 
         if (! str_starts_with($trigger->event_type, Handoff::LEDGER_PREFIX)) {
-            return $handoffs->isOpenIs(true)->where('created_at', '<=', $trigger->occurred_at)->first();
+            return $handoffs->isOpenIs(true)->where('created_at', '<=', $readAt)->first();
         }
 
-        $handoff = $handoffs->find((int) ($trigger->payload['handoff_id'] ?? 0));
-        $movedTo = $trigger->payload['to'] ?? null;
-
-        return $handoff === null || ($movedTo !== null && $movedTo !== $handoff->stage->kind->value)
-            ? null
-            : $handoff;
+        return $handoffs->find((int) ($trigger->payload['handoff_id'] ?? 0));
     }
 }

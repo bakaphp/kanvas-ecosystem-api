@@ -42,7 +42,7 @@ class MoveHandoffAction
         // The stage is read again under a lock, so two people answering at once cannot both move it
         // from the same stage, and a move the ledger could not record is not kept.
         return $this->handoff->getConnection()->transaction(function (): Handoff {
-            $this->handoff->refreshLocked();
+            $this->handoff->refreshForUpdate();
 
             return $this->move();
         });

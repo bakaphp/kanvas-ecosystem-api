@@ -48,7 +48,13 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
         )->execute();
 
         $written = ChatHelper::extractTextFromResponse($responseContent);
-        $reply = new ArtifactBlockService()->separate($written);
+        // The cards first: the text clean-up drops the outer fences of a reply with two of them. A
+        // reply inside a JSON envelope shows its cards only once it is unwrapped.
+        $cards = new ArtifactBlockService();
+        $reply = $cards->separate($responseContent);
+        $reply = $reply['artifacts'] !== []
+            ? [...$reply, 'text' => trim(ChatHelper::extractTextFromResponse($reply['text']))]
+            : $cards->separate($written);
         $this->artifacts = $reply['artifacts'];
         // A reply that is only cards still needs words for the client that draws none. One with
         // nothing left to say at all is filed as it was written, so the person is not left unanswered.

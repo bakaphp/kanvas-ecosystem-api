@@ -572,6 +572,14 @@ final class ReceiveMessageActionTest extends TestCase
             'the lead\'s history has it too'
         );
         $this->assertFalse($message->tags()->where('name', 'engagement')->exists());
+
+        $sent = LedgerEvent::query()
+            ->where('source_entity_type', Lead::class)
+            ->where('source_entity_id', $lead->getId())
+            ->where('event_type', LeadMessageLedgerService::SENT)
+            ->sole();
+        $this->assertSame($message->getId(), $sent->payload['message_id']);
+        $this->assertSame(LeadMessageLedgerService::SENDER_EXTERNAL, $sent->payload['sender_type']);
     }
 
     /**

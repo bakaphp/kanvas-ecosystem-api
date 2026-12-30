@@ -33,7 +33,7 @@ class RespondToHandoffAction
         return $this->handoff->getConnection()->transaction(function () use ($participant): Handoff {
             // Checked under the lock and before anything is written: the ledger is on another
             // connection, so an answer refused after its event would leave the event behind.
-            if (! $this->handoff->refreshLocked()->isOpen()) {
+            if (! $this->handoff->refreshForUpdate()->isOpen()) {
                 throw new ValidationException('This handoff is already closed, so the answer was not recorded.');
             }
 

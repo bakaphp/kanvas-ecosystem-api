@@ -40,7 +40,7 @@ class FollowUpAgent extends BaseRagAgent implements ConversesWithCustomer
     private const JSON_CONTRACT = <<<'CONTRACT'
         RESPONSE FORMAT — STRICT JSON ONLY. No prose. No markdown fences. No leading or trailing text.
 
-        Return a JSON object with exactly these keys:
+        Return a JSON object with these keys, plus any the turn itself asks for (such as "pending"):
 
           {
             "should_respond": boolean,   // true to send the message body now, false to skip this turn

@@ -642,9 +642,11 @@ final class ReceiveMessageAction
         // first reply; announced right after, so no step in between can lose the announcement.
         $firstCustomerResponse = $this->lead?->markConnectedOnEngage() ?? false;
 
-        if ($this->lead !== null) {
+        $lead = $this->lead ?? $this->writtenToLead;
+
+        if ($lead !== null) {
             LeadMessageLedgerService::recordInbound(
-                lead: $this->lead,
+                lead: $lead,
                 message: $message,
                 channel: $this->inbound->channel->value,
                 provider: $this->inbound->provider,

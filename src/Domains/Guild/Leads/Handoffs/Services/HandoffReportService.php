@@ -59,6 +59,8 @@ final class HandoffReportService
                 'ROUND(AVG(TIMESTAMPDIFF(MINUTE, created_at, resolved_at))) AS average_minutes_to_resolve',
                 'ROUND(AVG(late_by_minutes)) AS average_late_by_minutes',
             ]), [now()])
+            // The model casts it to a boolean, and here it is a count.
+            ->withCasts(['need_met' => 'int'])
             ->get()
             ->toBase();
     }

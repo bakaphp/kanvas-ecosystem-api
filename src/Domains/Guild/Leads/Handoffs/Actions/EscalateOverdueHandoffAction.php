@@ -87,6 +87,11 @@ class EscalateOverdueHandoffAction
         try {
             $notification = new HandoffOverdueNotification($this->handoff, $manager);
 
+            // They turned off every channel this alert goes out on, so nothing would reach them.
+            if ($notification->via($manager) === []) {
+                return false;
+            }
+
             new CompanyNameNotificationService($lead->company, $lead->app)->send(
                 collect([$manager]),
                 $notification,

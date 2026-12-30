@@ -14,6 +14,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -685,6 +686,10 @@ class FollowUpLeadActionTest extends TestCase
     // ─────────────────────────────────────────────────────────────────────
     public function testSendsWhenAgentSaysShouldRespond(): void
     {
+        $sender = Mockery::mock(SendMessageToLeadAction::class);
+        $sender->shouldReceive('execute')->once()->andReturn(['success' => true]);
+        $this->app->bind(SendMessageToLeadAction::class, fn () => $sender);
+
         $cfg = $this->defaultStageConfig();
         $cfg['follow_up']['channels'] = [
             // sms doesn't have the 24h restriction — simpler happy path.
@@ -770,6 +775,12 @@ class FollowUpLeadActionTest extends TestCase
         $this->assertStringContainsString('no number connected', $event->payload['error']);
         $this->assertNotNull($event->payload['message_id']);
         $this->assertArrayHasKey('follow_up_count', $event->payload);
+
+        $touch = Event::query()
+            ->where('event_type', 'lead.follow_up.sent')
+            ->where('source_entity_id', $lead->getId())
+            ->sole();
+        $this->assertFalse($touch->payload['message_sent'], 'A refused send reached nobody.');
     }
 
     public function testSmsFollowUpOmitsOptOutNoticeWhenTheSmsChannelAlreadyHasAnOutbound(): void
@@ -1266,6 +1277,26 @@ class FollowUpLeadActionTest extends TestCase
         $this->travel(4)->days();
 
         $this->assertNotSame('waiting_on_customer', $this->followUp($lead->refresh(), force: true)->reason);
+    }
+
+    #[Group('serial')]
+    public function testAPendingAnswerWinsOverAdvancingTheStage(): void
+    {
+        $this->checkPendingBeforeFollowingUp();
+        $lead = $this->seedSmsLeadReadyForTheAgent();
+        $stageId = $lead->pipeline_stage_id;
+        FollowUpAgentStub::$cannedResponse = (string) json_encode([
+            'send' => false,
+            'advance_stage' => true,
+            'pending' => 'customer',
+            'resume_at' => Carbon::now()->addDays(3)->toIso8601String(),
+            'reason' => 'Back on Monday.',
+        ]);
+
+        $outcome = $this->followUp($lead);
+
+        $this->assertSame('pending_customer: Back on Monday.', $outcome->reason);
+        $this->assertSame($stageId, $lead->refresh()->pipeline_stage_id);
     }
 
     public function testWithoutTheSettingAPendingAnswerIsAnOrdinaryDecline(): void

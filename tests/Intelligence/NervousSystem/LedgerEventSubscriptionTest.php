@@ -243,6 +243,7 @@ final class LedgerEventSubscriptionTest extends TestCase
             }
         ', ['input' => ['agent_id' => $agent->getId(), 'event_type' => self::EVENT, 'instruction' => 'Check it']])
             ->assertSuccessful()
+            ->assertJsonMissingPath('errors')
             ->json('data.subscribeAgentToLedgerEvent');
 
         $this->assertSame(self::EVENT, $created['event_type']);
@@ -254,6 +255,7 @@ final class LedgerEventSubscriptionTest extends TestCase
             }
         ', ['where' => ['column' => 'AGENT_ID', 'operator' => 'EQ', 'value' => $agent->getId()]])
             ->assertSuccessful()
+            ->assertJsonMissingPath('errors')
             ->json('data.ledgerEventSubscriptions.data');
 
         $this->assertSame([$created['id']], array_column($listed, 'id'));

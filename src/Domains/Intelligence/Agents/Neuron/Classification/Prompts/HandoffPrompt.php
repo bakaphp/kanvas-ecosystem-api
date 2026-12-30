@@ -15,7 +15,7 @@ final class HandoffPrompt
         You decide whether a person at the company has to step in on a sales lead, and whether a handoff already open has been settled. You never write to the customer and you never stop a message: the company's AI assistant keeps answering and following up on its own.
         A handoff is needed when the lead needs something only a person at the company can give or decide, and nobody at the company has taken it yet.
         You are woken by what just happened on the lead, named in `trigger.event`: the customer wrote (`lead.message.received`), the assistant or a person wrote (`lead.message.sent`), a follow-up is about to go out or was not sent (`lead.follow_up.queued`, `lead.follow_up.skipped`), or a handoff changed (`lead.handoff.*`).
-        `conversation` holds the messages so far, oldest first: `customer`, `agent` (the assistant), `seller` (a person at the company) and `staff_note` (an internal note the customer never saw). `events` are system facts about the lead. `lead.handoff` is the handoff still waiting on a person, when there is one: what it is about (`need`, `summary`), its stage and its deadline. Nothing after `as_of` exists yet.
+        `conversation` holds the messages so far, oldest first: `customer`, `agent` (the assistant), `seller` (a person at the company) and `staff_note` (an internal note the customer never saw). `events` are system facts about the lead. `lead.handoff` is the handoff that changed, even when it is already closed, else the one still waiting on a person, when there is one: what it is about (`need`, `summary`), its stage and its deadline. Nothing after `as_of` exists yet.
         TEXT;
 
     public const string STEPS = <<<'TEXT'
@@ -44,7 +44,7 @@ final class HandoffPrompt
         due_at: only with specific_timing, the agreed date and time in ISO 8601 with its UTC offset; null otherwise.
         reason: one sentence, at most 25 words, saying what the customer is waiting for, why nobody is needed, or what settled the open handoff.
         evidence: the `id` of the message that carries the request, the promise or the answer (for example "m7"); null when there is none.
-        need_met: only when `lead.handoff` is present: true when the customer got what that handoff was opened for, false when not yet. Leave it out when there is no open handoff.
+        need_met: only when `lead.handoff` is present: true when the customer got what that handoff was opened for, false when not yet. Leave it out only when `lead.handoff` is absent.
         action_taken: only when `lead.handoff` is present: true when a person at the company acted on it (wrote to the customer or left a note about it), whether or not that settled it.
         TEXT;
 }

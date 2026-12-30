@@ -141,10 +141,37 @@ class ArtifactBlockService
             function (array $match): string {
                 $block = json_decode(trim($match[1]), true);
 
-                return '[card shown: ' . $this->label(is_array($block) ? $block : [], 'card') . ']';
+                return $this->marker(is_array($block) ? $block : []);
             },
             $text
         );
+    }
+
+    /**
+     * A reply whose cards were filed apart from its text (`separate()`), read back with a marker for
+     * each card the text does not already name.
+     *
+     * @param list<array<string, mixed>> $artifacts
+     */
+    public function withMarkers(string $text, array $artifacts): string
+    {
+        $markers = array_map(
+            $this->marker(...),
+            array_filter(
+                $artifacts,
+                fn (mixed $block): bool => is_array($block) && ! str_contains($text, $this->label($block, 'card'))
+            )
+        );
+
+        return implode("\n", [$text, ...$markers]);
+    }
+
+    /**
+     * @param array<string, mixed> $block
+     */
+    private function marker(array $block): string
+    {
+        return '[card shown: ' . $this->label($block, 'card') . ']';
     }
 
     /**

@@ -107,7 +107,21 @@ class HandOffAction
         $managers = $this->handOffManagers($leadOwner, $handOffUserRole);
         $recipients = collect([$leadOwner])->merge($managers);
 
-        $this->notify($recipients, $handOffNotification);
+        try {
+            $this->notify($recipients, $handOffNotification);
+        } catch (Throwable $e) {
+            // The slot is spent, so a retry would be refused as a duplicate: the open handoff is what
+            // keeps the request alive for the reminders and the overdue alert.
+            $this->openHandoff(
+                $handOffType,
+                $leadOwner,
+                $managers,
+                notified: collect()
+            );
+
+            throw $e;
+        }
+
         $this->recordNote('Handoff', $handOffType, $recipients);
         $handoff = $this->openHandoff($handOffType, $leadOwner, $managers);
         $this->recordOnLedger(

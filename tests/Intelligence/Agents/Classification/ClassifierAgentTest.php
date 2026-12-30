@@ -30,7 +30,7 @@ final class ClassifierAgentTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'intelligence'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'intelligence'];
 
     private const string NOTE = 'No follow-up sent: the customer asked not to be contacted on Mondays.';
 
@@ -240,7 +240,28 @@ final class ClassifierAgentTest extends TestCase
 
         $this->assertSame(['rank' => 'low', 'reason' => 'Repeats the record.'], json_decode($tool(self::NOTE), true));
         $this->assertSame('chat', $provider->getRecorded()[0]->method);
-        $this->assertSame(10, $tool->getMaxRuns());
+
+        $first = $tool->setInputs(['request' => 'Note one'])->getRunKey();
+        $second = $tool->setInputs(['request' => 'Note two'])->getRunKey();
+
+        $this->assertNotSame($first, $second, 'Each note has its own budget.');
+        $this->assertSame($first, $tool->setInputs(['request' => 'Note one'])->getRunKey());
+        $this->assertSame(3, $tool->getMaxRuns());
+    }
+
+    public function testCalledAsAToolAnAnswerThatIsNotJsonIsAnErrorTheCallingAgentCanRead(): void
+    {
+        ClassifierNeuronAgentStub::$fakeProvider = new FakeAIProvider(
+            new AssistantMessage('It looks routine to me.'),
+            new AssistantMessage('Still routine.'),
+        );
+        $classifier = $this->classifier([ClassificationEnum::CONFIG_KEY => ClassificationEnum::NOTE_RANK->value]);
+
+        $tool = new DynamicSubAgentTool(agentRecord: $classifier, entity: null, user: auth()->user());
+        $answer = json_decode($tool(self::NOTE), true);
+
+        $this->assertStringContainsString('did not answer with a JSON object', $answer['error']);
+        $this->assertArrayNotHasKey('rank', $answer);
     }
 
     public function testAFollowUpAgentLoadsTheClassifierSelectedForIt(): void

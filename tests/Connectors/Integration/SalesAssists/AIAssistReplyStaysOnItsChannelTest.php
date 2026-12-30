@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Actions\AIAssistAgentResponderAction;
 use Kanvas\Intelligence\Agents\Actions\BaseAgentChannelReplyAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
@@ -69,6 +70,32 @@ class AIAssistReplyStaysOnItsChannelTest extends TestCase
         $this->assertStringContainsString('Recorded.', $reply->message['content']);
         $this->assertStringNotContainsString('kanvas-artifact', $reply->message['content']);
         $this->assertStringNotContainsString('kanvas-artifact', $reply->message['raw_data']);
+    }
+
+    public function testEveryCardOfAReplyWithTwoIsFiledAndTheNextTurnKnowsThem(): void
+    {
+        [$channel, $inbound, $agent, , $people] = $this->scaffold('ai-assist');
+        $card = fn (string $title): array => [
+            'version' => 1,
+            'component' => 'keyvalue',
+            'title' => $title,
+            'props' => ['items' => [['key' => 'Status', 'value' => 'Acknowledged']]],
+        ];
+        $fence = fn (array $block): string => "```kanvas-artifact\n" . json_encode($block) . "\n```";
+        FollowUpAgentStub::$cannedResponse = "Recorded.\n\n" . $fence($card('Handoff')) . "\n\n" . $fence($card('Trade-in'));
+
+        new AIAssistAgentResponderAction($channel, $inbound, $agent)->execute();
+
+        $reply = $channel->messages()->orderByDesc('messages.id')->first();
+
+        $this->assertSame([$card('Handoff'), $card('Trade-in')], $reply->message['artifacts']);
+        $this->assertStringNotContainsString('keyvalue', $reply->message['content']);
+
+        $history = new ArtifactBlockService()->withMarkers($reply->message['content'], $reply->message['artifacts']);
+
+        $this->assertStringContainsString('[card shown: Handoff]', $history);
+        $this->assertStringContainsString('[card shown: Trade-in]', $history);
+        $this->assertSame('Handoff', new ArtifactBlockService()->withMarkers('Handoff', [$card('Handoff')]));
     }
 
     public function testCustomerFacingReplyStillMirrorsToTheLeadAndPeopleChannels(): void
