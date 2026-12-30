@@ -132,6 +132,22 @@ final class ContactHistoryServiceTest extends TestCase
         $this->assertStringNotContainsString('Foreign', $lines);
     }
 
+    public function testAnAgentWithoutAPublicNameIsNotNamed(): void
+    {
+        $lead = $this->createLead();
+        $agent = $this->agentNamed($lead, null);
+        $service = new ContactHistoryService();
+        $service->record(
+            entity: $lead,
+            channel: 'voice',
+            direction: 'inbound',
+            summary: '[voice inbound] Hi',
+            agentId: $agent->getId(),
+        );
+
+        $this->assertSame('- [voice inbound] Hi', $service->toPromptLines($service->forLead($lead)));
+    }
+
     public function testLegacyStringContextInfoIsReadAsArray(): void
     {
         $lead = $this->createLead();
@@ -144,7 +160,7 @@ final class ContactHistoryServiceTest extends TestCase
         $this->assertSame(['lead_intent' => ['lead_intent' => 'buy']], $lead->getAiContextInfo());
     }
 
-    private function agentNamed(Lead $lead, string $publicName, ?int $companyId = null): Agent
+    private function agentNamed(Lead $lead, ?string $publicName, ?int $companyId = null): Agent
     {
         return Agent::factory()
             ->withAppId($lead->apps_id)

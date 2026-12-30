@@ -380,11 +380,12 @@ A person has one history, whatever the channel and whichever agent they reached:
 an agent on the phone and then texts is remembered. Never filter it by agent. What keeps agents from
 taking each other's words for their own is the name on each entry:
 
-- `ContactHistoryService::record()` stores `agent_id`; reads add the agent's spoken name and
-  `toPromptLines()` puts it first (`- Maya: [voice outbound …] Wants the demo`). Entries older than the
-  field name nobody and read as before.
-- `LeadConversationTranscriptService::lines()` names the agent on each of its turns (`[Maya] …`, or
-  `[Agent]` when the message names none).
+- `ContactHistoryService::record()` stores `agent_id`; reads add the agent's `public_name`
+  and `toPromptLines()` puts it first (`- Maya: [voice outbound …] Wants the demo`). An entry older than
+  the field, or by an agent with no public name, names nobody and reads as before.
+- `LeadConversationTranscriptService::lines()` puts the agent's `public_name` on each of its turns
+  (`[Maya] …`), or `[Agent]` when it has none: customer-facing agents read these lines, so an internal
+  name never goes in.
 - In a live turn, `EntityRollupMessageStore` hands another agent's message over as
   `[Another agent - Maya · date]`, a user turn like a salesperson's, never as a labelled assistant turn:
   a model copies the shape of its past replies, and the history folds neighbouring assistant turns into

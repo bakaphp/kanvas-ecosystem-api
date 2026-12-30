@@ -321,10 +321,7 @@ final class VoiceTranscriptMessagesTest extends TestCase
         $this->record($agent, $phone, 'CAnext');
         $context = new BuildVoiceAgentLeadContextAction(agent: $agent, phone: $phone)->execute();
 
-        $this->assertStringContainsString(
-            '[' . $agent->spokenName() . '] ' . self::SUMMARY,
-            $context['recent_messages']
-        );
+        $this->assertStringContainsString('[Agent] ' . self::SUMMARY, $context['recent_messages']);
     }
 
     public function testWithoutASummaryTheTranscriptIsTheContent(): void

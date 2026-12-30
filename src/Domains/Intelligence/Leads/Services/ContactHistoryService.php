@@ -21,8 +21,8 @@ use Kanvas\Intelligence\Enums\ConfigurationEnum;
  * same history as one who does. A lead can hold entries of its own; reads merge the lead's and its
  * person's.
  *
- * One history per person, shared by every agent. Each entry names the agent that had the contact, so
- * an agent never takes another one's conversation for its own.
+ * One history per person, shared by every agent. Each entry names the agent that had the contact, by
+ * its public name, so an agent never takes another one's conversation for its own.
  *
  * @phpstan-type ContactEntry array{
  *     channel: string,
@@ -123,9 +123,10 @@ class ContactHistoryService
         );
 
         return array_map(function (array $entry) use ($speakers): array {
-            $agent = $speakers->get((int) ($entry['agent_id'] ?? 0));
+            // Never the internal name: a customer-facing agent reads these entries.
+            $name = Str::trimToNull($speakers->get((int) ($entry['agent_id'] ?? 0))?->public_name);
 
-            return $agent !== null ? [...$entry, 'agent' => $agent->spokenName()] : $entry;
+            return $name !== null ? [...$entry, 'agent' => $name] : $entry;
         }, $entries);
     }
 

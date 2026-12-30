@@ -161,7 +161,8 @@ class EntityRollupMessageStore extends KanvasMessageStore
                     }
 
                     if ($this->namesEveryAgent) {
-                        $said = '[' . ($speaker?->spokenName() ?: 'Agent') . "] {$said}";
+                        // Never the internal name: a customer-facing agent reads these lines too.
+                        $said = '[' . (Str::trimToNull($speaker?->public_name) ?? 'Agent') . "] {$said}";
                     }
 
                     // A model writes its next reply in the shape of its past ones, so a customer-facing
