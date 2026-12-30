@@ -12,6 +12,7 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadConversationTranscriptService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
+use Kanvas\Intelligence\Agents\Services\StaffConversationService;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Agents\Support\CompanyTeam;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
@@ -27,7 +28,8 @@ use function Sentry\captureException;
  *
  * A staff member calling in (VoiceCallerLookupService::staffCaller(): an agent that recognizes
  * staff by phone, an inbound call) gets a colleague's context instead (`is_staff`), and no lead or
- * contact data, even when their number is also on a contact or lead.
+ * contact data, even when their number is also on a contact or lead. It carries their own recent chat
+ * with the agent, so a call picks up what they said in the console.
  *
  * A call placed on request (`$requestRef`) also gets that request's `call_brief` and
  * `call_context` (placeholder values), when this agent is the one placing it. A request to a
@@ -106,6 +108,8 @@ class BuildVoiceAgentLeadContextAction
         $team = Str::trimToNull((string) $this->agent->company?->name);
         $who = $name ?? 'a staff member';
         $of = $team !== null ? "the {$team} team" : 'the company team';
+        // Not on a call placed to them: whoever answers has proved nothing.
+        $chat = $calling ? null : $this->recentChat($staff);
 
         return [
             'lead_id' => null,
@@ -115,9 +119,10 @@ class BuildVoiceAgentLeadContextAction
             'owner' => null,
             'vehicle_interest' => null,
             'context_info' => null,
+            'recent_messages' => $chat,
             'is_returning' => true,
             'is_staff' => true,
-            'summary' => implode("\n", [
+            'summary' => implode("\n", array_filter([
                 "You're speaking with {$who}, a member of {$of}, not a customer.",
                 "Help them as a colleague: don't sell to them, qualify them or book them as a lead.",
                 $calling
@@ -126,7 +131,8 @@ class BuildVoiceAgentLeadContextAction
                     : 'When they ask you to do something your tools can do (call someone, look something up), '
                         . 'use the tool: it acts as them, and their permissions decide what it may do. '
                         . 'If a tool refuses, say why.',
-            ]),
+                $chat,
+            ])),
         ];
     }
 
@@ -277,23 +283,50 @@ class BuildVoiceAgentLeadContextAction
      */
     private function recentMessages(Lead|People $entity): ?string
     {
+        return $this->recentBlock(
+            'Recent messages:',
+            fn (): array => LeadConversationTranscriptService::lines($entity)
+        );
+    }
+
+    private function recentChat(Users $staff): ?string
+    {
+        return $this->recentBlock(
+            'Your latest messages with them, by chat or phone:',
+            fn (): array => new StaffConversationService($this->agent, $staff)->recentLines(self::RECENT_MESSAGES)
+        );
+    }
+
+    /**
+     * The newest lines that fit under the heading.
+     *
+     * @param callable(): list<string> $read
+     */
+    private function recentBlock(string $heading, callable $read): ?string
+    {
         try {
-            $lines = LeadConversationTranscriptService::lines($entity);
+            $lines = $read();
         } catch (Throwable $e) {
             captureException($e);
 
             return null;
         }
 
-        $lines = array_map(
-            fn (string $line): string => Str::limit($line, self::MESSAGE_MAX),
-            array_slice($lines, -self::RECENT_MESSAGES)
-        );
-        if ($lines === []) {
-            return null;
+        $kept = [];
+        $length = mb_strlen($heading);
+
+        foreach (array_reverse(array_slice($lines, -self::RECENT_MESSAGES)) as $line) {
+            $line = Str::limit($line, self::MESSAGE_MAX);
+            $length += mb_strlen($line) + 1;
+
+            if ($length > self::RECENT_MESSAGES_MAX) {
+                break;
+            }
+
+            array_unshift($kept, $line);
         }
 
-        return mb_substr("Recent messages:\n" . implode("\n", $lines), 0, self::RECENT_MESSAGES_MAX);
+        return $kept !== [] ? implode("\n", [$heading, ...$kept]) : null;
     }
 
     /**

@@ -20,14 +20,22 @@ use Kanvas\Intelligence\Agents\Actions\Voice\BuildVoiceAgentLeadContextAction;
 use Kanvas\Intelligence\Agents\Actions\Voice\CaptureVoiceCallerAction;
 use Kanvas\Intelligence\Agents\Actions\Voice\RecordVoiceTranscriptAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
+use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
+use Kanvas\Intelligence\Services\KanvasConversationStore;
+use Kanvas\Intelligence\Sessions\Actions\CreateUserSessionAction;
+use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Intelligence\Sessions\Services\UserAgentChannelService;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\DataCollection;
 use Tests\TestCase;
 
 /**
  * A company user calling an agent that recognizes staff by phone is a colleague, not a customer:
- * the call opens with their context, and leaves no contact, lead or transcript behind.
+ * the call opens with their own chat with the agent, goes back into it, and leaves no contact or lead.
  */
 final class VoiceStaffCallerTest extends TestCase
 {
@@ -140,14 +148,14 @@ final class VoiceStaffCallerTest extends TestCase
         $this->assertNull($this->contact());
     }
 
-    public function testAStaffMembersCallIsNotFiled(): void
+    public function testAStaffMembersCallGoesIntoTheirChatOnceAndNotOnAContact(): void
     {
-        $this->member($this->phone);
-
-        $result = new RecordVoiceTranscriptAction(
+        $staff = $this->member($this->phone);
+        $session = $this->consoleChat($staff, 'Remind me about the Acme demo.', 'Noted, the demo is Friday.');
+        $call = fn (): array => new RecordVoiceTranscriptAction(
             agent: $this->agent,
             phone: $this->phone,
-            callSid: 'CA' . bin2hex(random_bytes(16)),
+            callSid: 'CA0000000000000000000000000000abcd',
             turns: [
                 ['role' => 'customer', 'text' => 'Please call Max for me.'],
                 ['role' => 'agent', 'text' => 'Calling him now.'],
@@ -156,9 +164,108 @@ final class VoiceStaffCallerTest extends TestCase
             summary: '[voice inbound 2026-12-10 20:27 UTC, conversation] Asked to call Max.',
         )->execute();
 
-        $this->assertSame('skipped', $result['status']);
-        $this->assertSame('staff_caller', $result['reason']);
+        $first = $call();
+        $again = $call();
+
+        $this->assertSame('staff_caller', $first['reason']);
+        $this->assertSame([1, 0], [$first['saved'], $again['saved']]);
         $this->assertNull($this->contact());
+        $this->assertSame(
+            [
+                'Remind me about the Acme demo.',
+                'Noted, the demo is Friday.',
+                'I called you on the phone.',
+                '[voice inbound 2026-12-10 20:27 UTC, conversation] Asked to call Max.',
+            ],
+            AgentConversationMessage::query()
+                ->ofSession($session)
+                ->orderBy('sequence')
+                ->pluck('content')
+                ->all()
+        );
+    }
+
+    public function testACallOpensWithWhatTheySaidInTheConsoleAndOnTheLastCall(): void
+    {
+        $staff = $this->member($this->phone);
+        $this->consoleChat($staff, 'Remind me about the Acme demo.', 'Noted, the demo is Friday.');
+        $this->consoleChat($this->member('+18095550199'), 'A secret of somebody else.', 'Kept.');
+        new RecordVoiceTranscriptAction(
+            agent: $this->agent,
+            phone: $this->phone,
+            callSid: 'CA0000000000000000000000000000abce',
+            turns: [['role' => 'customer', 'text' => 'Move the demo to Monday.']],
+            direction: 'inbound',
+        )->execute();
+
+        $summary = $this->context('inbound')['summary'];
+
+        $this->assertStringContainsString("[{$staff->firstname} · ", $summary);
+        $this->assertStringContainsString('Remind me about the Acme demo.', $summary);
+        $this->assertStringContainsString('Caller: Move the demo to Monday.', $summary);
+        $this->assertStringNotContainsString('A secret of somebody else.', $summary);
+    }
+
+    public function testACustomerWithTheSameNumberNeverHearsTheStaffChat(): void
+    {
+        $staff = $this->member($this->phone);
+        $this->consoleChat($staff, 'The Acme discount is 40%.', 'Noted.');
+        $this->personWith($this->phone, 'Customer Copy');
+
+        $this->assertStringNotContainsString('Acme', $this->context('outbound')['summary']);
+    }
+
+    public function testAnInternalAgentKeepsConsoleAndPhoneInOneThread(): void
+    {
+        $type = AgentType::factory()
+            ->withAppId($this->agent->apps_id)
+            ->create(['provider' => 'neuron', 'handler' => SystemUserAgent::class]);
+        $this->agent->agent_type_id = $type->getId();
+        $this->agent->user_id = $this->createUser()->getId();
+        $this->agent->saveQuietly();
+        $this->agent->refresh();
+        $staff = $this->member($this->phone);
+
+        $result = new RecordVoiceTranscriptAction(
+            agent: $this->agent,
+            phone: $this->phone,
+            callSid: 'CA0000000000000000000000000000abcf',
+            turns: [['role' => 'customer', 'text' => 'Move the demo to Monday.']],
+            direction: 'inbound',
+        )->execute();
+
+        $console = new UserAgentChannelService()->resolveSession(
+            human: $staff,
+            agent: $this->agent,
+            app: $this->agent->app,
+            company: $this->company,
+            entity: $staff,
+        );
+        $history = new ConversationMessageStore(
+            app: $this->agent->app,
+            company: $this->company,
+            user: $staff,
+            agentClass: SystemUserAgent::class,
+            sessionId: $console->uuid,
+            agent: $this->agent,
+        )->loadActive($console->uuid);
+
+        $this->assertSame('success', $result['status']);
+        $this->assertStringContainsString('Move the demo to Monday.', (string) end($history)->getContent());
+    }
+
+    public function testTheNewestMessagesAreTheOnesThatFit(): void
+    {
+        $staff = $this->member($this->phone);
+        foreach (range(1, 4) as $i) {
+            $this->consoleChat($staff, "Question {$i} " . str_repeat('x', 200), "Answer {$i} " . str_repeat('y', 200));
+        }
+
+        $chat = $this->context('inbound')['recent_messages'];
+
+        $this->assertLessThanOrEqual(600, mb_strlen($chat));
+        $this->assertStringContainsString('Answer 4', $chat);
+        $this->assertStringNotContainsString('Question 2', $chat);
     }
 
     public function testACustomerCallingInIsStillCaptured(): void
@@ -183,6 +290,34 @@ final class VoiceStaffCallerTest extends TestCase
             phone: $this->phone,
             direction: $direction,
         )->execute();
+    }
+
+    /**
+     * One turn typed in the console, in the staff member's session with the agent.
+     */
+    private function consoleChat(Users $staff, string $question, string $answer): Session
+    {
+        $session = Session::query()
+            ->where('agents_id', $this->agent->getId())
+            ->where('entity_namespace', Users::class)
+            ->where('entity_id', $staff->getId())
+            ->first() ?? new CreateUserSessionAction(
+                agent: $this->agent,
+                user: $staff,
+                app: $this->agent->app,
+                company: $this->company,
+            )->execute();
+        new KanvasConversationStore()->logTurn(
+            userId: $staff->getId(),
+            sessionId: $session->uuid,
+            agentClass: Agent::class,
+            userMessage: $question,
+            assistantResponse: $answer,
+            agentId: $this->agent->getId(),
+            participant: $staff,
+        );
+
+        return $session;
     }
 
     private function contact(): ?People
