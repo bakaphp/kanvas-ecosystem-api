@@ -155,8 +155,11 @@ abstract class ShippingOrderBase extends OrderBase
         return array_column($quotes, null, 'service_code');
     }
 
-    protected function applyShippingQuote(string $service = 'ems', string $country = 'US', string $provider = 'inposdom'): TestResponse
-    {
+    protected function applyShippingQuote(
+        string $service = 'ems',
+        string $country = 'US',
+        string $provider = 'inposdom'
+    ): TestResponse {
         return $this->graphQL('
             mutation applyShippingQuote($provider: String!, $service: String!, $destination: ShippingDestinationInput!) {
                 applyShippingQuote(provider: $provider, service: $service, destination: $destination) {
@@ -201,8 +204,15 @@ abstract class ShippingOrderBase extends OrderBase
         ', [], [], $this->cartHeaders())->json('data.cart.shipping');
     }
 
-    protected function placeOrderFromCart(mixed $metadata = null, array $address = []): TestResponse
+    protected function placeOrderFromCart(mixed $metadata = null, ?array $address = []): TestResponse
     {
+        $shippingAddress = $address === null ? [] : ['shipping_address' => $address + [
+            'address' => fake()->address(),
+            'address_2' => fake()->postcode(),
+            'city' => fake()->city(),
+            'state' => fake()->state(),
+        ]];
+
         return $this->graphQL('
             mutation createOrderFromCart($input: OrderCartInput!) {
                 createOrderFromCart(input: $input) {
@@ -218,14 +228,8 @@ abstract class ShippingOrderBase extends OrderBase
                     'email' => fake()->email(),
                 ],
                 'currency' => 'USD',
-                'shipping_address' => $address + [
-                    'address' => fake()->address(),
-                    'address_2' => fake()->postcode(),
-                    'city' => fake()->city(),
-                    'state' => fake()->state(),
-                ],
                 'order_type' => 'order',
-            ] + (($metadata !== null) ? ['metadata' => $metadata] : []),
+            ] + $shippingAddress + (($metadata !== null) ? ['metadata' => $metadata] : []),
         ], [], $this->cartHeaders());
     }
 

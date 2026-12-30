@@ -52,6 +52,8 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\Tags\Models\Tag;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
+use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
+use Kanvas\Souk\Shipping\Tiers\Models\ShippingTierOffer;
 use Kanvas\Users\Models\Users;
 
 class ModulesRepositories
@@ -145,6 +147,8 @@ class ModulesRepositories
             ModuleEnum::COMMERCE->value => [
                 Order::class => $crud,
                 FreeShippingRule::class => $crud,
+                ShippingTier::class => $crud,
+                ShippingTierOffer::class => $crud,
             ],
             ModuleEnum::EVENT->value => [
                 Event::class => $crud,
