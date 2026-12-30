@@ -21,6 +21,7 @@ Since then a finished video is private until it is reviewed, and **the review ag
 | approved | uploaded and published | spent | `COMPLETED` |
 | rejected (either check, or the model's own safety filter withholds the answer) | never stored | spent | `BLOCKED` |
 | no usable answer after two tries | never stored | refunded | `FAILED` |
+| approved, but publishing failed | not published | refunded | `FAILED` |
 
 Rules that must keep holding:
 
@@ -29,6 +30,10 @@ Rules that must keep holding:
 - **The prompt is data.** The user's text and anything written in the video can try to talk the
   agent into approving. It goes between tags and the fixed rules travel with each video
   (`VideoReviewAgent::reviewRequest()`), so editing the agent's instructions cannot remove them.
+- **Implied nudity and requests for nudity are rejected too.** Without these two rules the same towel or
+  hot-spring video passed in one run and failed in the next, and the post shows the user's request publicly.
+- **Refund as the last step** of `withholdVideo()`: its callers refund on an exception, so an earlier refund
+  can be paid twice.
 - **Turning the agent off does not turn the review off.** With no active agent in the app, the same
   handler runs on the in-code instructions.
 - **The model must read pictures.** A text-only model picked in the agents UI fails or rejects every video.
