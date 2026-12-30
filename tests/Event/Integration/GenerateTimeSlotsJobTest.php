@@ -15,6 +15,7 @@ use Kanvas\Event\Support\Setup;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Regions\Models\Regions;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 use Tests\TestCase;
 
@@ -172,6 +173,62 @@ class GenerateTimeSlotsJobTest extends TestCase
         }
     }
 
+    #[DataProvider('rulesWithoutAStart')]
+    public function testARuleWithoutItsOwnStartUsesTheScheduleStart(string $rrule, array $days): void
+    {
+        $startDate = Carbon::now()->addDay()->setTime(9, 0, 0);
+        $endDate = $startDate->copy()->addDays(3);
+        $scheduleRule = ScheduleRules::create([
+            'apps_id' => $this->apps->getId(),
+            'companies_id' => $this->company->getId(),
+            'resources_id' => $this->variantId,
+            'resources_type' => Variants::class,
+            'start_at' => $startDate,
+            'end_at' => $endDate,
+            'rrule' => str_replace(
+                ['{second}', '{third}'],
+                [$startDate->copy()->addDay()->format('Ymd\THis\Z'), $startDate->copy()->addDays(2)->format('Ymd')],
+                $rrule
+            ),
+            'slot_duration_min' => 60,
+            'lead_time_min' => 0,
+            'cutoff_time_min' => 0,
+            'capacity_override' => 10,
+        ]);
+
+        new GenerateTimeSlots(
+            $this->variantId,
+            $scheduleRule->id,
+            $startDate,
+            $endDate
+        )->handle();
+
+        $this->assertSame($this->dailyStarts($startDate, $days), $this->slotStarts($scheduleRule));
+    }
+
+    public static function rulesWithoutAStart(): array
+    {
+        return [
+            'every other day' => ['RRULE:FREQ=DAILY;INTERVAL=2', [0, 2]],
+            'until a plain date' => ['RRULE:FREQ=DAILY;UNTIL={third}', [0, 1]],
+            'with an excluded day' => ["RRULE:FREQ=DAILY\nEXDATE:{second}", [0, 2, 3]],
+        ];
+    }
+
+    private function dailyStarts(Carbon $start, array $days): array
+    {
+        return array_map(fn (int $day): string => $start->copy()->addDays($day)->toDateTimeString(), $days);
+    }
+
+    private function slotStarts(ScheduleRules $rule): array
+    {
+        return TimeSlots::where('schedule_rules_id', $rule->id)
+            ->orderBy('start_at')
+            ->get()
+            ->map(fn (TimeSlots $slot): string => $slot->start_at->toDateTimeString())
+            ->all();
+    }
+
     public function testGenerateTimeSlotsUpsertsBehavior(): void
     {
         $startDate = Carbon::now()->addDay()->setTime(9, 0, 0);
@@ -201,6 +258,7 @@ class GenerateTimeSlotsJobTest extends TestCase
         $job->handle();
 
         $initialCount = TimeSlots::where('schedule_rules_id', $scheduleRule->id)->count();
+        $this->assertSame($this->dailyStarts($startDate, [0, 1, 2, 3]), $this->slotStarts($scheduleRule));
 
         // Update schedule rule capacity
         $scheduleRule->update(['capacity_override' => 20]);

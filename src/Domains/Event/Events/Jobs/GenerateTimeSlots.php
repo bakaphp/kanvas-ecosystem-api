@@ -16,6 +16,7 @@ use Kanvas\Event\Events\Models\TimeSlots;
 use Kanvas\Event\Events\Services\ResourceTimezoneService;
 use Kanvas\Inventory\Variants\Models\Variants;
 use RRule\RRule;
+use RRule\RSet;
 
 class GenerateTimeSlots implements ShouldQueue
 {
@@ -81,7 +82,7 @@ class GenerateTimeSlots implements ShouldQueue
 
         $tz = ResourceTimezoneService::resolve($resource);
 
-        $rrule = RRule::createFromRfcString($rule->rrule, $rule->start_at->setTimezone($tz));
+        $rrule = $this->recurrence($rule, $tz);
         if ($rule->end_at) {
             $rrule->getOccurrencesBefore($rule->end_at->setTimezone($tz));
         }
@@ -106,6 +107,26 @@ class GenerateTimeSlots implements ShouldQueue
                 $this->createTimeSlot($rule, $resource, $localStart, $localEnd, $tz);
             }
         }
+    }
+
+    /**
+     * Without a DTSTART the library starts the series at the current time, so every run would write
+     * its own set of slots. Setting it on the parsed parts, not in the string, keeps UNTIL formats the
+     * parser refuses next to a DTSTART working.
+     */
+    protected function recurrence(ScheduleRules $rule, string $tz): RRule|RSet
+    {
+        $recurrence = RRule::createFromRfcString($rule->rrule);
+
+        if (stripos($rule->rrule, 'DTSTART') !== false) {
+            return $recurrence;
+        }
+
+        $start = $rule->start_at->setTimezone($tz);
+
+        return $recurrence instanceof RSet
+            ? new RSet($rule->rrule, $start)
+            : new RRule([...$recurrence->getRule(), 'DTSTART' => $start]);
     }
 
     protected function generateSlotsForDayWithRRule(
@@ -220,8 +241,12 @@ class GenerateTimeSlots implements ShouldQueue
         return $warehousePrice !== null ? (float) $warehousePrice : null;
     }
 
-    protected function isBlackedOut(int $resourceId, Carbon $start, Carbon $end, string $tz): bool
-    {
+    protected function isBlackedOut(
+        int $resourceId,
+        Carbon $start,
+        Carbon $end,
+        string $tz
+    ): bool {
         $startUtc = $start->clone()->tz('UTC');
         $endUtc = $end->clone()->tz('UTC');
 
