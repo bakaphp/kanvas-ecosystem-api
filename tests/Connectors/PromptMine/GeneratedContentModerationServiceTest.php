@@ -9,9 +9,12 @@ use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Connectors\PromptMine\Concerns\MakesTestVideos;
 use Tests\TestCase;
 
+// A parallel worker that has run enough tests has too many files open to read what ffprobe answers.
+#[Group('serial')]
 final class GeneratedContentModerationServiceTest extends TestCase
 {
     use MakesTestVideos;

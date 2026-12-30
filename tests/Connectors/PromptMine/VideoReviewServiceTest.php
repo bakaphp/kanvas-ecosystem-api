@@ -31,11 +31,14 @@ use Laravel\Ai\Gateway\TextGenerationOptions;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Providers\Provider;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\MakesTestVideos;
 use Tests\TestCase;
 
+// A parallel worker that has run enough tests has too many files open to read what ffprobe answers.
+#[Group('serial')]
 final class VideoReviewServiceTest extends TestCase
 {
     use DatabaseTransactions;
