@@ -9,6 +9,7 @@ use Aws\MockHandler;
 use Aws\Result;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Agents\VideoReviewAgent;
@@ -125,6 +126,34 @@ final class VideoReviewServiceTest extends TestCase
         $this->assertCount(10, VideoFrameService::contactSheets($path, 12, 3, 480), 'Eight seconds need eleven');
 
         $this->assertSame(ModerationVerdictEnum::UNAVAILABLE, $this->review($path)->verdict);
+    }
+
+    public function testAProbeThatHangsIsStopped(): void
+    {
+        $directory = sys_get_temp_dir() . '/' . uniqid('hanging_probe_', true);
+        File::makeDirectory($directory);
+        // The library looks for avprobe before ffprobe.
+        File::put("{$directory}/avprobe", "#!/bin/sh\nexec sleep 20\n");
+        chmod("{$directory}/avprobe", 0o755);
+        $path = getenv('PATH');
+        $frames = new class () extends VideoFrameService {
+            protected const int PROBE_TIMEOUT_SECONDS = 1;
+        };
+        $startedAt = microtime(true);
+        $failure = null;
+
+        try {
+            putenv("PATH={$directory}:{$path}");
+            $frames::duration('/tmp/video.mp4');
+        } catch (RuntimeException $e) {
+            $failure = $e;
+        } finally {
+            putenv("PATH={$path}");
+            File::deleteDirectory($directory);
+        }
+
+        $this->assertNotNull($failure);
+        $this->assertLessThan(10, microtime(true) - $startedAt);
     }
 
     #[DataProvider('answersThatDoNotApprove')]

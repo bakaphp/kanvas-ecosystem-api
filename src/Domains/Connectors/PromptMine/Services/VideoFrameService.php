@@ -11,12 +11,20 @@ use Illuminate\Support\Facades\File;
 
 class VideoFrameService
 {
+    protected const int PROBE_TIMEOUT_SECONDS = 30;
+
+    public static function ffmpeg(): FFMpeg
+    {
+        // ffprobe has no limit of its own, and one that hangs would hold the worker until the queue kills it.
+        return FFMpeg::create(probe: FFProbe::create(['timeout' => static::PROBE_TIMEOUT_SECONDS]));
+    }
+
     /**
      * Of the picture, because the sound can run longer than the last frame.
      */
     public static function duration(string $path): float
     {
-        $probe = FFProbe::create();
+        $probe = static::ffmpeg()->getFFProbe();
         $picture = $probe->streams($path)->videos()->first()?->get('duration');
 
         return (float) ($picture ?? $probe->format($path)->get('duration'));
@@ -28,7 +36,7 @@ class VideoFrameService
     public static function sample(string $path, int $count): array
     {
         $duration = self::duration($path);
-        $video = FFMpeg::create()->open($path);
+        $video = static::ffmpeg()->open($path);
         $frames = [];
 
         for ($sample = 1; $sample <= $count; $sample++) {
@@ -60,7 +68,7 @@ class VideoFrameService
         $step = 1 / $framesPerSecond;
 
         try {
-            FFMpeg::create()->getFFMpegDriver()->command([
+            static::ffmpeg()->getFFMpegDriver()->command([
                 '-y',
                 '-i',
                 $path,
