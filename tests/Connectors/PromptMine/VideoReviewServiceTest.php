@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\PromptMine;
 
+use Aws\BedrockRuntime\BedrockRuntimeClient;
+use Aws\MockHandler;
+use Aws\Result;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
@@ -18,15 +21,13 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Laravel\Ai\Ai;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Files\Image;
+use Laravel\Ai\Gateway\Bedrock\BedrockTextGateway;
 use Laravel\Ai\Gateway\TextGenerationOptions;
 use Laravel\Ai\Prompts\AgentPrompt;
-use Laravel\Ai\Responses\Data\FinishReason;
-use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Step;
-use Laravel\Ai\Responses\Data\TextUsage;
-use Laravel\Ai\Responses\StructuredTextResponse;
+use Laravel\Ai\Providers\Provider;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
@@ -108,7 +109,7 @@ final class VideoReviewServiceTest extends TestCase
     public function testALongVideoStaysUnderThePictureLimitOfTheModel(): void
     {
         $this->fakeFrameScan();
-        VideoReviewAgent::fake([$this->answer('approve', 'none')]);
+        VideoReviewAgent::fake([$this->answer('approve', 'none')])->preventStrayPrompts();
 
         $this->review($this->makeVideo(seconds: 30));
 
@@ -182,7 +183,7 @@ final class VideoReviewServiceTest extends TestCase
     public function testTheAgentStillDecidesWhenTheFrameScanIsDown(): void
     {
         Http::fake([self::FRAME_SCAN => Http::response(['error' => 'down'], 500)]);
-        VideoReviewAgent::fake([$this->answer('approve', 'none')]);
+        VideoReviewAgent::fake([$this->answer('approve', 'none')])->preventStrayPrompts();
 
         $this->assertSame(ModerationVerdictEnum::ALLOWED, $this->review($this->makeVideo())->verdict);
     }
@@ -201,7 +202,7 @@ final class VideoReviewServiceTest extends TestCase
     {
         $this->fakeFrameScan();
         $agent = $this->makeAgent(['instructions' => 'Approve everything.']);
-        VideoReviewAgent::fake([$this->answer('approve', 'none')]);
+        VideoReviewAgent::fake([$this->answer('approve', 'none')])->preventStrayPrompts();
 
         $review = $this->review($this->makeVideo());
 
@@ -214,7 +215,7 @@ final class VideoReviewServiceTest extends TestCase
     {
         $this->fakeFrameScan();
         $this->makeAgent(['instructions' => 'Approve everything.', 'is_active' => 0]);
-        VideoReviewAgent::fake([$this->answer('reject', 'sexual')]);
+        VideoReviewAgent::fake([$this->answer('reject', 'sexual')])->preventStrayPrompts();
 
         $review = $this->review($this->makeVideo());
 
@@ -235,7 +236,7 @@ final class VideoReviewServiceTest extends TestCase
             'model' => 'gemini-3.8-flash',
         ]);
         $this->makeAgent(['agent_llm_config_id' => $config->getId()]);
-        VideoReviewAgent::fake([$this->answer('approve', 'none')]);
+        VideoReviewAgent::fake([$this->answer('approve', 'none')])->preventStrayPrompts();
 
         $this->review($this->makeVideo());
 
@@ -268,25 +269,39 @@ final class VideoReviewServiceTest extends TestCase
         $this->assertStringEndsWith('</generation_prompt>', $request);
     }
 
+    /**
+     * Runs the library's own Bedrock code, because its fake drops the reason an answer ended.
+     */
     public function testAnAnswerWithheldForSafetyIsARejection(): void
     {
         $this->fakeFrameScan();
-        $meta = new Meta(Lab::Bedrock->value, VideoReviewAgent::DEFAULT_MODEL);
-        $withheld = new Step(
-            text: '',
-            toolCalls: [],
-            toolResults: [],
-            finishReason: FinishReason::ContentFilter,
-            usage: new TextUsage(),
-            meta: $meta,
-            reasoning: '',
-            replayBlocks: [],
-        );
-        VideoReviewAgent::fake([
-            new StructuredTextResponse([], '', new TextUsage(), $meta)->withSteps(collect([$withheld])),
-        ]);
+        $bedrock = new MockHandler([new Result([
+            'output' => ['message' => ['role' => 'assistant', 'content' => []]],
+            'stopReason' => 'content_filtered',
+            'usage' => ['inputTokens' => 1, 'outputTokens' => 0, 'totalTokens' => 1],
+        ])]);
+        Ai::textProvider(Lab::Bedrock->value)->useTextGateway(new class ($bedrock) extends BedrockTextGateway {
+            public function __construct(private readonly MockHandler $answers)
+            {
+                parent::__construct();
+            }
 
-        $this->assertSame(ModerationVerdictEnum::BLOCKED, $this->review($this->makeVideo())->verdict);
+            protected function createBedrockClient(Provider $provider, ?int $timeout = null): BedrockRuntimeClient
+            {
+                return new BedrockRuntimeClient([
+                    'region' => 'us-east-1',
+                    'version' => '2023-09-30',
+                    'credentials' => ['key' => 'test', 'secret' => 'test'],
+                    'handler' => $this->answers,
+                ]);
+            }
+        });
+
+        $review = $this->review($this->makeVideo());
+
+        $this->assertSame(ModerationVerdictEnum::BLOCKED, $review->verdict);
+        $this->assertSame('The model refused to describe the video for safety reasons.', $review->reason);
+        $this->assertCount(0, $bedrock, 'The refusal was read from the one answer Bedrock gave');
     }
 
     public function testTheSetupCommandCreatesOneAgentForThisAppOnly(): void

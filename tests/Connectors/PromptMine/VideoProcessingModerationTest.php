@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Tests\Connectors\PromptMine;
 
 use Baka\Http\SafeUrlFetcher;
+use Closure;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Queue\CallQueuedClosure;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Agents\VideoReviewAgent;
@@ -17,6 +20,7 @@ use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
@@ -63,7 +67,7 @@ final class VideoProcessingModerationTest extends TestCase
     public function testAVideoTheAgentRejectsIsNeitherPublishedNorStored(): void
     {
         Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
-        VideoReviewAgent::fake([$this->agentAnswer('reject', 'violence')]);
+        VideoReviewAgent::fake([$this->agentAnswer('reject', 'violence')])->preventStrayPrompts();
         auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
         [$prompt, $response] = $this->videoPromptWithResponse();
 
@@ -124,21 +128,162 @@ final class VideoProcessingModerationTest extends TestCase
         );
     }
 
-    public function testAVideoTheProviderFailsInTheSecondCheckIsRefunded(): void
+    public function testAVideoTheProviderFailedIsRefundedAndItsChatReplyShowsTheError(): void
     {
-        Http::fake(['*' => Http::response(['status' => 'FAILED', 'error' => ['message' => 'The provider is full']])]);
+        $this->fakeProvider(['status' => 'FAILED', 'error' => ['message' => 'The provider is full']]);
         auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
-        [$prompt] = $this->videoPromptWithResponse();
+        [$prompt, $response] = $this->videoPromptWithResponse();
 
-        new VideoProcessingService($prompt, app(Apps::class))->retryVideoProcessingCheck(
-            'request-1',
-            'veo3',
-            [VideoProcessingService::CHARGED_MODELS => ['fal-ai/veo3']]
-        );
+        $this->checkStatus($prompt);
 
         $prompt->refresh();
         $this->assertSame('FAILED', $prompt->message['video_processing_status']);
         $this->assertSame('The provider is full', $prompt->message['video_error']);
+        $this->assertTrue($response->fresh()->message['error'], 'A chat shows the error of its reply');
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+        Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
+    }
+
+    #[DataProvider('refusalsFromTheProvider')]
+    public function testAVideoTheProviderRefusedIsRefundedAndItsOwnerIsTold(
+        int $httpStatus,
+        array $answer,
+        string $reason
+    ): void {
+        Queue::fake();
+        Http::fake(['*/api/v2/video/*' => Http::sequence()
+            ->push(['status' => 'COMPLETED', 'request_id' => 'request-1'])
+            ->push($answer, $httpStatus)]);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        $prompt = $this->videoPromptWithoutReply();
+
+        $this->checkStatus($prompt);
+
+        $prompt->refresh();
+        $this->assertSame('FAILED', $prompt->message['video_processing_status']);
+        $this->assertSame($reason, $prompt->message['video_error']);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+        $this->assertNull($this->nextCheck(), 'A refusal is final');
+        Notification::assertSentToTimes($prompt->user, VideoProcessingPushNotification::class, 1);
+    }
+
+    /**
+     * Answers production gave in Nov and Dec 2026, one for each shape.
+     */
+    public static function refusalsFromTheProvider(): array
+    {
+        $flagged = 'The content could not be processed because it contained material flagged by a content checker.';
+        $refusal = ['type' => 'content_policy_violation', 'loc' => ['body', 'prompt'], 'msg' => $flagged];
+
+        return [
+            'a list of reasons' => [422, ['error' => true, 'detail' => [$refusal, $refusal]], $flagged],
+            'a message and one reason' => [422, ['error' => true, 'message' => $flagged, 'detail' => $refusal], $flagged],
+            'a text' => [
+                400,
+                ['error' => true, 'detail' => 'Generation failed: Input is sensitive'],
+                'Generation failed: Input is sensitive',
+            ],
+            'a retired model' => [
+                410,
+                ['error' => true, 'detail' => 'This endpoint is deprecated and no longer available.'],
+                'This endpoint is deprecated and no longer available.',
+            ],
+            'no reason at all' => [422, ['error' => true], 'Video processing failed on external service'],
+        ];
+    }
+
+    #[DataProvider('passingProviderErrors')]
+    public function testAFinishedVideoIsPublishedAfterTheProviderHadAPassingError(int $httpStatus): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        Queue::fake();
+        Http::fake(['*/api/v2/video/*' => Http::sequence()
+            ->push(['status' => 'COMPLETED'])
+            ->push('Service unavailable', $httpStatus)
+            ->push(['status' => 'COMPLETED'])
+            ->push(['data' => ['video' => ['url' => 'https://v3.fal.media/files/video.mp4']]])]);
+
+        $this->checkStatus($prompt);
+        $this->assertSame('IN_QUEUE', $prompt->fresh()->message['video_processing_status']);
+        ($this->nextCheck())();
+
+        $this->assertSame('COMPLETED', $prompt->fresh()->message['video_processing_status']);
+    }
+
+    public static function passingProviderErrors(): array
+    {
+        return ['down' => [503], 'too many requests' => [429]];
+    }
+
+    public function testAVideoThatNeverFinishesIsCheckedAgainUntilItIsGivenUpAndRefunded(): void
+    {
+        Queue::fake();
+        $this->fakeProvider(['status' => 'IN_PROGRESS']);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt, $response] = $this->videoPromptWithResponse();
+
+        $this->checkStatus($prompt);
+        $retries = 0;
+
+        while (($job = $this->nextCheck()) !== null && $retries < 50) {
+            $this->assertSame('IN_QUEUE', $prompt->fresh()->message['video_processing_status']);
+            $job();
+            $retries++;
+        }
+
+        $this->assertSame(15, $retries);
+        $prompt->refresh();
+        $this->assertSame('FAILED', $prompt->message['video_processing_status']);
+        $this->assertSame('The video took too long to generate', $prompt->message['video_error']);
+        $this->assertTrue($response->fresh()->message['error']);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+        Notification::assertSentToTimes($prompt->user, VideoProcessingPushNotification::class, 1);
+    }
+
+    public function testAVideoThatFinishesAfterTheSecondCheckIsStillPublished(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        Queue::fake();
+        $this->fakeProvider(
+            ['status' => 'IN_PROGRESS'],
+            ['status' => 'IN_PROGRESS'],
+            ['status' => 'IN_PROGRESS'],
+            ['status' => 'COMPLETED'],
+            ['data' => ['video' => ['url' => 'https://v3.fal.media/files/video.mp4']]]
+        );
+
+        $this->checkStatus($prompt);
+
+        while (($job = $this->nextCheck()) !== null) {
+            $job();
+        }
+
+        $prompt->refresh();
+        $this->assertSame('COMPLETED', $prompt->message['video_processing_status'], json_encode($prompt->message));
+        $this->assertSame(1, (int) $prompt->is_public);
+    }
+
+    public function testACheckThatBreaksDoesNotLeaveTheChatWaiting(): void
+    {
+        $this->fakeProvider(['status' => 'IN_PROGRESS']);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt, $response] = $this->videoPromptWithResponse();
+        $service = new class ($prompt, app(Apps::class)) extends VideoProcessingService {
+            protected function scheduleVideoProcessingRetry(
+                string $requestId,
+                string $videoModel,
+                array $params
+            ): void {
+                throw new RuntimeException('SECRET-QUEUE-HOST is down');
+            }
+        };
+
+        $service->checkVideoProcessingStatus('request-1', 'veo3', $this->chargedParams());
+
+        $prompt->refresh();
+        $this->assertSame('FAILED', $prompt->message['video_processing_status']);
+        $this->assertStringNotContainsString('SECRET-QUEUE-HOST', json_encode($prompt->message));
+        $this->assertTrue($response->fresh()->message['error']);
         $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
     }
 
@@ -242,10 +387,42 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertSame(['video' => ['fal-ai/veo3' => 1]], auth()->user()->fresh()->get('order_credits'));
     }
 
+    /**
+     * @param array<string, mixed> ...$answers one per request, the last one repeated
+     */
+    private function fakeProvider(array ...$answers): void
+    {
+        Http::fake(['*/api/v2/video/*' => function () use (&$answers) {
+            return Http::response(count($answers) > 1 ? array_shift($answers) : $answers[0]);
+        }]);
+    }
+
+    private function checkStatus(Message $prompt): void
+    {
+        new VideoProcessingService($prompt, app(Apps::class))
+            ->checkVideoProcessingStatus('request-1', 'veo3', $this->chargedParams());
+    }
+
+    /**
+     * @return array<string, array<int, string>>
+     */
+    private function chargedParams(): array
+    {
+        return [VideoProcessingService::CHARGED_MODELS => ['fal-ai/veo3']];
+    }
+
+    private function nextCheck(): ?Closure
+    {
+        $job = Queue::pushed(CallQueuedClosure::class)->first();
+        Queue::fake();
+
+        return $job?->closure->getClosure();
+    }
+
     private function approvedVideoPrompt(): Message
     {
         Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
-        VideoReviewAgent::fake([$this->agentAnswer('approve', 'none')]);
+        VideoReviewAgent::fake([$this->agentAnswer('approve', 'none')])->preventStrayPrompts();
         config(['filesystems.disks.s3' => [
             ...config('filesystems.disks.s3'),
             'key' => 'test', 'secret' => 'test', 'region' => 'us-east-1', 'bucket' => 'test',
@@ -276,6 +453,17 @@ final class VideoProcessingModerationTest extends TestCase
         );
 
         return [$prompt, $response];
+    }
+
+    /**
+     * What the composer sends: the reply is only created when the video is published.
+     */
+    private function videoPromptWithoutReply(): Message
+    {
+        [$prompt, $response] = $this->videoPromptWithResponse();
+        $response->forceDelete();
+
+        return $prompt;
     }
 
     /**

@@ -22,6 +22,7 @@ Since then a finished video is private until it is reviewed, and **the review ag
 | rejected (either check, or the model's own safety filter withholds the answer) | never stored | spent | `BLOCKED` |
 | no usable answer after two tries | never stored | refunded | `FAILED` |
 | approved, but publishing failed | not published | refunded | `FAILED` |
+| the provider failed, or was still rendering after the last check | never stored | refunded | `FAILED` |
 
 Rules that must keep holding:
 
@@ -37,6 +38,11 @@ Rules that must keep holding:
   `MessageOrderFulfillmentAction::refundDeducted()`. The video job runs later, so the charged models travel in its
   params (`VideoProcessingService::CHARGED_MODELS`) and `VideoProcessingService::refundCredit()` pays them back once,
   before the save, so a failed save cannot lose it.
+- **Every ending goes through `VideoProcessingService::withholdVideo()` or publishing.** A video sent from the
+  composer has no chat reply, so the push notification is the only way its owner learns that it failed.
+- **A provider that refuses a video still says `COMPLETED`.** The refusal is only in the answer to the `result`
+  call, as a 4xx. A video still rendering, or a provider that is down, is checked again every 2 minutes for
+  about 35 minutes in total.
 - **Turning the agent off does not turn the review off.** With no active agent in the app, the same
   handler runs on the in-code instructions.
 - **The model must read pictures.** A text-only model picked in the agents UI fails or rejects every video.

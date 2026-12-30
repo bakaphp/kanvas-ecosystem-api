@@ -38,6 +38,9 @@ class VideoProcessingService
     /** Travels in the queued job, because a user can edit the fields of their own message. */
     public const string CHARGED_MODELS = 'charged_models';
 
+    private const string STATUS_RETRIES = 'status_retries';
+    private const int MAX_STATUS_RETRIES = 15;
+    private const int MINUTES_BETWEEN_CHECKS = 2;
     private const THUMBNAIL_FRAME_SECONDS = 5;
 
     private bool $isCreditRefunded = false;
@@ -87,18 +90,31 @@ class VideoProcessingService
                 // Process the completed video
                 $this->processCompletedVideo($result['video_url'], $requestId, $params);
             } elseif ($result['status'] === 'FAILED') {
-                // Update status to failed
-                $this->refundCredit($params);
-                $this->updateVideoProcessingStatus('FAILED', $result['error'] ?? 'Video processing failed');
-                $this->failedNotification($result, $params);
+                $error = $result['error'] ?? 'Video processing failed';
+                $this->withholdVideo(
+                    status: 'FAILED',
+                    reason: $error,
+                    notice: $error,
+                    params: $params,
+                );
+            } elseif (($params[self::STATUS_RETRIES] ?? 0) >= self::MAX_STATUS_RETRIES) {
+                $this->withholdVideo(
+                    status: 'FAILED',
+                    reason: 'The video took too long to generate',
+                    notice: 'We could not finish your video, please try again.',
+                    params: $params,
+                );
             } else {
-                // If still processing, schedule another check in 2 minutes
                 $this->scheduleVideoProcessingRetry($requestId, $videoModel, $params);
             }
         } catch (Throwable $e) {
-            $this->refundCredit($params);
             report($e);
-            $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
+            $this->withholdVideo(
+                status: 'FAILED',
+                reason: 'The video could not be finished',
+                notice: 'We could not finish your video, please try again.',
+                params: $params,
+            );
         }
     }
 
@@ -129,25 +145,9 @@ class VideoProcessingService
         string $videoModel,
         array $params = []
     ): void {
-        try {
-            // Check again by calling the polling logic
-            $result = $this->pollForVideoResult($requestId, $videoModel);
+        $retries = ($params[self::STATUS_RETRIES] ?? 0) + 1;
 
-            if ($result['status'] === 'COMPLETED' && isset($result['video_url'])) {
-                $key = IntegrationsEnum::PROMPT_MINE->value . '_video_processed_' . $requestId;
-                if (! $this->entity->get($key)) {
-                    $this->entity->set($key, true);
-                    $this->processCompletedVideo($result['video_url'], $requestId, $params);
-                }
-            } elseif ($result['status'] === 'FAILED') {
-                $this->refundCredit($params);
-                $this->updateVideoProcessingStatus('FAILED', $result['error'] ?? 'Video processing failed');
-            }
-        } catch (Throwable $e) {
-            $this->refundCredit($params);
-            report($e);
-            $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
-        }
+        $this->checkVideoProcessingStatus($requestId, $videoModel, [...$params, self::STATUS_RETRIES => $retries]);
     }
 
     protected function scheduleVideoProcessingRetry(
@@ -161,18 +161,7 @@ class VideoProcessingService
         dispatch(function () use ($entity, $app, $requestId, $videoModel, $params) {
             $service = new VideoProcessingService($entity, $app);
             $service->retryVideoProcessingCheck($requestId, $videoModel, $params);
-        })->delay(now()->addMinutes(2));
-    }
-
-    public function updateVideoProcessingStatus(string $status, ?string $error = null): void
-    {
-        $messageCopy = $this->entity->message;
-        $messageCopy['video_processing_status'] = $status;
-        if ($error) {
-            $messageCopy['video_error'] = $error;
-        }
-        $this->entity->message = $messageCopy;
-        $this->entity->save();
+        })->delay(now()->addMinutes(self::MINUTES_BETWEEN_CHECKS));
     }
 
     protected function pollForVideoResult(string $requestId, string $videoModel): array
@@ -228,7 +217,15 @@ class VideoProcessingService
                         'Content-Type' => 'application/json',
                     ])->post($apiUrl, $completedData);
 
-                    $resultData = $resultResponse->json();
+                    // A refused video also has the status COMPLETED, and only this answer says it failed.
+                    if ($resultResponse->clientError() && ! $resultResponse->tooManyRequests()) {
+                        return [
+                            'status' => 'FAILED',
+                            'error' => $this->providerError($resultResponse->json() ?? []),
+                        ];
+                    }
+
+                    $resultData = $resultResponse->json() ?? [];
                     $videoUrl = $this->extractVideoUrl($resultData);
 
                     return [
@@ -239,7 +236,7 @@ class VideoProcessingService
                 } elseif ($statusData['status'] === 'FAILED') {
                     return [
                         'status' => 'FAILED',
-                        'error' => $this->providerError($statusData['error'] ?? null),
+                        'error' => $this->providerError($statusData),
                         'details' => $statusData,
                     ];
                 } else {
@@ -252,9 +249,11 @@ class VideoProcessingService
             } catch (Exception $e) {
                 $attempt++;
                 if ($attempt >= $maxAttempts) {
+                    report($e);
+
                     return [
                         'status' => 'FAILED',
-                        'error' => 'Failed to check video status after ' . $maxAttempts . ' attempts: ' . $e->getMessage(),
+                        'error' => 'The video could not be finished',
                     ];
                 }
                 sleep(2); // Wait before retry
@@ -268,13 +267,21 @@ class VideoProcessingService
     }
 
     /**
-     * The provider answers with a text or with an object that holds it.
+     * Each model reports its error in its own place: `error`, `message`, or a `detail` that is a text, an
+     * object or a list of objects.
      */
-    private function providerError(mixed $error): string
+    private function providerError(array $answer): string
     {
-        $message = is_array($error) ? ($error['message'] ?? null) : $error;
+        $message = collect([
+            data_get($answer, 'error.message'),
+            data_get($answer, 'error'),
+            data_get($answer, 'message'),
+            data_get($answer, 'detail.0.msg'),
+            data_get($answer, 'detail.msg'),
+            data_get($answer, 'detail'),
+        ])->first(fn (mixed $text): bool => is_string($text) && $text !== '');
 
-        return is_string($message) && $message !== '' ? $message : 'Video processing failed on external service';
+        return $message ?? 'Video processing failed on external service';
     }
 
     protected function processCompletedVideo(string $videoUrl, string $requestId, array $params): void
