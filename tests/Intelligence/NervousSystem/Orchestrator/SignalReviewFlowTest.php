@@ -11,6 +11,7 @@ use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveSignalReviewItemAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
+use Kanvas\Social\Messages\Approvals\AgentMessageApprovalHandler;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\Messages\Support\MessageApproval;
 use Laravel\Ai\StructuredAnonymousAgent;
@@ -75,6 +76,27 @@ class SignalReviewFlowTest extends SignalReviewTestCase
             $delivered = Message::query()->findOrFail($item->resolved_message_id);
             $this->assertSame($review->filesystem_id, $delivered->files()->sole()->getId());
         }
+    }
+
+    public function testFinalApprovalHandlerErrorLeavesReviewPending(): void
+    {
+        $this->provision();
+        $target = $this->project('Destination');
+        $review = $this->hold();
+        $message = Message::getByIdFromCompanyApp($review->approval_message_id, $review->company, $review->app);
+        $this->partialMock(AgentMessageApprovalHandler::class)
+            ->shouldReceive('handle')->once()->andReturn(['handler_error' => 'Final approval failed.']);
+
+        try {
+            new ResolveSignalReviewItemAction($message, $this->testUser())
+                ->execute($review->items()->sole()->external_id, $target->getId());
+            $this->fail('The final approval error was ignored.');
+        } catch (ValidationException $e) {
+            $this->assertSame('Final approval failed.', $e->getMessage());
+        }
+
+        $this->assertSame('pending', $review->refresh()->state);
+        $this->assertTrue($message->refresh()->isLocked());
     }
 
     public function testGenericDecisionsCannotCloseAnUnresolvedReview(): void

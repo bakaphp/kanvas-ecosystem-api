@@ -43,7 +43,9 @@ final readonly class RequestSignalTriageAction
         ];
         $fingerprint = $signal->externalId === '' ? [$signal->kind, $signal->content, $signal->occurredAt] : [];
 
-        return ['idempotency_key' => hash('sha256', json_encode([$identity, $fingerprint], JSON_THROW_ON_ERROR))] + $identity;
+        $key = hash('sha256', json_encode([$identity, $fingerprint], JSON_THROW_ON_ERROR));
+
+        return ['idempotency_key' => $key] + $identity;
     }
 
     public function existing(InboundSignal $signal): ?SignalReview
@@ -136,14 +138,16 @@ final readonly class RequestSignalTriageAction
             $review->state = 'pending';
             $review->next_retry_at = null;
             $review->saveOrFail();
-            foreach ($alreadyPending ? [] : $items as $item) {
-                $events->execute(
-                    $item->reviewStatus()->value,
-                    $review->signal($item),
-                    $item->reason_code,
-                    $review,
-                    confidence: $item->confidence,
-                );
+            if (! $alreadyPending) {
+                foreach ($items as $item) {
+                    $events->execute(
+                        $item->reviewStatus()->value,
+                        $review->signal($item),
+                        $item->reason_code,
+                        $review,
+                        confidence: $item->confidence,
+                    );
+                }
             }
             $first = $items->first();
             $status = $items->count() === 1 ? $first->reviewStatus()->value : 'triage';
@@ -252,13 +256,8 @@ final readonly class RequestSignalTriageAction
         $delay = self::DELAYS[$review->attempt_count] ?? null;
         $review->state = $delay === null ? 'escalation_failed' : 'escalation_pending';
         $review->next_retry_at = $delay === null ? null : now()->addMinutes($delay);
-        $review->saveOrFail();
-        $events->execute(
-            $review->state,
-            $review->signal(),
-            $delay === null ? 'retry_exhausted' : 'inbox_unavailable',
-            $review,
-        );
+        // Queued before the save: a failed push then leaves the old attempt count, so replaying this
+        // attempt queues the next one instead of returning as stale.
         if ($delay !== null) {
             RetrySignalTriageJob::dispatch(
                 $review->apps_id,
@@ -266,7 +265,15 @@ final readonly class RequestSignalTriageAction
                 $review->getId(),
                 $review->attempt_count + 1,
             )->delay($review->next_retry_at);
-        } elseif (! $review->owner_notified) {
+        }
+        $review->saveOrFail();
+        $events->execute(
+            $review->state,
+            $review->signal(),
+            $delay === null ? 'retry_exhausted' : 'inbox_unavailable',
+            $review,
+        );
+        if ($delay === null && ! $review->owner_notified) {
             $this->notifyOwner($review);
         }
 

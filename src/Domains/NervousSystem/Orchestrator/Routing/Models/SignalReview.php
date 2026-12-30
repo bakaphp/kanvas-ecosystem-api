@@ -27,11 +27,15 @@ class SignalReview extends BaseModel
     protected $cascadeDeletes = ['items'];
     protected $guarded = ['id'];
     protected $hidden = ['original_signal'];
-    protected $casts = [
-        'original_signal' => Json::class,
-        'next_retry_at' => 'datetime',
-        'owner_notified' => 'boolean',
-    ];
+
+    protected function casts(): array
+    {
+        return [
+            'original_signal' => Json::class,
+            'next_retry_at' => 'datetime',
+            'owner_notified' => 'boolean',
+        ];
+    }
 
     public function items(): HasMany
     {

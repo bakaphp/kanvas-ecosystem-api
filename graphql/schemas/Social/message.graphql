@@ -338,7 +338,13 @@ extend type Query @guard {
         @paginate(
             model: "Kanvas\\Social\\Messages\\Models\\Message"
             defaultCount: 25
-            scopes: ["fromApp", "fromCompany", "notDeleted", "companyVisibility", "fromUser"]
+            scopes: [
+                "fromApp"
+                "fromCompany"
+                "notDeleted"
+                "companyVisibility"
+                "fromUser"
+            ]
         )
 
     forYouMessages(

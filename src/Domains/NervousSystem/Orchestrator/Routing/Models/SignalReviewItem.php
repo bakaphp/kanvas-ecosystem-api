@@ -12,7 +12,14 @@ class SignalReviewItem extends BaseModel
 {
     protected $table = 'orchestrator_signal_review_items';
     protected $guarded = ['id'];
-    protected $casts = ['status' => Status::class, 'resolved_at' => 'datetime'];
+
+    protected function casts(): array
+    {
+        return [
+            'status' => Status::class,
+            'resolved_at' => 'datetime',
+        ];
+    }
 
     public function transition(Status $next): void
     {

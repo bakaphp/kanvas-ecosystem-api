@@ -24,7 +24,6 @@ use Kanvas\NervousSystem\Orchestrator\Signals\Actions\StoreSignalFileAction;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Project\Actions\IngestToProjectAction;
-use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectStatusEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
@@ -42,7 +41,7 @@ use Throwable;
  * `configuration.destinations` which levels it routes to (`deal`, `lead`, `organization`, `project`;
  * default projects only). A receiver the meeting-notes integration switched on routes to every level,
  * so a level added later reaches it without the integration being saved again. The routing cascade
- * (`RouteSignalAction`) decides forward / approval / triage / drop. A project forward reuses
+ * (`RouteSignalAction`) decides forward / approval / triage. A project forward reuses
  * `IngestToProjectAction` (which dedups and wakes the PM); a deal, lead or organization forward is
  * `DeliverSignalToRecordAction`. Every outcome is recorded in the ledger.
  *
@@ -88,7 +87,12 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         $signal = SignalSourceEnum::parseWithFallback($payload, $source, $this->receiver->company);
         $events = new RecordSignalEventAction($this->receiver);
         if ($signal === null) {
-            $events->execute('ignored', reason: $source === SignalSourceEnum::SENTRY && $payload !== [] ? 'source_filtered' : 'empty_content', source: $source);
+            $filtered = $source === SignalSourceEnum::SENTRY && $payload !== [];
+            $events->execute(
+                'ignored',
+                reason: $filtered ? 'source_filtered' : 'empty_content',
+                source: $source,
+            );
 
             return ['status' => 'ignored', 'reason' => 'empty content'];
         }
@@ -143,7 +147,11 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
             return [];
         }
 
-        $external = new ResolveExternalAttendeesAction($this->receiver->app, $this->receiver->company, array_values(array_map('strval', (array) ($config['internal_domains'] ?? []))))->execute($signal);
+        $external = new ResolveExternalAttendeesAction(
+            $this->receiver->app,
+            $this->receiver->company,
+            array_values(array_map('strval', (array) ($config['internal_domains'] ?? []))),
+        )->execute($signal);
 
         return new MatchSignalToRecordsAction(
             $this->receiver->app,
@@ -174,21 +182,6 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     }
 
     /**
-     * @param list<Project> $candidates
-     * @param list<RoutingCandidate> $records
-     */
-    private function decide(InboundSignal $signal, array $candidates, array $records = []): RoutingDecision
-    {
-        $decision = new RouteSignalAction($signal, $this->receiver->app)->execute($candidates, $records);
-
-        if ($signal->kind === ProjectIngestTypeEnum::ERROR_REPORT && $decision->outcome === RoutingOutcomeEnum::DROP) {
-            return RoutingDecision::triage($decision->confidence, $decision->reason);
-        }
-
-        return $decision;
-    }
-
-    /**
      * @param list<InboundSignal> $segments
      * @param list<Project> $candidates
      * @param list<RoutingCandidate> $records
@@ -203,7 +196,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         $events = new RecordSignalEventAction($this->receiver);
         foreach ($segments as $segment) {
             try {
-                $decision = $this->decide($segment, $candidates, $records);
+                $decision = new RouteSignalAction($segment, $this->receiver->app)->execute($candidates, $records);
             } catch (Throwable $e) {
                 report($e);
                 $decision = RoutingDecision::triage(0, 'classification_failed');

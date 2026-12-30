@@ -9,12 +9,10 @@ namespace Kanvas\NervousSystem\Orchestrator\Routing\Enums;
  *  - FORWARD  → ingest into the target project now (deterministic match, or classify ≥ 0.7)
  *  - APPROVAL → suggest a project, wait for a human to confirm (classify 0.4–0.7)
  *  - TRIAGE   → land in the Inbox for a human, no suggestion (classify < 0.4)
- *  - DROP     → explicit, audited noise only
  */
 enum RoutingOutcomeEnum: string
 {
     case FORWARD = 'forward';
     case APPROVAL = 'approval';
     case TRIAGE = 'triage';
-    case DROP = 'drop';
 }

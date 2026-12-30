@@ -59,7 +59,8 @@ class EnsureCompanyOrchestratorAgentAction
 
     public function recover(ReceiverWebhook $receiver): ?Project
     {
-        if ((int) $receiver->apps_id !== $this->app->getId() || (int) $receiver->companies_id !== $this->company->getId()) {
+        if ((int) $receiver->apps_id !== $this->app->getId()
+            || (int) $receiver->companies_id !== $this->company->getId()) {
             throw new ValidationException('Invalid receiver scope.');
         }
 

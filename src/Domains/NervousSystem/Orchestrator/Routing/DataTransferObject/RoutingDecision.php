@@ -50,16 +50,6 @@ final readonly class RoutingDecision
         );
     }
 
-    public static function drop(string $reason): self
-    {
-        return new self(
-            RoutingOutcomeEnum::DROP,
-            null,
-            0.0,
-            $reason
-        );
-    }
-
     public function project(): ?Project
     {
         return $this->target?->project();

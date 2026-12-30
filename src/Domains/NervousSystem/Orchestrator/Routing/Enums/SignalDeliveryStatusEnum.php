@@ -13,4 +13,9 @@ enum SignalDeliveryStatusEnum: string
     case NO_AGENT = 'skipped';
 
     case FAILED = 'failed';
+
+    public function reachedRecord(): bool
+    {
+        return in_array($this, [self::DELIVERED, self::DUPLICATE], true);
+    }
 }

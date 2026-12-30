@@ -93,6 +93,16 @@ final class MessageApproval
         $message->addMessage(['approval' => $approval]);
     }
 
+    /**
+     * Refresh what a still-open card shows, leaving its kind, handler and status alone.
+     *
+     * @param array<string, mixed> $context
+     */
+    public static function updateContext(Message $message, array $context): void
+    {
+        $message->addMessage(['approval' => ['context' => $context] + self::payload($message)]);
+    }
+
     public static function status(Message $message): ?string
     {
         $status = self::payload($message)['status'] ?? null;

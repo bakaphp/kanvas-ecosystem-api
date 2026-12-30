@@ -189,8 +189,9 @@ class ApprovalRequest extends BaseModel
     }
 
     /**
-     * Every action that changes a decision opens with this, so a closed request cannot be decided
-     * twice and they all say the same thing when it is.
+     * What approve and reject open with: the request is still open, and the policy's handler does not
+     * forbid this decision. It has to run before the decision is recorded, since a handler that throws
+     * afterwards does not undo it.
      */
     public function assertDecisionAllowed(bool $approve): void
     {
@@ -201,6 +202,10 @@ class ApprovalRequest extends BaseModel
         }
     }
 
+    /**
+     * Every action that changes a decision opens with this, so a closed request cannot be decided
+     * twice and they all say the same thing when it is.
+     */
     public function assertPending(): void
     {
         if ($this->status !== ApprovalStatusEnum::PENDING) {

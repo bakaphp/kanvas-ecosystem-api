@@ -373,14 +373,15 @@ class DeliverSignalToRecordActionTest extends TestCase
         $company = $this->freshCompany();
         $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
 
-        $result = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $this->meetingSignal([]))->execute();
+        $signal = $this->meetingSignal([]);
+        $result = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $signal)->execute();
 
         $this->assertSame(SignalDeliveryStatusEnum::NO_AGENT, $result->status);
         $this->assertNull($result->messageId);
         Bus::assertNotDispatched(WakeAgentInSessionJob::class);
 
         $this->agentOfType($company, SalesManagerAgent::class);
-        $retry = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $this->meetingSignal([]))->execute();
+        $retry = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $signal)->execute();
         $this->assertSame(SignalDeliveryStatusEnum::DELIVERED, $retry->status);
     }
 

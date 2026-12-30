@@ -8,6 +8,7 @@ use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\RequestSignalTriageAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 
@@ -27,9 +28,9 @@ class RetrySignalTriageJob implements ShouldQueue
 
     public function handle(): void
     {
-        $this->overwriteAppService(Apps::getById($this->appId));
-        $review = SignalReview::query()->fromApp($this->appId)->fromCompany($this->companyId)
-            ->notDeleted()->findOrFail($this->reviewId);
+        $app = Apps::getById($this->appId);
+        $this->overwriteAppService($app);
+        $review = SignalReview::getByIdFromCompanyApp($this->reviewId, Companies::getById($this->companyId), $app);
         new RequestSignalTriageAction($review->receiver())->resume($review, $this->attempt);
     }
 }

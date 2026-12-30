@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\NervousSystem\Orchestrator\Routing\Jobs\RetrySignalTriageJob;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Routing\Notifications\SignalTriageRecoveryFailedNotification;
 use Kanvas\Social\Messages\Models\Message;
+use RuntimeException;
 
 class RetrySignalTriageJobTest extends SignalReviewTestCase
 {
@@ -39,8 +41,35 @@ class RetrySignalTriageJobTest extends SignalReviewTestCase
         $this->assertNotNull($message->pendingApproval());
     }
 
+    public function testAFailedPushCanBeReplayed(): void
+    {
+        $review = $this->hold();
+        $dispatcher = app(Dispatcher::class);
+        $this->mock(Dispatcher::class)->shouldReceive('dispatch')->andThrow(new RuntimeException('Queue down'));
+
+        try {
+            $this->retry($review, 1);
+            $this->fail('The push failure was swallowed.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('Queue down', $e->getMessage());
+        }
+        $this->app->instance(Dispatcher::class, $dispatcher);
+        $this->retry($review, 1);
+
+        $this->assertSame(1, $review->refresh()->attempt_count);
+        Queue::assertPushed(RetrySignalTriageJob::class, fn (RetrySignalTriageJob $job): bool => $job->attempt === 2);
+    }
+
+    public function testAnActiveReviewIsNotTrashed(): void
+    {
+        $review = $this->hold();
+        $this->assertFalse($review->trashed());
+        $this->assertFalse($review->items()->sole()->trashed());
+    }
+
     public function testExhaustionNotifiesTheOwnerOnceAndKeepsWork(): void
     {
+        $this->freezeSecond();
         $review = $this->hold();
         foreach ([1, 5, 15, 60, 240] as $index => $minutes) {
             $this->assertSame($minutes, (int) round(now()->diffInMinutes($review->refresh()->next_retry_at)));

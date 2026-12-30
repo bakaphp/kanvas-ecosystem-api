@@ -12,13 +12,13 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\NervousSystem\Orchestrator\Routing\Approval\ProjectRoutingApprovalHandler;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingCandidate;
-use Kanvas\NervousSystem\Orchestrator\Routing\Enums\SignalDeliveryStatusEnum;
 use Kanvas\NervousSystem\Orchestrator\Routing\Enums\SignalReviewItemStatusEnum as Status;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReviewItem;
 use Kanvas\NervousSystem\Orchestrator\Signals\Actions\StoreSignalFileAction;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Support\MessageApproval;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -57,7 +57,10 @@ final readonly class ResolveSignalReviewItemAction
             }
             $this->projectStatus($review);
             if (! $review->items()->where('status', '!=', Status::RESOLVED)->exists()) {
-                new ApproveAction($request, $this->reviewer)->execute();
+                $error = new ApproveAction($request, $this->reviewer)->execute()->handlerError();
+                if ($error !== null) {
+                    throw new ValidationException($error);
+                }
             }
 
             return $message->refresh();
@@ -66,9 +69,7 @@ final readonly class ResolveSignalReviewItemAction
 
     private function projectStatus(SignalReview $review): void
     {
-        $approval = $this->message->message['approval'];
-        $approval['context'] = $review->projection();
-        $this->message->addMessage(['approval' => $approval]);
+        MessageApproval::updateContext($this->message, $review->projection());
     }
 
     private function deliver(SignalReview $review, SignalReviewItem $item, ?int $projectId): void
@@ -99,7 +100,7 @@ final readonly class ResolveSignalReviewItemAction
                 default => throw new ValidationException('Select a project.'),
             };
             $delivery = new DeliverSignalToRecordAction($target, $signal, $archive)->execute();
-            if (! in_array($delivery->status, [SignalDeliveryStatusEnum::DELIVERED, SignalDeliveryStatusEnum::DUPLICATE], true)) {
+            if (! $delivery->status->reachedRecord()) {
                 throw new ValidationException('The proposed record is not available for delivery.');
             }
             $messageId = $delivery->messageId;
