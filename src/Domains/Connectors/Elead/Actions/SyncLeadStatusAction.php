@@ -21,9 +21,7 @@ class SyncLeadStatusAction
     public function execute(): void
     {
         foreach (LeadStatus::getAll($this->app, $this->company) as $leadStatus) {
-            $newSource = ModelsLeadStatus::firstOrCreate([
-                'name' => $leadStatus->status,
-            ]);
+            $newSource = ModelsLeadStatus::firstOrCreateVisible($leadStatus->status, $this->app, $this->company);
 
             //set custom field for relationship
 

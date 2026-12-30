@@ -45,7 +45,7 @@ class Lead extends DataTransferObjectLead
         $leadType = self::getLeadType($data, $app, $company);
 
         // Get lead status based on pipeline stage
-        $leadStatus = self::getLeadStatus($data);
+        $leadStatus = self::getLeadStatus($data, $app, $company);
 
         // Determine lead owner
         $leadOwnerId = self::getLeadOwnerId($data, $company);
@@ -62,7 +62,7 @@ class Lead extends DataTransferObjectLead
             'people' => $people,
             'type_id' => $leadType?->id ?? 0,
             'source_id' => $leadSource?->id ?? 0,
-            'status_id' => $leadStatus?->id ?? 0,
+            'status_id' => $leadStatus->id,
             'leads_owner_id' => $leadOwnerId,
             'custom_fields' => [
                 CustomFieldEnums::DRIVE_CENTRIC_DEAL_ID->value => trim($dealId),
@@ -134,13 +134,11 @@ class Lead extends DataTransferObjectLead
     /**
      * Get lead status from pipeline stage.
      */
-    protected static function getLeadStatus(array $data): ?LeadStatus
+    protected static function getLeadStatus(array $data, AppInterface $app, Companies $company): LeadStatus
     {
         $stage = $data['pipelineStage'] ?? $data['stage'] ?? 'Undefined';
 
-        return LeadStatus::firstOrCreate([
-            'name' => $stage,
-        ]);
+        return LeadStatus::firstOrCreateVisible($stage, $app, $company);
     }
 
     /**
