@@ -65,7 +65,7 @@ class MessageObserver
         // The profile is on another connection, so a rollback of the message would not take the count back.
         $profile = $message->user->getAppProfile($message->app);
         DB::connection($message->getConnectionName())->afterCommit(
-            fn () => $profile->increment('total_messages_count')
+            fn () => rescue(fn () => $profile->increment('total_messages_count'))
         );
 
         // Resolve @mentions off the hot path — including agent (from_ia) messages, so an agent can
