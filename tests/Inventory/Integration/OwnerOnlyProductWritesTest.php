@@ -173,7 +173,7 @@ final class OwnerOnlyProductWritesTest extends TestCase
         $this->assertSame($this->owner->getId(), (int) $variant->users_id);
     }
 
-    public function testCreatingAVariantThatAlreadyExistsKeepsItsOwner(): void
+    public function testAnAdminCreatingAVariantThatAlreadyExistsKeepsItsOwner(): void
     {
         $product = $this->createProduct($this->owner, 'Kia Picanto ' . uniqid(), 'TAG-OWNER');
         $variant = $product->variants()->first();
@@ -190,6 +190,20 @@ final class OwnerOnlyProductWritesTest extends TestCase
 
         $this->assertSame($variant->getId(), $saved->getId());
         $this->assertSame($this->owner->getId(), (int) $saved->refresh()->users_id);
+    }
+
+    public function testAVariantWrittenByAnotherCompanyUserMovesToThem(): void
+    {
+        $product = $this->createProduct($this->owner, 'Kia Picanto ' . uniqid(), 'TAG-OWNER');
+        $variant = $product->variants()->first();
+
+        VariantService::createVariantsFromArray(
+            $product,
+            [['name' => 'Renamed by the stranger', 'sku' => $variant->sku]],
+            $this->stranger,
+        );
+
+        $this->assertSame($this->stranger->getId(), (int) $variant->refresh()->users_id);
     }
 
     public function testANewVariantBelongsToWhoCreatesIt(): void
