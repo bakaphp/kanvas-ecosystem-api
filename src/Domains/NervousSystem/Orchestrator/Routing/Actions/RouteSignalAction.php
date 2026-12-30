@@ -12,7 +12,6 @@ use Kanvas\NervousSystem\Project\Models\Project;
 
 class RouteSignalAction
 {
-    private const float AUTO_FORWARD = 0.7;
     private const float APPROVAL_FLOOR = 0.4;
 
     public function __construct(
@@ -38,7 +37,7 @@ class RouteSignalAction
 
         $matched = [...$recordMatches, ...$projectMatches];
         if (count($matched) === 1) {
-            return RoutingDecision::forward($matched[0], 1.0, $this->matchReason($matched[0]));
+            return RoutingDecision::approval($matched[0], 1.0, 'confirmation_required');
         }
 
         $pool = $matched !== [] ? $matched : array_map(RoutingCandidate::forProject(...), $projects);
@@ -49,19 +48,8 @@ class RouteSignalAction
             return RoutingDecision::triage(0.0, $recordMatches === [] ? 'unmatched' : 'ambiguous_records');
         }
 
-        return match (true) {
-            $classification->confidence >= self::AUTO_FORWARD
-                => RoutingDecision::forward($target, $classification->confidence, $classification->reason),
-            $classification->confidence >= self::APPROVAL_FLOOR
-                => RoutingDecision::approval($target, $classification->confidence, 'confirmation_required'),
-            default => RoutingDecision::triage($classification->confidence, 'low_confidence'),
-        };
-    }
-
-    private function matchReason(RoutingCandidate $match): string
-    {
-        return $match->project() !== null
-            ? 'Deterministic: a project member attended.'
-            : sprintf('Deterministic: an attendee belongs to %s.', $match->key());
+        return $classification->confidence >= self::APPROVAL_FLOOR
+            ? RoutingDecision::approval($target, $classification->confidence, 'confirmation_required')
+            : RoutingDecision::triage($classification->confidence, 'low_confidence', $target);
     }
 }

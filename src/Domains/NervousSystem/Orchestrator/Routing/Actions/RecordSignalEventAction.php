@@ -20,7 +20,7 @@ final readonly class RecordSignalEventAction
         'empty_content', 'source_filtered', 'duplicate', 'input_limit', 'output_limit', 'segment_limit',
         'invalid_segments', 'segmentation_failed', 'no_candidates', 'unmatched', 'ambiguous_records',
         'confirmation_required', 'low_confidence', 'classification_failed', 'ingest_failed', 'no_agent',
-        'delivery_failed', 'inbox_unavailable', 'retry_exhausted', 'human_confirmed', 'unassigned',
+        'delivery_failed', 'inbox_unavailable', 'retry_exhausted', 'human_confirmed', 'human_dismissed', 'unassigned',
     ];
 
     public function __construct(private ReceiverWebhook $receiver)

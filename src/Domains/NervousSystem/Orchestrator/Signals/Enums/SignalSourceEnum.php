@@ -26,6 +26,7 @@ enum SignalSourceEnum: string
     case TRANSCRIPT = 'transcript';
     case GRANOLA = 'granola';
     case SENTRY = 'sentry';
+    case EMAIL = 'email';
 
     public function adapter(): SignalSourceAdapter
     {
@@ -92,7 +93,7 @@ enum SignalSourceEnum: string
             }
 
             // A skipped issue must not be reinterpreted as a transcript.
-            if ($preferred === self::SENTRY) {
+            if ($preferred === self::SENTRY || $preferred === self::EMAIL) {
                 return null;
             }
         }

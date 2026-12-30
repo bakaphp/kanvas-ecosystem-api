@@ -6,6 +6,7 @@ namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Kanvas\Approvals\Actions\RejectAction;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
@@ -80,6 +81,9 @@ class AgentApprovalFlowTest extends TestCase
         );
         $this->assertSame(ProjectRoutingApprovalHandler::class, $message->message['approval']['handler']);
         $this->assertSame('pending', $message->message['approval']['status']);
+        $result = new RejectAction($message->pendingApproval(), $user, 'Duplicate signal')->execute();
+        $this->assertNull($result->handlerError());
+        $this->assertTrue($message->refresh()->trashed());
     }
 
     public function testApproveRunsTheHandlerForwardsToChosenProjectAndUnlocks(): void

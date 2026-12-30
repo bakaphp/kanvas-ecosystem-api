@@ -32,7 +32,7 @@ class MeetingRoutingIntegrationTest extends TestCase
 
     protected array $connectionsToTransact = ['mysql', 'workflow', 'intelligence', 'hr', 'social', 'ecosystem'];
 
-    private const array ALL = ['deal', 'lead', 'organization', 'project'];
+    private const array ALL = ['person', 'deal', 'lead', 'organization', 'project'];
 
     public function testInternalHostAndUnknownParticipantYieldOneReviewForBothTopics(): void
     {

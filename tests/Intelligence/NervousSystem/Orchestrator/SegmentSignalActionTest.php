@@ -74,7 +74,6 @@ class SegmentSignalActionTest extends TestCase
         $this->assertSame($signal, $segments[0]);
     }
 
-    #[TestWith([12001, 2])]
     #[TestWith([2000, 7])]
     #[TestWith([2000, 0])]
     #[TestWith([2000, 2, true])]

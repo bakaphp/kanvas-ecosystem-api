@@ -79,7 +79,7 @@ class RouteSignalActionTest extends TestCase
         );
     }
 
-    public function testSoleDeterministicMatchForwardsWithoutLlm(): void
+    public function testSoleDeterministicMatchSuggestsWithoutLlm(): void
     {
         [$app, $company, $user] = $this->context();
         $acme = $this->makeProject($app, $company, $user, 'Acme');
@@ -89,11 +89,11 @@ class RouteSignalActionTest extends TestCase
         // No LLM fake set — a sole member match must not call the classifier.
         $decision = new RouteSignalAction($this->signal(['greg@acme.io']), app(Apps::class))->execute([$acme]);
 
-        $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
+        $this->assertSame(RoutingOutcomeEnum::APPROVAL, $decision->outcome);
         $this->assertSame((int) $acme->id, (int) $decision->project()?->id);
     }
 
-    public function testHighConfidenceClassificationForwards(): void
+    public function testHighConfidenceClassificationSuggests(): void
     {
         [$app, $company, $user] = $this->context();
         $acme = $this->makeProject($app, $company, $user, 'Acme');
@@ -107,7 +107,7 @@ class RouteSignalActionTest extends TestCase
 
         $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme, $globex]);
 
-        $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
+        $this->assertSame(RoutingOutcomeEnum::APPROVAL, $decision->outcome);
         $this->assertSame((int) $globex->id, (int) $decision->project()?->id);
     }
 
@@ -128,7 +128,7 @@ class RouteSignalActionTest extends TestCase
         $this->assertSame((int) $acme->id, (int) $decision->project()?->id);
     }
 
-    public function testLowConfidenceGoesToTriageWithNoSuggestion(): void
+    public function testLowConfidenceGoesToTriageWithWeakSuggestion(): void
     {
         [$app, $company, $user] = $this->context();
         $acme = $this->makeProject($app, $company, $user, 'Acme');
@@ -142,7 +142,7 @@ class RouteSignalActionTest extends TestCase
         $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme]);
 
         $this->assertSame(RoutingOutcomeEnum::TRIAGE, $decision->outcome);
-        $this->assertNull($decision->target);
+        $this->assertNotNull($decision->target);
     }
 
     public function testClassifierNoneTriages(): void
@@ -168,7 +168,7 @@ class RouteSignalActionTest extends TestCase
         $this->assertSame(RoutingOutcomeEnum::TRIAGE, $decision->outcome);
     }
 
-    public function testSoleLeadMatchForwardsWithoutLlm(): void
+    public function testSoleLeadMatchSuggestsWithoutLlm(): void
     {
         [$app, $company, $user] = $this->context();
         $acme = $this->makeProject(
@@ -182,7 +182,7 @@ class RouteSignalActionTest extends TestCase
         // No LLM fake — one record and no member match forwards on the attendee alone.
         $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme], [RoutingCandidate::forLead($lead)]);
 
-        $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
+        $this->assertSame(RoutingOutcomeEnum::APPROVAL, $decision->outcome);
         $this->assertSame('lead:' . $lead->getId(), $decision->target?->key());
     }
 

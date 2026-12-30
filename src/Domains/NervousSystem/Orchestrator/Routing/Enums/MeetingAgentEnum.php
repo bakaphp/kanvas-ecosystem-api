@@ -34,7 +34,7 @@ enum MeetingAgentEnum: string
             RoutingTargetTypeEnum::DEAL,
             RoutingTargetTypeEnum::LEAD => self::LEAD,
             RoutingTargetTypeEnum::ORGANIZATION => self::ORGANIZATION,
-            RoutingTargetTypeEnum::PROJECT => null,
+            RoutingTargetTypeEnum::PERSON, RoutingTargetTypeEnum::PROJECT => null,
         };
     }
 

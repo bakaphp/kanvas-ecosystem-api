@@ -19,7 +19,7 @@ use RuntimeException;
 
 class SignalReviewFlowTest extends SignalReviewTestCase
 {
-    public function testIndependentFailuresDoNotPreventCoalescedDelivery(): void
+    public function testClassificationFailureDoesNotDropOtherSuggestions(): void
     {
         $this->provision();
         $healthy = $this->project('Available');
@@ -45,14 +45,12 @@ class SignalReviewFlowTest extends SignalReviewTestCase
         });
         $result = new ProcessOrchestratorSignalJob($this->callFor($this->receiver, $payload))->execute();
         $this->assertSame('fan_out', $result['status']);
-        [$forward, $held] = $result['results'];
-        $this->assertSame('routed', $forward['status']);
-        $this->assertCount(2, $forward['segment_messages']);
-        $this->assertCount(1, array_unique($forward['segment_messages']));
-        $review = SignalReview::query()->findOrFail($held['review_id']);
-        $this->assertSame([1, 2, 3, 6], $review->items()->pluck('segment_index')->all());
-        $this->assertSame(['classification_failed', 'ingest_failed', 'ingest_failed', 'unmatched'], $review->items()->pluck('reason_code')->all());
-        $this->assertSame($review->filesystem_id, $healthy->defaultChannel->messages()->sole()->files()->sole()->getId());
+        $this->assertCount(1, $result['results']);
+        $review = SignalReview::query()->findOrFail($result['results'][0]['review_id']);
+        $this->assertSame(range(1, 6), $review->items()->pluck('segment_index')->all());
+        $this->assertSame('classification_failed', $review->items()->first()->reason_code);
+        $this->assertSame(2, $review->items()->where('suggested_project_id', $healthy->id)->count());
+        $this->assertSame(0, $healthy->defaultChannel->messages()->count());
     }
 
     public function testOnlyLastIndependentDecisionSettlesApproval(): void
@@ -99,19 +97,22 @@ class SignalReviewFlowTest extends SignalReviewTestCase
         $this->assertTrue($message->refresh()->isLocked());
     }
 
-    public function testGenericDecisionsCannotCloseAnUnresolvedReview(): void
+    public function testGenericApprovalRequiresResolutionButRejectionDismissesItems(): void
     {
         $this->provision();
-        $message = Message::query()->findOrFail($this->hold()->approval_message_id);
+        $review = $this->hold();
+        $message = Message::query()->findOrFail($review->approval_message_id);
         $request = $message->pendingApproval();
-        foreach ([ApproveAction::class, RejectAction::class] as $action) {
-            try {
-                new $action($request, $this->testUser())->execute();
-                $this->fail('Decision should have been blocked.');
-            } catch (ValidationException) {
-                $this->assertSame($request->getId(), $message->refresh()->pendingApproval()->getId());
-                $this->assertTrue($message->isLocked());
-            }
+
+        try {
+            new ApproveAction($request, $this->testUser())->execute();
+            $this->fail('Approval should have been blocked.');
+        } catch (ValidationException) {
+            $this->assertTrue($message->refresh()->isLocked());
         }
+        $result = new RejectAction($request, $this->testUser(), 'Duplicate signal')->execute();
+        $this->assertNull($result->handlerError());
+        $this->assertSame('resolved', $review->refresh()->state);
+        $this->assertSame('Duplicate signal', $review->items()->sole()->dismissal_reason);
     }
 }

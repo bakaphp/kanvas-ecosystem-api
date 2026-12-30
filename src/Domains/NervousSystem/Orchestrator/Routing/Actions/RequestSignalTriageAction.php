@@ -77,6 +77,7 @@ final readonly class RequestSignalTriageAction
                         'suggested_project_id' => $project?->getId(),
                         'record_type' => $project === null ? $decision->target?->type->value : null,
                         'record_id' => $project === null ? $decision->target?->id() : null,
+                        'suggested_name' => $decision->target?->label(),
                         'confidence' => $decision->confidence,
                         'reason_code' => RecordSignalEventAction::reason($decision->reason),
                         'status' => Status::ESCALATION_PENDING,
@@ -108,7 +109,7 @@ final readonly class RequestSignalTriageAction
             }
             $events = new RecordSignalEventAction($this->receiver);
             $signal = $review->signal();
-            $items = $review->items()->where('status', '!=', Status::RESOLVED)->get();
+            $items = $review->items()->whereNotIn('status', Status::TERMINAL)->get();
             foreach ($items as $item) {
                 if ($item->status === Status::ESCALATION_PENDING) {
                     $item->transition($item->reviewStatus());
@@ -222,11 +223,11 @@ final readonly class RequestSignalTriageAction
 
     private function prompt(SignalReview $review): string
     {
-        $lines = ['Select a destination for each item: ' . $review->signal()->title];
+        $lines = ['Reply with a destination, creation request or dismissal reason per topic: ' . $review->signal()->title];
         foreach ($review->items as $item) {
-            $label = $item->segment_index ? '#seg-' . $item->segment_index . ': ' : '';
-            $proposal = $item->record_type ? " (proposed {$item->record_type} #{$item->record_id})" : '';
-            $lines[] = $label . $item->title . $proposal . "\n" . $item->content;
+            $type = $item->suggested_project_id ? 'project' : $item->record_type;
+            $proposal = $type ? "{$type}: {$item->suggested_name}" : 'no match';
+            $lines[] = sprintf('Topic %d: %s → %s', $item->segment_index ?: 1, $item->title, $proposal);
         }
 
         return implode("\n\n", $lines);

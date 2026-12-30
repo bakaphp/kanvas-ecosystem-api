@@ -36,14 +36,36 @@ class SegmentSignalAction
      */
     public function execute(): array
     {
-        if (mb_strlen($this->signal->content) > self::CONTENT_CHAR_CAP) {
-            throw new StructuredReadCutOffException(0, 'input_limit');
-        }
-
         if (mb_strlen(trim($this->signal->content)) < self::MIN_SEGMENTABLE_LENGTH) {
             return [$this->signal];
         }
 
+        if (mb_strlen($this->signal->content) <= self::CONTENT_CHAR_CAP) {
+            $segments = $this->split($this->signal->content);
+
+            return count($segments) > 1 ? $segments : [$this->signal];
+        }
+
+        $topics = [];
+        foreach (mb_str_split($this->signal->content, self::CONTENT_CHAR_CAP) as $chunk) {
+            foreach ($this->split($chunk) as $part) {
+                $topics[trim($part->title)][] = $part->content;
+            }
+        }
+        if (count($topics) === 1) {
+            return [$this->signal];
+        }
+
+        $segments = [];
+        foreach ($topics as $title => $parts) {
+            $segments[] = $this->signal->segment((string) $title, implode("\n", $parts), count($segments) + 1);
+        }
+
+        return $segments;
+    }
+
+    private function split(string $chunk): array
+    {
         $read = StructuredRead::of(
             fn ($schema): array => [
                 'segments' => $schema->array()
@@ -63,7 +85,7 @@ class SegmentSignalAction
 
         $response = $read->promptOn(
             AgentProviderService::llmForApp($this->app, AgentProviderService::LIGHT_GEMINI_MODEL),
-            $this->buildPrompt(),
+            $this->buildPrompt($chunk),
             timeout: 220,
         );
 
@@ -96,10 +118,10 @@ class SegmentSignalAction
             $segments[] = $this->signal->segment($segment['title'], $segment['content'], $index + 1);
         }
 
-        return count($segments) > 1 ? $segments : [$this->signal];
+        return $segments;
     }
 
-    private function buildPrompt(): string
+    private function buildPrompt(string $chunk): string
     {
         return "Split this inbound {$this->signal->kind->value} into the DISTINCT topics it covers, so each "
             . "can be routed to the project it belongs to.\n\n"
@@ -108,6 +130,6 @@ class SegmentSignalAction
             . "different projects. NEVER fragment a single topic into pieces.\n\n"
             . "SIGNAL\n"
             . "Title: {$this->signal->title}\n"
-            . "Content:\n" . $this->signal->content;
+            . "Content:\n" . $chunk;
     }
 }

@@ -207,6 +207,9 @@ extend type Mutation @guard {
         id: ID!
         external_id: String!
         project_id: ID
+        target_type: String
+        target_id: ID
+        dismiss_reason: String
     ): Message!
         @field(
             resolver: "App\\GraphQL\\NervousSystem\\Mutations\\Orchestrator\\SignalReviewMutation@resolve"

@@ -86,6 +86,15 @@ class AgentMessageApprovalHandler implements
     {
         $message = $this->resolveMessage($request);
 
+        try {
+            $handler = MessageApproval::handler($message);
+        } catch (ValidationException) {
+            // A retired handler must not prevent discarding a pending message.
+            $handler = null;
+        }
+        if ($handler !== null && is_a($handler, ApprovalRejectionHandlerInterface::class, true)) {
+            new $handler()->reject($request, $approver, $reason);
+        }
         MessageApproval::settle($message, MessageApproval::STATUS_REJECTED);
         $message->softDelete();
 

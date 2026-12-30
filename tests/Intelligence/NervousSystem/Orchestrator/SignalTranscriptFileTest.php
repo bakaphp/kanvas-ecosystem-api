@@ -16,6 +16,7 @@ use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveSignalReviewItemAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Jobs\RetrySignalTriageJob;
+use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
@@ -60,9 +61,9 @@ class SignalTranscriptFileTest extends TestCase
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->summarizedPayload($buyer)))
             ->execute();
 
-        $this->assertSame('routed', $result['status']);
-
-        $note = Message::query()->findOrFail($result['message_id']);
+        $this->assertSame('approval', $result['status']);
+        Bus::assertNotDispatched(WakeAgentInSessionJob::class);
+        $note = $this->approveTopics($result)[0];
         $file = $this->soleFileOf($note);
         $body = (string) $note->message['content'];
 
@@ -94,9 +95,9 @@ class SignalTranscriptFileTest extends TestCase
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->summarizedPayload($buyer)))
             ->execute();
 
-        $this->assertSame('routed', $result['status']);
-
-        $note = Message::query()->findOrFail($result['message_id']);
+        $this->assertSame('approval', $result['status']);
+        Bus::assertNotDispatched(WakeAgentInSessionJob::class);
+        $note = $this->approveTopics($result)[0];
 
         $this->assertSame(0, $note->files()->count());
         $this->assertStringContainsString("Transcript:\nBuyer: We need forty seats", (string) $note->message['content']);
@@ -149,7 +150,7 @@ class SignalTranscriptFileTest extends TestCase
 
         $this->assertSame('fan_out', $result['status']);
 
-        $messages = Message::query()->whereIn('id', array_column($result['results'], 'message_id'))->get();
+        $messages = collect($this->approveTopics($result['results'][0]));
         $this->assertCount(2, $messages);
 
         $fileIds = $messages
@@ -191,8 +192,8 @@ class SignalTranscriptFileTest extends TestCase
         $first = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
         $again = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
 
-        $this->assertSame('routed', $first['status']);
-        $this->assertSame('duplicate', $again['status']);
+        $this->assertSame('approval', $first['status']);
+        $this->assertSame($first['approval_message_id'], $again['approval_message_id']);
         $this->assertCount(1, $this->disk->allFiles());
     }
 
@@ -276,6 +277,10 @@ class SignalTranscriptFileTest extends TestCase
     {
         $user = $this->testUser();
 
+        $inbox = $this->project('Inbox');
+        $configuration['inbox_project_id'] = $inbox->id;
+        $configuration['orchestrator_agent_id'] = $inbox->agent_id;
+
         return $this->orchestratorReceiver(
             app(Apps::class),
             $user->getCurrentCompany(),
@@ -289,7 +294,7 @@ class SignalTranscriptFileTest extends TestCase
      */
     private function leadReceiver(bool $withSalesManager = true): array
     {
-        $company = $this->freshCompany();
+        $company = $withSalesManager ? $this->testUser()->getCurrentCompany() : $this->freshCompany();
         $buyer = $this->uniqueEmail();
         $this->lead($company, $this->person($company, $buyer));
 
@@ -306,6 +311,20 @@ class SignalTranscriptFileTest extends TestCase
                 'destinations' => ['lead'],
             ],
         );
+
+        if ($withSalesManager) {
+            $inbox = $this->makeProject(
+                app(Apps::class),
+                $company,
+                $this->testUser(),
+                'Inbox',
+            );
+            $receiver->configuration = [
+                'inbox_project_id' => $inbox->id,
+                'orchestrator_agent_id' => $inbox->agent_id,
+            ] + $receiver->configuration;
+            $receiver->saveQuietly();
+        }
 
         return [$receiver, $buyer];
     }
@@ -340,5 +359,18 @@ class SignalTranscriptFileTest extends TestCase
         $this->assertCount(1, $paths);
 
         return (string) $this->disk->get($paths[0]);
+    }
+
+    private function approveTopics(array $result): array
+    {
+        $review = SignalReview::findOrFail($result['review_id']);
+        $message = Message::findOrFail($review->approval_message_id);
+        $notes = [];
+        foreach ($review->items as $item) {
+            new ResolveSignalReviewItemAction($message, $this->testUser())->execute($item->external_id);
+            $notes[] = Message::findOrFail($item->refresh()->resolved_message_id);
+        }
+
+        return $notes;
     }
 }

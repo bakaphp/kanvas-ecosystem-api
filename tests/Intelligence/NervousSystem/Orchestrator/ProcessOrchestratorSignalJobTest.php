@@ -15,9 +15,11 @@ use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
+use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveSignalReviewItemAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SetMeetingRoutingAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Approval\SignalReviewApprovalHandler;
 use Kanvas\NervousSystem\Orchestrator\Routing\Jobs\RetrySignalTriageJob;
+use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectMemberRoleEnum;
@@ -57,7 +59,7 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         return [$app, $user->getCurrentCompany(), $user];
     }
 
-    public function testForwardsToProjectWhenAttendeeIsAMember(): void
+    public function testSuggestsProjectWhenAttendeeIsAMember(): void
     {
         Bus::fake([WakeAgentForProjectJob::class]);
 
@@ -75,16 +77,11 @@ class ProcessOrchestratorSignalJobTest extends TestCase
             'transcript' => ['speaker_blocks' => [['speaker' => ['name' => 'Greg'], 'words' => 'Ship Friday.']]],
         ];
 
-        // No LLM fake — a sole deterministic member match forwards without the classifier.
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
-
-        $this->assertSame('routed', $result['status']);
-        $this->assertSame((int) $acme->id, (int) $result['project_id']);
-
-        $this->assertDatabaseHas('nervous_system_events', [
-            'event_type' => 'orchestrator.signal.routed',
-            'source_entity_id' => $acme->id,
-        ], 'intelligence');
+        $item = SignalReview::query()->findOrFail($result['review_id'])->items()->sole();
+        $this->assertSame($acme->getId(), $item->suggested_project_id);
+        $this->assertEquals(1, $item->confidence);
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
     }
 
     public function testFansOutAcrossProjectsWhenSignalCoversDistinctTopics(): void
@@ -123,20 +120,12 @@ class ProcessOrchestratorSignalJobTest extends TestCase
 
         $this->assertSame('fan_out', $result['status']);
         $this->assertSame(2, $result['segments']);
-        $this->assertSame(2, $result['projects']);
-
-        // Each project received its own topic.
-        $this->assertDatabaseHas('nervous_system_events', [
-            'event_type' => 'orchestrator.signal.routed',
-            'source_entity_id' => $acme->id,
-        ], 'intelligence');
-        $this->assertDatabaseHas('nervous_system_events', [
-            'event_type' => 'orchestrator.signal.routed',
-            'source_entity_id' => $beta->id,
-        ], 'intelligence');
+        $review = SignalReview::query()->findOrFail($result['results'][0]['review_id']);
+        $this->assertSame([$acme->id, $beta->id], $review->items()->pluck('suggested_project_id')->all());
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
     }
 
-    public function testASegmentationCutOffRoutesTheWholeSignalAndSaysSo(): void
+    public function testASegmentationCutOffHoldsTheWholeSignalAndSaysSo(): void
     {
         Bus::fake([WakeAgentForProjectJob::class]);
 
@@ -168,10 +157,8 @@ class ProcessOrchestratorSignalJobTest extends TestCase
             'event_type' => 'orchestrator.signal.segmentation_cut_off',
             'apps_id' => $app->getId(),
         ], 'intelligence');
-        $this->assertDatabaseHas('nervous_system_events', [
-            'event_type' => 'orchestrator.signal.routed',
-            'source_entity_id' => $acme->id,
-        ], 'intelligence');
+        $this->assertSame($acme->id, SignalReview::findOrFail($result['review_id'])->items()->sole()->suggested_project_id);
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
     }
 
     public function testFallsBackToAnotherAdapterWhenConfiguredSourceCannotParse(): void
@@ -198,8 +185,8 @@ class ProcessOrchestratorSignalJobTest extends TestCase
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
 
-        $this->assertSame('routed', $result['status']);
-        $this->assertSame((int) $acme->id, (int) $result['project_id']);
+        $this->assertSame($acme->id, SignalReview::findOrFail($result['review_id'])->items()->sole()->suggested_project_id);
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
     }
 
     #[TestWith([false])]
@@ -307,7 +294,6 @@ class ProcessOrchestratorSignalJobTest extends TestCase
             'orchestrator_agent_id' => (int) $inbox->agent_id,
         ]);
 
-        // Sole member match forwards to Acme (no LLM); the Inbox should get a one-line "routed" feed entry.
         $payload = [
             'session_id' => 'sess_feed',
             'title' => 'Acme rollout',
@@ -316,15 +302,13 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         ];
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
-        $this->assertSame('routed', $result['status']);
-
-        $feed = Message::query()
-            ->whereHas('channels', fn ($q) => $q->where('channels.id', $inbox->defaultChannel->getId()))
-            ->get()
-            ->first(fn (Message $m) => str_contains((string) ($m->message['content'] ?? ''), 'routed to Acme'));
-
-        $this->assertNotNull($feed, 'a processed-signal feed line should land in the Inbox channel');
-        $this->assertStringContainsString('📥', (string) $feed->message['content']);
+        $this->assertSame('approval', $result['status']);
+        $message = Message::findOrFail($result['approval_message_id']);
+        $this->assertStringContainsString('project: ' . $acme->title, $message->contentText());
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
+        new ResolveSignalReviewItemAction($message, $user)->execute('sess_feed');
+        $this->assertStringContainsString($acme->title . ': delivered', $message->refresh()->contentText());
+        $this->assertSame(1, $inbox->defaultChannel->messages()->count());
     }
 
     public function testApprovalEscalatesToInboxAsLockedRequest(): void
@@ -387,7 +371,7 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         $this->assertSame('ignored', $result['status']);
     }
 
-    public function testALeadMeetingIsRoutedToTheSalesManager(): void
+    public function testALeadMeetingIsHeldForApproval(): void
     {
         Bus::fake([WakeAgentInSessionJob::class, WakeAgentForProjectJob::class]);
 
@@ -411,19 +395,13 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         // No LLM fake — the staff attendee is filtered out and the buyer's one open lead forwards alone.
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$staff->email, $buyer])))->execute();
 
-        $this->assertSame('routed', $result['status']);
-        $this->assertSame($lead->getId(), $result['lead_id']);
-        $this->assertSame($salesManager->getId(), $result['agent_id']);
-        Bus::assertDispatched(WakeAgentInSessionJob::class);
-
-        $this->assertDatabaseHas('nervous_system_events', [
-            'event_type' => 'orchestrator.signal.routed',
-            'source_entity_type' => Lead::class,
-            'source_entity_id' => $lead->getId(),
-        ], 'intelligence');
+        $item = SignalReview::query()->findOrFail($result['review_id'])->items()->sole();
+        $this->assertSame('lead', $item->record_type);
+        $this->assertSame($lead->getId(), $item->record_id);
+        Bus::assertNotDispatched(WakeAgentInSessionJob::class);
     }
 
-    public function testADealMeetingIsRoutedToTheSalesManager(): void
+    public function testADealMeetingIsHeldForApproval(): void
     {
         Bus::fake([WakeAgentInSessionJob::class, WakeAgentForProjectJob::class]);
 
@@ -447,19 +425,13 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))
             ->execute();
 
-        $this->assertSame('routed', $result['status']);
-        $this->assertSame($deal->getId(), $result['deal_id']);
-        $this->assertSame($salesManager->getId(), $result['agent_id']);
-        Bus::assertDispatched(WakeAgentInSessionJob::class);
-
-        $this->assertDatabaseHas('nervous_system_events', [
-            'event_type' => 'orchestrator.signal.routed',
-            'source_entity_type' => Deal::class,
-            'source_entity_id' => $deal->getId(),
-        ], 'intelligence');
+        $item = SignalReview::query()->findOrFail($result['review_id'])->items()->sole();
+        $this->assertSame('deal', $item->record_type);
+        $this->assertSame($deal->getId(), $item->record_id);
+        Bus::assertNotDispatched(WakeAgentInSessionJob::class);
     }
 
-    public function testAReceiverTheIntegrationSwitchedOnBeforeDealsExistedRoutesToADeal(): void
+    public function testAReceiverTheIntegrationSwitchedOnBeforeDealsExistedSuggestsADeal(): void
     {
         Bus::fake([WakeAgentInSessionJob::class]);
 
@@ -482,8 +454,10 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))
             ->execute();
 
-        $this->assertSame('routed', $result['status']);
-        $this->assertSame($deal->getId(), $result['deal_id']);
+        $item = SignalReview::query()->findOrFail($result['review_id'])->items()->sole();
+        $this->assertSame('deal', $item->record_type);
+        $this->assertSame($deal->getId(), $item->record_id);
+        Bus::assertNotDispatched(WakeAgentInSessionJob::class);
     }
 
     public function testAHandSetListWithoutDealsNeverRoutesToADeal(): void

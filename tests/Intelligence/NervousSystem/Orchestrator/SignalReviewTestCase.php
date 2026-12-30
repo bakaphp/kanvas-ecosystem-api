@@ -27,9 +27,10 @@ abstract class SignalReviewTestCase extends TestCase
         meetingSignal as protected;
         meetingPayload as protected;
         callFor as protected;
+        agentOfType as protected;
     }
 
-    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social', 'workflow', 'crm'];
     protected ReceiverWebhook $receiver;
 
     protected function setUp(): void

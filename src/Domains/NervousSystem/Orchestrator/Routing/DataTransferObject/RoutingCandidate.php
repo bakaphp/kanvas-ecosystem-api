@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject;
 
 use Illuminate\Support\Str;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -15,8 +16,13 @@ final readonly class RoutingCandidate
 {
     private function __construct(
         public RoutingTargetTypeEnum $type,
-        public Deal|Lead|Organization|Project $record
+        public Deal|Lead|Organization|Project|People $record
     ) {
+    }
+
+    public static function forPerson(People $person): self
+    {
+        return new self(RoutingTargetTypeEnum::PERSON, $person);
     }
 
     public static function forDeal(Deal $deal): self
@@ -54,6 +60,10 @@ final readonly class RoutingCandidate
 
     public function label(): string
     {
+        if ($this->record instanceof People) {
+            return $this->record->getName();
+        }
+
         return (string) ($this->record instanceof Organization ? $this->record->name : $this->record->title);
     }
 
@@ -67,6 +77,7 @@ final readonly class RoutingCandidate
         $record = $this->record;
 
         $details = match (true) {
+            $record instanceof People => '',
             $record instanceof Deal => sprintf(
                 "  status: %s\n  stage: %s\n  contact: %s\n  account: %s\n  about: %s",
                 $record->statusName() ?? '(none)',
