@@ -95,8 +95,7 @@ Whatever the origin, everything reads the order through `ReadInsuranceOrderActio
 | Push inspection documents | `UploadInsuranceDocumentsActivity` | attach-file |
 | Report the payment we took | `ReportInsurancePaymentActivity` | `after-payment-authorized` |
 | Emit the policy, capture the hold | `EmitInsurancePolicyActivity` | payment reported |
-| Invoice the policy | `InvoiceInsurancePolicyActivity` | policy emitted |
-| Build the PDF carnet | `GenerateInsuranceCarnetActivity` | policy invoiced (policy active) |
+| Build the PDF carnet | `GenerateInsuranceCarnetActivity` | policy active |
 | Email the policy and carnet | `SendInsurancePolicyEmailActivity` | carnet generated |
 | Poll the policy back | `SyncInsurancePolicyActivity` | schedule / status change |
 | Customer backs out | `CancelInsuranceOrderActivity` | order cancelled |
@@ -340,6 +339,12 @@ when the plan is not seeded/published) so the FE can build the plan line. Souk k
   when `politically_exposed`). Then it pushes the customer
   to the quote, re-reads it and compares the plan price (`ConfirmQuoteWithInsurerAction`, shared with `contractInsurancePlan`), and
   stamps QUOTED (`StampInsuranceQuoteAction` + `RecordInsuranceStatusAction`), plan id and the normalized `metadata.data` snapshot.
+- **"The order's user" is the buyer.** A corporate order is created with the app key, so `users_id` is not the buyer until the async
+  corporate owner rule (`AssignCorporateOrderOwnerAction`) runs, after this validation. When the order carries
+  `created_by_user_id` + `user_company_id` and that user belongs to that company (`ResolveCorporateOrderCreatorAction`), the vehicle,
+  the quote binding and the already-contracted check use that user. A `created_by_user_id` that does not belong to that company fails
+  the order; only an order without `created_by_user_id` falls back to `users_id`. Validation keeps the customer's `quote_number` in
+  `metadata.data` (the already-contracted check matches on it); the re-read quote lives in `insurance_quote_number`.
 - **A failed validation cannot reject a committed order.** The activity sets `insurance_failure_reason` (customer-safe, canonical
   field names, never insurer text; the insurer's own text only goes in the workflow message), records `FAILED` (the order moves to
   the final `failed` status), releases any held payment and returns `failWorkflow`. Expected validation failures never throw or report. An unexpected throwable
@@ -371,7 +376,7 @@ once they exist). `GenerateInsuranceCarnetAction` runs `GenerateOrderReceiptActi
 `SendInsurancePolicyEmailAction` is the single sender, used by `SendInsurancePolicyEmailActivity` and the
 `sendInsurancePolicyEmail(order_id)` mutation (owner only; refused until the policy is active and the carnet exists).
 
-- Both activities need a workflow rule per environment: carnet after the policy is invoiced, email after the carnet.
+- Both activities need a workflow rule per environment: carnet once the policy is active, email after the carnet.
   A PDF failure is reported as a failed workflow step and never touches the insurance or order status.
 - `metadata.data.start_at` / `metadata.data.end_at` (ISO dates, the same keys parking orders use) are shown on the carnet when
   present and omitted otherwise. Only registered policies fill them today; emission will once Universal's real response is known.
@@ -395,7 +400,7 @@ field, so absence means bought through MoviPass. No new model: "Mis pólizas" is
 - **Idempotent.** `reference = insurance-registered-{variant id}-{policy number lowercased, non-alphanumerics stripped}`; a repeat for
   the same user, vehicle and policy number returns the existing order.
 - **No purchase flow.** No payment, quote, provider call or commission. Every purchase activity (`Attach`, `Report`, `UploadDocuments`,
-  `Emit`, `Invoice`, `Sync`, `Cancel`, `GenerateCarnet`, `SendPolicyEmail`) returns `skipped` for a registered order through
+  `Emit`, `Sync`, `Cancel`, `GenerateCarnet`, `SendPolicyEmail`) returns `skipped` for a registered order through
   `InsuranceOrderOriginEnum::isRegistered`; a new purchase-flow activity must start with the same guard. We generate no carnet: the user
   uploads their own.
 - **Documents** use the generic `attachFile` mutation on the order; there is no insurance upload path. Suggested `field_name` values:
@@ -451,8 +456,48 @@ code lives in its provider.
   `PUT` and into `metadata.data.payment_term`.
 - **Cart path.** `ReadInsuranceOrderAction` reads `metadata.data.payment_term` (an unknown value fails the order as invalid) and the
   `PUT` sends it; `assertPriceMatches` then rejects an item price that is not that term's amount.
-- **Default.** Annual. Charging one monthly installment of a twelve month policy leaves the rest uncollected until Universal
-  confirms who collects them, so do not change the default before that.
+- **Default.** Annual. A monthly or four-installment term charges its first installment at emission; the later ones are the customer's to pay, see [Installments](#installments).
+
+## Installments
+
+Universal terms `monthly` (M) and `four_monthly` (CP) are paid by the customer, one installment at a time. We never auto-charge.
+Annual has no schedule. Design and decisions: `.planning/movipass/features/03_seguros/installments/`.
+
+- **Schedule.** `RecordInsuranceStatusAction` calls `CreateInsuranceInstallmentScheduleAction` when an insurance order reaches
+  `policy_active`. Rows live in `insurance_installments` (`insurance` connection, `InsuranceInstallment`): installment 1 is the
+  emission payment and has no row, so numbers run 2..12 (M, due policy `start_at` + 1..11 months) or 2..4 (CP, +1/+2/+3 months: CP is four consecutive monthly
+  payments, Universal 2026-12-10, despite the `four_monthly` name). Every row
+  carries the order's due amount (= the chosen term's option amount) and is unique per `(orders_id, number)`, so re-running is a no-op.
+- **Status.** Stored `pending | paid | paid_unreported`. The API shows `PENDING | PAID | OVERDUE` (`customerStatus()`): overdue is a
+  pending row past its due date, `paid_unreported` shows as `PAID`.
+- **GraphQL** (owner of the order only, same app): `insuranceInstallments(order_id)`, `payInsuranceInstallment(installment_id,
+  payment_methods_id, amount?, browserInfo?)` and `finalizeInsuranceInstallmentPayment(installment_id, metadata?)`, both returning
+  `ThreeDSChallengeResult` (`data.payment_id` carries the payment). The generic `startPaymentChallenge` cannot be used: it answers "Order is
+  already paid" because installment 1 paid the order. The payment is a normal `payments` row on the order (`metadata.use_hold = false`,
+  `metadata.insurance_installments_id`), charged as a direct Azul SALE with 3DS through `ThreeDSProcessorInterface`. A retry with the
+  same card reuses the in-progress payment.
+- **Guards** (`PayInsuranceInstallmentAction`): policy `policy_active`, installment pending, no earlier pending installment, `amount`
+  (when sent) equal to the installment, order total equal to the installment (Azul charges the order total), no forced hold, processor
+  allowed by the order type, card owned by the user. Nothing here cancels a policy on non-payment. Pay and finalize hold one cache
+  lock per installment (a second request is refused, not queued), and a pending installment whose payment is already PAID is
+  settled instead of charged again: both exist because a second sale is a second charge.
+- **Reporting.** Once the payment is PAID, `SettleInsuranceInstallmentAction` claims the row (`pending -> paid`, atomic) and calls
+  `invoicePolicy()` (section 4.6) once with that installment's amount and that charge's authorization (built by
+  `BuildInsurancePaymentReportAction` with `amount:`). On success `reported_at` is set. On a refusal or error the row becomes
+  `paid_unreported` with `report_error`, the company owner gets `InsuranceInstallmentUnreportedNotification` (mail) and the charge is **not**
+  refunded; report it to the insurer by hand. Only unexpected throwables reach Sentry. There is no workflow rule: the mutations call it,
+  and the daily command settles any pending row whose payment is already PAID. A row left `paid` with no `reported_at` for over an
+  hour (the worker died mid-report) is flagged `paid_unreported` with the same owner mail, never re-sent: the insurer may have it.
+- **Reminders.** `kanvas:insurance-send-installment-reminders {--app=} {--date=}`, daily 09:05 in `Kernel`. For pending installments of
+  `policy_active` orders it notifies 5 days before, on the due date and 3 days after, over `insurance_reminder_channels`. Idempotent
+  through the `reminders_sent` markers `{due_date}:{offset}`; the marker is written after dispatch. Templates
+  `insurance-installment-reminder` (+ `-push-title`, `-push-message`) and `insurance-installment-unreported` are seeded by
+  `kanvas:insurance-setup-order-type`.
+- **Side effect.** The installment charge goes through `Payments::markAsPaid`, so `Order::markAsPaid` runs again: no pipeline status
+  change (no `paid` status on insurance orders), but `completed()` and the order `updated` / `after-payment-intent` workflow events fire.
+  A rule added later on those events must tolerate that.
+- **Azul time.** Azul stamps Dominican local time (`YmdHis`, `America/Santo_Domingo`). `AzulTimestamp::toUtc()` is the single parser; the
+  report sends the real UTC instant, for the emission report and every installment alike.
 
 ## Policy expiry
 

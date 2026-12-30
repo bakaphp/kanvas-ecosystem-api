@@ -7,6 +7,7 @@ namespace Kanvas\Analytics\Reporting\Concerns;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Analytics\Reporting\Contracts\RefreshableReportInterface;
 use Kanvas\Analytics\Reporting\Jobs\RefreshReportRowsJob;
+use Kanvas\Analytics\Reporting\Services\ReportRefreshService;
 use Kanvas\Analytics\Reporting\Support\ReportRefreshSuppressor;
 use Kanvas\Analytics\Reporting\Support\ReportRegistry;
 use Kanvas\Apps\Models\Apps;
@@ -31,15 +32,26 @@ trait RefreshesReportRows
      */
     protected function dispatchReportRefresh(Model $entity): void
     {
+        $this->dispatchReportRefreshForMany([$entity]);
+    }
+
+    /**
+     * Several models of one tenant, changed together: one job per definition instead of one per
+     * model, so a batch write does not flood the queue.
+     *
+     * @param array<int, Model> $entities
+     */
+    protected function dispatchReportRefreshForMany(array $entities): void
+    {
         // A bulk path rebuilds once at the end; dispatching per row would be tens of thousands
         // of jobs, each rebuilding what the next save invalidates.
-        if (ReportRefreshSuppressor::isSuppressed()) {
+        if ($entities === [] || ReportRefreshSuppressor::isSuppressed()) {
             return;
         }
 
         try {
-            $app = $this->resolveApp($entity);
-            $company = $this->resolveCompany($entity);
+            $app = $this->resolveApp($entities[0]);
+            $company = $this->resolveCompany($entities[0]);
 
             if ($app === null || $company === null) {
                 return;
@@ -50,18 +62,20 @@ trait RefreshesReportRows
                     continue;
                 }
 
+                $ids = [];
+
                 foreach ($definition->invalidatedBy() as $modelClass => $resolver) {
-                    if (! $entity instanceof $modelClass) {
-                        continue;
+                    foreach ($entities as $entity) {
+                        if ($entity instanceof $modelClass) {
+                            $ids = [...$ids, ...$resolver($entity)];
+                        }
                     }
+                }
 
-                    $ids = $resolver($entity);
+                $ids = array_values(array_unique($ids));
 
-                    if ($ids === []) {
-                        continue;
-                    }
-
-                    RefreshReportRowsJob::dispatch($app, $company, $definition->model(), $ids);
+                foreach (array_chunk($ids, ReportRefreshService::CHUNK) as $chunk) {
+                    RefreshReportRowsJob::dispatch($app, $company, $definition->model(), $chunk);
                 }
             }
         } catch (Throwable) {

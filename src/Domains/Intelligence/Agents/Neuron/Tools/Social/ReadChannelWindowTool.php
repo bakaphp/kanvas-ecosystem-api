@@ -24,7 +24,7 @@ use Override;
  * Channel-agnostic on purpose: WhatsApp, Slack, email and internal channels all land in the same
  * `channel_messages` shape, so an agent granted this can watch any of them.
  */
-#[AgentTool(name: 'Read Channel Window', category: 'social')]
+#[AgentTool(name: 'Read Channel Window', category: 'social', readOnly: true)]
 class ReadChannelWindowTool extends Tool
 {
     use GuardsRepeatCalls;

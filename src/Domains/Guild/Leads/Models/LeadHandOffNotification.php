@@ -6,6 +6,8 @@ namespace Kanvas\Guild\Leads\Models;
 
 use Baka\Traits\KanvasModelTrait;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Kanvas\Users\Models\Users;
 use Override;
 
 /**
@@ -27,6 +29,9 @@ class LeadHandOffNotification extends Model
         'leads_id',
         'sequence',
         'handoff_type',
+        'reason',
+        'summary',
+        'assigned_users_id',
         'created_at',
     ];
 
@@ -35,7 +40,18 @@ class LeadHandOffNotification extends Model
     {
         return [
             'sequence' => 'int',
+            'assigned_users_id' => 'int',
             'created_at' => 'datetime',
         ];
+    }
+
+    public function lead(): BelongsTo
+    {
+        return $this->belongsTo(Lead::class, 'leads_id');
+    }
+
+    public function assignee(): BelongsTo
+    {
+        return $this->belongsTo(Users::class, 'assigned_users_id');
     }
 }

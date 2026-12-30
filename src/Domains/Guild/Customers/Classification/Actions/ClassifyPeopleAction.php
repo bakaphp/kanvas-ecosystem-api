@@ -69,8 +69,9 @@ class ClassifyPeopleAction
             $this->force,
         );
 
+        // A rules answer is final even when nothing matched: it clears what an older taxonomy left behind.
         $applies = $result['confidence'] >= $settings->minConfidence
-            && ($result['level'] !== null || $result['area'] !== null);
+            && ($result['level'] !== null || $result['area'] !== null || $taxonomy->hasRules());
 
         $this->people->withoutWorkflows(function () use ($result, $fingerprint, $applies): void {
             $this->people->set(FieldEnum::NORMALIZED_TITLE->value, $result['normalized_title']);

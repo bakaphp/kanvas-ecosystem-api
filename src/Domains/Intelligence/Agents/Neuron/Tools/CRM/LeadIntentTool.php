@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Kanvas\Companies\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Agents\Actions\LeadIntent\ClassifyLeadIntentAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType as ToolsPropertyType;
@@ -41,6 +42,12 @@ class LeadIntentTool extends Tool
             return $result;
         }
         $lead = $result;
+
+        $byAgent = new ClassifyLeadIntentAction($lead)->execute();
+
+        if ($byAgent !== null) {
+            return [...$byAgent, 'lead_type' => ''];
+        }
 
         $sources = $lead->company->get('adf_sources') ?? [];
         if (empty($sources)) {

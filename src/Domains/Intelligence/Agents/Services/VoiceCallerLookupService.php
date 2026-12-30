@@ -11,6 +11,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
 
@@ -66,15 +67,29 @@ class VoiceCallerLookupService
      * The person a call is for. Kanvas names them when it placed the call for someone
      * (`$peopleId`); that person is used when they belong to the agent's app and company and have
      * the call's number, so a shared office or household number files the call on the person
-     * dialed, and an id from elsewhere can't file a call on anyone. Otherwise, or when there is no
-     * id, the number decides (find()).
+     * dialed, and an id from elsewhere can't file a call on anyone. A call placed on request
+     * (`$requestRef`) also takes that person when the request is in their log, even without the
+     * number: a colleague is dialed on their profile phone, which their contact may not have. The
+     * ref is made by Kanvas when it places the call, so holding it proves the call is theirs.
+     * Otherwise, or when there is no id, the number decides (find()).
      */
     public static function resolve(
         AppInterface $app,
         Companies $company,
         string $phone,
-        ?int $peopleId = null
+        ?int $peopleId = null,
+        ?string $requestRef = null
     ): ?People {
+        $requested = self::requestedPerson(
+            $app,
+            $company,
+            $peopleId,
+            $requestRef
+        );
+        if ($requested !== null) {
+            return $requested;
+        }
+
         $numbers = Str::phoneSearchTerms($phone);
         if ($peopleId !== null && $peopleId > 0 && $numbers !== []) {
             $named = PeoplesRepository::getByPhoneNumber($app, $company, $numbers)
@@ -87,6 +102,31 @@ class VoiceCallerLookupService
         }
 
         return self::find($app, $company, $phone);
+    }
+
+    /**
+     * The person `$peopleId` in the app and company, when the request `$requestRef` is in their log.
+     */
+    private static function requestedPerson(
+        AppInterface $app,
+        Companies $company,
+        ?int $peopleId,
+        ?string $requestRef
+    ): ?People {
+        if ($peopleId === null || $peopleId <= 0 || Str::trimToNull($requestRef) === null) {
+            return null;
+        }
+
+        $person = People::query()
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->notDeleted()
+            ->whereKey($peopleId)
+            ->first();
+
+        return $person !== null && new CallRequestLog($person)->find((string) $requestRef) !== null
+            ? $person
+            : null;
     }
 
     public static function find(AppInterface $app, Companies $company, string $phone): ?People

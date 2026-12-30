@@ -4,17 +4,60 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\SalesAssist\Services;
 
+use Baka\Support\Str;
 use Baka\Support\Url;
+use Kanvas\ActionEngine\Engagements\Repositories\EngagementRepository;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Messages\Models\Message;
+use Throwable;
 
 class MessageNoteService
 {
     public function __construct(
         protected Message $message
     ) {
+    }
+
+    /**
+     * The note a CRM gets for an engagement message: its card text and a link to the message's files (or
+     * its own link). Null when the message has no engagement, or nothing to say. DriveCentric hands in
+     * the reply, whose engagement lives on the parent message.
+     */
+    public function crmNote(Lead $lead, bool $engagementFromParent = false): ?string
+    {
+        $data = $this->message->getMessage();
+
+        try {
+            $linkPreview = Url::getShortUrl($data['link'] ?? '', $lead->app, company: $lead->company);
+        } catch (Throwable) {
+            $linkPreview = (string) ($data['link'] ?? '');
+        }
+
+        try {
+            $linkPreview = Str::trimToNull($this->generateFileLinks()) ?? $linkPreview;
+        } catch (Throwable) {
+            // Files are extra context; the note goes without them.
+        }
+
+        try {
+            $source = $engagementFromParent && $this->message->parent ? $this->message->parent : $this->message;
+            $parentEngagement = $source->getEngagement();
+            $currentEngagement = EngagementRepository::findEngagementForLeadAndEntity(
+                $lead,
+                $data['verb'],
+                $data['status'],
+                $parentEngagement->entity_uuid
+            );
+        } catch (Throwable) {
+            return null;
+        }
+
+        // Outside the try: a card that fails to render is a failed push, not an empty note.
+        $cardText = new MessageNotificationTextService($currentEngagement ?: $parentEngagement)->cardText();
+
+        return Str::trimToNull($cardText . ' ' . $linkPreview);
     }
 
     public function generateFileLinks(): ?string

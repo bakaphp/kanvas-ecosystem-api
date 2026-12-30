@@ -247,6 +247,7 @@ class CaptureConversationLeadTool extends Tool
             ->where('entity_namespace', People::class)
             ->where('entity_id', $people->getId())
             ->where('id', '!=', $this->session->id)
+            ->withoutAiAssist()
             ->first();
 
         $this->session->entity_namespace = People::class;

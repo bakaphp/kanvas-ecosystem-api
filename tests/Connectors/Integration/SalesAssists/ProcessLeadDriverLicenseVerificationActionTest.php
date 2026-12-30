@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\SalesAssists;
 
+use Illuminate\Support\Facades\Notification;
 use Kanvas\ActionEngine\Actions\Models\Action;
 use Kanvas\ActionEngine\Actions\Models\CompanyAction;
 use Kanvas\ActionEngine\Pipelines\Models\Pipeline;
@@ -35,22 +36,30 @@ class ProcessLeadDriverLicenseVerificationActionTest extends TestCase
     }
 
     /**
-     * Regression: notification + cleanup must fire even without driver license
-     * images when an intellicheck report is available. Previously a premature
-     * early return skipped both.
+     * Regression: the client saves `intellicheckResponse` on the lead AND fires the ID-verification verb for
+     * the same scan. The verb owns the report and the manager email; one rendered here is a duplicate.
      */
-    public function testNoImagesButIntellicheckResponsePresentStillReportsAndCleansUp(): void
+    public function testIntellicheckResponseNeitherRendersAReportNorEmailsManagers(): void
     {
+        Notification::fake();
+
         $lead = $this->makeLead();
         $lead->set('intellicheckResponse', $this->successfulIntellicheckResponse());
+        // A manager to email, or a stray report would go to nobody and the assertion could not see it.
+        $lead->company->set('company_manager', [auth()->user()->getId()]);
 
-        $result = $this->makeAction($lead)->execute();
+        try {
+            $result = $this->makeAction($lead)->execute();
+        } finally {
+            $lead->company->del('company_manager');
+        }
 
         $this->assertTrue($result['success']);
-        $this->assertNotNull($result['intellicheckResponse']);
         $this->assertNotNull($result['idVerificationReport']);
+        Notification::assertNothingSent();
 
         $fresh = $lead->fresh();
+        $this->assertNull($fresh->getFileByName('id-verification'));
         $this->assertNull($fresh->get('intellicheckResponse'), 'cleanupTemporaryData should have removed it');
         $this->assertIsArray($fresh->get('id_verification'), 'id_verification should still be set');
     }
@@ -238,6 +247,7 @@ class ProcessLeadDriverLicenseVerificationActionTest extends TestCase
         $message = Message::getById((int) $entry['message_id'], app(Apps::class));
         $this->assertNotNull($message->getFileByName('drivers_license_front'));
         $this->assertNotNull($message->getFileByName('drivers_license_back'));
+        $this->assertNull($message->getFileByName('id-verification'), 'the verb files the report, not this action');
 
         $fresh = $participant->fresh();
         $this->assertNull($fresh->get('driver_license_images'), 'participant DL images must be cleared to avoid reprocessing');
@@ -379,17 +389,10 @@ class ProcessLeadDriverLicenseVerificationActionTest extends TestCase
         $user = auth()->user();
         $company = $user->getCurrentCompany();
 
-        $lead = Lead::factory()
+        return Lead::factory()
             ->withAppId($app->getId())
             ->withCompanyId($company->getId())
             ->create();
-
-        // sendVerificationNotification reads company_manager as an array of user ids;
-        // every test that sets intellicheckResponse triggers it now that the early
-        // return runs notification/PDF first.
-        $lead->company->set('company_manager', []);
-
-        return $lead;
     }
 
     private function makeAction(Lead $lead): ProcessLeadDriverLicenseVerificationAction

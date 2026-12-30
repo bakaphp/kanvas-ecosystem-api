@@ -25,6 +25,13 @@ use Tests\TestCase;
 
 final class ConnectSlackAgentActionTest extends TestCase
 {
+    private const array AUTH_TEST = [
+        'ok' => true,
+        'user_id' => 'UBOT123',
+        'team_id' => 'T0001',
+        'team' => 'Acme',
+    ];
+
     private Apps $kanvasApp;
     private Companies $company;
     private Users $user;
@@ -72,7 +79,7 @@ final class ConnectSlackAgentActionTest extends TestCase
             'groups:history',
             'files:read',
             'remote_files:read',
-            // Provisioned ahead of the outbound-file-sending feature so it needs no reinstall later.
+            // send_slack_file uploads with it.
             'files:write',
             'reactions:read',
             'reactions:write',
@@ -143,6 +150,60 @@ final class ConnectSlackAgentActionTest extends TestCase
         $this->assertSame('UBOT123', $configuration[ConfigurationEnum::BOT_USER_ID->value]);
         $this->assertSame('T0001', $configuration[ConfigurationEnum::TEAM_ID->value]);
         $this->assertSame($agent->getId(), $configuration[ConfigurationEnum::AGENT_ID->value]);
+    }
+
+    public function testConnectNamesTheScopesAnOldInstallWasNotGranted(): void
+    {
+        $this->fakeAuthTest(array_values(array_diff(GenerateSlackManifestAction::BOT_SCOPES, ['files:write'])));
+
+        $this->assertSame(['files:write'], $this->connect($this->agent('Sofia'))['missing_scopes']);
+    }
+
+    public function testConnectWithEveryScopeGrantedMissesNone(): void
+    {
+        $this->fakeAuthTest([' chat:write', ...GenerateSlackManifestAction::BOT_SCOPES, 'commands']);
+
+        $this->assertSame([], $this->connect($this->agent('Sofia'))['missing_scopes']);
+    }
+
+    public function testWithoutTheScopesHeaderTheMissingScopesAreUnknownNotEverything(): void
+    {
+        $this->fakeAuthTest();
+
+        $this->assertNull($this->connect($this->agent('Sofia'))['missing_scopes']);
+    }
+
+    public function testConnectionStatusAsksSlackWhatAnAlreadyConnectedAppWasGranted(): void
+    {
+        Http::fake([
+            'slack.com/api/auth.test' => Http::sequence()
+                ->push(self::AUTH_TEST)
+                ->push(self::AUTH_TEST, 200, ['x-oauth-scopes' => 'chat:write']),
+        ]);
+        $agent = $this->agent('Sofia');
+        $this->connect($agent);
+
+        $status = new SlackConnectionStatusService()->forAgent($agent->refresh());
+
+        $this->assertTrue($status['connected']);
+        $this->assertContains('files:write', $status['missing_scopes']);
+        $this->assertNotContains('chat:write', $status['missing_scopes']);
+    }
+
+    public function testATokenSlackRefusesLeavesTheStatusConnectedWithUnknownScopes(): void
+    {
+        Http::fake([
+            'slack.com/api/auth.test' => Http::sequence()
+                ->push(self::AUTH_TEST, 200, ['x-oauth-scopes' => 'chat:write'])
+                ->push(['ok' => false, 'error' => 'invalid_auth']),
+        ]);
+        $agent = $this->agent('Sofia');
+        $this->assertNotNull($this->connect($agent)['missing_scopes']);
+
+        $status = new SlackConnectionStatusService()->forAgent($agent->refresh());
+
+        $this->assertTrue($status['connected']);
+        $this->assertNull($status['missing_scopes']);
     }
 
     public function testAUserTokenIsRejected(): void
@@ -227,7 +288,7 @@ final class ConnectSlackAgentActionTest extends TestCase
 
         $this->graphQL('
             mutation ($input: ConnectSlackAgentInput!) {
-                connectSlackAgent(input: $input) { connected team_name bot_user_id }
+                connectSlackAgent(input: $input) { connected team_name bot_user_id missing_scopes }
             }
         ', ['input' => [
             'agent_id' => $agent->getId(),
@@ -236,7 +297,8 @@ final class ConnectSlackAgentActionTest extends TestCase
         ]], [], $headers)
             ->assertSuccessful()
             ->assertJsonPath('data.connectSlackAgent.connected', true)
-            ->assertJsonPath('data.connectSlackAgent.team_name', 'Acme');
+            ->assertJsonPath('data.connectSlackAgent.team_name', 'Acme')
+            ->assertJsonPath('data.connectSlackAgent.missing_scopes', null);
 
         $this->graphQL('
             mutation ($id: ID!) { disconnectSlackAgent(agent_id: $id) }
@@ -252,16 +314,27 @@ final class ConnectSlackAgentActionTest extends TestCase
             ->assertJsonPath('data.slackAgentConnection', null);
     }
 
-    private function fakeAuthTest(): void
+    /**
+     * @param list<string>|null $grantedScopes sent as Slack's `x-oauth-scopes` header; null sends none
+     */
+    private function fakeAuthTest(?array $grantedScopes = null): void
     {
         Http::fake([
-            'slack.com/api/auth.test' => Http::response([
-                'ok' => true,
-                'user_id' => 'UBOT123',
-                'team_id' => 'T0001',
-                'team' => 'Acme',
-            ]),
+            'slack.com/api/auth.test' => Http::response(
+                self::AUTH_TEST,
+                200,
+                $grantedScopes === null ? [] : ['x-oauth-scopes' => implode(',', $grantedScopes)]
+            ),
         ]);
+    }
+
+    private function connect(Agent $agent): array
+    {
+        return new ConnectSlackAgentAction(
+            agent: $agent,
+            botToken: 'xoxb-real-token',
+            signingSecret: 'shhh',
+        )->execute();
     }
 
     private function agent(string $name): Agent

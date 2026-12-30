@@ -8,10 +8,13 @@ use Baka\Support\Str;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum as TwilioConfigurationEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
+use Kanvas\NervousSystem\Capability\Models\Tool as CatalogTool;
 use Kanvas\NervousSystem\Capability\Services\CapabilityProvider;
 use NeuronAI\Tools\Tool as NeuronTool;
+use ReflectionClass;
 use stdClass;
 use Throwable;
 
@@ -40,6 +43,7 @@ class VoiceAgentSpecService
         $tts = $voice['tts'] ?? [];
         $stt = $voice['stt'] ?? [];
         $language = Str::trimToNull((string) ($voice['language'] ?? '')) ?? 'en';
+        $llm = $this->llm();
 
         return [
             'agent_id' => $this->agent->uuid,
@@ -58,7 +62,9 @@ class VoiceAgentSpecService
                     'model' => $stt['model'] ?? null,
                     'language' => $stt['language'] ?? $language,
                 ],
-                'llm' => $this->llm(),
+                'llm' => $llm,
+                'backup_llm' => $this->backupLlm($llm),
+                'summary_llm' => $this->companyLlm(ConfigurationEnum::VOICE_SUMMARY_LLM_CONFIG),
                 'tts' => [
                     'provider' => $tts['provider'] ?? 'elevenlabs',
                     'voice_id' => self::ownVoiceId($voice) ?? VoiceRuntimeConfig::defaultVoiceId(),
@@ -109,17 +115,23 @@ class VoiceAgentSpecService
      */
     private function tools(): array
     {
-        $tools = [];
+        $handlers = [];
         $catalogTools = new CapabilityProvider()
             ->getActiveTools($this->agent, CapabilityFrameworkEnum::NEURON->value);
 
         foreach ($catalogTools as $catalogTool) {
             $handlerClass = $catalogTool->handlerClass();
             $handler = $handlerClass !== null ? self::buildHandler($handlerClass) : null;
-            if ($handler === null) {
-                continue;
+            if ($handler !== null) {
+                $handlers[] = $handler;
             }
+        }
 
+        $activeNames = array_map(static fn (NeuronTool $handler): string => $handler->getName(), $handlers);
+        $inactiveNames = array_values(array_diff(self::catalogToolNames(), $activeNames));
+
+        $tools = [];
+        foreach ($handlers as $handler) {
             $properties = [];
             foreach ($handler->getProperties() as $property) {
                 $properties[$property->getName()] = $property->getJsonSchema();
@@ -127,7 +139,7 @@ class VoiceAgentSpecService
 
             $tools[] = [
                 'name' => $handler->getName(),
-                'description' => $handler->getDescription(),
+                'description' => self::withoutMentionsOf((string) $handler->getDescription(), $inactiveNames),
                 'parameters' => [
                     'type' => 'object',
                     // stdClass so an empty set serializes as JSON {}, not [].
@@ -139,6 +151,64 @@ class VoiceAgentSpecService
         }
 
         return $tools;
+    }
+
+    /**
+     * The description without its sentences that name one of `$toolNames`. Descriptions point at
+     * sibling tools ("check get_user_availability first") and the model obeys them: a voice agent
+     * without the sibling calls it anyway, and the caller hears that the action failed.
+     *
+     * @param string[] $toolNames
+     */
+    public static function withoutMentionsOf(string $description, array $toolNames): string
+    {
+        if ($toolNames === []) {
+            return $description;
+        }
+
+        $pattern = '/(?<![A-Za-z0-9_])(?:' . implode('|', array_map(
+            static fn (string $name): string => preg_quote($name, '/'),
+            $toolNames,
+        )) . ')(?![A-Za-z0-9_])/';
+
+        $sentences = preg_split('/(?<=[.!?])\s+/', trim($description)) ?: [];
+        $kept = array_filter(
+            $sentences,
+            static fn (string $sentence): bool => preg_match($pattern, $sentence) !== 1,
+        );
+
+        return implode(' ', $kept);
+    }
+
+    /**
+     * The function name of every active NEURON tool in the catalog, read from the handler class
+     * without building it. A handler whose name is set at runtime has none here and is skipped.
+     *
+     * @return string[]
+     */
+    private static function catalogToolNames(): array
+    {
+        $names = [];
+        $handlerClasses = CatalogTool::query()
+            ->active()
+            ->whereNotNull('handler')
+            ->distinct()
+            ->pluck('handler');
+
+        foreach ($handlerClasses as $handlerClass) {
+            $isNeuronTool = is_string($handlerClass)
+                && class_exists($handlerClass)
+                && is_subclass_of($handlerClass, NeuronTool::class);
+            if (! $isNeuronTool) {
+                continue;
+            }
+            $name = new ReflectionClass($handlerClass)->getDefaultProperties()['name'] ?? null;
+            if (is_string($name) && $name !== '') {
+                $names[$name] = true;
+            }
+        }
+
+        return array_keys($names);
     }
 
     /**
@@ -173,9 +243,20 @@ class VoiceAgentSpecService
      */
     private function llm(): array
     {
-        $config = AgentProviderService::voiceConfig($this->agent);
+        return self::runtimeLlm(AgentProviderService::voiceConfig($this->agent))
+            ?? ['provider' => 'google', 'model' => $this->resolvedModelName(), 'base_url' => null];
+    }
+
+    /**
+     * What the runtime needs to run a config: provider, model and base URL, never its key. Null for no
+     * config or one without a model.
+     *
+     * @return array{provider: string, model: string, base_url: string|null}|null
+     */
+    private static function runtimeLlm(?AgentLlmConfig $config): ?array
+    {
         if ($config === null || empty($config->model)) {
-            return ['provider' => 'google', 'model' => $this->resolvedModelName(), 'base_url' => null];
+            return null;
         }
 
         return [
@@ -183,6 +264,44 @@ class VoiceAgentSpecService
             'model' => (string) $config->model,
             'base_url' => $config->base_uri ?: null,
         ];
+    }
+
+    /**
+     * The company's backup model for calls (VOICE_BACKUP_LLM_CONFIG), or null when it is the call's own
+     * model: switching to the same model is no backup.
+     *
+     * @param array{provider: string, model: string, base_url: string|null} $llm
+     *
+     * @return array{provider: string, model: string, base_url: string|null}|null
+     */
+    private function backupLlm(array $llm): ?array
+    {
+        $backup = $this->companyLlm(ConfigurationEnum::VOICE_BACKUP_LLM_CONFIG);
+
+        if ($backup !== null && $backup['provider'] === $llm['provider'] && $backup['model'] === $llm['model']) {
+            return null;
+        }
+
+        return $backup;
+    }
+
+    /**
+     * One of the admin's LLM configs named by a company setting. Null when unset, or when the config is
+     * inactive, deleted, another company's or has no model: a stale setting must not fail the spec
+     * fetch of every call.
+     *
+     * @return array{provider: string, model: string, base_url: string|null}|null
+     */
+    private function companyLlm(ConfigurationEnum $setting): ?array
+    {
+        $company = $this->agent->company;
+        $configId = (int) ($company?->get($setting->value) ?? 0);
+
+        if ($company === null || $configId <= 0) {
+            return null;
+        }
+
+        return self::runtimeLlm(AgentProviderService::tenantConfig($this->agent->app, $company, $configId));
     }
 
     /**

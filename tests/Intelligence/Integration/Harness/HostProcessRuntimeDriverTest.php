@@ -10,6 +10,7 @@ use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\MachineCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Runtime\HostProcessRuntimeDriver;
 use Kanvas\Connectors\OpenCode\Services\CodingRuntimeVersionService;
+use Kanvas\Connectors\OpenCode\Services\HostRuntimeArtifactsService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
@@ -52,6 +53,20 @@ class HostProcessRuntimeDriverTest extends TestCase
         $this->assertSame(MachineRuntimeEnum::HOST, $runtime->runtime);
         $this->assertFalse($this->bootstrapped($ssh));
         $this->assertSame([], $ssh->files);
+    }
+
+    public function testTheAgentsHomeGetsTheMachinesDockerSettings(): void
+    {
+        $agent = $this->codingAgent();
+        $loaded = $this->version() . '|' . $this->fingerprint($agent) . '|LOADED';
+        $link = "ln -s '" . self::HOME . "/.docker' '/srv/kanvas/agents/" . $agent->getId() . "/worktrees/.home/.docker'";
+
+        foreach (['MISSING', $loaded] as $state) {
+            $ssh = $this->ssh($state);
+            $this->driver()->ensure($agent, $ssh);
+
+            $this->assertStringEndsWith($link, $ssh->commandStartingWith("[ ! -d '" . self::HOME . "/.docker' ]"), $state);
+        }
     }
 
     public function testAPlistWithoutALoadedJobIsReplaced(): void
@@ -688,7 +703,7 @@ class HostProcessRuntimeDriverTest extends TestCase
             '    <key>EnvironmentVariables</key>',
             '    <dict>',
             '        <key>HOME</key><string>' . $worktrees . '/.home</string>',
-            '        <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>',
+            '        <key>PATH</key><string>/srv/kanvas/runtime/node-v' . HostRuntimeArtifactsService::NODE_VERSION . '/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>',
             '        <key>LANG</key><string>en_US.UTF-8</string>',
             '        <key>USER</key><string>kanvasrun</string>',
             '        <key>LOGNAME</key><string>kanvasrun</string>',

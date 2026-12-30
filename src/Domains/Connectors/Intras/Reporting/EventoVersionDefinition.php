@@ -10,8 +10,10 @@ use Kanvas\Analytics\Reporting\Contracts\RefreshableReportInterface;
 use Kanvas\Analytics\Reporting\DataTransferObject\ReportColumn;
 use Kanvas\Analytics\Reporting\Enums\ReportGrainEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Intras\Reporting\Concerns\ReadsProgramNames;
 use Kanvas\Connectors\Intras\Support\CustomFieldsBatch;
 use Kanvas\Event\Events\Models\EventVersion;
+use Kanvas\Event\Programs\Models\Program;
 use Override;
 
 /**
@@ -24,6 +26,8 @@ use Override;
  */
 class EventoVersionDefinition implements RefreshableReportInterface
 {
+    use ReadsProgramNames;
+
     private const int CHUNK = 500;
 
     public function __construct(private readonly int $appId = 0)
@@ -93,6 +97,7 @@ class EventoVersionDefinition implements RefreshableReportInterface
             ReportColumn::date('fecha_fin', 'Fecha hasta'),
 
             ReportColumn::jsonArray('facilitadores', 'CHAR(128)', 'Facilitadores'),
+            ReportColumn::jsonArray('programas', 'CHAR(255)', 'Programas'),
 
             ReportColumn::decimal('precio', 12, 2, 'Precio por cupo'),
             ReportColumn::string('moneda', 8, 'Moneda'),
@@ -175,6 +180,9 @@ class EventoVersionDefinition implements RefreshableReportInterface
             $dates = $this->datesFor($versionIds);
             $facilitators = $this->facilitatorsFor($versionIds);
             $rollups = $this->rollupsFor($versionIds);
+            $programs = $this->programNamesByEvent(
+                array_values(array_unique(array_map(fn ($r) => (int) $r->evento_id, $rows)))
+            );
 
             foreach ($rows as $row) {
                 $id = (int) $row->id;
@@ -186,6 +194,7 @@ class EventoVersionDefinition implements RefreshableReportInterface
                     $dates[$id] ?? [],
                     $facilitators[$id] ?? [],
                     $rollups[$id] ?? [],
+                    $programs[(int) $row->evento_id] ?? [],
                 );
             }
         }
@@ -199,6 +208,14 @@ class EventoVersionDefinition implements RefreshableReportInterface
     {
         return [
             EventVersion::class => fn (EventVersion $version): array => [(int) $version->getId()],
+            Program::class => fn (Program $program): array => DB::connection('event')
+                ->table(Program::EVENTS_TABLE . ' as link')
+                ->join('event_versions as ev', 'ev.event_id', '=', 'link.event_id')
+                ->where('link.program_id', $program->getId())
+                ->where('ev.is_deleted', 0)
+                ->pluck('ev.id')
+                ->map(fn ($id) => (int) $id)
+                ->all(),
         ];
     }
 
@@ -311,6 +328,7 @@ class EventoVersionDefinition implements RefreshableReportInterface
      * @param array<int, string> $dates
      * @param array<int, string> $facilitators
      * @param array<string, mixed> $rollups
+     * @param array<int, string> $programs
      *
      * @return array<string, mixed>
      */
@@ -320,7 +338,8 @@ class EventoVersionDefinition implements RefreshableReportInterface
         array $customFields,
         array $dates,
         array $facilitators,
-        array $rollups
+        array $rollups,
+        array $programs
     ): array {
         $cf = fn (string $name, mixed $default = null) => $customFields[$name] ?? $default;
         $metadata = $this->decodeMetadata($row->metadata ?? null);
@@ -359,6 +378,7 @@ class EventoVersionDefinition implements RefreshableReportInterface
             'fecha_fin' => $this->dateOnly($row->end_at) ?? ($dates === [] ? null : end($dates)),
 
             'facilitadores' => $facilitators,
+            'programas' => $programs,
 
             'precio' => $row->price_per_ticket,
             'moneda' => $row->moneda,

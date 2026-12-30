@@ -9,6 +9,8 @@ x-logging: &default-logging
 
 x-common-queue-settings: &common-queue-settings
   restart: always
+  # Room for a worker to finish the job it is on when a deploy stops it; the default 10s kills a job mid-run.
+  stop_grace_period: 120s
   logging: *default-logging
   image: php-app-image # Reuse the same built image
   extra_hosts:
@@ -368,6 +370,17 @@ services:
       - "-c"
       - "php artisan config:cache && exec php artisan queue:work
         --queue=slack-ingest --tries=3 --timeout=3750"
+  # Agent turns run here, so one worker would make every other agent wait behind the first.
+  agent-wakes-queue:
+    <<: *common-queue-settings
+    stop_grace_period: 300s
+    deploy:
+      replicas: 3
+    command:
+      - "sh"
+      - "-c"
+      - "php artisan config:cache && exec php artisan queue:work
+        --queue=agent-wakes --tries=3 --timeout=3750"
   nervous-system-project-queue:
     <<: *common-queue-settings
     stop_grace_period: 300s

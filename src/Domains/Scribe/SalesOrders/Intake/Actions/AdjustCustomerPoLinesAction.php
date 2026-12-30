@@ -8,6 +8,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Scribe\Concerns\ChecksLineChanges;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
+use Kanvas\Scribe\Purchasing\Models\PurchaseOrderLine;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\Concerns\ChangesCustomerPoLines;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoLineChange;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\MatchedCustomerPoLine;
@@ -37,6 +38,9 @@ class AdjustCustomerPoLinesAction
 
     private int $nextPosition;
 
+    /** @var array<int, Variants> products whose stock the batch touched */
+    private array $restock = [];
+
     /**
      * @param list<CustomerPoLineChange> $changes
      */
@@ -56,6 +60,7 @@ class AdjustCustomerPoLinesAction
             $order = $this->salesOrder;
             $this->assertInReview($order);
             $this->nextPosition = $this->firstUnusedPosition($order);
+            $this->restock = [];
 
             $applied = array_map(
                 fn (CustomerPoLineChange $change): array => match ($change->operation) {
@@ -65,6 +70,11 @@ class AdjustCustomerPoLinesAction
                 },
                 $this->changes
             );
+
+            // Once, on the final lines: a state between two changes must not replace an answer already given.
+            foreach ($this->restock as $variant) {
+                $this->followStock($order, $variant, $this->user);
+            }
 
             if (! $order->lines()->exists()) {
                 throw new ValidationException('A PO needs at least one line: cancel the order instead.');
@@ -109,6 +119,7 @@ class AdjustCustomerPoLinesAction
 
         $this->writeLine($order, null, $matched);
         $this->openNewDifferences($order, $matched);
+        $this->restock[$variant->getId()] = $variant;
 
         return $this->entry(
             $change,
@@ -161,8 +172,12 @@ class AdjustCustomerPoLinesAction
             $this->billAtTheCustomersPrice($row);
         }
 
-        $this->followQuantity($order, $matched, $quantity);
+        if ($quantity !== $from) {
+            $this->followQuantity($order, $matched, $quantity);
+        }
+
         $this->openNewDifferences($order, $matched);
+        $this->restock[$variant->getId()] = $variant;
 
         return $this->entry(
             $change,
@@ -184,8 +199,14 @@ class AdjustCustomerPoLinesAction
             static fn (string $key): bool => CustomerPoReviewService::positionOf($key) === $position
         ));
 
+        PurchaseOrderLine::assertSaleLinesFree([(int) $row->id]);
+        $variant = $row->variant;
         $row->delete();
         $this->closeDifferences($order, $open, 'Removed by ' . $this->user->nameOrEmail());
+
+        if ($variant !== null) {
+            $this->restock[$variant->getId()] = $variant;
+        }
 
         return [
             ...$this->entry(
@@ -206,22 +227,17 @@ class AdjustCustomerPoLinesAction
     private function followQuantity(SalesOrder $order, MatchedCustomerPoLine $matched, float $quantity): void
     {
         $key = CustomerPoReviewService::key($matched->line->position, 'quantity');
-        $review = (array) $order->review;
-        $differences = array_values($review['differences'] ?? []);
-        $index = array_search($key, array_column($differences, 'key'), true);
         $fresh = array_find(
             new CustomerPoReviewService()->lineDifferences($matched),
             static fn (array $difference): bool => $difference['key'] === $key
         );
 
-        if ($fresh !== null && $index !== false) {
-            $differences[$index] = $fresh;
-            $order->review = [...$review, 'differences' => $differences];
-        }
-
-        if ($fresh === null && $index !== false && ($differences[$index]['resolution'] ?? null) === null) {
-            $this->closeDifferences($order, [$key], "Quantity set to {$quantity} by {$this->user->nameOrEmail()}");
-        }
+        $this->followDifference(
+            $order,
+            $key,
+            $fresh,
+            "Quantity set to {$quantity} by {$this->user->nameOrEmail()}"
+        );
     }
 
     private function matched(SalesOrder $order, ParsedCustomerPoLine $line, Variants $variant): MatchedCustomerPoLine

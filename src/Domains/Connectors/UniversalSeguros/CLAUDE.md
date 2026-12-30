@@ -102,7 +102,7 @@ layer's business — see the Insurance CLAUDE.md table.
 2. **Docs** — `uploadDocuments($order, [InsuranceDocument, …])` → multipart `/documentos`, status `DOCUMENTS_UPLOADED`. (All products except A-PL require inspection — `requiresInspection($order)`.)
 3. **Pago** — `reportPayment($order, InsurancePaymentReport)` → §4.5, status `PAID`. See below.
 4. **Emitir** — `emit($order)` → emit + read-back, stamps the policy number, status `EMITTED`/`POLICY_ACTIVE`.
-5. **Facturar** — `invoicePolicy($order, InsurancePaymentReport)` → §4.6. Universal issues the invoice; we only hand them the transaction and the policy number.
+5. **Facturar** — `invoicePolicy($order, InsurancePaymentReport)` → §4.6, once per installment **after** the first, with that installment's exact amount and a new authorization code. Emission already records the first installment, so calling it right after emission adds a duplicate (seen on QA policy 6866). The Insurance domain calls it from `SettleInsuranceInstallmentAction` when the customer pays a later installment (see the Insurance CLAUDE.md, Installments).
 6. **Sync** — `syncPolicy($order)`, driven by the generic `SyncInsurancePolicyActivity`, to follow pay+emit completed out-of-band.
 
 ### We collect, then report — we do not use their gateway
@@ -203,10 +203,10 @@ Cross-field rules they enforce and the doc omits:
   and reports one payment; `M` charged a single month of a twelve month plan and nothing collects the rest. Letting the user pick
   another period works on the same quote: **a `PUT` with a different `fraccionamientoPago` re-rates it** (verified 2026-10-17: quote
   `A` 50,979 became `M` 4,756 with the same number), and the `PUT` always resets `terminos` to `DEFAULT_TERMINOS`, so the term has to
-  travel with the request. The canonical `InsurancePaymentTermEnum` (`annual|semiannual|quarterly|monthly`) maps to `A|S|T|M` in
-  `PAYMENT_TERM_CODES`; `toQuoteResult` turns `primas` into `QuoteResult::$paymentOptions` (`PU` is ignored, it prices like `A`).
-  Search entries expose them as `payment_options`; the default term stays annual until Universal confirms who collects the
-  remaining installments.
+  travel with the request. Universal confirmed (2026-12-10) that this product is sold only as `A` (annual), `M` (monthly) and `CP` (four consecutive
+  monthly installments); `S`, `T`, `C` and `PU` are generic to their service and must not be offered. `PAYMENT_TERM_CODES` sends
+  `annual|monthly|four_monthly` as `A|M|CP`. `primas` never carries `CP`: its installment is priced by the `T` entry, so
+  `PRICED_PAYMENT_TERMS` reads `A|M|T` back as `annual|monthly|four_monthly` into `QuoteResult::$paymentOptions`.
 - **Always send `vehiculo.inspeccion`, including for A-PL.** Their doc says Seguro de Ley needs
   no inspection, and `requiresInspection()` reflects that for *document upload* — but omitting
   the block from the quote body returns `500`. With the block present the same request returns

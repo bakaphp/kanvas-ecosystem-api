@@ -16,7 +16,6 @@ use Kanvas\Connectors\Intras\Support\IntrasPeopleTaxonomy;
 use Kanvas\Guild\Customers\Classification\Actions\ApplyPeopleClassificationAction;
 use Kanvas\Guild\Customers\Classification\Actions\ClassifyPeopleAction;
 use Kanvas\Guild\Customers\Classification\Agents\PeopleClassificationAgent;
-use Kanvas\Guild\Customers\Classification\DataTransferObject\PeopleTaxonomy;
 use Kanvas\Guild\Customers\Classification\Enums\PeopleClassificationConfigurationEnum as ConfigurationEnum;
 use Kanvas\Guild\Customers\Classification\Enums\PeopleClassificationFieldEnum as FieldEnum;
 use Kanvas\Guild\Customers\Classification\Enums\PeopleClassificationSourceEnum as SourceEnum;
@@ -36,6 +35,21 @@ final class PeopleClassificationTest extends TestCase
 {
     use DatabaseTransactions;
 
+    /** A model-classified taxonomy: no rules. */
+    private const array MODEL_TAXONOMY = [
+        'levels' => [
+            'DIRECTOR' => ['label' => 'Dirección', 'tag' => 'Nivel: Dirección', 'keywords' => ['Director']],
+            'GERENTE' => ['label' => 'Gerencia', 'tag' => 'Nivel: Gerencia', 'keywords' => ['Gerente']],
+            'JEFATURA' => ['label' => 'Jefatura', 'tag' => 'Nivel: Jefatura', 'keywords' => ['Jefe']],
+            'ESPECIALISTA' => ['label' => 'Especialista', 'tag' => 'Nivel: Especialista', 'keywords' => ['Analista']],
+        ],
+        'areas' => [
+            'RRHH' => ['label' => 'RRHH', 'tag' => 'Área: RRHH', 'keywords' => ['Talento']],
+            'FINANZAS' => ['label' => 'Finanzas', 'tag' => 'Área: Finanzas', 'keywords' => ['Finanzas']],
+            'DIRECCION' => ['label' => 'Dirección General', 'tag' => 'Área: Dirección General', 'keywords' => ['Presidencia']],
+        ],
+    ];
+
     protected array $connectionsToTransact = ['mysql', 'ecosystem', 'crm', 'social', 'intelligence'];
 
     private Apps $kanvasApp;
@@ -49,7 +63,7 @@ final class PeopleClassificationTest extends TestCase
         $this->company = static::$cachedUser->getCurrentCompany();
 
         $this->company->set(ConfigurationEnum::ENABLED->value, true);
-        $this->company->set(ConfigurationEnum::TAXONOMY->value, IntrasPeopleTaxonomy::VALUE);
+        $this->company->set(ConfigurationEnum::TAXONOMY->value, self::MODEL_TAXONOMY);
         $this->company->set(ConfigurationEnum::APPLY_TAGS->value, true);
     }
 
@@ -372,15 +386,48 @@ final class PeopleClassificationTest extends TestCase
         $this->assertSame(SourceEnum::PENDING_REVIEW->value, $latest->payload['source']);
     }
 
-    public function test_the_shipped_taxonomy_tags_never_contain_a_comma(): void
+    public function test_a_taxonomy_with_rules_classifies_without_the_model_and_tags_in_its_own_values(): void
     {
-        $taxonomy = PeopleTaxonomy::fromSetting(IntrasPeopleTaxonomy::VALUE);
+        $this->company->set(ConfigurationEnum::TAXONOMY->value, IntrasPeopleTaxonomy::VALUE);
+        PeopleClassificationAgent::fake(fn () => $this->fail('A taxonomy with rules must not call the model.'));
+        $people = $this->peopleWithTitle('Comprador Sr ' . Str::random(6));
 
-        foreach ($taxonomy->allTags() as $tag) {
-            $this->assertStringNotContainsString(',', $tag);
-        }
+        $result = new ClassifyPeopleAction($people)->execute();
 
-        $this->assertCount(12, $taxonomy->allTags());
+        $this->assertSame('applied', $result['status']);
+        $this->assertSame('NIVEL 4', $people->get(FieldEnum::LEVEL->value));
+        $this->assertSame('COMPRAS', $people->get(FieldEnum::AREA->value));
+        $this->assertSame(SourceEnum::AI->value, $people->get(FieldEnum::SOURCE->value));
+        $this->assertEqualsCanonicalizing(['Nivel: NIVEL 4', 'Área: COMPRAS'], $people->tags()->pluck('name')->all());
+    }
+
+    public function test_a_rules_taxonomy_clears_old_values_when_no_rule_matches(): void
+    {
+        $people = $this->peopleWithTitle('Estudiante ' . Str::random(6));
+        $this->fakeAnswer('GERENTE', 'FINANZAS', 0.95);
+        new ClassifyPeopleAction($people)->execute();
+
+        $this->company->set(ConfigurationEnum::TAXONOMY->value, IntrasPeopleTaxonomy::VALUE);
+        $result = new ClassifyPeopleAction($people)->execute();
+
+        $this->assertSame('applied', $result['status']);
+        $this->assertNull($people->get(FieldEnum::LEVEL->value));
+        $this->assertNull($people->get(FieldEnum::AREA->value));
+        $this->assertSame(SourceEnum::AI->value, $people->get(FieldEnum::SOURCE->value));
+    }
+
+    public function test_the_suggestion_mutation_answers_by_the_rules(): void
+    {
+        $this->company->set(ConfigurationEnum::TAXONOMY->value, IntrasPeopleTaxonomy::VALUE);
+        PeopleClassificationAgent::fake(fn () => $this->fail('A taxonomy with rules must not call the model.'));
+
+        $this->graphQL('mutation($title: String!) {
+            suggestPeopleClassification(title: $title) { level area confidence }
+        }', ['title' => 'Contralora Financiera'])
+            ->assertJsonMissingPath('errors')
+            ->assertJsonPath('data.suggestPeopleClassification.level', 'NIVEL 3')
+            ->assertJsonPath('data.suggestPeopleClassification.area', 'FINANZAS')
+            ->assertJsonPath('data.suggestPeopleClassification.confidence', 1);
     }
 
     private function classifiedEvents(People $people): Collection
@@ -398,7 +445,7 @@ final class PeopleClassificationTest extends TestCase
      */
     private function classificationNotes(People $people): SupportCollection
     {
-        return $people->refresh()->notes->messages()
+        return $people->findDefaultChannel()->messages()
             ->whereHas('tags', fn ($query) => $query->where('name', 'classification'))
             ->orderByDesc('messages.id')
             ->get()

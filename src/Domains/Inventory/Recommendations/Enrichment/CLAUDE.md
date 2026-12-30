@@ -33,8 +33,10 @@ extends `KanvasLaravelAgent` only for structured output, per-tenant provider/key
    configs — any provider (DeepSeek, Mistral, OpenAI-compatible, Ollama…), so a cheaper model needs no
    Agent row. Resolved tenant-scoped by `AgentProviderService::tenantConfig()`; another company's config
    is ignored. Check structured-JSON reliability with `--limit=20 --sync` before trusting a new model.
-3. The app setting `product_enrichment_model` (`ENRICHMENT_MODEL`) on Gemini with the app's `GEMINI_KEY`.
-4. `ProductEnrichmentAgent::DEFAULT_MODEL` (`gemini-2.5-flash-lite`).
+3. The app's own provider (`kanvas-intelligence-ai-provider`, Bedrock when unset) with the app setting
+   `product_enrichment_model` (`ENRICHMENT_MODEL`), else `ProductEnrichmentAgent::DEFAULT_MODEL`
+   (`gemini-2.5-flash-lite`). Both are Gemini ids, so they only apply on a Gemini app: on Bedrock a Gemini id
+   is ignored and the app's Bedrock model runs (`ResolvesTenantLlmWithoutAgent`).
 
 The user that creates a missing attribute definition is the Agent row's user, else the company's AI agent
 user, else the product's creator — enrichment never requires `ai-agent-user-id`. An Agent row is the override for a custom prompt, vocabulary or

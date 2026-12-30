@@ -26,6 +26,9 @@ final class CallRequestLog
     /** Under way: the call's first end is still to come. */
     public const array UNDER_WAY = [self::PLACING, self::PLACED, self::UNCONFIRMED];
 
+    /** On a request placed to a colleague (`request_call(user_id)`): the member's user id. */
+    public const string TEAM_MEMBER_USER_ID = 'team_member_user_id';
+
     private const int LOCK_SECONDS = 10;
     private const int LOCK_WAIT_SECONDS = 5;
 
@@ -66,13 +69,19 @@ final class CallRequestLog
     }
 
     /**
-     * The request on `$localDate` (Y-m-d, company time) that is under way or reached the person, if
-     * any. Unanswered, busy and failed calls don't count: those can be tried again the same day.
+     * The latest request on `$localDate` (Y-m-d, company time) once `$limit` requests that day are
+     * under way or reached the person; null while fewer are, and always with a limit of 0 (no
+     * limit). Unanswered, busy and failed calls don't count: those can be tried again the same day.
      *
      * @return array<string, mixed>|null
      */
-    public function reachedOn(string $localDate): ?array
+    public function reachedOn(string $localDate, int $limit = 1): ?array
     {
+        if ($limit <= 0) {
+            return null;
+        }
+
+        $reached = [];
         foreach ($this->entries() as $entry) {
             $status = $entry['status'] ?? null;
             if (($entry['date'] ?? null) !== $localDate || ! in_array($status, self::REACHED, true)) {
@@ -82,10 +91,11 @@ final class CallRequestLog
                 continue;
             }
 
-            return $entry;
+            $reached[] = $entry;
         }
 
-        return null;
+        // Newest first: the first is the latest.
+        return count($reached) >= $limit ? $reached[0] : null;
     }
 
     /**
@@ -110,6 +120,18 @@ final class CallRequestLog
         }
 
         return null;
+    }
+
+    /**
+     * The colleague a request was placed to, or null for a request to a contact.
+     *
+     * @param array<string, mixed>|null $entry
+     */
+    public static function teamMemberOf(?array $entry): ?int
+    {
+        $userId = (int) ($entry[self::TEAM_MEMBER_USER_ID] ?? 0);
+
+        return $userId > 0 ? $userId : null;
     }
 
     /**

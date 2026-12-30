@@ -11,6 +11,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Actions\TrackAgentUsageAction;
+use Kanvas\Intelligence\Agents\DataTransferObject\InboundPrompt;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Exceptions\AgentProviderException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
@@ -18,8 +19,12 @@ use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
+use Kanvas\Intelligence\Agents\Services\AgentTurnResponse;
+use Kanvas\Intelligence\Agents\Services\RunningTurnInboxService;
 use Kanvas\Intelligence\Sessions\Actions\PersistChatTurnToSocialAction;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Plan\Models\Plan;
+use Kanvas\NervousSystem\Plan\Support\AnsweringTurn;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
@@ -47,6 +52,10 @@ class AgentChatKernel
      *                                backend keeps them URL-in-prompt (it rejects non-image uploads).
      * @param list<Filesystem> $attachments Freshly uploaded files to attach to the persisted user Message.
      * @param list<int> $burstMessageIds Social messages represented in the combined inbound prompt.
+     * @param Plan|null $answersAskerOf The plan whose asker the caller posts this turn's reply to.
+     * @param bool $yieldsToRunningTurn Throw RunInFlightException at once on a busy thread; the caller runs it later.
+     * @param list<string> $requestIds The userChat requests this turn answers, echoed on its broadcast.
+     * @param RunningTurnInboxService|null $inbox What the person writes while the turn runs.
      */
     public function __construct(
         protected readonly Agent $agent,
@@ -68,6 +77,11 @@ class AgentChatKernel
         protected readonly bool $unattended = false,
         protected readonly ?Users $conversationHuman = null,
         protected readonly bool $streams = false,
+        protected readonly bool $outsideContent = false,
+        protected readonly ?Plan $answersAskerOf = null,
+        protected readonly bool $yieldsToRunningTurn = false,
+        protected readonly array $requestIds = [],
+        protected readonly ?RunningTurnInboxService $inbox = null,
     ) {
     }
 
@@ -80,6 +94,20 @@ class AgentChatKernel
     protected function nativeMedia(): array
     {
         return array_values([...$this->images, ...$this->documents]);
+    }
+
+    /** Read after the run: what opened the turn, plus whatever joined it. */
+    private function answered(): InboundPrompt
+    {
+        $opening = new InboundPrompt(
+            text: $this->message,
+            images: array_values($this->images),
+            documents: array_values($this->documents),
+            attachments: $this->attachments,
+            requestIds: $this->requestIds,
+        );
+
+        return $this->inbox?->answered($opening) ?? $opening;
     }
 
     public function persistedReply(): ?Message
@@ -110,9 +138,13 @@ class AgentChatKernel
         $startTime = microtime(true);
         $sessionId = $this->session?->uuid ?? '';
 
+        $turn = new AnsweringTurn($this->agent, $this->personReading(), $this->answersAskerOf);
+
         try {
-            $response = $this->runHandler();
+            $response = $turn->run(fn (): string => $this->runHandler());
         } catch (Throwable $e) {
+            $turn->settle(replied: false);
+
             throw AgentProviderException::fromThrowable($e, $this->agent);
         }
 
@@ -125,6 +157,8 @@ class AgentChatKernel
         if ($this->persistConversation) {
             $this->persistConversationToSocial($response);
         }
+
+        $turn->settle(replied: ! $this->endedOnFallback() && ! AgentTurnResponse::isNoOp($response));
 
         // A private turn is one nobody typed. Whatever drove it delivers the reply itself, so broadcasting
         // here would show the driving prompt as a chat message and the reply twice.
@@ -140,6 +174,13 @@ class AgentChatKernel
         );
 
         return $response;
+    }
+
+    private function personReading(): ?Users
+    {
+        return $this->unattended || $this->privateUserTurn || $this->outsideContent
+            ? null
+            : $this->conversationHuman ?? $this->user;
     }
 
     /**
@@ -193,18 +234,19 @@ class AgentChatKernel
             return;
         }
 
+        $prompt = $this->answered();
         $this->persistedReply = new PersistChatTurnToSocialAction(
             session: $this->session,
             agent: $this->agent,
             app: $this->agent->app,
             company: $this->agent->company,
             user: $this->user,
-            userMessage: $this->message,
+            userMessage: $prompt->text,
             assistantResponse: $response,
-            images: array_values($this->images),
-            attachments: $this->attachments,
+            images: $prompt->images,
+            attachments: $prompt->attachments,
             currentLead: $this->currentLead,
-            documents: array_values($this->documents),
+            documents: $prompt->documents,
         )->execute();
     }
 
@@ -300,6 +342,7 @@ class AgentChatKernel
             $handler->setTurnMedia($this->nativeMedia());
             $handler->setPrivateUserTurn($this->privateUserTurn);
             $handler->setUnattendedTurn($this->unattended);
+            $handler->setOutsideContentTurn($this->outsideContent);
             if ($this->conversationHuman !== null) {
                 $handler->setConversationHuman($this->conversationHuman);
             }
@@ -322,6 +365,8 @@ class AgentChatKernel
             streamTo: $this->streams && $this->session !== null
                 ? AgentChatBroadcastChannel::streamFor($this->agent, $this->session->uuid)
                 : null,
+            yieldsToRunningTurn: $this->yieldsToRunningTurn,
+            inbox: $this->inbox,
         );
 
         return $this->neuronRun->execute();
@@ -336,11 +381,14 @@ class AgentChatKernel
      */
     protected function threadId(?Model $entity): string
     {
-        if ($this->sourceChannel !== null && $entity !== null) {
-            return self::entityThreadId($entity);
-        }
+        return self::threadIdFor($this->session, $this->sourceChannel !== null ? $entity : null);
+    }
 
-        return $this->session?->uuid ?? Str::uuid()->toString();
+    public static function threadIdFor(?Session $session, ?Model $entity): string
+    {
+        return $entity !== null
+            ? self::entityThreadId($entity)
+            : $session?->uuid ?? Str::uuid()->toString();
     }
 
     public static function entityThreadId(Model $entity): string
@@ -362,7 +410,7 @@ class AgentChatKernel
             agent: $this->agent,
             app: $this->agent->app,
             company: $this->agent->company,
-            message: $this->message,
+            message: $this->answered()->text,
             response: $response,
             durationMs: $durationMs,
             sessionId: $sessionId,
@@ -377,12 +425,14 @@ class AgentChatKernel
         // persisted, so a Pusher/subscription outage must NEVER crash the chat turn (otherwise a
         // transient broadcast failure surfaces to the client as a 500 "Internal server error").
         try {
+            $prompt = $this->answered();
             AgentChatResponseEvent::dispatch(
                 $this->agent,
                 $sessionId,
-                $this->message,
+                $prompt->text,
                 $response,
                 $this->persistedReply,
+                $prompt->requestIds,
             );
 
             // The `agentChatResponse` Lighthouse subscription duplicated the event above onto the

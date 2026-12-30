@@ -49,8 +49,12 @@ trait HasFilesystemTrait
      *
      * @throws Exception
      */
-    public function addFileFromUrl(string $url, string $fieldName, ?Apps $app = null): bool
-    {
+    public function addFileFromUrl(
+        string $url,
+        string $fieldName,
+        ?Apps $app = null,
+        float $weight = 0
+    ): bool {
         $companyId = $this->companies_id ?? AppEnums::GLOBAL_COMPANY_ID->getValue();
 
         //@todo allow to share media between company only of it the apps specifies it
@@ -81,7 +85,7 @@ trait HasFilesystemTrait
 
         $attachFilesystem = new AttachFilesystemAction($fileSystem, $this);
 
-        return $attachFilesystem->execute($fieldName) instanceof FilesystemEntities;
+        return $attachFilesystem->execute($fieldName, weight: $weight) instanceof FilesystemEntities;
     }
 
     public function addMultipleFilesFromUrl(array $files): bool
@@ -119,21 +123,24 @@ trait HasFilesystemTrait
         $existingFiles = $this->getFiles();
         $newFiles = collect($files);
 
-        // Find files to delete
         $filesToDelete = $existingFiles->filter(function ($file) use ($newFiles) {
             return ! $newFiles->contains('url', $file['url']);
         });
 
-        // Soft delete the files (or handle deletion as per your logic)
         if ($softDelete) {
             foreach ($filesToDelete as $fileDelete) {
                 $fileDelete->delete();
             }
         }
 
-        // Add or update new files
-        foreach ($newFiles as $file) {
-            $this->addFileFromUrl($file['url'], $file['name'], $app);
+        // The list is the full, ordered set, so its index is each file's display position.
+        foreach ($newFiles->values() as $position => $file) {
+            $this->addFileFromUrl(
+                $file['url'],
+                $file['name'],
+                $app,
+                $position
+            );
         }
 
         return true;
@@ -198,14 +205,16 @@ trait HasFilesystemTrait
         $filesystem = new Filesystem()->setTable(Filesystem::getFullTableName());
         $entities = new FilesystemEntities()->setTable(FilesystemEntities::getFullTableName());
 
-        return $this->newHasManyThrough(
-            $filesystem->newQuery(),
-            $this,
-            $entities,
-            'entity_id',
-            'id',
-            'id',
-            'filesystem_id'
+        return FilesystemEntities::orderForDisplay(
+            $this->newHasManyThrough(
+                $filesystem->newQuery(),
+                $this,
+                $entities,
+                'entity_id',
+                'id',
+                'id',
+                'filesystem_id'
+            )
         );
     }
 
@@ -305,7 +314,7 @@ trait HasFilesystemTrait
             $query->where('filesystem_entities.companies_id', $this->companies_id);
         });
 
-        return $files;
+        return FilesystemEntities::orderForDisplay($files);
     }
 
     public function processVideoAndGenerateGif(

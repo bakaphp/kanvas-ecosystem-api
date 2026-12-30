@@ -24,7 +24,7 @@ use Override;
  *
  * `automated` is the part worth reading: it says a workflow is actually watching that type.
  */
-#[AgentTool(name: 'List Message Types', category: 'social')]
+#[AgentTool(name: 'List Message Types', category: 'social', readOnly: true)]
 class ListMessageTypesTool extends Tool
 {
     use HasKanvasContext;

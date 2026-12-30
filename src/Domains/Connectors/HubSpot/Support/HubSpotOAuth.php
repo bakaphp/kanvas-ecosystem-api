@@ -37,12 +37,13 @@ final readonly class HubSpotOAuth
 
     public function authorizationUrl(string $state): string
     {
-        return self::AUTHORIZE_URL . '?' . http_build_query([
+        return self::AUTHORIZE_URL . '?' . http_build_query(array_filter([
             'client_id' => $this->credentials->clientId(),
             'scope' => $this->credentials->scopes(),
+            'optional_scope' => $this->credentials->optionalScopes(),
             'redirect_uri' => self::redirectUri(),
             'state' => $state,
-        ]);
+        ], fn (?string $value): bool => $value !== null));
     }
 
     public function exchangeCode(string $code): HubSpotTokens

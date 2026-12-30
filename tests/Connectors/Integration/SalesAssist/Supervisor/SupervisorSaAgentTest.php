@@ -41,9 +41,11 @@ use Kanvas\Workflow\Rules\Models\RuleWorkflowAction;
 use ReflectionMethod;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\TestCase;
+use Tests\Traits\AssertsToolRunKeys;
 
 final class SupervisorSaAgentTest extends TestCase
 {
+    use AssertsToolRunKeys;
     use DatabaseTransactions;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'intelligence', 'social', 'workflow'];
@@ -162,6 +164,11 @@ final class SupervisorSaAgentTest extends TestCase
         $this->assertCount(1, $open);
         $this->assertSame('no_policy', $open[0]['policy_status']);
         $this->assertStringContainsString('Already open', $second['message']);
+    }
+
+    public function testEachFindingHasItsOwnRunBudget(): void
+    {
+        $this->assertRunKeyFollowsInputs(new RecordSupervisorFindingTool($this->supervisorFor($this->company)));
     }
 
     public function testConversationsComeOnlyFromThisCompany(): void

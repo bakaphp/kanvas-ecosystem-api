@@ -6,8 +6,8 @@ namespace Kanvas\Connectors\ChromeData;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
-use Exception;
 use Kanvas\Connectors\ChromeData\Enums\ConfigurationEnum;
+use Kanvas\Connectors\ChromeData\Exceptions\ChromeDataApiException;
 use Kanvas\Exceptions\ValidationException;
 use SoapClient;
 use SoapFault;
@@ -173,7 +173,7 @@ class Client
         try {
             return $this->client->__soapCall($method, [$request]);
         } catch (SoapFault $e) {
-            throw new Exception("ChromeData API error ({$method}): " . $e->getMessage(), 0, $e);
+            throw new ChromeDataApiException("ChromeData API error ({$method}): " . $e->getMessage(), 0, $e);
         }
     }
 }

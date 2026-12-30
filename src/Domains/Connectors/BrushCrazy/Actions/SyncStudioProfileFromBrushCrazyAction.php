@@ -79,7 +79,21 @@ class SyncStudioProfileFromBrushCrazyAction
             $this->client()->table('pos_settings')->whereNull('deleted_at')->orderBy('id')->get()->all()
         );
 
-        $this->syncPhotos($this->company(), $this->photos($studio, $content, $slides));
+        // Read once: without a base URL there is nothing to point at, and the company's photos are
+        // left as they are.
+        $mediaBaseUrl = self::mediaBaseUrlOf($this->app);
+
+        if ($mediaBaseUrl !== null) {
+            $this->syncPhotos(
+                $this->company(),
+                $this->photos(
+                    $studio,
+                    $content,
+                    $slides,
+                    $mediaBaseUrl
+                )
+            );
+        }
 
         return true;
     }
@@ -190,19 +204,15 @@ class SyncStudioProfileFromBrushCrazyAction
     }
 
     /**
-     * Without a media base url the company's photos are left as they are.
-     *
      * @param  array<int, object>  $slides
      * @return array<string, array{media_id: int, url: string}>
      */
-    protected function photos(object $studio, ?object $content, array $slides): array
-    {
-        $mediaBaseUrl = self::mediaBaseUrlOf($this->app);
-
-        if ($mediaBaseUrl === null) {
-            return $this->attachedPhotos($this->company());
-        }
-
+    protected function photos(
+        object $studio,
+        ?object $content,
+        array $slides,
+        string $mediaBaseUrl
+    ): array {
         $owners = [
             self::STUDIO_MORPH => [(int) $studio->id],
             self::CONTENT_MORPH => $content !== null ? [(int) $content->id] : [],

@@ -19,6 +19,10 @@ enum CustomFieldEnum: string
     case CONTACT_DELETED_AT = 'hubspot_contact_deleted_at';
     case CONTACT_PUSHED = 'hubspot_contact_pushed';
 
+    case COMPANY_ID = 'hubspot_company_id';
+    case COMPANY_DELETED_AT = 'hubspot_company_deleted_at';
+    case COMPANY_PUSHED = 'hubspot_company_pushed';
+
     case ENGAGEMENT_ID = 'hubspot_engagement_id';
 
     case PIPELINE_ID = 'hubspot_pipeline_id';
@@ -31,6 +35,7 @@ enum CustomFieldEnum: string
         return match ($this) {
             self::DEAL_ID => self::DEAL_DELETED_AT,
             self::CONTACT_ID => self::CONTACT_DELETED_AT,
+            self::COMPANY_ID => self::COMPANY_DELETED_AT,
             default => null,
         };
     }

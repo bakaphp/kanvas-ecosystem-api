@@ -226,10 +226,13 @@ class UserManagementMutation
      */
     public function deleteAdminInvite(mixed $rootValue, array $request): bool
     {
-        $invite = AdminInviteRepository::getById(
-            id: (int) $request['id'],
-            app: app(Apps::class)
-        );
+        $app = app(Apps::class);
+
+        if (! auth()->user()->isOwnerOf($app)) {
+            throw new AuthorizationException('Only an owner of this app can delete admin invites.');
+        }
+
+        $invite = AdminInviteRepository::getById(id: (int) $request['id'], app: $app);
 
         $invite->softDelete();
 

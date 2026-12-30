@@ -47,6 +47,7 @@ use Kanvas\Inventory\Variants\Actions\AddToWarehouseAction;
 use Kanvas\Inventory\Variants\Actions\AddVariantToChannelAction;
 use Kanvas\Inventory\Variants\DataTransferObject\VariantChannel as VariantChannelDto;
 use Kanvas\Inventory\Variants\DataTransferObject\VariantsWarehouses as VariantsWarehousesDto;
+use Kanvas\Inventory\Variants\Enums\ConfigurationEnum;
 use Kanvas\Inventory\Variants\Factories\VariantFactory;
 use Kanvas\Inventory\Variants\Observers\VariantObserver;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
@@ -191,11 +192,15 @@ class Variants extends BaseModel implements EntityIntegrationInterface, ProductI
 
     public function defaultChannelPrice(): ?float
     {
-        $price = $this->channels
-            ->first(fn ($channel): bool => (bool) $channel->is_default && (bool) $channel->pivot?->is_published)
-            ?->pivot?->price;
+        $price = $this->publishedDefaultChannel()?->pivot?->price;
 
         return $price !== null ? (float) $price : null;
+    }
+
+    public function publishedDefaultChannel(): ?Channels
+    {
+        return $this->channels
+            ->first(fn ($channel): bool => (bool) $channel->is_default && (bool) $channel->pivot?->is_published);
     }
 
     private function flattenAttributeValue(mixed $value): string
@@ -352,6 +357,18 @@ class Variants extends BaseModel implements EntityIntegrationInterface, ProductI
             ->first();
     }
 
+    /**
+     * The buyer chooses what to pay (a top-up, a donation). Set on the variant and never taken from the
+     * request, because whoever sets it decides which products can be bought at any price.
+     */
+    public function hasOpenAmount(): bool
+    {
+        return filter_var(
+            $this->getAttributeBySlug(ConfigurationEnum::OPEN_AMOUNT_ATTRIBUTE->value)?->value,
+            FILTER_VALIDATE_BOOLEAN
+        );
+    }
+
     public function searchableAttributes(): array
     {
         return $this->mapAttributes(
@@ -402,7 +419,8 @@ class Variants extends BaseModel implements EntityIntegrationInterface, ProductI
             'warehouses_id',
             'channels_id',
             'config'
-        );
+        )
+        ->wherePivot('is_deleted', 0);
     }
 
     /**
@@ -899,6 +917,11 @@ class Variants extends BaseModel implements EntityIntegrationInterface, ProductI
                 ],
                 [
                     'name' => 'channels.price',
+                    'type' => 'float[]',
+                    'optional' => true,
+                ],
+                [
+                    'name' => 'channels.discounted_price',
                     'type' => 'float[]',
                     'optional' => true,
                 ],

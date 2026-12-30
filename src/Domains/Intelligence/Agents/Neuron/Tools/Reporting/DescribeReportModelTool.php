@@ -21,7 +21,7 @@ use Throwable;
  * Listing with no model is how it discovers what this tenant even has — which is why the same
  * three tools serve every app without a per-app tool being written.
  */
-#[AgentTool(name: 'Describe Report Model', category: 'reporting')]
+#[AgentTool(name: 'Describe Report Model', category: 'reporting', readOnly: true)]
 class DescribeReportModelTool extends Tool
 {
     use HasKanvasContext;

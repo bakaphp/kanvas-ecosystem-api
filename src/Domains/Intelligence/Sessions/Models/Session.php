@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Models\BaseModel;
+use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\SystemModules\Models\SystemModules;
 use Override;
@@ -89,6 +90,34 @@ class Session extends BaseModel
         );
 
         return $session;
+    }
+
+    /**
+     * The session that speaks on a channel several agents may have opened one on: the newest, so a
+     * company that changed its agent is answered by the current one. Every reader of "the channel's
+     * agent" goes through this, or the agent that asks and the one that answers can differ.
+     */
+    public function scopeAnsweringOn(Builder $query, Channel $channel): Builder
+    {
+        return $query
+            ->fromApp($channel->app)
+            ->where('channel_id', $channel->getId())
+            ->notDeleted()
+            ->orderByDesc('id');
+    }
+
+    /**
+     * Leaves out the AI Assist sessions of a lead ("ai-assist-{id}") and of a person
+     * ("ai-assist-people-{id}"): staff talking to the assistant, never the customer's conversation.
+     * Whatever picks "the record's session" to write to the customer goes through this.
+     */
+    public function scopeWithoutAiAssist(Builder $query): Builder
+    {
+        return $query->where(
+            fn (Builder $canal) => $canal
+                ->whereNull('canal_id')
+                ->orWhere('canal_id', 'not like', SessionChannelService::createCanalId('ai-assist', '') . '%')
+        );
     }
 
     public function channel(): BelongsTo

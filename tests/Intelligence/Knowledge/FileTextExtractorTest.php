@@ -8,18 +8,24 @@ use DateTimeImmutable;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
+use Kanvas\Filesystem\Support\Excel\Biff2Reader;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
+use PhpOffice\PhpSpreadsheet\Worksheet\Drawing;
 use PhpOffice\PhpSpreadsheet\Writer\Ods;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Traits\BuildsDocumentFixtures;
 use ZipArchive;
 
 class FileTextExtractorTest extends TestCase
 {
+    use BuildsDocumentFixtures;
+
     #[DataProvider('supportedExtensions')]
     public function testSupportsIndexableDocumentTypes(string $name, bool $expected): void
     {
@@ -42,6 +48,8 @@ class FileTextExtractorTest extends TestCase
             'tsv' => ['export.tsv', true],
             'json' => ['payload.json', true],
             'docx' => ['contract.docx', true],
+            'pptx' => ['deck.pptx', true],
+            'legacy ppt not supported' => ['deck.ppt', false],
             'xlsx' => ['sheet.xlsx', true],
             'xls' => ['legacy.xls', true],
             'ods' => ['libreoffice.ods', true],
@@ -52,13 +60,140 @@ class FileTextExtractorTest extends TestCase
         ];
     }
 
+    public function testAnExcel2WorkbookIsReadLikeAnyOtherSpreadsheet(): void
+    {
+        $bytes = self::biff2Bytes(
+            [
+                ['Code', 'Description', 'Qty', 'Price', 'Due'],
+                ['0012', "Caf\xE9 marker", 6, 3.25, [46265.0, 1]],
+                ['0013', null, 40000, 0.5, null],
+            ],
+            ['General', 'yyyy-mm-dd'],
+        );
+        $extractor = new FileTextExtractor();
+
+        $this->assertSame('xls', $extractor->formatOf($bytes));
+        $this->assertSame(
+            [[
+                'name' => 'Worksheet',
+                'rows' => [
+                    ['Code', 'Description', 'Qty', 'Price', 'Due'],
+                    ['0012', 'Café marker', '6', '3.25', '2026-08-31'],
+                    ['0013', null, '40000', '0.5', null],
+                ],
+                'partial' => false,
+            ]],
+            $extractor->sheetRows($bytes, 'xls'),
+        );
+    }
+
+    public function testAnExcel2FormulaReadsAsTheValueItWasSavedWith(): void
+    {
+        $formula = static fn (int $column, string $result): string => pack('vv', 0x0006, 17)
+            . pack('vv', 1, $column) . "\x00\x00\x00" . $result . "\x00\x00";
+        $bytes = self::biff2Bytes(
+            [['Total', 'Note']],
+            records: $formula(0, pack('e', 19.5))
+                . $formula(1, "\x00\x00\x00\x00\x00\x00\xFF\xFF")
+                . pack('vv', 0x0007, 3) . "\x02ok",
+        );
+
+        $this->assertSame("# Sheet: Worksheet\nTotal\tNote\n19.5\tok", new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    public function testAnExcel2WorkbookKeepsItsOwnCodePageAndDateSystem(): void
+    {
+        $bytes = self::biff2Bytes(
+            [["Caf\x82", [44803.0, 1]]],
+            ['General', 'yyyy-mm-dd'],
+            pack('vvv', 0x0042, 2, 437) . pack('vvv', 0x0022, 2, 1),
+        );
+
+        $this->assertSame("# Sheet: Worksheet\nCafé\t2026-08-31", new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    public function testAnExcel2ErrorCellKeepsItsRow(): void
+    {
+        $record = static fn (int $type, int $row, string $value): string => pack('vv', $type, 7 + strlen($value))
+            . pack('vv', $row, 0) . "\x00\x00\x00" . $value;
+        $bytes = self::biff2Bytes(
+            [['Qty']],
+            records: $record(0x0005, 1, "\x2A\x01")
+                . $record(0x0006, 2, "\x02\x00\x07\x00\x00\x00\xFF\xFF\x00\x00")
+                . $record(0x0004, 3, "\x04#N/A"),
+        );
+
+        $this->assertSame(
+            "# Sheet: Worksheet\nQty\n#N/A\n#DIV/0!\n#N/A",
+            new FileTextExtractor()->extractFromBytes($bytes),
+        );
+
+        $path = (string) tempnam(sys_get_temp_dir(), 'biff2');
+        file_put_contents($path, $bytes);
+        $sheet = new Biff2Reader()->load($path)->getActiveSheet();
+        unlink($path);
+
+        $this->assertSame(
+            [DataType::TYPE_ERROR, DataType::TYPE_ERROR, DataType::TYPE_STRING],
+            array_map(fn (string $at): string => $sheet->getCell($at)->getDataType(), ['A2', 'A3', 'A4']),
+        );
+    }
+
+    #[DataProvider('formatsInThe1904DateSystem')]
+    public function testOnlyAnExcel2DateIsMovedFromThe1904DateSystem(string $format, float $value, string $shown): void
+    {
+        $bytes = self::biff2Bytes([[[$value, 1]]], ['General', $format], pack('vvv', 0x0022, 2, 1));
+
+        $this->assertSame("# Sheet: Worksheet\n" . $shown, new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    /** @return array<string, array{0: string, 1: float, 2: string}> */
+    public static function formatsInThe1904DateSystem(): array
+    {
+        return [
+            'positive number with negative date' => ['0;yyyy-mm-dd', 10.0, '10'],
+            'condition chooses a number' => ['[>=100]yyyy-mm-dd;0', 10.0, '10'],
+            'condition chooses a date' => ['[<100]0;yyyy-mm-dd', 44803.0, '2026-08-31'],
+            'an elapsed time stays' => ['[h]:mm', 0.5, '12:00'],
+            'quoted brackets are not an elapsed time' => ['yyyy-mm-dd "[s]"', 44803.0, '2026-08-31 [s]'],
+            'another sign may hold the elapsed time' => ['yyyy-mm-dd;[h]:mm', 44803.0, '2026-08-31'],
+        ];
+    }
+
+    #[DataProvider('brokenExcel2Records')]
+    public function testABrokenExcel2RecordReadsAsNothing(string $record): void
+    {
+        $bytes = self::biff2Bytes([['Code']], records: $record);
+
+        $this->assertSame([], new FileTextExtractor()->sheetRows($bytes, 'xls'));
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function brokenExcel2Records(): array
+    {
+        $at = "\x01\x00\x00\x00\x00\x00\x00";
+
+        return [
+            'a flag record without its flag' => [pack('vv', 0x0005, 7) . $at],
+            'a text longer than its record' => [pack('vv', 0x0004, 10) . $at . "\x05ab"],
+        ];
+    }
+
+    public function testACutExcel2WorkbookIsNotReadAsAShorterOne(): void
+    {
+        $bytes = substr(self::biff2Bytes([['Code', 'Qty'], ['A-1', 6]]), 0, -8);
+
+        $this->assertSame('', new FileTextExtractor()->extractFromBytes($bytes));
+        $this->assertSame([], new FileTextExtractor()->sheetRows($bytes, 'xls'));
+    }
+
     /** The tool's error copy names these, so a drift here silently misleads every agent. */
     public function testTheSupportedListIsTheOneTheToolAdvertises(): void
     {
         $this->assertSame(
             [
                 'csv', 'docx', 'graphql', 'ini', 'js', 'json', 'jsx', 'log', 'markdown', 'md', 'ndjson',
-                'ods', 'pdf', 'php', 'py', 'rb', 'sh', 'sql', 'toml', 'ts', 'tsv', 'tsx', 'txt', 'xls',
+                'ods', 'pdf', 'php', 'pptx', 'py', 'rb', 'sh', 'sql', 'toml', 'ts', 'tsv', 'tsx', 'txt', 'xls',
                 'xlsx', 'xml', 'yaml', 'yml',
             ],
             collect(FileTextExtractor::supportedExtensions())->sort()->values()->all(),
@@ -150,6 +285,31 @@ class FileTextExtractorTest extends TestCase
 
         $this->assertStringNotContainsString('only the first', $narrow);
         $this->assertStringContainsString('only the first 100 columns were read', $wide);
+    }
+
+    public function testAPictureInACellIsAnEmptyCell(): void
+    {
+        $png = (string) tempnam(sys_get_temp_dir(), 'pic');
+        file_put_contents($png, base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        ));
+        $book = new Spreadsheet();
+        $sheet = $book->getActiveSheet()->fromArray([['Code', 'Image', 'Qty'], ['A-1', null, 6], ['A-2', null, 12]]);
+
+        foreach (['B2', 'B3'] as $cell) {
+            $picture = new Drawing();
+            $picture->setPath($png);
+            $sheet->setCellValue($cell, $picture);
+        }
+
+        $bytes = $this->xlsxBytes($book);
+        @unlink($png);
+        $extractor = new FileTextExtractor();
+        $read = $extractor->sheetRows($bytes, 'xlsx')[0];
+
+        $this->assertFalse($read['partial']);
+        $this->assertSame([['Code', 'Image', 'Qty'], ['A-1', null, '6'], ['A-2', null, '12']], $read['rows']);
+        $this->assertStringContainsString("A-2\t\t12", $extractor->extractFrom($bytes, 'xlsx'));
     }
 
     public function testASheetInsideTheCapsCarriesNoNote(): void
@@ -389,6 +549,59 @@ class FileTextExtractorTest extends TestCase
         $this->assertSame('quarterly revenue', new FileTextExtractor()->extractFromBytes($bytes));
     }
 
+    public function testAPresentationIsReadInTheOrderTheDeckShowsIt(): void
+    {
+        $text = new FileTextExtractor()->extractFromBytes($this->pptxBytes([
+            2 => ['Agenda'],
+            1 => ['Revenue', 'Q3 up 12%'],
+        ]));
+
+        $this->assertSame("# Slide 1\nAgenda\n# Slide 2\nRevenue\nQ3 up 12%", $text);
+    }
+
+    public function testWithoutASlideListTheFilesAreReadInNumberNotZipOrder(): void
+    {
+        $text = new FileTextExtractor()->extractFromBytes($this->pptxBytes(
+            [10 => ['Closing'], 2 => ['Revenue'], 1 => ['Agenda']],
+            listed: false
+        ));
+
+        $this->assertSame("# Slide 1\nAgenda\n# Slide 2\nRevenue\n# Slide 3\nClosing", $text);
+    }
+
+    public function testADeckPastTheByteBudgetIsCutAndSaysSo(): void
+    {
+        $text = new FileTextExtractor(maxArchiveMemberBytes: 200)->extractFromBytes($this->pptxBytes([
+            1 => [str_repeat('a', 300)],
+            2 => ['never read'],
+        ]));
+
+        $this->assertStringEndsWith('… [truncated]', $text);
+        $this->assertStringNotContainsString('never read', $text);
+    }
+
+    public function testALastSlidePastTheBudgetStillSaysItWasCut(): void
+    {
+        $text = new FileTextExtractor(maxArchiveMemberBytes: 200)->extractFromBytes($this->pptxBytes([
+            1 => [str_repeat('a', 300)],
+        ]));
+
+        $this->assertStringEndsWith('… [truncated]', $text);
+    }
+
+    public function testADamagedPdfIsASkipNotAThrow(): void
+    {
+        $this->assertSame('', new FileTextExtractor()->extractFromBytes('%PDF-1.4 truncated before any xref'));
+    }
+
+    public function testAPdfIsReadFromItsBytes(): void
+    {
+        $this->assertStringContainsString(
+            'Contrato de servicio',
+            new FileTextExtractor()->extractFromBytes($this->pdfBytes('Contrato de servicio'))
+        );
+    }
+
     /** Bytes no parser here recognises are refused, not dumped into a prompt as garbage text. */
     public function testUnrecognisedBinaryIsRefused(): void
     {
@@ -438,6 +651,28 @@ class FileTextExtractorTest extends TestCase
         $this->assertStringContainsString('2026-08-31', $text);
         $this->assertStringNotContainsString('46265', $text);
         $this->assertStringContainsString('$45,000.00', $text);
+    }
+
+    public function testDataPastABlankStretchAtTheRowLimitMarksTheSheetPartial(): void
+    {
+        $book = new Spreadsheet();
+        $book->getActiveSheet()->setCellValue('A1', 'sku');
+        $book->getActiveSheet()->setCellValue('A2050', 'WIDGET-9');
+
+        $sheets = new FileTextExtractor()->sheetRows($this->xlsxBytes($book), 'xlsx');
+
+        $this->assertTrue($sheets[0]['partial']);
+    }
+
+    public function testFormattingPastTheRowLimitDoesNotMarkTheSheetPartial(): void
+    {
+        $book = new Spreadsheet();
+        $book->getActiveSheet()->setCellValue('A1', 'sku');
+        $book->getActiveSheet()->getStyle('A2050')->getFont()->setBold(true);
+
+        $sheets = new FileTextExtractor()->sheetRows($this->xlsxBytes($book), 'xlsx');
+
+        $this->assertFalse($sheets[0]['partial']);
     }
 
     private function xlsxBytes(Spreadsheet $book): string

@@ -125,6 +125,27 @@ final class RoadsideAdditionalChargeTest extends TestCase
         $this->assertTrue($case->refresh()->metadata['assistance_case']['complete_order']);
     }
 
+    /**
+     * The case copy is client-writable: neither dropping the charge nor repointing it may let the
+     * case close without collecting it.
+     */
+    public function testAChargeHiddenFromTheCaseStillBlocksClosing(): void
+    {
+        foreach ([[], [['id' => 'charge-1', 'order_id' => 0, 'status' => 'approved']]] as $tamperedCharges) {
+            $case = $this->createCase(['complete_order' => true, 'additional_charges' => $tamperedCharges]);
+            $chargeOrder = $this->createChargeOrder($case, null);
+
+            $result = $this->runEvent($case, WorkflowEnum::UPDATED);
+
+            $this->assertSame('error', $result['status']);
+            $this->assertStringContainsString('additional charge is unpaid', $result['message']);
+
+            $charges = $case->refresh()->metadata['assistance_case']['additional_charges'];
+            $this->assertSame($chargeOrder->getId(), end($charges)['order_id']);
+            $this->assertSame(RoadsideAdditionalChargeStatusEnum::PENDING->value, end($charges)['status']);
+        }
+    }
+
     public function testClosingTheCaseCancelsAnOutstandingCharge(): void
     {
         $case = $this->createCase();

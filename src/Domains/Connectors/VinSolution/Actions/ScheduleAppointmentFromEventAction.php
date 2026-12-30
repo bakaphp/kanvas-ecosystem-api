@@ -61,7 +61,9 @@ class ScheduleAppointmentFromEventAction
         $client = $this->client ?? new AppointmentClient();
         $session = $this->session ?? new SessionTokenService($this->event->app, $company);
 
-        $appointmentId = $client->createSalesAppointment($session->getAccessToken(), $data);
+        $appointmentId = $session->withAccessToken(
+            fn (string $accessToken): string => $client->createSalesAppointment($accessToken, $data)
+        );
 
         $this->event->set(CustomFieldEnum::APPOINTMENT_ID->value, $appointmentId);
 

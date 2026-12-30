@@ -15,7 +15,7 @@ use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /** Looks a Dominican RNC / cédula up at DGII through the company's e-CF provider. */
-#[AgentTool(name: 'Check RNC', category: 'accounting')]
+#[AgentTool(name: 'Check RNC', category: 'accounting', readOnly: true)]
 class CheckRncTool extends Tool
 {
     use HasKanvasContext;

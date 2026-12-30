@@ -123,6 +123,28 @@ final class KanvasLaravelAgentProviderTest extends TestCase
         $this->assertSame($originalUrl, Config::get('ai.providers.openai-compatible.url'));
     }
 
+    public function testATenantUrlWithoutItsOwnKeyNeverReceivesThePlatformKey(): void
+    {
+        $agent = $this->agentWithConfig([
+            'provider' => AgentLlmProviderEnum::OPENAI_LIKE->value,
+            'base_uri' => 'https://tenant-box.example/v1',
+            'api_key' => null,
+            'model' => 'Qwen-box',
+        ]);
+        Config::set('ai.providers.openai-compatible.key', 'platform-key');
+
+        $handler = $this->stub();
+        $handler->setConfiguration($agent);
+        $restore = $handler->exposeApplyCredentials();
+
+        $this->assertSame('https://tenant-box.example/v1', Config::get('ai.providers.openai-compatible.url'));
+        $this->assertNull(Config::get('ai.providers.openai-compatible.key'));
+
+        $restore();
+
+        $this->assertSame('platform-key', Config::get('ai.providers.openai-compatible.key'));
+    }
+
     public function testABedrockConfigMapsToTheBedrockLabWithItsKeyAndRegionForOnePrompt(): void
     {
         $agent = $this->agentWithConfig([

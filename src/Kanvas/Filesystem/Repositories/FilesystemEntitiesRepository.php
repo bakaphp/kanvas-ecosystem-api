@@ -100,7 +100,7 @@ class FilesystemEntitiesRepository
      */
     private static function filesQuery(array $systemModuleIds): Builder
     {
-        return FilesystemEntities::join('filesystem', 'filesystem.id', '=', 'filesystem_entities.filesystem_id')
+        $query = FilesystemEntities::join('filesystem', 'filesystem.id', '=', 'filesystem_entities.filesystem_id')
             ->whereIn('filesystem_entities.system_modules_id', $systemModuleIds)
             ->where('filesystem_entities.is_deleted', '=', StateEnums::NO->getValue())
             ->where('filesystem.is_deleted', '=', StateEnums::NO->getValue())
@@ -114,6 +114,8 @@ class FilesystemEntitiesRepository
                 'filesystem.size',
                 'filesystem.file_type'
             );
+
+        return FilesystemEntities::orderForDisplay($query);
     }
 
     /**
@@ -207,8 +209,11 @@ class FilesystemEntitiesRepository
     /**
      * @param list<int>|Builder $systemModuleIds
      */
-    private static function entityFileByNameBuilder(Model $entity, string $name, array|Builder $systemModuleIds): Builder
-    {
+    private static function entityFileByNameBuilder(
+        Model $entity,
+        string $name,
+        array|Builder $systemModuleIds
+    ): Builder {
         return FilesystemEntities::join('filesystem', 'filesystem.id', '=', 'filesystem_entities.filesystem_id')
             ->where('filesystem_entities.entity_id', '=', $entity->getKey())
             ->whereIn('filesystem_entities.system_modules_id', $systemModuleIds)

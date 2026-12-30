@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Reynolds\Activities;
 
-use Baka\Support\Url;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Engagements\Concerns\SkipsNonLeadEngagements;
-use Kanvas\ActionEngine\Engagements\Repositories\EngagementRepository;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Intellicheck\Services\PeopleService;
@@ -15,7 +13,6 @@ use Kanvas\Connectors\Reynolds\Actions\AddNoteToLeadAction;
 use Kanvas\Connectors\Reynolds\Enums\ConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Actions\AddTradeInAction;
 use Kanvas\Connectors\SalesAssist\Services\MessageNoteService;
-use Kanvas\Connectors\SalesAssist\Services\MessageNotificationTextService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Attributes\WorkflowAction;
@@ -145,12 +142,14 @@ class PushLeadNotesActivity extends KanvasActivity
             )->execute($messageData);
         }
 
-        // Everything else — build a note the SalesAssist way: engagement
-        // template rendered via MessageNotificationTextService + file
-        // links from MessageNoteService. Falls back to the raw content of
-        // the message when there's no engagement template to render (plain
-        // agent notes, unwired verbs).
-        $note = $this->buildStructuredNote($message, $lead) ?? $this->extractNoteContent($message);
+        // Plain agent notes and unwired verbs have no engagement to render, so their raw content goes.
+        try {
+            $note = new MessageNoteService($message)->crmNote($lead);
+        } catch (Throwable) {
+            $note = null;
+        }
+
+        $note ??= $this->extractNoteContent($message);
 
         $result = $this->pushNote($lead, $note, $verb !== '' ? $verb : 'raw');
         if ($tradeIn !== null) {
@@ -158,50 +157,6 @@ class PushLeadNotesActivity extends KanvasActivity
         }
 
         return $result;
-    }
-
-    private function buildStructuredNote(Message $message, Lead $lead): ?string
-    {
-        $messageData = $message->getMessage();
-
-        try {
-            $linkPreview = Url::getShortUrl($messageData['link'] ?? '', $lead->app, company: $lead->company);
-        } catch (Throwable $e) {
-            $linkPreview = $messageData['link'] ?? null;
-        }
-
-        try {
-            if ($newLink = new MessageNoteService($message)->generateFileLinks()) {
-                $linkPreview = $newLink;
-            }
-        } catch (Throwable $e) {
-            // Files are optional context — keep whatever link preview we already have.
-        }
-
-        try {
-            $parentEngagement = $message->getEngagement();
-            $currentEngagement = EngagementRepository::findEngagementForLeadAndEntity(
-                $lead,
-                $messageData['verb'] ?? null,
-                $messageData['status'] ?? null,
-                $parentEngagement->entity_uuid,
-            );
-        } catch (Throwable $e) {
-            return null;
-        }
-
-        try {
-            $engagementText = new MessageNotificationTextService($currentEngagement ?: $parentEngagement)->cardText();
-        } catch (Throwable $e) {
-            return null;
-        }
-
-        $engagementText = trim((string) $engagementText);
-        if ($engagementText === '' && empty($linkPreview)) {
-            return null;
-        }
-
-        return trim($engagementText . ' ' . (string) ($linkPreview ?? ''));
     }
 
     private function pushNote(Lead $lead, string $note, string $verb): array

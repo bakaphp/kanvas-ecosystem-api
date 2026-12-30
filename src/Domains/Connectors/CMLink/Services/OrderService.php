@@ -10,6 +10,8 @@ use Kanvas\Connectors\CMLink\Client;
 
 class OrderService
 {
+    public const string CREATE_ORDER_ENDPOINT = '/aep/APP_createOrder_SBO/v1';
+
     protected Client $client;
 
     public function __construct(
@@ -36,7 +38,7 @@ class OrderService
         string $activeDate,
         int $isRefuel = 1,
     ): array {
-        return $this->client->post('/aep/APP_createOrder_SBO/v1', [
+        return $this->client->post(self::CREATE_ORDER_ENDPOINT, [
             'thirdOrderId' => $thirdOrderId,
             'ICCID' => $iccid,
             'quantity' => $quantity,
@@ -67,7 +69,7 @@ class OrderService
         string $refuelingId,
         string $dataBundleId
     ): array {
-        return $this->client->post('/aep/APP_createOrder_SBO/v1', [
+        return $this->client->post(self::CREATE_ORDER_ENDPOINT, [
             'thirdOrderId' => $thirdOrderId,
             'ICCID' => $iccid,
             'quantity' => $quantity,

@@ -6,7 +6,6 @@ namespace Kanvas\Intelligence\Triggers\Actions;
 
 use GuzzleHttp\Exception\ClientException;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\Services\LeadConfigurationService;
 
 /**
  * Applies what a trigger means for the lead's AI mode, then tells the remote sessions that keep
@@ -26,7 +25,7 @@ final class TriggerLeadIntelligenceAction
     public function execute(): array
     {
         $result = new ApplyAiModeAction($this->lead, $this->triggerType)->execute();
-        $aiMode = $this->lead->get(new LeadConfigurationService()->getAiModeKey($this->lead));
+        $aiMode = $this->lead->getAiModeValue();
 
         if ($aiMode) {
             $this->sendModeToOrchestration((string) $aiMode);

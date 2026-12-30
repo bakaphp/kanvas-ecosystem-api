@@ -246,13 +246,9 @@ class Engagement extends BaseModel
             return false;
         }
 
-        $children = $this->childEngagements()->get();
-
-        if ($children->isEmpty()) {
-            return false;
-        }
-
-        return $children->every(function ($child) {
+        // Children are a journal of visits (attempts): opened entries stay opened, and a completed
+        // action always has one submitted entry.
+        return $this->childEngagements()->get()->contains(function ($child) {
             /** @var Engagement $child */
             return $child->stage?->slug === ActionStatusEnum::SUBMITTED->value;
         });

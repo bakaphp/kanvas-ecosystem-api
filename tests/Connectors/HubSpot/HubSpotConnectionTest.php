@@ -19,6 +19,7 @@ use Kanvas\Connectors\HubSpot\Jobs\ProvisionHubSpotConnectionJob;
 use Kanvas\Connectors\HubSpot\Jobs\ReconcileHubSpotConnectionJob;
 use Kanvas\Connectors\HubSpot\Notifications\HubSpotDisconnectedNotification;
 use Kanvas\Connectors\HubSpot\OAuth\HubSpotOAuthProvider;
+use Kanvas\Connectors\HubSpot\Support\HubSpotConnection;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnections;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Workflow\Enums\StatusEnum;
@@ -78,6 +79,7 @@ final class HubSpotConnectionTest extends TestCase
         $this->assertStringStartsWith('https://app.hubspot.com/oauth/authorize?', $url);
         $this->assertSame('kanvas-client', $query['client_id']);
         $this->assertSame('oauth crm.objects.deals.read', $query['scope']);
+        $this->assertSame(HubSpotConnection::COMPANIES_SCOPE, $query['optional_scope']);
         $this->assertSame(ReceiverWebhook::sharedOAuthCallbackUrl(), $query['redirect_uri']);
         $this->assertSame('the-nonce', $query['state']);
     }

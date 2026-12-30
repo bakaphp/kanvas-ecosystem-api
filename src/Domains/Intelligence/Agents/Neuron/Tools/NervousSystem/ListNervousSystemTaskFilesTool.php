@@ -21,7 +21,7 @@ use Override;
  * A brief that applies to the whole plan is attached once at plan level, so a listing scoped
  * strictly to the task would show an empty list for a file that is right there.
  */
-#[AgentTool(name: 'List Task Files', category: 'nervous_system')]
+#[AgentTool(name: 'List Task Files', category: 'nervous_system', readOnly: true)]
 class ListNervousSystemTaskFilesTool extends Tool implements RequiresSystemAgent
 {
     use HasKanvasContext;

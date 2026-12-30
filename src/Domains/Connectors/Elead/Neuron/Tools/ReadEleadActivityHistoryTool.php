@@ -121,7 +121,7 @@ class ReadEleadActivityHistoryTool extends Tool
             return $lead;
         }
 
-        $timezone = $this->timezone($lead);
+        $timezone = $lead->company->getTimezoneOrUtc();
 
         try {
             [$from, $to] = $this->window($fromDate, $toDate, $timezone);

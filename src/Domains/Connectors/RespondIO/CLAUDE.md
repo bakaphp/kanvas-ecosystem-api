@@ -93,3 +93,53 @@ same defaults as the other WhatsApp providers).
   notification, not a customer conversation).
 - `PushLeadAction` / `PushLeadActivity` push a lead to Respond.io: an external system, so it stays
   an activity.
+
+## Pushing a lead
+
+`create_or_update` answers 200 as soon as Respond.io has **accepted** a contact, not once it exists.
+Until it does, every other call on that contact answers **449** ("in the queue, try again in a few
+minutes"; the docs give no wait time). `Client` throws that as `ContactNotReadyException`, a
+`ValidationException` subclass, so a sender that only knows refusals still treats it as one.
+
+So a 449 anywhere in the push is not a failed push: `PushLeadAction::execute()` hands it to
+`CompleteLeadPushJob`, which runs the push again a minute later and keeps waiting (about half an hour
+in all) before it gives up. That covers the create call too, which answers 449 when a second push
+finds the contact still queued from the first. The job is unique per lead, because two retries at
+once would both see no note sent yet and post every comment twice. Every step is safe to repeat.
+After the contact:
+
+1. **Read the contact, then open the conversation.** The read comes first because it answers 449 while
+   the contact is not ready. An inbox only lists open conversations, so a contact whose conversation was
+   never opened looks as if the lead never arrived to the people working it. A conversation the contact
+   already has open (`status: open`) is left alone: a retry finds the one it opened last time, and
+   Respond.io refuses to open it twice. That refusal used to fail every retry before the stage was set,
+   so contacts came out with an open conversation and no stage. Any other refusal to open is returned as
+   `conversation: "refused: …"` in the run's result, and the push goes on.
+2. **Lifecycle stage.** A contact made through the API has none, and the inbox's stage lists
+   ("New Lead") leave it out. Set to `New Lead` (Respond.io's own default first stage), or the rule's
+   `lifecycle_stage` param, and only when the contact has no stage: a returning customer is not sent
+   back to the start. A stage the workspace does not have is skipped (`lifecycle: null` in the run's
+   result), not a failed push.
+3. **Tags**, the lead's.
+4. **Notes as comments.** The lead's description once (with none, its `message` custom field: a
+   website form posted to a receiver with no template leaves its text there), then the notes-channel
+   messages not sent yet
+   (the latest 10, 1000 characters a comment, at most 3 comments a note; a longer note is cut and ends in
+   `PushLeadAction::TRUNCATION_MARKER`). `RESPONDIO_LAST_PUSHED_NOTE_ID` on the lead is the id
+   of the last one sent, which is what stops a retry or a second push from posting them again.
+5. **First message, only when the rule asks.** The inbox orders conversations by their last
+   **message**, and a comment is not one: a pushed contact with no message sits under every other
+   conversation in "Newest" (checked in a live workspace). With the rule's `first_message_channel_id`
+   param (the id of one of the workspace's email channels; left empty it is off), the lead's
+   `guild_first_message` is emailed through Respond.io once; `RESPONDIO_FIRST_MESSAGE_ID` on the lead
+   is the guard. That message is written by the first-message workflow step, so the push has to run
+   after it: before it the result says `first_message: "not_written_yet"` and a later push sends it.
+   That step writes the message only for a channel with a stage template and sends on every channel
+   it writes for; it has no "write, do not send" for one channel (`disable_sending` stops them all).
+   So with its email template the customer gets the greeting twice, and without it the stored
+   message is the SMS one: a lead with no cell phone then has none and stays `not_written_yet`.
+   A WhatsApp first message would need an approved template and is not built.
+
+A comment we post comes back as `comment.created`. Ours start with `PushLeadAction::COMMENT_PREFIX`,
+and `ProcessCommentAction` drops those; notes that Respond.io filed (any `respondio-*` verb: its
+comments, its call summaries) are never pushed. Take either guard away and every push echoes a note back and forth.

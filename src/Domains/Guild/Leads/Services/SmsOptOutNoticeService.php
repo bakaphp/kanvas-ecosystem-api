@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Services;
 
+use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Models\Message;
@@ -43,6 +44,15 @@ class SmsOptOutNoticeService
         return self::appendTo($body);
     }
 
+    public static function forOutreach(Channel $channel, string $body, bool $firstTouch): string
+    {
+        if (LeadEmailPlaceholders::isAllThereIs($body)) {
+            return $body;
+        }
+
+        return $firstTouch ? self::appendTo($body) : self::appendIfFirstOutbound($channel, $body);
+    }
+
     public static function appendTo(string $body): string
     {
         $body = trim($body);
@@ -52,6 +62,21 @@ class SmsOptOutNoticeService
         }
 
         return $body === '' ? self::NOTICE : $body . "\n\n" . self::NOTICE;
+    }
+
+    /**
+     * The same copy for a channel that carries no clause. An agent closes its SMS with one in its
+     * own words, so the closing lines are matched the way `hasNotice()` matches, not against `NOTICE`.
+     */
+    public static function withoutNotice(string $body): string
+    {
+        $lines = preg_split('/\R/', trim($body));
+
+        while ($lines !== [] && (trim(end($lines)) === '' || self::hasNotice(end($lines)))) {
+            array_pop($lines);
+        }
+
+        return implode("\n", $lines);
     }
 
     public static function hasNotice(string $body): bool

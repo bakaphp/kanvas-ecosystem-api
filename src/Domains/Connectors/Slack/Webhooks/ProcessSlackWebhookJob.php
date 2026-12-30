@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Slack\Webhooks;
 
-use Kanvas\Connectors\Slack\Actions\AgentChannelResponderAction;
+use Kanvas\Connectors\Slack\Actions\AnswerSlackMessagesAction;
 use Kanvas\Connectors\Slack\Actions\CreateMessageFromSlackEventAction;
 use Kanvas\Connectors\Slack\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Slack\Enums\EventTypeEnum;
 use Kanvas\Connectors\Slack\Jobs\BackfillSlackChannelHistoryJob;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\Actions\Chat\AnswerThreadInboxAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\AgentThreadInboxService;
 use Kanvas\Intelligence\Sessions\Actions\CreateSessionAction;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session as SessionDto;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -30,6 +33,9 @@ use Override;
 )]
 class ProcessSlackWebhookJob extends SlackWebhookJob
 {
+    /** People send a thought in two or three lines; this is how long the first one waits for the rest. */
+    private const int SETTLE_SECONDS = 3;
+
     /**
      * Only the events that wake the agent ride the reply queue. Everything else — room chatter, an
      * invite, an edit — is a write, and a busy workspace would otherwise sit in front of answers.
@@ -38,9 +44,9 @@ class ProcessSlackWebhookJob extends SlackWebhookJob
     {
         parent::__construct($webhookRequest);
 
-        if (! $this->isAddressed((array) ($this->webhookRequest->payload['event'] ?? []))) {
-            $this->onQueue('slack-ingest');
-        }
+        $isAddressed = $this->isAddressed((array) ($this->webhookRequest->payload['event'] ?? []));
+
+        $this->onQueue($isAddressed ? 'agent-chat' : 'slack-ingest');
     }
 
     #[Override]
@@ -134,16 +140,37 @@ class ProcessSlackWebhookJob extends SlackWebhookJob
             return ['message' => 'Agent is deactivated, message stored without a reply'];
         }
 
-        return new AgentChannelResponderAction(
-            $channel,
-            $message,
-            $agent,
-            $this->resolveSession(
-                $channel,
-                $message,
-                $agent
-            ),
-        )->execute();
+        return $this->answerInTurn($channel, $message, $agent)
+            ?? ['message' => 'Waiting for the running turn', 'entity' => $message->getId()];
+    }
+
+    /**
+     * @return array<string, mixed>|null null while the message waits for the turn already on its thread
+     */
+    private function answerInTurn(Channel $channel, Message $message, Agent $agent): ?array
+    {
+        $session = $this->resolveSession($channel, $message, $agent);
+        $inbox = new AgentThreadInboxService(
+            AgentChatKernel::threadIdFor($session, $session->entity()),
+            $agent->getId()
+        );
+
+        $inbox->push(
+            implode(':', [
+                $channel->getId(),
+                (string) ($message->message['slack_thread_ts'] ?? ''),
+                $message->users_id,
+            ]),
+            [
+                'message_id' => $message->getId(),
+                'channel_id' => $channel->getId(),
+                'agent_id' => $agent->getId(),
+                'session_id' => $session->getId(),
+            ]
+        );
+
+        return new AnswerThreadInboxAction($this->receiver->app, $inbox, AnswerSlackMessagesAction::class)
+            ->execute(settleSeconds: self::SETTLE_SECONDS);
     }
 
     /**

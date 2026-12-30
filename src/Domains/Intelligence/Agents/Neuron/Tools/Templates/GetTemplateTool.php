@@ -12,7 +12,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'Get Template', category: 'templates')]
+#[AgentTool(name: 'Get Template', category: 'templates', readOnly: true)]
 class GetTemplateTool extends Tool
 {
     use HasKanvasContext;

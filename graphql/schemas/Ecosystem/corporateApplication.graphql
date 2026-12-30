@@ -3,6 +3,10 @@ type CorporateApplicationDecision {
     status: String!
     company_id: ID
     invite_hash: String
+        @deprecated(reason: "Always null: it only travels in the invite email")
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Queries\\Users\\UserInviteQuery@withheldHash"
+        )
     reason: String
     applicant_notified: Boolean
 }

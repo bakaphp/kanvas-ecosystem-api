@@ -17,7 +17,7 @@ use Override;
  * The vocabulary create_company_workflow expects. Without it the model has to guess trigger, entity
  * and activity names out of hundreds of registered activities, and every guess is a failed create.
  */
-#[AgentTool(name: 'List Workflow Options', category: 'workflow')]
+#[AgentTool(name: 'List Workflow Options', category: 'workflow', readOnly: true)]
 class ListWorkflowOptionsTool extends Tool
 {
     use ResolvesWorkflowCatalogForTool;

@@ -23,6 +23,7 @@ class PostProjectMessageAction
     /**
      * @param array<int, array<string, mixed>> $files
      * @param array<string, mixed> $extraPayload
+     * @param list<string> $tags
      */
     public function __construct(
         private readonly Project $project,
@@ -34,6 +35,8 @@ class PostProjectMessageAction
         private readonly bool $fromIa = false,
         private readonly ?int $parentMessageId = null,
         private readonly ?Channel $channel = null,
+        private readonly array $tags = [],
+        private readonly ?string $slug = null,
     ) {
     }
 
@@ -58,7 +61,9 @@ class PostProjectMessageAction
             files: $this->files,
             parentId: $this->parentMessageId,
             runWorkflow: false,
+            tags: $this->tags,
             messageTypeName: $this->verb,
+            slug: $this->slug,
         )->execute();
     }
 

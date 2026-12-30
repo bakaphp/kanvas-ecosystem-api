@@ -9,7 +9,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use NeuronAI\Tools\Tool;
 
-#[AgentTool(name: 'List Sales Apps', category: 'crm')]
+#[AgentTool(name: 'List Sales Apps', category: 'crm', readOnly: true)]
 class ListSalesAppsTool extends Tool
 {
     use HasKanvasContext;

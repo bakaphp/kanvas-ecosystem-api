@@ -22,7 +22,7 @@ use Override;
  * entity (lead/order/…). Deliberately entity-scoped: an agent can tell you what someone did on the
  * record you're both looking at, not surveil their whole activity across the company.
  */
-#[AgentTool(name: 'Read User Activity', category: 'ecosystem')]
+#[AgentTool(name: 'Read User Activity', category: 'ecosystem', readOnly: true)]
 class ReadUserActivityTool extends Tool
 {
     use TrackByInputs;

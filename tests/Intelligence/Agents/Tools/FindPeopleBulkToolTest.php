@@ -105,6 +105,50 @@ final class FindPeopleBulkToolTest extends TestCase
         $this->assertSame(2, $match['matched_tokens']);
     }
 
+    /**
+     * Two contacts for one person, the older with only an email: asked for one match, the agent must
+     * get the one it can call.
+     */
+    public function test_a_tie_puts_the_person_with_a_phone_first(): void
+    {
+        $emailOnly = $this->makePerson('Maximo' . $this->tag, 'Castro' . $this->tag);
+        $emailOnly->addEmail('maximo-' . uniqid() . '@x.test');
+        $withPhone = $this->makePerson('Maximo' . $this->tag, 'Castro' . $this->tag);
+        $withPhone->addPhone('8095550177');
+
+        $result = $this->tool()->__invoke(
+            names: 'Maximo' . $this->tag . ' Castro' . $this->tag,
+            max_matches_per_name: 1,
+        );
+
+        $this->assertSame((int) $withPhone->getId(), $result['results'][0]['matches'][0]['person_id']);
+        $this->assertNotNull($result['results'][0]['matches'][0]['phone']);
+    }
+
+    public function test_a_tie_without_phones_puts_the_latest_updated_first(): void
+    {
+        $older = $this->makePerson('Maximo' . $this->tag, 'Castro' . $this->tag);
+        $newer = $this->makePerson('Maximo' . $this->tag, 'Castro' . $this->tag);
+        $older->forceFill(['updated_at' => now()->subDays(2)])->saveQuietly();
+        $newer->forceFill(['updated_at' => now()->subDay()])->saveQuietly();
+
+        $result = $this->tool()->__invoke(names: 'Maximo' . $this->tag . ' Castro' . $this->tag);
+
+        $ids = array_column($result['results'][0]['matches'], 'person_id');
+        $this->assertSame([(int) $newer->getId(), (int) $older->getId()], $ids);
+    }
+
+    public function test_a_better_match_still_wins_over_a_phone(): void
+    {
+        $exact = $this->makePerson('Maximo' . $this->tag, 'Castro' . $this->tag);
+        $partial = $this->makePerson('Maximo' . $this->tag, 'Other' . $this->tag);
+        $partial->addPhone('8095550178');
+
+        $result = $this->tool()->__invoke(names: 'Maximo' . $this->tag . ' Castro' . $this->tag);
+
+        $this->assertSame((int) $exact->getId(), $result['results'][0]['matches'][0]['person_id']);
+    }
+
     public function test_does_not_leak_people_from_another_company(): void
     {
         $otherCompany = Companies::factory()->create();

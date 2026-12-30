@@ -320,4 +320,40 @@ class TaskListCrudTest extends TestCase
             ],
         ]);
     }
+
+    public function testFindTaskListItemByIdAndSortByWeight(): void
+    {
+        $taskListResponse = $this->graphQL('
+            mutation($input: TaskListInput!) {
+                createTaskList(input: $input) { id }
+            }
+        ', ['input' => ['name' => 'Task List ' . fake()->word()]])->assertSuccessful();
+
+        $companyAction = $this->createCompanyAction();
+
+        $itemId = $this->graphQL('
+            mutation($input: TaskListItemInput!) {
+                createTaskListItem(input: $input) { id }
+            }
+        ', ['input' => [
+            'task_list_id' => $taskListResponse->json('data.createTaskList.id'),
+            'name' => 'Task Item ' . fake()->word(),
+            'companies_action_id' => $companyAction['id'],
+            'weight' => 1.0,
+        ]])->assertSuccessful()->json('data.createTaskListItem.id');
+
+        $this->graphQL('
+            query($where: QueryTaskListItemsWhereWhereConditions, $orderBy: [QueryTaskListItemsOrderByOrderByClause!]) {
+                taskListItems(where: $where, orderBy: $orderBy, first: 1) {
+                    data { id }
+                }
+            }
+        ', [
+            'where' => ['column' => 'ID', 'operator' => 'EQ', 'value' => $itemId],
+            'orderBy' => [['column' => 'WEIGHT', 'order' => 'ASC']],
+        ])
+        ->assertSuccessful()
+        ->assertJsonMissingPath('errors')
+        ->assertJsonPath('data.taskListItems.data.0.id', (string) $itemId);
+    }
 }

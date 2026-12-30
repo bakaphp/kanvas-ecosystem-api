@@ -15,7 +15,7 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-#[AgentTool(name: 'Query Expense Report', category: 'accounting')]
+#[AgentTool(name: 'Query Expense Report', category: 'accounting', readOnly: true)]
 class QueryExpenseReportTool extends Tool
 {
     use HasKanvasContext;

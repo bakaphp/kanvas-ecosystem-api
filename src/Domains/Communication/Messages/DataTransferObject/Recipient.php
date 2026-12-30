@@ -34,6 +34,15 @@ final readonly class Recipient
         return new self($people, $address);
     }
 
+    /**
+     * Someone who is no person on record, such as a colleague on their own phone: there is no
+     * contact to derive the address from and no consent record to read.
+     */
+    public static function atAddress(?string $address): self
+    {
+        return new self(null, $address);
+    }
+
     public function addressOn(ChannelTypeEnum $channel): ?string
     {
         if ($this->address !== null) {

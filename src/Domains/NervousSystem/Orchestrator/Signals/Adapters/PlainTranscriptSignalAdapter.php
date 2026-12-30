@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Orchestrator\Signals\Adapters;
 
+use Baka\Contracts\CompanyInterface;
 use Kanvas\NervousSystem\Orchestrator\Signals\Concerns\AcceptsUnsignedRequests;
 use Kanvas\NervousSystem\Orchestrator\Signals\Concerns\NormalizesTranscriptCues;
 use Kanvas\NervousSystem\Orchestrator\Signals\Contracts\SignalSourceAdapter;
@@ -24,7 +25,7 @@ final class PlainTranscriptSignalAdapter implements SignalSourceAdapter
     use NormalizesTranscriptCues;
 
     #[Override]
-    public function parse(array $payload): InboundSignal
+    public function parse(array $payload, ?CompanyInterface $company = null): InboundSignal
     {
         $body = (string) ($payload['transcript'] ?? '');
         $cues = $this->cues($body);

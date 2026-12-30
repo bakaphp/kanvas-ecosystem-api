@@ -48,7 +48,7 @@ class DiscountManagementMutation
             name: $request['input']['name'],
             description: $request['input']['description'],
             discount_type_id: (int) $request['input']['discount_type_id'],
-            value: (float) $request['input']['value'],
+            value: isset($request['input']['value']) ? (float) $request['input']['value'] : null,
             is_percentage: $request['input']['is_percentage'] ?? false,
             min_order_value: isset($request['input']['min_order_value']) ? (float) $request['input']['min_order_value'] : null,
             max_discount_amount: isset($request['input']['max_discount_amount']) ? (float) $request['input']['max_discount_amount'] : null,
@@ -58,7 +58,8 @@ class DiscountManagementMutation
             is_active: $request['input']['is_active'] ?? true,
             usage_limit: isset($request['input']['usage_limit']) ? (int) $request['input']['usage_limit'] : null,
             is_one_per_customer: $request['input']['is_one_per_customer'] ?? false,
-            conditions: $conditions
+            conditions: $conditions,
+            free_shipping_rule_id: $this->freeShippingRuleId($request['input'], null)
         );
 
         return new CreateDiscountAction($app, $company, $data)->execute();
@@ -91,11 +92,14 @@ class DiscountManagementMutation
             );
         }
 
+        $typeId = (int) ($request['input']['discount_type_id'] ?? $discount->discount_type_id);
+        $keptValue = $typeId === (int) $discount->discount_type_id ? $discount->value : null;
+
         $data = new DiscountData(
             name: $request['input']['name'] ?? $discount->name,
             description: $request['input']['description'] ?? ($discount->description ?: Optional::create()),
-            discount_type_id: isset($request['input']['discount_type_id']) ? (int) $request['input']['discount_type_id'] : $discount->discount_type_id,
-            value: isset($request['input']['value']) ? (float) $request['input']['value'] : $discount->value,
+            discount_type_id: $typeId,
+            value: isset($request['input']['value']) ? (float) $request['input']['value'] : $keptValue,
             is_percentage: $request['input']['is_percentage'] ?? $discount->is_percentage,
             min_order_value: isset($request['input']['min_order_value']) ? (float) $request['input']['min_order_value'] : $discount->min_order_value,
             max_discount_amount: isset($request['input']['max_discount_amount']) ? (float) $request['input']['max_discount_amount'] : $discount->max_discount_amount,
@@ -105,10 +109,20 @@ class DiscountManagementMutation
             is_active: $request['input']['is_active'] ?? $discount->is_active,
             usage_limit: isset($request['input']['usage_limit']) ? (int) $request['input']['usage_limit'] : $discount->usage_limit,
             is_one_per_customer: $request['input']['is_one_per_customer'] ?? $discount->is_one_per_customer,
-            conditions: $conditions
+            conditions: $conditions,
+            free_shipping_rule_id: $this->freeShippingRuleId($request['input'], $discount->free_shipping_rule_id)
         );
 
         return new UpdateDiscountAction($discount, $data)->execute();
+    }
+
+    private function freeShippingRuleId(array $input, ?int $current): ?int
+    {
+        if (! array_key_exists('free_shipping_rule_id', $input)) {
+            return $current;
+        }
+
+        return $input['free_shipping_rule_id'] === null ? null : (int) $input['free_shipping_rule_id'];
     }
 
     /**

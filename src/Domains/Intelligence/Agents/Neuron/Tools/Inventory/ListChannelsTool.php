@@ -16,7 +16,7 @@ use Override;
  * Makes the channel_id set_variant_channel_price accepts discoverable, and surfaces which channel is
  * the default published one — the only channel the cart reads a price from.
  */
-#[AgentTool(name: 'List Channels', category: 'inventory')]
+#[AgentTool(name: 'List Channels', category: 'inventory', readOnly: true)]
 class ListChannelsTool extends Tool
 {
     use HasKanvasContext;

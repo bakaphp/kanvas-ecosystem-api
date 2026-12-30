@@ -19,6 +19,7 @@ use Kanvas\Connectors\EchoPay\DataTransferObject\PaymentCaptureInput;
 use Kanvas\Connectors\EchoPay\DataTransferObject\PaymentDetail;
 use Kanvas\Connectors\EchoPay\Enums\ConfigurationEnum;
 use Kanvas\Connectors\EchoPay\Enums\CustomFieldEnum;
+use Kanvas\Connectors\EchoPay\Enums\DominicanProvinceEnum;
 use Kanvas\Connectors\EchoPay\Enums\PaymentStatusEnum as EnumsPaymentStatusEnum;
 use Kanvas\Connectors\EchoPay\Exceptions\EchoPayException;
 use Kanvas\Connectors\EchoPay\Services\EchoPayService;
@@ -72,7 +73,10 @@ class PortalPaymentProcessor
             phone: $payment->paymentMethod->getMetadata('phone'),
             email: $payment->user->email,
             postalCode: $payment->paymentMethod->getMetadata('zip_code'),
-            administrativeArea: $payment->paymentMethod->getMetadata('state'),
+            administrativeArea: DominicanProvinceEnum::billingStateFor(
+                $payment->paymentMethod->getMetadata('state'),
+                $payment->paymentMethod->getMetadata('country')
+            ),
         );
     }
 

@@ -110,7 +110,8 @@ class PullNetSuiteInvoiceAction
 
     /**
      * Every NetSuite line becomes one Scribe line at the rate NetSuite charged (not the item's base
-     * price). A line without a quantity (a discount or charge item) is one unit of its amount.
+     * price). A line without a quantity (a discount or charge item) is one unit of its amount. The
+     * header-level discount and shipping become lines of their own so the lines add up to NetSuite's total.
      *
      * @return list<InvoiceLineData>
      */
@@ -129,6 +130,17 @@ class PullNetSuiteInvoiceAction
                 sku: $barcode,
                 sort_order: $index,
                 tax_amount_native: (float) ($item->taxAmount ?? 0),
+            );
+        }
+
+        // NetSuite reports discountTotal negative; abs() so either sign lands as a credit.
+        $discount = abs((float) ($netsuiteInvoice->discountTotal ?? 0));
+        if ($discount > 0) {
+            $lines[] = new InvoiceLineData(
+                description: Str::trimToNull($netsuiteInvoice->discountItem->name ?? null) ?? 'Discount',
+                quantity: 1.0,
+                unit_price_native: -$discount,
+                sort_order: count($lines),
             );
         }
 

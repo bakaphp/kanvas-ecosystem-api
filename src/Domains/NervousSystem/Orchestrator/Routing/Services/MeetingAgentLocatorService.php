@@ -60,10 +60,6 @@ class MeetingAgentLocatorService
      */
     private function live(Apps $app, Companies $company): Builder
     {
-        return Agent::query()
-            ->fromApp($app)
-            ->fromCompany($company)
-            ->notDeleted()
-            ->where('is_active', true);
+        return Agent::query()->servingCompany($app, $company);
     }
 }

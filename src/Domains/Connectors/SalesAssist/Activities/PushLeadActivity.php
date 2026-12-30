@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Baka\Contracts\AppInterface;
+use Baka\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\DriveCentric\Actions\PushLeadAction;
 use Kanvas\Connectors\DriveCentric\Enums\ConfigurationEnum;
@@ -55,6 +56,16 @@ class PushLeadActivity extends KanvasActivity
                 $result = [];
                 if ($isDriveCentric) {
                     $connectedCRM = 'DriveCentric';
+
+                    // DriveCentric refuses a deal whose customer lacks either name, with a 400.
+                    $people = $lead->people;
+                    if (Str::trimToNull($people?->firstname) === null || Str::trimToNull($people?->lastname) === null) {
+                        return $this->failWorkflow([
+                            'error' => 'DriveCentric needs the customer\'s first and last name.',
+                            'crm' => $connectedCRM,
+                        ]);
+                    }
+
                     $result = new PushLeadAction($lead)->execute();
                 } elseif ($isReynolds) {
                     $connectedCRM = 'Reynolds';

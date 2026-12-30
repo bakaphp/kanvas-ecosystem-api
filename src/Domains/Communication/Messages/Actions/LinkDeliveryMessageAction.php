@@ -33,6 +33,8 @@ final class LinkDeliveryMessageAction
         $delivery->forceFill(['message_id' => $this->message->getId()])->saveOrFail();
 
         new RecordDeliveryOnMessageAction($delivery)->execute();
+        new RememberConversationUsedAction($delivery)->execute($this->message);
+        new RecordFirstAnswerAction($delivery)->execute($this->message);
 
         return $delivery;
     }

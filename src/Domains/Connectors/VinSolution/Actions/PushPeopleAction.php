@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Actions;
 
 use GuzzleHttp\Exception\ClientException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
@@ -18,6 +19,8 @@ use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
 use Kanvas\Guild\Customers\Models\Address as PeopleAddress;
 use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ConsentGuard;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 
 class PushPeopleAction
 {
@@ -25,10 +28,15 @@ class PushPeopleAction
 
     protected ClientCredential $vinCredential;
 
+    /**
+     * A lead's push hands in its own credential: a co-buyer's person can belong to a user with no
+     * VinSolution id, and asking for user 0 is a 404.
+     */
     public function __construct(
-        protected People $people
+        protected People $people,
+        ?ClientCredential $vinCredential = null,
     ) {
-        $this->vinCredential = ClientCredential::get(
+        $this->vinCredential = $vinCredential ?? ClientCredential::get(
             $this->people->company,
             $this->people->user,
             $this->people->app
@@ -64,12 +72,6 @@ class PushPeopleAction
             $contactPhone = $this->preparePhones($this->people, ! $exist);
             $contactAddress = $this->prepareAddresses($this->people);
 
-            // Determine opt-out preferences
-            $hasEmailOptOut = $this->people->getEmails()->contains(fn ($email) => $email->is_opt_out === 1);
-            $hasPhoneOptOut = $this->people->getPhones()
-                ->merge($this->people->getCellPhones())
-                ->contains(fn ($phone) => $phone->is_opt_out === 1);
-
             if (! $exist) {
                 // Create new contact
                 $contact = [
@@ -80,8 +82,7 @@ class PushPeopleAction
                         'Emails' => $contactEmail,
                         'Phones' => $contactPhone,
                         'Addresses' => $contactAddress,
-                        'DoNotEmail' => $hasEmailOptOut,
-                        'DoNotCall' => $hasPhoneOptOut,
+                        ...$this->customerWideOptOuts($this->people),
                     ],
                     'LeadInformation' => [
                         'CurrentSalesRepUserId' => $this->vinCredential->user->id ?? 0,
@@ -104,16 +105,13 @@ class PushPeopleAction
                     $contact->id
                 );
 
-                // Update again if contact information is empty
-                if (empty($contact->information)) {
+                // A create does not take text opt-outs, so those need an update too.
+                if (empty($contact->information) || $this->phonesOptedOut($this->people)->isNotEmpty()) {
                     $contact = $this->updateContact(
                         $contactEmail,
                         $contactPhone,
                         $contactAddress,
-                        (int) $this->people->get($contactId),
-                        $this->people,
-                        $hasEmailOptOut,
-                        $hasPhoneOptOut
+                        $this->people
                     );
                 }
             } else {
@@ -122,10 +120,7 @@ class PushPeopleAction
                     $contactEmail,
                     $contactPhone,
                     $contactAddress,
-                    (int) $this->people->get($contactId),
-                    $this->people,
-                    $hasEmailOptOut,
-                    $hasPhoneOptOut
+                    $this->people
                 );
             }
 
@@ -314,16 +309,77 @@ class PushPeopleAction
     }
 
     /**
+     * A stopped number is a text opt-out on that number, unless a rep opted it back in there: then it is
+     * reopened here instead. The customer-wide flags are only ever set here, never cleared: the dealer may
+     * be the one who set them.
+     */
+    protected function applyOptOuts(Contact $contact, People $people): void
+    {
+        $consent = $this->consent($people);
+
+        foreach ($people->getAllPhones() as $phone) {
+            $number = (string) $phone->value;
+            $closedThere = $contact->isClosedToTexts($number);
+
+            // Calls and texts are one opt-out here, so the number stays closed here until both are open there.
+            if ($contact->isDoNotCall() && $consent->reopenedThere($number, false, $closedThere)) {
+                continue;
+            }
+
+            if ($consent->settleForPush($number, false, $closedThere)) {
+                $contact->optOutOfTexts($number);
+            } elseif ($closedThere) {
+                $contact->optInToTexts($number);
+            }
+        }
+
+        // Only the emails it lists: the flag says nothing about one it does not have.
+        if (($contact->information['DoNotEmail'] ?? null) === false) {
+            foreach ($contact->information['Emails'] ?? [] as $email) {
+                $consent->settleForPush((string) ($email['EmailAddress'] ?? ''), true, closedThere: false);
+            }
+        }
+
+        $contact->information = [
+            ...$contact->information,
+            ...array_filter($this->customerWideOptOuts($people)),
+        ];
+    }
+
+    /**
+     * VinSolutions keeps these for the whole customer and a pull closes every address under them, so one
+     * stopped address is not enough to set either.
+     *
+     * @return array{DoNotCall: bool, DoNotEmail: bool}
+     */
+    private function customerWideOptOuts(People $people): array
+    {
+        $doNotContact = ConsentGuard::isDoNotContact($people);
+        $emails = $people->getEmails();
+
+        return [
+            'DoNotCall' => $doNotContact,
+            'DoNotEmail' => $doNotContact
+                || ($emails->isNotEmpty() && $emails->every(fn (CustomerContact $email): bool => $email->isOptedOut())),
+        ];
+    }
+
+    /**
+     * @return Collection<int, CustomerContact>
+     */
+    private function phonesOptedOut(People $people): Collection
+    {
+        return $people->getAllPhones()->filter(fn (CustomerContact $phone): bool => $phone->isOptedOut());
+    }
+
+    /**
      * Update Contact.
      */
     protected function updateContact(
         array $emails,
         array $phone,
         array $address,
-        int $contactId,
-        People $people,
-        bool $hasEmailOptOut = false,
-        bool $hasPhoneOptOut = false
+        People $people
     ): Contact {
         $vinContactService = new ContactService(
             $this->vinCredential,
@@ -336,9 +392,9 @@ class PushPeopleAction
         $contact->emails = $emails;
         $contact->phones = $phone;
 
-        // Set opt-out preferences from people contacts
-        $contact->information['DoNotEmail'] = $hasEmailOptOut;
-        $contact->information['DoNotCall'] = $hasPhoneOptOut;
+        $marksThere = $contact->consentMarks();
+        $this->applyOptOuts($contact, $people);
+        $marksPushed = $contact->consentMarks();
 
         if (! empty($address)) {
             $contact->addresses = $this->alignAddressIds($address, $contact->addresses);
@@ -356,6 +412,21 @@ class PushPeopleAction
             $contact->personalInformation = $creditAppInfo['personalInformation'];
         }
 
-        return $contact->update($this->vinCredential->dealer, $this->vinCredential->user);
+        $updated = $contact->update($this->vinCredential->dealer, $this->vinCredential->user);
+
+        // Read back, never assumed: an opt-out VinSolutions did not take would later read as a rep's opt-in.
+        $this->consent($people)->remember(
+            $marksPushed,
+            CrmConsentService::holds($marksPushed, $marksThere)
+                ? $marksThere
+                : rescue(fn (): array => $vinContactService->getContactByPeople($people)->consentMarks())
+        );
+
+        return $updated;
+    }
+
+    private function consent(People $people): CrmConsentService
+    {
+        return new CrmConsentService($people, CustomFieldEnum::CONSENT_LAST_READ->value);
     }
 }

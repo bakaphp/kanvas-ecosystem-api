@@ -18,9 +18,12 @@ class AgentReplyNotification extends Notification
         protected Agent $agent,
         ?Users $fromUser = null,
     ) {
+        // A global agent has no company of its own; its reply is still filed under one.
+        $this->company = $this->agent->company ?? $reply->company;
+
         parent::__construct($reply, [
             'app' => $reply->app,
-            'company' => $this->agent->company,
+            'company' => $this->company,
             'fromUser' => $fromUser,
         ]);
 
@@ -32,9 +35,9 @@ class AgentReplyNotification extends Notification
             'agent_id' => (int) $this->agent->getId(),
             'session_id' => (string) ($this->reply->getMessage()['session_id'] ?? ''),
             'agent_name' => $this->agent->name,
-            'company' => $this->agent->company->name,
-            'company_id' => $this->agent->companies_id,
-            'company_uuid' => $this->agent->company->uuid,
+            'company' => $this->company->name,
+            'company_id' => $this->company->getId(),
+            'company_uuid' => $this->company->uuid,
         ]);
 
         $this->channels = ['push', 'expo'];
@@ -57,9 +60,9 @@ class AgentReplyNotification extends Notification
                 'message_id' => (int) $this->reply->getId(),
                 'agent_id' => (int) $this->agent->getId(),
                 'agent_name' => $this->agent->name,
-                'company' => $this->agent->company->name,
-                'company_id' => $this->agent->companies_id,
-                'company_uuid' => $this->agent->company->uuid,
+                'company' => $this->company->name,
+                'company_id' => $this->company->getId(),
+                'company_uuid' => $this->company->uuid,
             ],
         ], JSON_THROW_ON_ERROR);
     }

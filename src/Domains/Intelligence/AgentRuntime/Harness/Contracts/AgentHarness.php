@@ -30,6 +30,9 @@ interface AgentHarness
      */
     public function steer(AgentTaskSession $session, string $message): void;
 
+    /** Moves the open session to the model on the row; its history and workspace stay. */
+    public function switchModel(AgentTaskSession $session): void;
+
     /** Queued behind the turn in flight — for a supervisor's question, not an instruction. */
     public function ask(AgentTaskSession $session, string $message): void;
 

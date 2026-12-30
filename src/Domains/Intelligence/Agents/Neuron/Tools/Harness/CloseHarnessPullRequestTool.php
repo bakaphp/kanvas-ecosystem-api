@@ -94,6 +94,14 @@ class CloseHarnessPullRequestTool extends Tool implements RequiresSystemAgent
             );
         }
 
+        if ($session->isOnAdoptedPullRequest()) {
+            return $this->denied(
+                'Someone else opened this pull request, so closing it is their call.',
+                ['job_id' => $job_id, 'pull_request' => $url],
+                guidance: 'Nothing was changed. Say why you would close it and leave it to them.'
+            );
+        }
+
         $resolved = $this->resolveCodingRepository($this->agent, $session->repo_slug);
 
         if (! $resolved instanceof ResolvedCodingRepository) {

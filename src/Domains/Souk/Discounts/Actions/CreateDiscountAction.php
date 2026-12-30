@@ -23,7 +23,11 @@ class CreateDiscountAction
 
     public function execute(): Discount
     {
-        $isCredit = $this->isAutoAppliedCredit();
+        $type = DiscountType::getById($this->data->discount_type_id);
+        $this->data = $this->data->forType($type);
+        $isCredit = $type->isAutoAppliedCredit();
+
+        new AssertDiscountFreeShippingRuleAction($this->app, $this->company, $this->data)->execute();
 
         if ($isCredit && $this->data->value <= 0) {
             throw new ValidationException('A credit must be greater than zero');
@@ -63,6 +67,7 @@ class CreateDiscountAction
             'is_active' => $this->data->is_active,
             'usage_limit' => $this->data->usage_limit ?? null,
             'is_one_per_customer' => $this->data->is_one_per_customer,
+            'free_shipping_rule_id' => $this->data->free_shipping_rule_id,
         ];
     }
 
@@ -78,10 +83,5 @@ class CreateDiscountAction
             'min_order_value' => null,
             'max_discount_amount' => null,
         ];
-    }
-
-    protected function isAutoAppliedCredit(): bool
-    {
-        return DiscountType::getById($this->data->discount_type_id)->isAutoAppliedCredit();
     }
 }

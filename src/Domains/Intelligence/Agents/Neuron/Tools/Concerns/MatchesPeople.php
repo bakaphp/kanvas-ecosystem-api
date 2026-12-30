@@ -14,6 +14,7 @@ use Kanvas\Guild\Customers\Search\PeopleCandidateSourceResolver;
 use Kanvas\Guild\Customers\Search\PeopleContactLookup;
 use Kanvas\Guild\Search\MatchesBulkNameTerms;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ExtractsPersonContacts;
+use Kanvas\Intelligence\Agents\Support\TeamMemberFlags;
 
 /**
  * The one matching pass behind both find_people_bulk and the people_match export. They have to share
@@ -55,6 +56,7 @@ trait MatchesPeople
         $queries = $this->distinctQueries($values, $matchBy);
         $names = array_filter($queries, fn (array $query): bool => $query['kind'] === PeopleMatchByEnum::NAME);
         $nameLimit = $maxNames ?? static::BULK_MAX_TERMS;
+        $teamMembers = new TeamMemberFlags($app);
 
         $byName = $this->matchPeopleByName(
             $app,
@@ -62,6 +64,7 @@ trait MatchesPeople
             implode("\n", array_map(fn (array $query): string => $this->asOneTerm($query['query']), $names)),
             $maxMatches,
             $nameLimit,
+            $teamMembers,
         );
         $nameMatches = [];
 
@@ -74,7 +77,7 @@ trait MatchesPeople
             $company,
             $this->normalizedOfKind($queries, PeopleMatchByEnum::EMAIL),
             $this->normalizedOfKind($queries, PeopleMatchByEnum::PHONE),
-            fn (People $person): array => $this->presentMatchedPerson($person, $company),
+            fn (People $person): array => $this->presentMatchedPerson($person, $company, $teamMembers),
             $maxMatches,
         );
 
@@ -164,6 +167,7 @@ trait MatchesPeople
         string $names,
         int $maxMatches,
         int $maxTerms,
+        TeamMemberFlags $teamMembers,
     ): array {
         $merged = [
             'searched' => 0,
@@ -180,9 +184,10 @@ trait MatchesPeople
                 $this->fetchPeopleCandidates($app, $company, $terms),
                 $maxMatches,
                 fn (People $person, int $score): array => [
-                    ...$this->presentMatchedPerson($person, $company),
+                    ...$this->presentMatchedPerson($person, $company, $teamMembers),
                     'matched_tokens' => $score,
                 ],
+                tieBreak: $this->reachableFirst(...),
             );
 
             $merged['searched'] += $batch['searched'];
@@ -195,10 +200,24 @@ trait MatchesPeople
     }
 
     /**
+     * Between two people who match a name equally well, the one with a phone comes first, then the
+     * one updated last: a duplicate contact with only an email must not hide the one an agent can
+     * call when it asks for a single match.
+     */
+    private function reachableFirst(People $a, People $b): int
+    {
+        return ($this->primaryPhone($b) !== null) <=> ($this->primaryPhone($a) !== null)
+            ?: ($b->updated_at?->getTimestamp() ?? 0) <=> ($a->updated_at?->getTimestamp() ?? 0);
+    }
+
+    /**
      * @return array<string, mixed>
      */
-    private function presentMatchedPerson(People $person, Companies|CompanyScope $company): array
-    {
+    private function presentMatchedPerson(
+        People $person,
+        Companies|CompanyScope $company,
+        TeamMemberFlags $teamMembers,
+    ): array {
         return [
             'person_id' => $person->getId(),
             'name' => $person->getName(),
@@ -206,6 +225,7 @@ trait MatchesPeople
             'phone' => $this->primaryPhone($person),
             'organization' => $person->organizations->first()?->name,
             ...($company instanceof CompanyScope ? $company->tenantLabelFor((int) $person->companies_id) : []),
+            ...$teamMembers->for($person),
         ];
     }
 

@@ -57,13 +57,16 @@ trait MatchesBulkNameTerms
      * @param list<array{query: string, tokens: list<string>}> $terms
      * @param list<array{record: mixed, tokens: list<string>}> $candidates
      * @param callable(mixed, int): array<string, mixed> $present
+     * @param (callable(mixed, mixed): int)|null $tieBreak orders candidates with the same score, before
+     *        `$maxMatches` cuts the list; without it they keep the order they were fetched in
      * @return array{searched: int, matched: int, not_found: list<string>, results: list<array<string, mixed>>}
      */
     protected function assembleBulkResults(
         array $terms,
         array $candidates,
         int $maxMatches,
-        callable $present
+        callable $present,
+        ?callable $tieBreak = null
     ): array {
         $results = [];
         $notFound = [];
@@ -81,7 +84,11 @@ trait MatchesBulkNameTerms
                 }
             }
 
-            usort($scored, fn (array $a, array $b): int => $b['score'] <=> $a['score']);
+            usort(
+                $scored,
+                fn (array $a, array $b): int => ($b['score'] <=> $a['score'])
+                    ?: ($tieBreak === null ? 0 : $tieBreak($a['record'], $b['record']))
+            );
 
             $matches = array_map(
                 fn (array $row): array => $present($row['record'], $row['score']),

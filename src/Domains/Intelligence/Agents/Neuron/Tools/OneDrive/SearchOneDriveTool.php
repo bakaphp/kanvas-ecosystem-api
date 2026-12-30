@@ -12,7 +12,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'Search OneDrive', category: 'productivity')]
+#[AgentTool(name: 'Search OneDrive', category: 'productivity', readOnly: true)]
 class SearchOneDriveTool extends Tool
 {
     use CallsOneDrive;

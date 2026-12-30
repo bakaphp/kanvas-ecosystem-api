@@ -73,7 +73,7 @@ class CreateCreditScoreFromMessageActivity extends CreateCreditScoreFromLeadActi
                 $parentMessage = $this->createParentMessage($creditApplicant, $lead, $app, $message);
                 $childMessage = $this->createChildMessage($creditApplicant, $lead, $app, $message, $parentMessage);
 
-                $this->distributeMessages($lead, $app, $parentMessage, $childMessage);
+                $this->distributeMessages($lead, $parentMessage, $childMessage);
                 $this->createEngagements($lead, $app, $parentMessage, $childMessage, $message);
 
                 return [

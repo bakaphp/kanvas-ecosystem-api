@@ -290,6 +290,106 @@ final class BuildLeadLinkedFieldsActionTest extends TestCase
         $this->assertSame('Floor mats', $fields['prefill.we-owe-1']);
     }
 
+    public function testTheCrmsCarReplacesAVehicleTypedForAnotherCar(): void
+    {
+        $lead = $this->makeLead();
+        $lead->set('actions_pdf_custom_form', [
+            'lead.vehicle-info.vin' => '1HGCM82633A000001',
+            'lead.vehicle-info.stk_number' => 'OLD-1',
+            'lead.vehicle-info.year' => 2025,
+            'lead.vehicle-info.odometer' => '5,045',
+            'lead.sold-vehicle.stk_number' => 'SOLD-1',
+            'prefill.we-owe-1' => 'Floor mats',
+        ]);
+
+        $this->travel(5)->seconds();
+        $lead->set(LinkedFieldsSource::SIGN_DOCS_FIELD, [
+            'lead.vehicle-info.vin' => '1HGCM82633A000001',
+            'lead.vehicle-info.stk_number' => 'OLD-1',
+        ]);
+
+        $this->travel(5)->seconds();
+        $lead->set(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value, [
+            'vin' => '1HGCM82633A000002',
+            'year' => 2026,
+            'make' => 'Honda',
+            'model' => 'Accord',
+            'stockNumber' => 'NEW-2',
+            'isNew' => true,
+            'mileage' => 11,
+        ]);
+
+        $fields = new BuildLeadLinkedFieldsAction($lead)->execute();
+
+        $this->assertSame('NEW-2', $fields['lead.vehicle-info.stk_number']);
+        $this->assertSame('1HGCM82633A000002', $fields['lead.vehicle-info.vin']);
+        $this->assertSame(2026, $fields['lead.vehicle-info.year']);
+        $this->assertSame('11', $fields['lead.vehicle-info.odometer']);
+        $this->assertSame(
+            'SOLD-1',
+            $fields['lead.sold-vehicle.stk_number'],
+            'the sold vehicle is not tied to the vehicle of interest'
+        );
+        $this->assertSame('Floor mats', $fields['prefill.we-owe-1']);
+    }
+
+    public function testValuesTypedForTheSameCarStillWin(): void
+    {
+        $lead = $this->makeLead();
+        $lead->set(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value, [
+            'vin' => '1HGCM82633A000002',
+            'year' => 2026,
+            'stockNumber' => 'NEW-2',
+        ]);
+        $lead->set('actions_pdf_custom_form', [
+            'lead.vehicle-info.vin' => ' 1hgcm82633a000002 ',
+            'lead.vehicle-info.stk_number' => 'TYPED-2',
+        ]);
+
+        $fields = new BuildLeadLinkedFieldsAction($lead)->execute();
+
+        $this->assertSame('TYPED-2', $fields['lead.vehicle-info.stk_number']);
+    }
+
+    public function testAPlaceholderVinInTheCrmDoesNotReplaceTheTypedVehicle(): void
+    {
+        $lead = $this->makeLead();
+        $lead->set(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value, [
+            'vin' => 'Not Available',
+            'stockNumber' => 'NEW-2',
+        ]);
+        $lead->set('actions_pdf_custom_form', [
+            'lead.vehicle-info.vin' => '1HGCM82633A000001',
+            'lead.vehicle-info.stk_number' => 'TYPED-1',
+        ]);
+
+        $fields = new BuildLeadLinkedFieldsAction($lead)->execute();
+
+        $this->assertSame('TYPED-1', $fields['lead.vehicle-info.stk_number']);
+    }
+
+    public function testTheCrmsTradeInReplacesATradeInTypedForAnotherCar(): void
+    {
+        $lead = $this->makeLead();
+        $lead->set('actions_pdf_custom_form', [
+            'lead.trade-in.vin' => '2T1BURHE0JC000001',
+            'lead.trade-in.model' => 'Corolla',
+            'lead.trade-in.tag_number' => 'TAG1',
+        ]);
+        $lead->set(LeadCustomFieldEnum::TRADE_IN->value, [
+            'vin' => '2T1BURHE0JC000002',
+            'year' => 2020,
+            'make' => 'Toyota',
+            'model' => 'Camry',
+        ]);
+
+        $fields = new BuildLeadLinkedFieldsAction($lead)->execute();
+
+        $this->assertSame('2T1BURHE0JC000002', $fields['lead.trade-in.vin']);
+        $this->assertSame('Camry', $fields['lead.trade-in.model']);
+        $this->assertNull($fields['lead.trade-in.tag_number'], 'the old car\'s tag is not carried to the new one');
+    }
+
     private function saveLegacyEditorCopy(Lead $lead, array $fields): void
     {
         AppsCustomFields::create([

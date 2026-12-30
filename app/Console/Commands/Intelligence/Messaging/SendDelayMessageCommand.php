@@ -22,14 +22,13 @@ use Kanvas\Connectors\Elead\Entities\SalesActivities;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Actions\PushNoteToLeadAction;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as EnumsCustomFieldEnum;
+use Kanvas\Event\Events\Services\ResourceAppointmentService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
-use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Services\DailyReportService;
-use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -70,7 +69,8 @@ class SendDelayMessageCommand extends Command
             $this->newLine();
             $this->info('Processing company: ' . $company->name);
 
-            $delayMinutes = $company->get(CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value) ?? 60;
+            $delayMinutes = $company->get(CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value)
+                ?? CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL_DEFAULT;
             $messages = $this->getLockedFirstMessages($app, $company, $delayMinutes);
 
             foreach ($messages as $message) {
@@ -153,10 +153,23 @@ class SendDelayMessageCommand extends Command
         }
 
         if ($this->hasBeenContactedBySalesAgent($lead, $company)) {
-            $message->setUnlock();
-            $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
-            $lead->set(AgentReachOutConfigEnum::REASON->value, 'contacted_by_salesperson_before_delay');
-            $this->info('Lead ID ' . $lead->getId() . ' has already been contacted by sales agent. Skipping.');
+            $crmIdMissing = ! $lead->hasBeenContacted() && $this->isMissingOpportunityId($lead, $company);
+            $this->drop(
+                $message,
+                $lead,
+                $crmIdMissing ? 'crm_id_missing' : 'contacted_by_salesperson_before_delay'
+            );
+            $this->info('Lead ID ' . $lead->getId() . ($crmIdMissing
+                ? ' cannot be checked in the CRM. Skipping.'
+                : ' has already been contacted by sales agent. Skipping.'));
+
+            return;
+        }
+
+        $reasonNotToSend = $message->hasTag(['first-message']) ? $this->reasonNotToSend($lead, $company) : null;
+        if ($reasonNotToSend !== null) {
+            $this->drop($message, $lead, $reasonNotToSend);
+            $this->info('Lead ID ' . $lead->getId() . ' no longer needs a first message: ' . $reasonNotToSend);
 
             return;
         }
@@ -178,16 +191,42 @@ class SendDelayMessageCommand extends Command
         $this->sendDelayedMessage($lead, $message, $messageContent);
     }
 
+    private function drop(Message $message, Lead $lead, string $reason): void
+    {
+        $message->setUnlock();
+        $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
+        $lead->set(AgentReachOutConfigEnum::REASON->value, $reason);
+    }
+
+    /**
+     * What happened on the lead while its first message was held. The text and the email of one first
+     * message are held apart: the one that left first does not stop the other, and neither does the
+     * CRM, which says contacted because of it.
+     */
+    private function reasonNotToSend(Lead $lead, Companies $company): ?string
+    {
+        $answer = (array) $lead->get(LeadsEnumsConfigurationEnum::FIRST_ANSWER->value);
+
+        $answeredWith = $answer !== [] ? Message::query()->find((int) ($answer['message_id'] ?? 0)) : null;
+        $isOurFirstMessage = $answeredWith?->hasTag(['first-message']) ?? false;
+
+        return match (true) {
+            ! $isOurFirstMessage && ($answer !== [] || $lead->isConnectedOnCrm()) => 'answered_before_delay',
+            ResourceAppointmentService::upcoming($lead, $company->getTimezoneOrUtc())->isNotEmpty()
+                => 'appointment_booked_before_delay',
+            default => null,
+        };
+    }
+
     protected function hasBeenContactedBySalesAgent(Lead $lead, Companies $company): bool
     {
         $hasBeenContacted = $lead->hasBeenContacted();
-        $isElead = $company->get(CustomFieldEnum::COMPANY->value) !== null;
 
-        if (! $isElead) {
+        if (! $this->isElead($company)) {
             return $hasBeenContacted;
         }
 
-        if (empty($lead->get(CustomFieldEnum::OPPORTUNITY_ID->value))) {
+        if ($this->isMissingOpportunityId($lead, $company)) {
             $this->info('Lead ID ' . $lead->getId() . ' does not have an Opportunity ID. Skipping.');
 
             return true;
@@ -204,6 +243,16 @@ class SendDelayMessageCommand extends Command
 
             return $hasBeenContacted;
         }
+    }
+
+    private function isElead(Companies $company): bool
+    {
+        return $company->get(CustomFieldEnum::COMPANY->value) !== null;
+    }
+
+    private function isMissingOpportunityId(Lead $lead, Companies $company): bool
+    {
+        return $this->isElead($company) && empty($lead->get(CustomFieldEnum::OPPORTUNITY_ID->value));
     }
 
     protected function sendCrmDelayNote(
@@ -278,51 +327,22 @@ class SendDelayMessageCommand extends Command
                 $lead->set(AgentReachOutConfigEnum::SENT_AT->value, $message->created_at);
                 $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SENT);
             }
-            $this->setPreferredChannel($lead, $message, $communicationChannel);
 
             $message->fireWorkflow(
                 WorkflowEnum::CREATED->value,
                 true,
                 ['app' => $message->app]
             );
+            // A refused send (no address, opted out) is reported in the response, not thrown.
+            if (($providerResponse['success'] ?? true) !== false) {
+                $message->announceOnChannels();
+            }
 
             $this->info('Sent delayed message for Lead ID ' . $lead->getId() . ' for message ID ' . $message->getId());
 
             DailyReportService::track($lead->app, $lead->company, 'ai_delayed_message_sent');
         } catch (Exception $e) {
             $this->error('Error sending message for Lead ID ' . $lead->getId() . ': ' . $e->getMessage());
-        }
-    }
-
-    protected function setPreferredChannel(
-        Lead $lead,
-        Message $message,
-        string $communicationChannel
-    ): void {
-        // if (! $lead->get(LeadsEnumsConfigurationEnum::PREFERRED_CHANNEL->value)) {
-        //     $lead->set(LeadsEnumsConfigurationEnum::PREFERRED_CHANNEL->value, $communicationChannel);
-        // }
-
-        // if ($lead->get(LeadsEnumsConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)) {
-        //     return;
-        // }
-
-        $communicationChannelNumber = $message->message['chat_jid'] ?? null;
-        if (! $communicationChannelNumber) {
-            return;
-        }
-
-        $channelSlug = SessionChannelService::createChannelSlug($communicationChannel, $communicationChannelNumber);
-        $existingChannel = Channel::fromApp($lead->app)
-            ->fromCompany($lead->company)
-            ->where('slug', $channelSlug)
-            ->first();
-
-        if ($existingChannel) {
-            $lead->set(
-                LeadsEnumsConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value,
-                $existingChannel->uuid
-            );
         }
     }
 

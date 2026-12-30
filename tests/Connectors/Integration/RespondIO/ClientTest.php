@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\RespondIO\Client;
 use Kanvas\Connectors\RespondIO\Enums\ConfigurationEnum;
+use Kanvas\Connectors\RespondIO\Exceptions\ContactNotReadyException;
 use Kanvas\Exceptions\ValidationException;
 use Tests\TestCase;
 
@@ -49,6 +50,20 @@ final class ClientTest extends TestCase
         }
 
         $this->assertLessThan(5, microtime(true) - $startedAt);
+    }
+
+    /**
+     * 449 is Respond.io still creating the contact: callers wait for it instead of treating it as a refusal.
+     */
+    public function testAContactStillBeingCreatedIsToldApartFromARefusal(): void
+    {
+        $company = Companies::factory()->create();
+        $company->set(ConfigurationEnum::BEARER_TOKEN->value, 'token-for-449');
+        Http::fake(['api.respond.io/*' => Http::response(['code' => 449, 'message' => 'in the queue'], 449)]);
+
+        $this->expectException(ContactNotReadyException::class);
+
+        new Client(app(Apps::class), $company)->updateConversationStatus('phone:+18095550100', 'open');
     }
 
     public function testAcceptsNumericTokenDecodedAsInt(): void

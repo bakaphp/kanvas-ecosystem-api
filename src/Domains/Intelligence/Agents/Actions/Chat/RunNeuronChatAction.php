@@ -12,10 +12,9 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
-use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
+use Kanvas\Intelligence\Agents\DataTransferObject\InboundPrompt;
 use Kanvas\Intelligence\Agents\Exceptions\AgentModelUnavailableException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplyCutOffException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
@@ -27,24 +26,24 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
+use Kanvas\Intelligence\Agents\Neuron\Middleware\ReadsThreadInboxMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\Streaming\AgentChatStreamAdapter;
 use Kanvas\Intelligence\Agents\Services\AgentTurnCancellationService;
 use Kanvas\Intelligence\Agents\Services\AgentTurnTimingService;
 use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
-use Kanvas\Intelligence\Agents\Services\AttachmentBudgetService;
-use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
-use Kanvas\Intelligence\Agents\Services\AttachmentFetchService;
 use Kanvas\Intelligence\Agents\Services\LlmHttpRetryService;
 use Kanvas\Intelligence\Agents\Services\NeuronResponderProviderFallback;
+use Kanvas\Intelligence\Agents\Services\RunningTurnInboxService;
+use Kanvas\Intelligence\Agents\Services\TurnMessageService;
 use Kanvas\Intelligence\Agents\Services\UnbackedRecordClaimsService;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Agent\Agent as NeuronAgent;
 use NeuronAI\Agent\AgentState;
+use NeuronAI\Agent\Nodes\ChatNode;
 use NeuronAI\Chat\Messages\AssistantMessage;
-use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Chat\Messages\ToolCallMessage;
 use NeuronAI\Chat\Messages\ToolResultMessage;
@@ -74,7 +73,7 @@ class RunNeuronChatAction
     private const int DEAD_LEASE_RECOVERY_SECONDS = 300;
 
     /** Claude and Gemini name it `max_tokens`, the OpenAI-shaped providers `length`. */
-    private const array OUTPUT_LIMIT_STOP_REASONS = [
+    public const array OUTPUT_LIMIT_STOP_REASONS = [
         'max_tokens',
         'length',
     ];
@@ -96,6 +95,8 @@ class RunNeuronChatAction
     private bool $endedOnFallback = false;
 
     private AgentTurnTimingService $timing;
+
+    private TurnMessageService $messages;
 
     /** @var list<string> */
     private array $executedToolCalls = [];
@@ -123,6 +124,8 @@ class RunNeuronChatAction
          * the persisted reply and its broadcast stay the record.
          */
         protected readonly ?Closure $streamTo = null,
+        protected readonly bool $yieldsToRunningTurn = false,
+        protected readonly ?RunningTurnInboxService $inbox = null,
     ) {
     }
 
@@ -137,7 +140,7 @@ class RunNeuronChatAction
         }
 
         if ($this->handler instanceof BehavesAsKanvasAgent) {
-            $this->handler->setTurnId(Str::uuid()->toString());
+            $this->handler->setTurnId(Str::uuid()->toString(), $this->message);
         }
 
         // Agents whose chatHistory already records each turn (ConversationMessageStore) must not also
@@ -146,11 +149,15 @@ class RunNeuronChatAction
         $selfRecords = $this->handler instanceof BehavesAsKanvasAgent
             && $this->handler->persistsTurnsToConversationStore();
 
-        $allowStructuredText = ! $this->handler instanceof ConversesWithCustomer;
-        $budget = new AttachmentBudgetService();
+        $this->messages = new TurnMessageService($this->agent, $this->handler);
 
-        // A stop that arrives after the turn ends must not cancel the next one, so the flag is cleared
-        // on every exit; the thread is the key the cancel mutation and the middleware share.
+        if ($this->inbox !== null && $this->handler instanceof BehavesAsKanvasAgent) {
+            $this->handler->addMiddleware(
+                ChatNode::class,
+                new ReadsThreadInboxMiddleware($this->inbox, $this->messages)
+            );
+        }
+
         $threadId = $this->handler instanceof BehavesAsKanvasAgent ? $this->handler->getThreadId() : null;
 
         $this->timing = new AgentTurnTimingService();
@@ -158,11 +165,18 @@ class RunNeuronChatAction
             $this->handler->subscribe(ObservabilityEvent::class, $this->timing);
         }
 
+        $gaveWay = false;
+
         try {
-            return $this->runTurn($sessionId, $selfRecords, $allowStructuredText, $budget);
+            return $this->runTurn($sessionId, $selfRecords);
+        } catch (RunInFlightException $e) {
+            $gaveWay = $this->yieldsToRunningTurn;
+
+            throw $e;
         } finally {
-            if ($threadId !== null) {
-                AgentTurnCancellationService::clear($threadId);
+            // A stop on the thread is meant for the run this turn gave way to.
+            if ($threadId !== null && ! $gaveWay) {
+                new AgentTurnCancellationService($threadId, $this->agent->getId())->clear();
             }
 
             $this->timing->logIfSlow($this->agent, $this->threadWaitMs(), [
@@ -173,45 +187,9 @@ class RunNeuronChatAction
         }
     }
 
-    private function runTurn(
-        string $sessionId,
-        bool $selfRecords,
-        bool $allowStructuredText,
-        AttachmentBudgetService $budget
-    ): string {
-        $userMessage = $this->openTurn($this->message);
-        foreach ($this->media as $attachment) {
-            $binary = AttachmentFetchService::fetch($attachment);
-
-            if ($binary === null) {
-                $userMessage->addContent(
-                    new TextContent(AttachmentFetchService::unavailableNote($attachment))
-                );
-
-                continue;
-            }
-
-            $mimeType = FilesystemServices::detectMimeTypeFromBytes($binary);
-
-            if ($this->handler instanceof BehavesAsKanvasAgent && $this->needsTranscript($this->handler, $mimeType)) {
-                if ($budget->admits($attachment, strlen($binary))) {
-                    $userMessage->addContent(new TextContent($this->voiceNoteText($this->handler, $binary, $mimeType)));
-                }
-
-                continue;
-            }
-
-            $block = AttachmentDescriptionService::contentBlockFor($binary, $mimeType, allowStructuredText: $allowStructuredText);
-            if ($block !== null && $budget->admitsBlock($attachment, $block)) {
-                $userMessage->addContent($block);
-            }
-        }
-
-        $overBudget = $budget->skippedNote();
-        if ($overBudget !== null) {
-            $userMessage->addContent(new TextContent($overBudget));
-        }
-
+    private function runTurn(string $sessionId, bool $selfRecords): string
+    {
+        $userMessage = $this->messages->build($this->message, $this->media);
         $toolCalls = [];
         $toolResults = [];
         $usage = [];
@@ -245,7 +223,7 @@ class RunNeuronChatAction
             // The person stopped it: no fallback, no report, no turn logged. The message row is kept
             // for the transcript but leaves the model's window, so the resend is answered alone.
             if ($this->handler instanceof BehavesAsKanvasAgent) {
-                $this->handler->discardTurn($userMessage);
+                $this->handler->discardTurn(...$this->messages->built());
             }
 
             Log::info('Neuron chat turn cancelled on request', [
@@ -256,6 +234,11 @@ class RunNeuronChatAction
 
             throw $e;
         } catch (Throwable $e) {
+            // Not a failed turn: the caller keeps the message and runs it once the thread is free.
+            if ($this->yieldsToRunningTurn && $e instanceof RunInFlightException) {
+                throw $e;
+            }
+
             $fallback = $this->humanizedFallback($e);
 
             // Logged on both paths: report() only captures Issues, and a rethrown failure is reported
@@ -282,7 +265,7 @@ class RunNeuronChatAction
                     userId: $this->user->getId(),
                     sessionId: $sessionId,
                     agentClass: get_class($this->handler),
-                    userMessage: $this->message,
+                    userMessage: $this->textAnswered(),
                     assistantResponse: $this->fallbackOnFailure ? $fallback : '',
                     agentId: $this->agent->getId(),
                     participant: KanvasConversationStore::participantFor($this->session, $this->user, $this->agent),
@@ -366,7 +349,7 @@ class RunNeuronChatAction
                 userId: $this->user->getId(),
                 sessionId: $sessionId,
                 agentClass: get_class($this->handler),
-                userMessage: $this->message,
+                userMessage: $this->textAnswered(),
                 assistantResponse: ChatHelper::extractTextFromResponse($content),
                 agentId: $this->agent->getId(),
                 toolCalls: $toolCalls,
@@ -384,6 +367,12 @@ class RunNeuronChatAction
         $this->timing->mark('channel-backfilled');
 
         return $content;
+    }
+
+    /** What the turn answers, with everything the person added while it ran. */
+    private function textAnswered(): string
+    {
+        return $this->inbox?->answered(new InboundPrompt($this->message))->text ?? $this->message;
     }
 
     /**
@@ -426,6 +415,10 @@ class RunNeuronChatAction
             try {
                 return $this->recoverOrStart($userMessage);
             } catch (RunInFlightException $e) {
+                if ($this->yieldsToRunningTurn) {
+                    throw $e;
+                }
+
                 $limit = $this->leaseEndsWithin($e, self::DEAD_LEASE_RECOVERY_SECONDS)
                     ? self::THREAD_BUSY_WAIT_SECONDS + self::DEAD_LEASE_RECOVERY_SECONDS
                     : self::THREAD_BUSY_WAIT_SECONDS;
@@ -549,16 +542,6 @@ class RunNeuronChatAction
     }
 
     /**
-     * Every user turn this action sends is built here, so each goes out the way its store replays it.
-     */
-    private function openTurn(string $text): UserMessage
-    {
-        return $this->handler instanceof BehavesAsKanvasAgent
-            ? $this->handler->openTurn($text)
-            : new UserMessage($text);
-    }
-
-    /**
      * @param list<string> $unbacked
      */
     private function correctionFor(array $unbacked, ?string $stateClaim): ?UserMessage
@@ -566,10 +549,10 @@ class RunNeuronChatAction
         $claims = new UnbackedRecordClaimsService();
 
         return match (true) {
-            $unbacked !== [] => $this->openTurn(
+            $unbacked !== [] => $this->messages->open(
                 $claims->correction($unbacked, hasAttachment: $this->media !== [])
             ),
-            $stateClaim !== null => $this->openTurn($claims->stateClaimCorrection($stateClaim)),
+            $stateClaim !== null => $this->messages->open($claims->stateClaimCorrection($stateClaim)),
             default => null,
         };
     }
@@ -696,9 +679,15 @@ class RunNeuronChatAction
 
         // Any tool can trip the run budget, not just the people lookups — a reporting tool looping on an
         // empty date range hits it too (KANVAS-ECOSYSTEM-682).
+        // Named: what ran out may be a screenshot in the middle of a desktop task, not a lookup.
         if ($e instanceof ToolRunsExceededException) {
-            return 'I kept retrying the same lookup without getting anywhere. Could you narrow it down for me — '
-                . 'an exact name, email, or date range — and ask again?';
+            $tool = preg_match('/^Tool (\S+) has been executed too many times/', $e->getMessage(), $match) === 1
+                ? $match[1]
+                : null;
+
+            return ($tool !== null ? 'I used ' . $tool . ' as many times as one turn allows' : 'I hit the limit of '
+                . 'how many times one turn may use a tool') . ', so I stopped before finishing. Ask me to carry on '
+                . 'and I will continue from where I am; if it was a search, an exact name, email or date range helps.';
         }
 
         // Asking again in the same words is cut at the same place; a smaller ask or a file is what fits.
@@ -831,25 +820,6 @@ class RunNeuronChatAction
         foreach ($channel->messages()->get() as $message) {
             $histories->recordOnLeadAndPerson($message, $lead, $this->user);
         }
-    }
-
-    /**
-     * A voice note on a model that cannot listen is sent as words instead of bytes: the block would
-     * be dropped on the floor and the agent would answer a customer it never heard.
-     */
-    private function needsTranscript(BehavesAsKanvasAgent $handler, string $mimeType): bool
-    {
-        return AttachmentDescriptionService::nativeKind($mimeType) === 'audio'
-            && ! AttachmentDescriptionService::providerHearsAudio($handler->getProvider());
-    }
-
-    private function voiceNoteText(BehavesAsKanvasAgent $handler, string $binary, string $mimeType): string
-    {
-        $transcript = AttachmentDescriptionService::forHandler($handler, $this->agent)->transcribeAudio($binary, $mimeType);
-
-        return $transcript === ''
-            ? 'The customer sent a voice note that could not be transcribed. Say you could not listen to it and ask them to type it.'
-            : 'The customer sent a voice note. Transcript: ' . $transcript;
     }
 
     /**

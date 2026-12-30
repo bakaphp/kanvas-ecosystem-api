@@ -7,10 +7,8 @@ namespace App\Console\Commands\Connectors\HubSpot;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Connectors\HubSpot\Enums\SyncStateEnum;
 use Kanvas\Connectors\HubSpot\Jobs\ReconcileHubSpotConnectionJob;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnections;
-use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 
 class ReconcileHubSpotCommand extends Command
 {
@@ -22,10 +20,7 @@ class ReconcileHubSpotCommand extends Command
 
     public function handle(): int
     {
-        $connections = HubSpotConnections::all()
-            ->filter(fn (IntegrationsCompany $row): bool => $row->getSyncState() === SyncStateEnum::SYNCED->value);
-
-        foreach ($connections as $connection) {
+        foreach (HubSpotConnections::synced() as $connection) {
             $app = Apps::getById((int) $connection->apps_id);
             $this->overwriteAppService($app);
 

@@ -24,7 +24,7 @@ use Kanvas\Users\Models\Users;
  */
 class LeadChannelService
 {
-    private const SLUG_PREFIX = 'lead-channel-';
+    public const string SLUG_PREFIX = 'lead-channel-';
 
     public function findOrCreateForLead(
         Lead $lead,
@@ -61,22 +61,11 @@ class LeadChannelService
         $channel = $this->findOrCreateForLead($lead, $app, $company, $user);
         $owner = $this->resolveOwnerUser($lead, $company, $user);
 
-        $alreadyInChannel = $channel->messages()
-            ->where('messages.id', $message->getId())
-            ->exists();
-
-        if (! $alreadyInChannel) {
-            $channel->messages()->attach($message->getId(), [
-                'users_id' => $message->users_id ?? $owner->getId(),
-                'created_at' => now(),
-                'updated_at' => now(),
-                'is_deleted' => 0,
-            ]);
-        }
+        $attached = $channel->attachMessage($message, (int) ($message->users_id ?? $owner->getId()));
 
         $message->addEntity($lead);
 
-        return $alreadyInChannel ? null : $channel;
+        return $attached ? $channel : null;
     }
 
     /**

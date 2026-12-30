@@ -4,15 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\DriveCentric\Actions;
 
-use Baka\Support\Url;
-use Kanvas\ActionEngine\Engagements\Repositories\EngagementRepository;
 use Kanvas\Connectors\DriveCentric\Enums\CustomFieldEnums;
 use Kanvas\Connectors\DriveCentric\Services\LeadService;
 use Kanvas\Connectors\SalesAssist\Services\MessageNoteService;
-use Kanvas\Connectors\SalesAssist\Services\MessageNotificationTextService;
 use Kanvas\Guild\Leads\Models\Lead as LeadModel;
 use Kanvas\Social\Messages\Models\Message;
-use Throwable;
 
 class AddCommentToDealAction
 {
@@ -37,46 +33,11 @@ class AddCommentToDealAction
         $dealData = $this->leadService->formatLeadForDriveCentric($this->lead);
 
         if ($comment instanceof Message) {
-            $comment = $this->getNote($comment);
+            $comment = new MessageNoteService($comment)->crmNote($this->lead, engagementFromParent: true);
         }
 
         $dealData['comments'] = $comment;
 
         return $this->leadService->upsertDeal($dealData);
-    }
-
-    protected function getNote(Message $message): ?string
-    {
-        $messageData = $message->getMessage();
-        $linkPreview = '';
-
-        try {
-            $linkPreview = Url::getShortUrl($messageData['link'] ?? '', $this->lead->app, company: $this->lead->company);
-        } catch (Throwable $e) {
-            $linkPreview = $messageData['link'] ?? '';
-        }
-
-        $messageNote = new MessageNoteService($message);
-        $newLink = $messageNote->generateFileLinks();
-        if ($newLink !== null && $newLink !== '') {
-            $linkPreview = $newLink;
-        }
-
-        try {
-            $parentEngagement = $message->parent ? $message->parent->getEngagement() : $message->getEngagement();
-            $currentEngagement = EngagementRepository::findEngagementForLeadAndEntity(
-                $this->lead,
-                $messageData['verb'],
-                $messageData['status'],
-                $parentEngagement->entity_uuid
-            );
-        } catch (Throwable $e) {
-            return null;
-        }
-
-        $engagementMessage = new MessageNotificationTextService($currentEngagement ?: $parentEngagement);
-        $note = $engagementMessage->cardText() . ' ' . $linkPreview;
-
-        return $note;
     }
 }

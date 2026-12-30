@@ -16,6 +16,7 @@ class PurchaseOrderLine extends Data
         public readonly ?int $inventory_variant_id = null,
         public readonly ?int $expense_account_id = null,
         public readonly ?int $subaccount_id = null,
+        public readonly ?int $sales_order_line_id = null,
     ) {
     }
 

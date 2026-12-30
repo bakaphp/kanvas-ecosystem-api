@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
@@ -52,14 +53,19 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
 
     /**
      * Build the formatted note with agent/customer prefix and channel info.
+     *
+     * A `notes` message is what a rep types on a lead or on a person: the customer never writes
+     * one, so it carries its author whatever `from_me` says.
      */
     protected function buildFormattedNote(Message $message, string $note, bool $fromAgent): string
     {
         $verb = $message->messageType?->verb;
         $isNote = strtolower((string) $verb) === 'note';
+        $isRepNote = $verb === LeadMessageTypeEnum::NOTES->value;
         $fromWho = match (true) {
             $isNote => 'Agent Note',
-            $fromAgent => '(' . ucfirst($this->resolveDeliveryChannel($message, $verb)) . ') ' . $this->agentDisplayName($message),
+            $fromAgent || $isRepNote => '(' . ucfirst($this->resolveDeliveryChannel($message, $verb)) . ') '
+                . $this->agentDisplayName($message),
             default => 'Customer',
         };
 
@@ -142,7 +148,9 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
                     ]);
                 }
 
-                $note = $message->message['content'] ?? '';
+                // Not contentText(): with no text it returns the raw JSON, which would be filed as the note.
+                $body = $message->message;
+                $note = is_string($body) ? $body : ($body['content'] ?? '');
 
                 if (empty($note)) {
                     return $this->failWorkflow([

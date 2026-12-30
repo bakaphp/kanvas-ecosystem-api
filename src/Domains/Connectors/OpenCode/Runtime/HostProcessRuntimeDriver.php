@@ -14,6 +14,7 @@ use Kanvas\Connectors\OpenCode\Services\CodingHostToolsService;
 use Kanvas\Connectors\OpenCode\Services\CodingModelResolver;
 use Kanvas\Connectors\OpenCode\Services\CodingRuntimeVersionService;
 use Kanvas\Connectors\OpenCode\Services\CodingWorkspaceService;
+use Kanvas\Connectors\OpenCode\Services\HostRuntimeArtifactsService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\RuntimeHandle;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
@@ -116,7 +117,7 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
     #[Override]
     public function prewarm(AppInterface $app, SshClient $client): string
     {
-        $root = CodingWorkspaceService::rootFor($app);
+        $root = CodingWorkspaceService::rootFor($this->machine);
         $version = CodingRuntimeVersionService::upstreamVersion();
         $binary = CodingRuntimeVersionService::hostBinary($root, $version);
         $staging = $root . '/tmp/opencode-' . $version;
@@ -153,7 +154,8 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
     {
         $identity = $this->identity($client);
         $version = CodingRuntimeVersionService::upstreamVersion();
-        $binary = CodingRuntimeVersionService::hostBinary(CodingWorkspaceService::rootFor($app), $version);
+        $root = CodingWorkspaceService::rootFor($this->machine);
+        $binary = CodingRuntimeVersionService::hostBinary($root, $version);
         $problems = [];
 
         $arch = trim($client->exec('uname -m', 30));
@@ -173,7 +175,7 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
 
         // Non-interactive SSH has no Homebrew on its PATH, so the check names the one the job will run with.
         $missing = trim($client->exec(
-            'PATH=' . self::PATH . '; for t in git node npm curl unzip shasum; do command -v $t >/dev/null 2>&1 || printf \'%s \' $t; done',
+            'PATH=' . escapeshellarg($this->path($root)) . '; for t in git node npm curl unzip shasum; do command -v $t >/dev/null 2>&1 || printf \'%s \' $t; done',
             30
         ));
 
@@ -187,7 +189,6 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
         }
 
         if ($this->advertisesAppStoreConnect()) {
-            $root = CodingWorkspaceService::rootFor($app);
             $problems = [...$problems, ...$this->appStoreConnectProblems($client, $root, $identity['user'])];
         }
 
@@ -274,7 +275,7 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
     public function housekeep(AppInterface $app, SshClient $client): array
     {
         $output = $client->exec(
-            'find ' . escapeshellarg(CodingWorkspaceService::rootFor($app) . '/agents') . ' -path \'*/log/opencode.*.log\' -size +50M -print'
+            'find ' . escapeshellarg(CodingWorkspaceService::rootFor($this->machine) . '/agents') . ' -path \'*/log/opencode.*.log\' -size +50M -print'
             . ' -exec sh -c \': > "$1"\' _ {} \; 2>/dev/null',
             120
         );
@@ -444,7 +445,7 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
         $app = $agent->app;
         $handle = $this->handleFor($agent);
         $plist = $this->plistPath($client, $handle);
-        $root = CodingWorkspaceService::rootFor($app);
+        $root = CodingWorkspaceService::rootFor($this->machine);
         $agentDir = $root . '/agents/' . $agent->getId();
         $worktreeRoot = $agentDir . '/worktrees';
         $version = CodingRuntimeVersionService::upstreamVersion();
@@ -470,6 +471,8 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
                 attempts: 1
             )
         ) {
+            $this->linkDockerSettings($client, $worktreeRoot);
+
             return $this->handle(
                 $handle,
                 $storedPort,
@@ -486,6 +489,7 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
             . ' ' . escapeshellarg($agentDir . '/tmp'),
             30
         );
+        $this->linkDockerSettings($client, $worktreeRoot);
 
         if (! $this->succeeds($client, 'test -x ' . escapeshellarg($binary))) {
             throw new ValidationException(
@@ -505,6 +509,7 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
             'port' => $port,
             'worktreeRoot' => $worktreeRoot,
             'agentDir' => $agentDir,
+            'path' => $this->path($root),
             'user' => $identity['user'],
             'password' => $password,
             'envVar' => $resolver->envVar(),
@@ -557,6 +562,17 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
             $password,
             $worktreeRoot
         );
+    }
+
+    /**
+     * Docker finds its compose plugin and the engine to talk to under `$HOME`, which is the agent's own folder here.
+     */
+    private function linkDockerSettings(SshClient $client, string $worktreeRoot): void
+    {
+        $settings = escapeshellarg($this->identity($client)['home'] . '/.docker');
+        $link = escapeshellarg($worktreeRoot . '/.home/.docker');
+
+        $client->exec('[ ! -d ' . $settings . ' ] || [ -e ' . $link . ' ] || ln -s ' . $settings . ' ' . $link, 30);
     }
 
     /**
@@ -654,7 +670,15 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
     }
 
     /**
-     * @param array{handle: string, binary: string, port: int, worktreeRoot: string, agentDir: string, user: string, password: string, envVar: string, apiKey: string, version: string, fingerprint: string} $args
+     * The node kanvas-agent installs comes first; a Mac set up by hand still finds Homebrew's.
+     */
+    private function path(string $root): string
+    {
+        return HostRuntimeArtifactsService::nodeBin($root) . ':' . self::PATH;
+    }
+
+    /**
+     * @param array{handle: string, binary: string, port: int, worktreeRoot: string, agentDir: string, path: string, user: string, password: string, envVar: string, apiKey: string, version: string, fingerprint: string} $args
      */
     private function plist(array $args): string
     {
@@ -678,7 +702,7 @@ class HostProcessRuntimeDriver extends AbstractCodingRuntimeDriver
             '    <key>EnvironmentVariables</key>',
             '    <dict>',
             '        <key>HOME</key><string>' . $x($args['worktreeRoot']) . '/.home</string>',
-            '        <key>PATH</key><string>' . self::PATH . '</string>',
+            '        <key>PATH</key><string>' . $x($args['path']) . '</string>',
             '        <key>LANG</key><string>en_US.UTF-8</string>',
             '        <key>USER</key><string>' . $x($args['user']) . '</string>',
             '        <key>LOGNAME</key><string>' . $x($args['user']) . '</string>',

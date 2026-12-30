@@ -6,20 +6,20 @@ namespace Tests\Intelligence\NervousSystem;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
 use Kanvas\Intelligence\Agents\Services\AgentTurnResponse;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
+use Kanvas\NervousSystem\Project\Actions\ReportStoppedMentionsAction;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Models\UsersAssociatedApps;
-use ReflectionMethod;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
@@ -137,6 +137,8 @@ final class AgentConversationBudgetTest extends TestCase
      */
     public function testTheStopNoticeCallsTheLastHumanWhoSpokeNotTheChannelOwner(): void
     {
+        // The mention emails that person, from a template CI does not seed.
+        Notification::fake();
         [$plan, $agent] = $this->boardWithAgent();
         $channel = $plan->socialChannels()->first();
         $handle = $this->giveHandle(static::$cachedUser);
@@ -144,10 +146,9 @@ final class AgentConversationBudgetTest extends TestCase
         $this->humanComment($channel, 'Any update?');
         $this->comment($plan, 'Working on it.', $agent->user);
 
-        $called = new ReflectionMethod(RespondToMentionJob::class, 'callForAHuman')
-            ->invoke(new RespondToMentionJob($agent, $channel->messages()->first()), $channel);
+        $notice = $this->stopNotice($channel, $agent);
 
-        $this->assertSame('@' . $handle, $called);
+        $this->assertStringStartsWith('@' . $handle . ' ', $notice);
     }
 
     /** No person has spoken, so there is nobody to call — better silent than a mention that sends nothing. */
@@ -158,10 +159,18 @@ final class AgentConversationBudgetTest extends TestCase
 
         $this->comment($plan, 'Working on it.', $agent->user);
 
-        $called = new ReflectionMethod(RespondToMentionJob::class, 'callForAHuman')
-            ->invoke(new RespondToMentionJob($agent, $channel->messages()->first()), $channel);
+        $notice = $this->stopNotice($channel, $agent);
 
-        $this->assertSame('', $called);
+        $this->assertStringStartsWith($agent->name . ' and I', $notice);
+    }
+
+    private function stopNotice(Channel $channel, Agent $agent): string
+    {
+        $last = $channel->messages()->orderByDesc('messages.id')->first();
+
+        $this->assertTrue(new ReportStoppedMentionsAction($channel, $last, [$agent])->execute());
+
+        return $channel->messages()->orderByDesc('messages.id')->first()->contentText();
     }
 
     private function giveHandle(Users $user): string

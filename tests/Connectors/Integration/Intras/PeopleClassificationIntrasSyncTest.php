@@ -97,9 +97,34 @@ final class PeopleClassificationIntrasSyncTest extends TestCase
             ->pluck('pcf.value', 'cf.name')
             ->all();
 
-        $this->assertSame('GERENTE', $values[FieldEnum::LEVEL->value]);
+        $this->assertSame('NIVEL 2', $values[FieldEnum::LEVEL->value]);
         $this->assertSame('FINANZAS', $values[FieldEnum::AREA->value]);
         $this->assertSame(55, (int) $sipgo->table('participants')->where('id', self::PARTICIPANT_ID)->value('participants_levels_id'));
+    }
+
+    public function test_a_cleared_classification_clears_the_sipgo_fields(): void
+    {
+        new SetupPeopleClassificationInIntrasAction(app(Apps::class))->execute();
+        $people = $this->classifiedPeople();
+        new PushToIntrasAction($people, ParticipantMapper::classificationChanges($people))->execute();
+
+        $people->del(FieldEnum::LEVEL->value);
+        $people->del(FieldEnum::AREA->value);
+        new PushToIntrasAction($people, ParticipantMapper::classificationChanges($people))->execute();
+
+        $values = $this->sipgo()->table('participants_custom_fields as pcf')
+            ->join(
+                'custom_fields as cf',
+                'cf.id',
+                '=',
+                'pcf.custom_fields_id',
+            )
+            ->where('pcf.participants_id', self::PARTICIPANT_ID)
+            ->pluck('pcf.value', 'cf.name')
+            ->all();
+
+        $this->assertSame('', $values[FieldEnum::LEVEL->value]);
+        $this->assertSame('', $values[FieldEnum::AREA->value]);
     }
 
     public function test_activity_skips_a_person_waiting_on_review_or_not_linked_to_sipgo(): void
@@ -171,7 +196,7 @@ final class PeopleClassificationIntrasSyncTest extends TestCase
             ->create(['firstname' => 'Ana', 'lastname' => 'Pérez']);
 
         $people->set(CustomFieldEnum::INTRAS_PARTICIPANT_ID->value, self::PARTICIPANT_ID);
-        $people->set(FieldEnum::LEVEL->value, 'GERENTE');
+        $people->set(FieldEnum::LEVEL->value, 'NIVEL 2');
         $people->set(FieldEnum::AREA->value, 'FINANZAS');
         $people->set(FieldEnum::SOURCE->value, SourceEnum::AI->value);
 

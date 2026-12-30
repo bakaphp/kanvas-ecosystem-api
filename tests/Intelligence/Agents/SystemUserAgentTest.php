@@ -47,6 +47,15 @@ class SystemUserAgentTest extends TestCase
             ->create();
     }
 
+    /** Only off Bedrock does the date stay in the instructions, and Bedrock is the platform default. */
+    private function makeGeminiAgent(): Agent
+    {
+        $agent = $this->makeAgent();
+        $agent->config = ['llm_provider' => AgentLlmProviderEnum::GEMINI->value];
+
+        return $agent;
+    }
+
     public function testUsesInMemoryHistoryWhenUnconfigured(): void
     {
         $handler = new SystemUserAgent();
@@ -228,7 +237,7 @@ class SystemUserAgentTest extends TestCase
         $company = $user->getCurrentCompany();
 
         $handler = new SystemUserAgent();
-        $handler->setConfiguration(agent: $this->makeAgent(), entity: $user, user: $user);
+        $handler->setConfiguration(agent: $this->makeGeminiAgent(), entity: $user, user: $user);
 
         // Mirrors HasKanvasAgentBehavior::resolveTenantTimezone(): company, then user, then UTC.
         $timezone = 'UTC';
@@ -269,7 +278,7 @@ class SystemUserAgentTest extends TestCase
         $this->assertStringStartsWith(BehavesAsKanvasAgent::TURN_CONTEXT_OPENING, $context['time']->getContent());
         $this->assertStringContainsString('Current time: ', $context['time']->getContent());
 
-        $agent->config = [];
+        $agent->config = ['llm_provider' => AgentLlmProviderEnum::GEMINI->value];
         $handler->setConfiguration(agent: $agent, entity: $user, user: $user);
 
         $this->assertStringContainsString('Current time: ', $handler->instructions());
@@ -321,7 +330,7 @@ class SystemUserAgentTest extends TestCase
     {
         $user = auth()->user();
         $handler = new SystemUserAgent();
-        $handler->setConfiguration(agent: $this->makeAgent(), entity: $user, user: $user);
+        $handler->setConfiguration(agent: $this->makeGeminiAgent(), entity: $user, user: $user);
 
         $instructions = $handler->instructions();
 

@@ -251,19 +251,19 @@ class PullLeadAction
 
     public function setContactStatus(ModelsLead $lead, string $status): void
     {
-        if ($lead->hasBeenContacted()) {
-            return;
-        }
+        // Asked on every pull, whatever either field already says: the deprecated one can read
+        // contacted because a person wrote from Engage, and a backfilled yes may be that same guess.
+        // The answer is cached for half an hour per opportunity, so this is not a call per pull.
         $hasReachOut = SalesActivities::hasSalesAgentReachedOut(
             $lead->app,
             $lead->company,
             $lead->get(CustomFieldEnum::OPPORTUNITY_ID->value)
         );
 
-        if ($hasReachOut) {
-            $lead->setContactStatus(LeadGroupStatusEnum::CONTACTED);
-        } else {
-            $lead->setContactStatus(LeadGroupStatusEnum::WAITING);
+        $lead->setConnectedOnCrm($hasReachOut);
+
+        if (! $lead->hasBeenContacted()) {
+            $lead->setContactStatus($hasReachOut ? LeadGroupStatusEnum::CONTACTED : LeadGroupStatusEnum::WAITING);
         }
     }
 }

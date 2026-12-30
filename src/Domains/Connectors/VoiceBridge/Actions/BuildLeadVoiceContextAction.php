@@ -34,11 +34,7 @@ class BuildLeadVoiceContextAction
         $app = $this->lead->app;
         $people = $this->lead->people;
 
-        $phone = Str::normalizePhoneNumber(
-            $people->getCellPhones()->first()?->value
-            ?? $people->getAllPhones()->first()?->value
-            ?? ''
-        );
+        $phone = Str::normalizePhoneNumber($people->phoneToCall() ?? '');
 
         $owner = $this->lead->owner;
         $ownerName = trim(($owner?->firstname ?? '') . ' ' . ($owner?->lastname ?? ''));

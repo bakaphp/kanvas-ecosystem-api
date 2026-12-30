@@ -9,6 +9,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Users\Models\Users;
 
 class EventScheduleRepository
@@ -102,7 +103,8 @@ class EventScheduleRepository
 
     /**
      * Compute available time slots for $user within [$from, $to], honoring
-     * $workingHours and excluding any busy windows from getScheduled().
+     * $workingHours, skipping the dates the company closed in `special_days`, and
+     * excluding any busy windows from getScheduled().
      *
      * $workingHours accepts either:
      *   - Simple:  ['opens_at_local' => '09:00:00', 'closes_at_local' => '17:00:00']
@@ -145,11 +147,19 @@ class EventScheduleRepository
         $slots = [];
         $cursor = $from->copy()->startOfDay();
         $userId = $user->getId();
+        $businessHours = new BusinessHours($company);
 
         while ($cursor->lte($to) && count($slots) < $limit) {
             $dayName = strtolower($cursor->format('l'));
 
             if ($workingDays !== [] && ! in_array($dayName, $workingDays, true)) {
+                $cursor->addDay();
+
+                continue;
+            }
+
+            // Midday, so a window handed in another timezone still names the same calendar date.
+            if ($businessHours->isClosedDate($cursor->copy()->midDay())) {
                 $cursor->addDay();
 
                 continue;

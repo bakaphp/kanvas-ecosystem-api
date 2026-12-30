@@ -93,13 +93,7 @@ class PullRegistrationsFromIntrasAction
 
         $count = 0;
 
-        $query->orderBy('evp.id')->chunk(500, function ($rows) use (&$count, $client, $defaultThemeArea, $lookups) {
-            $participantIds = array_values(array_unique(array_map(
-                fn ($r) => (int) $r->participants_id,
-                $rows->all()
-            )));
-            $programEnrolments = self::loadProgramEnrolments($client, $participantIds);
-
+        $query->orderBy('evp.id')->chunk(500, function ($rows) use (&$count, $defaultThemeArea, $lookups) {
             foreach ($rows as $row) {
                 $kanvasEventVersionId = $this->eventVersionIdMap[$row->events_versions_id] ?? null;
                 $kanvasPeopleId = $this->peopleIdMap[$row->participants_id] ?? null;
@@ -150,15 +144,6 @@ class PullRegistrationsFromIntrasAction
                     'invoice_date' => $mapped['invoice_date'],
                     'metadata' => $mapped['metadata'],
                 ]);
-
-                // participants_programs is keyed on (participant, version) — the registration
-                // grain — so the enrolment rides on the registration itself.
-                $enrolment = $programEnrolments[$row->participants_id . ':' . $row->events_versions_id] ?? null;
-
-                if ($enrolment !== null) {
-                    $evp->set('programa', $enrolment['programa']);
-                    $evp->set('programa_completado', $enrolment['completado']);
-                }
 
                 if ($row->created_at !== null && $evp->wasRecentlyCreated) {
                     $evp->created_at = $row->created_at;
@@ -215,50 +200,6 @@ class PullRegistrationsFromIntrasAction
             EventVersionParticipant::class,
             CustomFieldEnum::INTRAS_REGISTRATION_ID->value,
         );
-    }
-
-    /**
-     * Programme enrolment per (participant, version).
-     *
-     * `participants_programs` is `(participant, program, event, version, completed)` — exactly the
-     * registration grain — so it becomes custom fields on the registration rather than a pivot of
-     * its own. No new Kanvas tables.
-     *
-     * @param list<int> $participantIds
-     *
-     * @return array<string, array{programa: string, completado: bool}> "participantId:versionId"
-     */
-    public static function loadProgramEnrolments(Client $client, array $participantIds): array
-    {
-        if ($participantIds === []) {
-            return [];
-        }
-
-        $rows = $client->table('participants_programs as pp')
-            ->join('programs as p', 'p.id', '=', 'pp.programs_id')
-            ->whereIn('pp.participants_id', $participantIds)
-            ->where('pp.is_deleted', 0)
-            ->whereNotNull('pp.events_versions_id')
-            ->select('pp.participants_id', 'pp.events_versions_id', 'pp.completed', 'p.name')
-            ->get();
-
-        $enrolments = [];
-
-        foreach ($rows as $row) {
-            $name = trim((string) ($row->name ?? ''));
-
-            if ($name === '') {
-                continue;
-            }
-
-            $key = $row->participants_id . ':' . $row->events_versions_id;
-            $enrolments[$key] = [
-                'programa' => $name,
-                'completado' => (bool) ($row->completed ?? false),
-            ];
-        }
-
-        return $enrolments;
     }
 
     /**

@@ -130,6 +130,18 @@ And `executeIntegration` needs an `integrations_companies` row for `INTELLICHECK
 
 `ProcessWorkflowEventAction` iterates **every** matching rule (including a global one with `companies_id = 0`) and `DynamicRuleWorkflow` iterates **every** activity on each. Two activities creating an engagement is a second folder that no code change fixes — check the config first.
 
+## One report per scan — only the verb renders it
+
+Every client hands one scan to the backend **twice**: it fires the verb (web `generate-id-verification`, mobile
+`after-id-verification`) and it saves `intellicheckResponse` (mobile also `driver_license_images`) on the lead or
+the co-buyer, which fires the SalesAssist rules (`LeadProcessDriverLicenseImageActivity` on lead created/updated,
+`PeopleProcessDriverLicenseImageActivity`). So the report PDF and the manager email belong to `VerifyPeopleIdAction`
+alone: one rendered on the SalesAssist side is a second `pdf_<uniqid>.pdf` and a second email for the same scan.
+
+The SalesAssist actions still score the response into `id_verification`, update the person and file the license
+images. On mobile the main buyer's images arrive only through them, because `IdVerificationReportActivity` reads
+`driver_license_images` from the person and mobile writes it on the lead.
+
 ## Custom-field and file keys that cannot be renamed
 
 Downstream consumers (CRM push, frontend, checklist) read these:
@@ -190,6 +202,5 @@ setting `id_verification_files` picks what the lead's files show:
   unaffected. The late `AttachDriverLicenseImagesJob` and `DriverLicenseVerificationService::processDriverLicenseImages`
   (rule 218, Elead, people-only actions) hold no lead and keep their old names; `DriverLicenseCombinedPdfService` only numbers
   when it is given one.
-- **Not covered:** repeats across runs (rule 218's second PDF on every lead edit, and the folder per scan that PR #11426
-  adds) and non-canonical names such as `AttachIdVerificationFilesToMessageActivity`'s
-  `<slug>-N` fallback. Set the key like `disable_id_verification_email`, as a company setting.
+- **Not covered:** repeats across runs (the folder per scan that PR #11426 adds) and non-canonical names such as
+  `AttachIdVerificationFilesToMessageActivity`'s `<slug>-N` fallback. Set the key like `disable_id_verification_email`, as a company setting.

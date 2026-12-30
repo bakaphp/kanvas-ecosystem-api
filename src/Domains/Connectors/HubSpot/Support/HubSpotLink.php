@@ -71,6 +71,42 @@ final readonly class HubSpotLink
         return $query->orderBy('id')->first();
     }
 
+    /**
+     * A merge leaves one HubSpot record. A survivor already linked keeps its own Kanvas record;
+     * otherwise the first record linked to a merged-away one moves onto it. Either way one HubSpot id
+     * never ends up on two records.
+     *
+     * @template T of Model
+     * @param class-string<T> $modelClass
+     * @param list<array<string, mixed>> $events
+     * @return T|null the record linked to the survivor
+     */
+    public function repointMerged(
+        string $modelClass,
+        CustomFieldEnum $field,
+        array $events,
+        string $survivorId
+    ): ?Model {
+        $survivor = $this->find($modelClass, $field, $survivorId);
+        $merge = HubSpotEvents::first($events, 'merge');
+
+        if ($merge === null || $survivor !== null) {
+            return $survivor;
+        }
+
+        foreach ((array) ($merge['mergedObjectIds'] ?? []) as $mergedId) {
+            $record = $this->find($modelClass, $field, (string) $mergedId);
+
+            if ($record !== null) {
+                $this->set($record, $field, $survivorId);
+
+                return $record;
+            }
+        }
+
+        return null;
+    }
+
     public static function isLive(?Model $model): bool
     {
         return $model !== null && ! (bool) $model->is_deleted;

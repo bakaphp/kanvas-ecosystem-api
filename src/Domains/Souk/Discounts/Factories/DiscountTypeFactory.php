@@ -16,7 +16,7 @@ class DiscountTypeFactory extends Factory
     #[Override]
     public function definition(): array
     {
-        $types = ['Percentage', 'Fixed Amount', 'Free Shipping', 'Buy X Get Y'];
+        $types = ['Percentage', 'Fixed Amount', 'Buy X Get Y'];
 
         $app = app(Apps::class);
         $appId = $this->states['apps_id'] ?? $app->getId(); // Use the provided app ID if set

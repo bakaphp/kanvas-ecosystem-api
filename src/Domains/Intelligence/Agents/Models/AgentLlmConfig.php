@@ -9,6 +9,7 @@ use Baka\Traits\SlugTrait;
 use Baka\Traits\UuidTrait;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Factories\AgentLlmConfigFactory;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Models\BaseModel;
 use Override;
 
@@ -70,7 +71,7 @@ class AgentLlmConfig extends BaseModel
 
     public function providerEnum(): AgentLlmProviderEnum
     {
-        return AgentLlmProviderEnum::tryFrom($this->provider) ?? AgentLlmProviderEnum::GEMINI;
+        return AgentLlmProviderEnum::tryFrom($this->provider) ?? AgentProviderService::defaultProvider();
     }
 
     public function hasApiKey(): bool

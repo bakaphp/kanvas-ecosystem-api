@@ -315,6 +315,99 @@ class RulesTest extends TestCase
         $response->assertGraphQLValidationError('pattern', 'Pattern must reference exactly conditions 1, got: 1, 2, 3');
     }
 
+    public function testCreateRuleWithMissingEqualityValueComparesAgainstEmptyString(): void
+    {
+        $response = $this->graphQL('
+            mutation($input: CreateRuleInput!) {
+                createRule(input: $input) {
+                    id
+                    conditions {
+                        value
+                    }
+                }
+            }
+        ', ['input' => [
+            'name' => 'Empty Value Rule ' . fake()->uuid(),
+            'rules_types_id' => (string) $this->getRuleType()->getId(),
+            'systems_modules_id' => (string) $this->getSystemModuleId(),
+            'conditions' => [
+                [
+                    'attribute_name' => "(message.getMessage()['data']['pdf_file_name'] ?? '')",
+                    'operator' => 'EQUAL',
+                    'value' => '',
+                ],
+            ],
+        ]], [], $this->getAppKeyHeader());
+
+        $response->assertGraphQLErrorFree();
+        $this->assertSame('', $response->json('data.createRule.conditions.0.value'));
+
+        $rule = Rule::getById((int) $response->json('data.createRule.id'));
+        $this->assertSame(
+            "(message.getMessage()['data']['pdf_file_name'] ?? '') == ''",
+            $rule->getExpressionCondition()['expression']
+        );
+    }
+
+    public function testCreateRuleWithMissingComparisonValueFails(): void
+    {
+        $name = 'Missing Value Rule ' . fake()->uuid();
+
+        $response = $this->graphQL('
+            mutation($input: CreateRuleInput!) {
+                createRule(input: $input) {
+                    id
+                }
+            }
+        ', ['input' => [
+            'name' => $name,
+            'rules_types_id' => (string) $this->getRuleType()->getId(),
+            'systems_modules_id' => (string) $this->getSystemModuleId(),
+            'conditions' => [
+                [
+                    'attribute_name' => 'total',
+                    'operator' => 'GREATER_THAN',
+                ],
+            ],
+        ]], [], $this->getAppKeyHeader());
+
+        $response->assertGraphQLValidationError('conditions.0.value', 'Condition 1 needs a value for the ">" operator');
+        $this->assertFalse(Rule::query()->where('name', $name)->exists());
+    }
+
+    public function testUpdateRuleWithMissingInValueKeepsConditions(): void
+    {
+        $rule = Rule::factory()->create();
+        $rule->getRulesConditions()->create([
+            'attribute_name' => 'status',
+            'operator' => '==',
+            'value' => 'active',
+            'is_deleted' => 0,
+        ]);
+
+        $response = $this->graphQL('
+            mutation($id: ID!, $input: UpdateRuleInput!) {
+                updateRule(id: $id, input: $input) {
+                    id
+                }
+            }
+        ', [
+            'id' => $rule->getId(),
+            'input' => [
+                'conditions' => [
+                    [
+                        'attribute_name' => 'type',
+                        'operator' => 'IN',
+                        'value' => null,
+                    ],
+                ],
+            ],
+        ], [], $this->getAppKeyHeader());
+
+        $response->assertGraphQLValidationError('conditions.0.value', 'Condition 1 needs a value for the "in" operator');
+        $this->assertSame('active', $rule->getRulesConditions()->first()->value);
+    }
+
     public function testUpdateRule(): void
     {
         $rule = Rule::factory()->create();

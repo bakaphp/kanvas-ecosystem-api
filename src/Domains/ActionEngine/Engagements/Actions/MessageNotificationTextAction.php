@@ -79,6 +79,13 @@ class MessageNotificationTextAction
         return $message;
     }
 
+    public function contact(): string
+    {
+        $engagementMessage = $this->overwriteMessage ?? $this->engagement->message;
+
+        return $this->contactName($engagementMessage->entity(), (array) $engagementMessage->message);
+    }
+
     /**
      * @param array<array-key, mixed> $data
      */

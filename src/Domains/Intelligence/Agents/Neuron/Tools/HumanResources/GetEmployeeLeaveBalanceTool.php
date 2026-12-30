@@ -19,7 +19,7 @@ use Override;
  * heart of R1. Returns each leave type's available / pending / used / entitled days for the employee,
  * resolved by email or employee id.
  */
-#[AgentTool(name: 'Get Employee Leave Balance', category: 'human_resources')]
+#[AgentTool(name: 'Get Employee Leave Balance', category: 'human_resources', readOnly: true)]
 class GetEmployeeLeaveBalanceTool extends Tool
 {
     use HandlesLeaveForTool;

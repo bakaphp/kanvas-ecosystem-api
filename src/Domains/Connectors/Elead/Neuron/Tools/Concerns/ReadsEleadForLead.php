@@ -76,11 +76,6 @@ trait ReadsEleadForLead
         return (string) $lead->get(CustomFieldEnum::OPPORTUNITY_ID->value);
     }
 
-    protected function timezone(Lead $lead): string
-    {
-        return $lead->company->getTimezone() ?? 'UTC';
-    }
-
     /**
      * @return array<string, mixed>
      */

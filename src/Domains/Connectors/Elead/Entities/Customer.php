@@ -11,6 +11,7 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Elead\Exceptions\ELeadException;
 use Kanvas\Connectors\Elead\Support\EleadCache;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\CrmConsentService;
 
 class Customer
 {
@@ -103,8 +104,12 @@ class Customer
         return $this;
     }
 
-    public static function getById(AppInterface $app, Companies $company, string $id, bool $fresh = false): self
-    {
+    public static function getById(
+        AppInterface $app,
+        Companies $company,
+        string $id,
+        bool $fresh = false
+    ): self {
         $cache = new EleadCache($app, $company);
 
         if (! $fresh) {
@@ -150,6 +155,34 @@ class Customer
             $people->company,
             $customerId
         );
+    }
+
+    /**
+     * The lists are an Elead customer's, or the ones of a payload we send it.
+     */
+    public static function consentMarks(array $emails, array $phones): array
+    {
+        return CrmConsentService::marks([
+            ...array_map(
+                fn (array $email): array => [(string) ($email['address'] ?? ''), true, $email['doNotEmail'] ?? null],
+                array_values($emails)
+            ),
+            ...array_map(
+                fn (array $phone): array => [(string) ($phone['number'] ?? ''), false, $phone['doNotText'] ?? null],
+                array_values($phones)
+            ),
+        ]);
+    }
+
+    /**
+     * @param string $id Elead's id for the customer
+     */
+    public static function consent(string $id, Companies $company): CrmConsentService
+    {
+        /** @var People|null $people */
+        $people = People::getByCustomFieldTransactionSafe(CustomFieldEnum::CUSTOMER_ID->value, $id, $company);
+
+        return new CrmConsentService($people, CustomFieldEnum::CONSENT_LAST_READ->value);
     }
 
     public function getOwnedVehicles(): array

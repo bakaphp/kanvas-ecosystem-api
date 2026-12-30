@@ -18,6 +18,9 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 
 class AttachFilesystemAction
 {
+    // Parallel attaches to one entity deadlock on the link table's unique index; the loser can simply run again.
+    private const int DEADLOCK_ATTEMPTS = 3;
+
     public function __construct(
         protected Filesystem $filesystem,
         protected EloquentModel $entity
@@ -163,7 +166,7 @@ class AttachFilesystemAction
             }
 
             return $fileEntity;
-        });
+        }, self::DEADLOCK_ATTEMPTS);
     }
 
     /**
@@ -179,8 +182,11 @@ class AttachFilesystemAction
     /**
      * Helper method to create a new file entity with proper error handling
      */
-    private function createFileEntity(string $fieldName, SystemModules $systemModule, ?float $weight = 0): FilesystemEntities
-    {
+    private function createFileEntity(
+        string $fieldName,
+        SystemModules $systemModule,
+        ?float $weight = 0
+    ): FilesystemEntities {
         try {
             // Try to create the entity
             return FilesystemEntities::firstOrCreate([

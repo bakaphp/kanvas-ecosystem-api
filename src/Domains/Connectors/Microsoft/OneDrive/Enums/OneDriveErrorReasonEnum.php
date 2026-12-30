@@ -15,6 +15,8 @@ enum OneDriveErrorReasonEnum: string
     case OUTSIDE_ALLOWED_FOLDER = 'outside_allowed_folder';
     case NAME_CONFLICT = 'name_conflict';
     case TEXT_NOT_FOUND = 'text_not_found';
+    case MATCH_COUNT_MISMATCH = 'match_count_mismatch';
+    case STYLE_NOT_FOUND = 'style_not_found';
     case UNSUPPORTED_TYPE = 'unsupported_type';
     case TOO_LARGE = 'too_large';
     case REQUEST_FAILED = 'request_failed';

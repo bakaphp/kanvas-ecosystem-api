@@ -57,6 +57,8 @@ final class SafeExpression
         'hasOpenLeadStatus',
         'isOpenLeadStatusId',
         'hasBeenContacted',
+        'isConnectedOnCrm',
+        'isConnectedOnEngage',
         'isServiceLead',
         'isAiMuted',
         'isAiSupport',

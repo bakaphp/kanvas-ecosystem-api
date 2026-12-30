@@ -7,9 +7,11 @@ namespace Tests\Intelligence\Tools;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Intelligence\Agents\Jobs\AgentReceiverJob;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\CreateCompanyReceiverTool;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Kanvas\Workflow\Models\WorkflowAction;
 use Kanvas\Workflow\Rules\Enums\ActionKindEnum;
 use Kanvas\Workflow\Rules\Models\Action;
 use Tests\TestCase;
@@ -56,6 +58,21 @@ final class CreateCompanyReceiverToolTest extends TestCase
 
         $this->assertTrue($result['created']);
         $this->assertStringContainsString('not password', $result['message']);
+    }
+
+    public function testAnAgentReceiverNeedsItsSecret(): void
+    {
+        $action = WorkflowAction::firstOrCreate(['model_name' => AgentReceiverJob::class], ['name' => 'Agent Receiver']);
+
+        $result = $this->tool(auth()->user())->__invoke(
+            receiver: $action->name,
+            name: 'Endpoint ' . fake()->unique()->uuid(),
+        );
+
+        $this->assertTrue($result['created'], $result['message']);
+        $secret = ReceiverWebhook::find($result['receiver_id'])->configuration['shared_secret'];
+        $this->assertStringContainsString('X-Webhook-Secret', $result['message']);
+        $this->assertStringNotContainsString($secret, $result['message']);
     }
 
     public function testAWorkflowStepIsNotAcceptedAsAReceiver(): void

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\ElevenLabs\Webhooks;
 
 use Baka\Support\Str;
-use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Tools\CompanyWorkHoursTool;
@@ -132,7 +131,7 @@ class ProcessElevenLabsConversationInitiationWebhookJob extends ProcessElevenLab
             'owner_name' => $lead->owner ? trim((string) $lead->owner->firstname . ' ' . (string) $lead->owner->lastname) : '',
             'onwer_phone' => $lead->owner?->phone_number,
             'owner_cellphone' => $lead->owner?->cell_phone_number,
-            'ai_mode' => (string) ($lead->get(ConfigurationEnum::AI_MODE->value) ?? ''),
+            'ai_mode' => (string) ($lead->getAiModeValue() ?? ''),
             'vehicle_year' => (string) ($vehicle['year'] ?? $lead->get('vehicleYear') ?? $lead->get('year') ?? ''),
             'vehicle_make' => (string) ($vehicle['make'] ?? $lead->get('vehicleMake') ?? $lead->get('vehicleBrand') ?? ''),
             'vehicle_model' => (string) ($vehicle['model'] ?? $lead->get('vehicleModel') ?? $lead->get('model') ?? ''),

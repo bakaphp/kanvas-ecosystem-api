@@ -8,6 +8,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
+use Kanvas\Scribe\Purchasing\Models\PurchaseOrderLine;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\Concerns\ChangesCustomerPoLines;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\MatchedCustomerPoLine;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPoLine;
@@ -66,6 +67,7 @@ class ResolveCustomerPoLineAction
             $who = $this->user->nameOrEmail();
 
             if ($this->drop) {
+                PurchaseOrderLine::assertSaleLinesFree(array_filter([(int) $row?->id]));
                 $row?->delete();
                 $this->closeDifferences($order, $pending, "Dropped by {$who}");
             } else {
@@ -73,6 +75,7 @@ class ResolveCustomerPoLineAction
                 $this->writeLine($order, $row, $matched);
                 $this->closeDifferences($order, $pending, "Matched to {$this->variant->sku} by {$who}");
                 $this->openNewDifferences($order, $matched);
+                $this->followStock($order, $this->variant, $this->user);
             }
 
             $this->saveWithTotal($order);

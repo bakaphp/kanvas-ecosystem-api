@@ -11,7 +11,7 @@ use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'List Customer Orders', category: 'accounting')]
+#[AgentTool(name: 'List Customer Orders', category: 'accounting', readOnly: true)]
 class ListCustomerOrdersTool extends AbstractCustomerOrderTool
 {
     protected string $name = 'list_customer_orders';

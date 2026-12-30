@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\HubSpot\Enums;
 
 /**
- * HubSpot object type ids. Contacts and deals send classic events (`deal.creation`); activities
- * only send generic ones (`object.creation` with an `objectTypeId`).
+ * HubSpot object type ids. Contacts, companies and deals send classic events (`deal.creation`);
+ * activities only send generic ones (`object.creation` with an `objectTypeId`).
  */
 enum ObjectTypeEnum: string
 {
     case CONTACT = '0-1';
+    case COMPANY = '0-2';
     case DEAL = '0-3';
     case TASK = '0-27';
     case NOTE = '0-46';
@@ -25,6 +26,7 @@ enum ObjectTypeEnum: string
     {
         return match ($this) {
             self::CONTACT => 'contacts',
+            self::COMPANY => 'companies',
             self::DEAL => 'deals',
             self::TASK => 'tasks',
             self::NOTE => 'notes',
@@ -36,7 +38,7 @@ enum ObjectTypeEnum: string
 
     public function isActivity(): bool
     {
-        return ! in_array($this, [self::CONTACT, self::DEAL], true);
+        return ! in_array($this, [self::CONTACT, self::COMPANY, self::DEAL], true);
     }
 
     /**
@@ -60,6 +62,7 @@ enum ObjectTypeEnum: string
 
         return match (strtolower(strstr((string) ($event['subscriptionType'] ?? ''), '.', true) ?: '')) {
             'contact' => self::CONTACT,
+            'company' => self::COMPANY,
             'deal' => self::DEAL,
             default => null,
         };

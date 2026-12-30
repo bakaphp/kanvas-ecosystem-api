@@ -55,6 +55,7 @@ trait ConnectsHubSpot
             'services.hubspot.client_id' => 'kanvas-client',
             'services.hubspot.client_secret' => 'kanvas-secret',
             'services.hubspot.scopes' => 'oauth crm.objects.deals.read',
+            'services.hubspot.optional_scopes' => 'crm.objects.companies.read',
             'services.hubspot.redirect_uri' => null,
         ]);
 
@@ -82,6 +83,7 @@ trait ConnectsHubSpot
             ConfigurationEnum::CLIENT_ID,
             ConfigurationEnum::CLIENT_SECRET,
             ConfigurationEnum::APP_SCOPES,
+            ConfigurationEnum::APP_OPTIONAL_SCOPES,
         ];
 
         foreach ($appKeys as $key) {

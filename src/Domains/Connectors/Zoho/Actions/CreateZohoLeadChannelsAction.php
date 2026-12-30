@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Zoho\Actions;
 
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Guild\Customers\Actions\CreateLeadSocialChannelsAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\CompanySalesAgentLocatorService;
 
 /**
- * Opens the channels of a lead pulled from Zoho, owned by the company's SalesAssist agent or, when no
- * agent carries that name, its first agent. A company with no agent gets no channels.
+ * Opens the channels of a lead pulled from Zoho, owned by the company's sales agent or, when it has
+ * none, its first agent. A company with no agent gets no channels.
  */
 class CreateZohoLeadChannelsAction
 {
@@ -41,13 +41,8 @@ class CreateZohoLeadChannelsAction
     {
         $app = $this->lead->app;
         $company = $this->lead->company;
-        $agentName = $company->get(SalesAssistConfigurationEnum::AGENT_NAME->value)
-            ?? SalesAssistConfigurationEnum::DEFAULT_AGENT_NAME;
 
-        return Agent::where('name', $agentName)
-            ->fromApp($app)
-            ->fromCompany($company)
-            ->notDeleted()
-            ->first() ?? Agent::fromApp($app)->fromCompany($company)->notDeleted()->first();
+        return new CompanySalesAgentLocatorService($app, $company)->conversationAgent()
+            ?? Agent::fromApp($app->getId())->fromCompany($company->getId())->notDeleted()->first();
     }
 }

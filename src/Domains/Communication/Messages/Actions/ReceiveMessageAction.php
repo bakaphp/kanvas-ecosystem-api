@@ -31,6 +31,7 @@ use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Actions\Communication\OpenLeadFromConversationAction;
@@ -80,6 +81,14 @@ final class ReceiveMessageAction
 
     private ?Lead $lead = null;
 
+    /**
+     * Who a message of our own side was written to, as on file, and their lead: it is filed on
+     * both, and its files go on the lead too.
+     */
+    private ?People $writtenToPeople = null;
+
+    private ?Lead $writtenToLead = null;
+
     private ?ConsentOutcome $consent = null;
 
     /** @var array<int, Lead|null> */
@@ -128,7 +137,7 @@ final class ReceiveMessageAction
                 return $this->unfiled('unknown_sender');
             }
 
-            $channel = $this->conversation($this->people ?? $this->teammate);
+            $channel = $this->conversation($this->people ?? $this->teammate ?? $this->writtenToPeople);
             $message = $this->fileIn($channel, $route);
         } finally {
             $filing?->release();
@@ -200,6 +209,8 @@ final class ReceiveMessageAction
         $this->policy = $this->inbound->senderPolicy ?? InboundSenderPolicy::customers();
 
         if ($this->inbound->fromUs) {
+            $this->resolveWrittenTo();
+
             return true;
         }
 
@@ -225,20 +236,25 @@ final class ReceiveMessageAction
             $this->remember($this->lead, LeadConfigurationEnum::IS_ENGAGEMENT->value, true);
         }
 
-        // After the lead exists: a stop request is person-wide and every outbound guard reads
-        // the lead, so the lead has to be there for the flag to land anywhere useful.
+        // After the lead exists: its note goes on the lead, and a stop from an address we cannot
+        // match to a contact flags the lead too.
         $this->consent = new ProcessInboundConsentAction(
             people: $this->people,
             sourceChannel: $this->inbound->channel->value,
             body: $this->inbound->text,
             lead: $this->lead,
-            contactValue: $this->inbound->fromIsVendorId ? null : $this->inbound->from,
+            contactValue: $this->senderAddress(),
             // Only the provider's own classification: our keyword match is the consent
             // action's to make, so it can still be second-guessed there.
             detectedSignal: $this->inbound->consentSignal,
         )->execute();
 
         return true;
+    }
+
+    private function senderAddress(): ?string
+    {
+        return $this->inbound->fromIsVendorId ? null : $this->inbound->from;
     }
 
     /**
@@ -279,12 +295,7 @@ final class ReceiveMessageAction
             );
         }
 
-        $address = match (true) {
-            // The vendor's id is no number to call or text, so it is never kept as one.
-            $this->inbound->fromIsVendorId => null,
-            $byPhone => Str::normalizePhoneNumber($this->inbound->from),
-            default => strtolower(trim($this->inbound->from)),
-        };
+        $address = $this->contactAddress($byPhone);
         $existing = $this->personOnFile($address, $byPhone);
 
         // Mail to an agent's own address is not a lead form: who the person is stays as it is on file.
@@ -325,6 +336,31 @@ final class ReceiveMessageAction
         return $existing !== null
             ? new UpdatePeopleAction($existing, $person)->execute()
             : new CreatePeopleAction($person)->execute();
+    }
+
+    private function contactAddress(bool $byPhone): ?string
+    {
+        return match (true) {
+            // The vendor's id is no number to call or text, so it is never kept as one.
+            $this->inbound->fromIsVendorId => null,
+            $byPhone => Str::normalizePhoneNumber($this->inbound->from),
+            default => strtolower(trim($this->inbound->from)),
+        };
+    }
+
+    /**
+     * Who our own side wrote to, as on file: what a teammate typed outside Kanvas is still part of
+     * that person's conversation and their lead's. Nobody is created, no lead is opened and no
+     * consent is read off our own words.
+     */
+    private function resolveWrittenTo(): void
+    {
+        $byPhone = $this->inbound->channel->isAddressedByPhone();
+
+        $this->writtenToPeople = $this->personOnFile($this->contactAddress($byPhone), $byPhone);
+        $this->writtenToLead = $this->writtenToPeople !== null
+            ? LeadsRepository::getPeopleCurrentLead($this->writtenToPeople)
+            : null;
     }
 
     /**
@@ -503,18 +539,24 @@ final class ReceiveMessageAction
 
         // The person first: the conversation is theirs, and an unqualified entity() reads the first
         // link. The lead is linked too, so its CRM views keep the turn.
-        if ($this->people !== null) {
-            $message->addEntity($this->people);
+        $people = $this->people ?? $this->writtenToPeople;
+        $lead = $this->lead ?? $this->writtenToLead;
+
+        if ($people !== null) {
+            $message->addEntity($people);
+        }
+
+        if ($lead !== null) {
+            $message->addEntity($lead);
         }
 
         if ($this->lead !== null) {
-            $message->addEntity($this->lead);
             $message->addTag('engagement');
         }
 
         $channel->addMessage($message);
 
-        $this->recordInHistories($message);
+        $this->recordInHistories($message, $people, $lead);
 
         // Tagged on any recognised keyword, whatever the consent action then makes of it: a bare
         // "YES" matches the START set and is still a prospect answering "yes, book me in".
@@ -529,17 +571,17 @@ final class ReceiveMessageAction
     }
 
     /**
-     * A customer's message also lands on the lead's history and the person's whole conversation,
+     * A message also lands on the lead's history and the person's whole conversation,
      * the same two channels the agent's answer is written to. Never a reason to lose the message:
      * it is already filed in its conversation.
      */
-    private function recordInHistories(Message $message): void
+    private function recordInHistories(Message $message, ?People $people, ?Lead $lead): void
     {
         try {
-            if ($this->lead !== null) {
-                new LeadChannelService()->recordOnLeadAndPerson($message, $this->lead, $this->user);
-            } elseif ($this->people !== null) {
-                new PeopleChannelService()->recordOnPerson($message, $this->people, $this->user);
+            if ($lead !== null) {
+                new LeadChannelService()->recordOnLeadAndPerson($message, $lead, $this->user);
+            } elseif ($people !== null) {
+                new PeopleChannelService()->recordOnPerson($message, $people, $this->user);
             }
         } catch (Throwable $exception) {
             report($exception);
@@ -595,15 +637,30 @@ final class ReceiveMessageAction
      */
     private function afterFiling(InboundRoute $route, Channel $channel, Message $message): bool
     {
+        // Written once the message is filed, so a delivery that fails before then is retried as the
+        // first reply; announced right after, so no step in between can lose the announcement.
+        $firstCustomerResponse = $this->lead?->markConnectedOnEngage() ?? false;
+
         $providerAnswersHelp = $this->source->answersHelpItself()
             && $this->consent?->signal === ConsentSignalEnum::HELP;
 
         if ($this->consent?->shouldHaltAgentTurn() === true || $providerAnswersHelp) {
+            // A person who writes STOP still wrote on this conversation.
+            $this->rememberConversation($channel);
+
             if ($this->lead !== null && $this->consent->applied) {
-                new SendOptOutConfirmationAction($this->lead, $this->inbound->channel->value)->execute();
+                new SendOptOutConfirmationAction(
+                    $this->lead,
+                    $this->inbound->channel->value,
+                    $this->senderAddress()
+                )->execute();
             }
 
             return false;
+        }
+
+        if ($firstCustomerResponse) {
+            $this->lead->announceCustomerResponded($message);
         }
 
         // Inbound collapses into a burst and is announced once the person goes quiet, so three lines
@@ -620,12 +677,9 @@ final class ReceiveMessageAction
 
         $this->attachFiles($message);
 
+        $this->rememberConversation($channel);
+
         if ($this->lead !== null) {
-            $this->remember(
-                $this->lead,
-                LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value,
-                $this->inbound->channel->value
-            );
             new NotifyLeadStakeholdersService($this->lead)->onCustomerEngagement($message);
         }
 
@@ -662,6 +716,27 @@ final class ReceiveMessageAction
         return true;
     }
 
+    /**
+     * Where the person was last heard from is theirs and their lead's. A lost preference is never a
+     * reason to lose the turn. Our own side reported by the vendor resolves no person, so it is not
+     * remembered here.
+     */
+    private function rememberConversation(Channel $channel): void
+    {
+        if ($this->people === null) {
+            return;
+        }
+
+        try {
+            new ChannelPreferenceService($this->people, $this->lead)->rememberChannelUsed(
+                $channel,
+                $this->inbound->channel->value
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
     private function attachFiles(Message $message): void
     {
         foreach ($this->inbound->attachments as $attachment) {
@@ -669,7 +744,7 @@ final class ReceiveMessageAction
                 $file = $this->source->downloadAttachment($message, $attachment);
 
                 $message->addFile($file, $file->name);
-                $this->lead?->addFile($file, $file->name);
+                ($this->lead ?? $this->writtenToLead)?->addFile($file, $file->name);
             } catch (Throwable $e) {
                 report($e);
             }

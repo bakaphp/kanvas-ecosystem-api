@@ -23,6 +23,8 @@ use Kanvas\Users\Repositories\UsersRepository;
  * The lot is the first tag slug the map knows; a value it lacks falls to `default`, then to a
  * top-level value of the map, then to the company's own fields. With no lot matched and no phone or
  * website on `default`, every lot's is listed. The name, title, photo and sign-off are the signer's.
+ * A person who signs their own email shows their own phone instead, and the company's only when
+ * they have none; the agents' signer always shows the company's.
  *
  * It is the signature that signs, in this order: the one built from the map, else the one built from
  * the company's own data, and only where the company has neither, the one a person saved for
@@ -116,9 +118,14 @@ final readonly class CompanyEmailSignature implements EmailSignature
 
     /**
      * @param list<string> $tagSlugs in the order they decide the lot: the lead's first, then the signer's
+     * @param bool $signerPhoneFirst the signer's own phone is the one shown, the company's only when they have none
      */
-    public static function for(Companies $company, ?Users $signer, array $tagSlugs = []): ?self
-    {
+    public static function for(
+        Companies $company,
+        ?Users $signer,
+        array $tagSlugs = [],
+        bool $signerPhoneFirst = false
+    ): ?self {
         if ($signer === null) {
             return null;
         }
@@ -138,6 +145,8 @@ final readonly class CompanyEmailSignature implements EmailSignature
             static fn (?string $value): bool => $value !== null
         );
 
+        $signerPhone = $signerPhoneFirst ? Str::trimmedStringOrNull($signer->phone_number) : null;
+
         return new self(
             signoff: Str::trimmedStringOrNull($signer->get(self::SIGNOFF_SETTING)) ?? self::DEFAULT_SIGNOFF,
             name: $signer->fullName(),
@@ -147,13 +156,15 @@ final readonly class CompanyEmailSignature implements EmailSignature
             address: $pick('address') ?? self::companyAddress($company),
             phones: array_map(
                 self::formatPhone(...),
-                self::listed(
-                    $config,
-                    'phone',
-                    $pick('phone'),
-                    $lot,
-                    Str::trimmedStringOrNull($company->phone)
-                )
+                $signerPhone !== null
+                    ? [$signerPhone]
+                    : self::listed(
+                        $config,
+                        'phone',
+                        $pick('phone'),
+                        $lot,
+                        Str::trimmedStringOrNull($company->phone)
+                    )
             ),
             websites: self::listed(
                 $config,

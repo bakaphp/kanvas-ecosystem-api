@@ -29,17 +29,22 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Event\Events\Concerns\HasEventResources;
 use Kanvas\Event\Participants\Models\Participant;
+use Kanvas\Event\Programs\Models\ProgramProgress;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
+use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\HasNotesChannel;
+use Kanvas\Guild\Concerns\TracksLastActivity;
 use Kanvas\Guild\Customers\DataTransferObject\Address as DataTransferObjectAddress;
 use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
+use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
 use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactValidationStatusEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Observers\PeopleObserver;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
@@ -95,6 +100,7 @@ class People extends BaseModel implements ExposesTemplateData
         search as public traitSearch;
     }
     use EmitsLedgerEventsForEntity;
+    use HasDefaultChannel;
     use HasEventResources;
     use HasLightHouseCache;
     use HasNotesChannel;
@@ -103,6 +109,7 @@ class People extends BaseModel implements ExposesTemplateData
     use Notifiable;
     use SocialInteractionsTrait;
     use SoftDeletesTrait;
+    use TracksLastActivity;
     use UuidTrait;
 
     public const string DELETED_AT = 'is_deleted';
@@ -187,6 +194,11 @@ class People extends BaseModel implements ExposesTemplateData
     public function peopleType(): BelongsTo
     {
         return $this->belongsTo(PeopleType::class, 'people_types_id');
+    }
+
+    public function programProgress(): HasMany
+    {
+        return $this->hasMany(ProgramProgress::class, 'people_id', 'id');
     }
 
     public function participants(): HasMany
@@ -323,6 +335,29 @@ class People extends BaseModel implements ExposesTemplateData
                 ->whereIn('contacts_types_id', [$phoneTypeId, $cellphoneTypeId])
                 ->orderByRaw("FIELD(contacts_types_id, {$cellphoneTypeId}, {$phoneTypeId})")
                 ->get();
+    }
+
+    /**
+     * Cellphones first. One opted-out row closes its number on every row, as in
+     * ConsentGuard::isDestinationOptedOut().
+     *
+     * @return Collection<int, Contact>
+     */
+    public function getCallablePhones(): Collection
+    {
+        $phones = $this->getAllPhones();
+        $numberOf = fn (Contact $contact): string => Contact::normalizeValue(
+            (string) $contact->value,
+            (int) $contact->contacts_types_id
+        );
+        $optedOut = $phones->filter(fn (Contact $contact): bool => $contact->isOptedOut())->map($numberOf)->all();
+
+        return $phones->reject(fn (Contact $contact): bool => in_array($numberOf($contact), $optedOut, true));
+    }
+
+    public function phoneToCall(): ?string
+    {
+        return $this->getCallablePhones()->first()?->value;
     }
 
     /**
@@ -598,6 +633,20 @@ class People extends BaseModel implements ExposesTemplateData
             ->count();
     }
 
+    /**
+     * Reopens every row holding the address, since one still opted out keeps it blocked.
+     *
+     * @param list<int> $types see contactsMatching()
+     * @return int the contacts that changed
+     */
+    public function optInAddress(string $value, array $types): int
+    {
+        return $this->contactsMatching($value, $types)
+            ->filter(fn (Contact $contact): bool => $contact->isOptedOut())
+            ->each(fn (Contact $contact): bool => $contact->optIn())
+            ->count();
+    }
+
     public function setPhoneLandline(string $phoneNumber, bool $isLandline): int
     {
         return $this->phoneContactsMatching($phoneNumber)
@@ -709,34 +758,36 @@ class People extends BaseModel implements ExposesTemplateData
 
     protected function emailContactsMatching(string $email): Collection
     {
-        $normalizedEmail = Contact::normalizeValue($email, ContactTypeEnum::EMAIL->value);
-
-        return $this->contacts()
-            ->whereIn('contacts_types_id', Contact::EMAIL_TYPES)
-            ->get()
-            ->filter(
-                fn (Contact $contact): bool => Contact::normalizeValue(
-                    $contact->value,
-                    $contact->contacts_types_id,
-                ) === $normalizedEmail,
-            );
+        return $this->contactsMatching($email, Contact::EMAIL_TYPES);
     }
 
     protected function phoneContactsMatching(string $phoneNumber): Collection
     {
-        $normalizedPhone = Contact::normalizeValue(
-            $phoneNumber,
-            ContactTypeEnum::CELLPHONE->value,
-        );
+        return $this->contactsMatching($phoneNumber, Contact::PHONE_TYPES);
+    }
+
+    /**
+     * Every row holding the address: one number is often saved as both Phone and CellPhone.
+     *
+     * @param list<int> $types all of one kind (EMAIL_TYPES or PHONE_TYPES). Phone matching keeps the last
+     *                         10 digits, so an email address read as a phone could match a real number.
+     */
+    public function contactsMatching(string $value, array $types): Collection
+    {
+        $normalized = Contact::normalizeValue($value, $types[0]);
+
+        if ($normalized === '') {
+            return new Collection();
+        }
 
         return $this->contacts()
-            ->whereIn('contacts_types_id', Contact::PHONE_TYPES)
+            ->whereIn('contacts_types_id', $types)
             ->get()
             ->filter(
                 fn (Contact $contact): bool => Contact::normalizeValue(
-                    $contact->value,
-                    $contact->contacts_types_id,
-                ) === $normalizedPhone,
+                    (string) $contact->value,
+                    (int) $contact->contacts_types_id,
+                ) === $normalized,
             );
     }
 
@@ -1249,7 +1300,19 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function getAiMode(): ?IntelligenceModeEnum
     {
+        if ($state = $this->aiState()) {
+            return new PeopleAiStateService()->effectiveMode($state, $this);
+        }
+
         return IntelligenceModeEnum::tryFrom((string) $this->get(IntelligenceConfigurationEnum::AI_MODE->value));
+    }
+
+    /**
+     * Null while each lead still keeps its own settings: the setting is off, or the person was never enrolled.
+     */
+    public function aiState(): ?PeopleAiState
+    {
+        return new PeopleAiStateService()->read($this);
     }
 
     /**
@@ -1260,6 +1323,10 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function isAiMuted(?Lead $lead = null): bool
     {
+        if ($state = $this->aiState()) {
+            return new PeopleAiStateService()->effectiveMode($state, $this, $lead)->isOff();
+        }
+
         $lead ??= LeadsRepository::getPeopleActiveLead($this);
 
         if ($lead?->isAiMuted()) {

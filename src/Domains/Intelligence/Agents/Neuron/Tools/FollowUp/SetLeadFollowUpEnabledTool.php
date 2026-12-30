@@ -9,6 +9,7 @@ use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsLeadOwnerForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
+use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpPlanService;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
@@ -35,7 +36,9 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
 
     protected ?string $description = 'Switch automatic follow-up on or off for one lead, the same switch as the toggle in the '
         . 'lead view. Off stops the stage follow-up and pauses any follow-up plan on the lead; on resumes them. '
-        . 'Use it when a person says "stop following up with this lead" or "turn follow-up back on".';
+        . 'Use it when a person says "stop following up with this lead" or "turn follow-up back on". It is also how a person '
+        . 'answers the question asked when their follow-up plan sent all its messages: true when they want the regular '
+        . 'follow-up to continue, false when they want it to stay off.';
 
     /**
      * @return array<int, ToolProperty>
@@ -84,9 +87,27 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
             'plan_active' => $lead->getFollowUpPlan() !== null,
         ];
 
-        $currentlyEnabled = ! new LeadFollowUpEligibilityService()->aiFollowUpDisabled($lead);
+        $actorId = ($this->actingHuman() ?? $this->user)->getId();
+        $plans = new LeadFollowUpPlanService();
+
+        if (! $enabled && $plans->declineStageFollowUp($lead, $actorId)) {
+            return $this->ok(
+                [...$payload, 'stage_follow_up_approval' => LeadFollowUpPlanService::APPROVAL_DECLINED],
+                guidance: 'Recorded: the regular follow-up stays off for this lead and the person will not be asked again. '
+                    . 'It can be switched back on at any time.'
+            );
+        }
+
+        $eligibility = new LeadFollowUpEligibilityService();
+        $awaitedApproval = $enabled && $plans->approveStageFollowUp($lead, $actorId);
+
+        $currentlyEnabled = ! $eligibility->aiFollowUpDisabled($lead);
         if ($currentlyEnabled === $enabled) {
-            return $this->noop($payload, guidance: $enabled ? 'Follow-up was already on for this lead.' : 'Follow-up was already off for this lead.');
+            return $this->noop($payload, guidance: match (true) {
+                $awaitedApproval => 'Follow-up was already on for this lead; the person\'s yes is recorded.',
+                $enabled => 'Follow-up was already on for this lead.',
+                default => 'Follow-up was already off for this lead.',
+            });
         }
 
         $trigger = $enabled ? TriggersEnum::FOLLOW_UP_ON : TriggersEnum::FOLLOW_UP_OFF;
@@ -94,8 +115,31 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
         $lead->emitLedgerEvent('lead.follow_up.toggled', payload: [
             'stage_id' => $lead->pipeline_stage_id,
             'enabled' => $enabled,
-            'by_users_id' => ($this->actingHuman() ?? $this->user)->getId(),
+            'by_users_id' => $actorId,
+            'approved_stage_follow_up' => $awaitedApproval,
         ]);
+
+        if ($awaitedApproval) {
+            // On is not the same as sending: a plan can run on a stage with no follow-up of its own,
+            // and switching follow-up on does not lift manual mode.
+            $lead->refresh();
+            $blockedBy = $eligibility->skipReason($lead, $eligibility->configFor($lead)) ?? $eligibility->pausedReason($lead);
+
+            return $this->ok(
+                [
+                    ...$payload,
+                    'stage_follow_up_approval' => LeadFollowUpPlanService::APPROVAL_APPROVED,
+                    'regular_follow_up_blocked_by' => $blockedBy,
+                ],
+                guidance: $blockedBy === null
+                    ? 'Approved: follow-up is on again and the regular follow-up applies to this lead from its current stage.'
+                    : sprintf(
+                        'Approved and follow-up is on again, but the regular follow-up will not send for this lead yet (%s). '
+                        . 'Tell the person that, do not promise a message.',
+                        $blockedBy
+                    )
+            );
+        }
 
         return $this->ok($payload, guidance: $enabled
             ? 'Follow-up is on again; a paused plan resumes at the next hourly pass.'

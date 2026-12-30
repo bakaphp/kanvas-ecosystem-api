@@ -96,13 +96,12 @@ class LeadChannelFilesService
 
     /**
      * Engagement messages always land on the channel whose slug is the lead uuid
-     * (CreateEngagementAction::createOrGetChannel). Contact channels (email-*, twilio-*, ai-assist-*)
+     * (Lead::addToDefaultChannel). Contact channels (email-*, twilio-*, ai-assist-*)
      * share the same entity and can be created before it, so first() is not a stable pick.
      */
     protected function getEngagementChannel(): ?Channel
     {
-        return $this->lead->socialChannels()->where('slug', (string) $this->lead->uuid)->first()
-            ?? $this->lead->socialChannels()->first();
+        return $this->lead->findDefaultChannel() ?? $this->lead->socialChannels()->first();
     }
 
     protected function formatMessageFileGroup(Message $message): array

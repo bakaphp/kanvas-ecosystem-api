@@ -23,7 +23,7 @@ use Override;
  * flight from anyone — other agents, other people. Without it two jobs get dispatched at the same area
  * and collide, and the second only finds out at merge time.
  */
-#[AgentTool(name: 'List Coding Repository Open Work', category: 'coding')]
+#[AgentTool(name: 'List Coding Repository Open Work', category: 'coding', readOnly: true)]
 class ListHarnessRepositoryWorkTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;
@@ -75,7 +75,8 @@ class ListHarnessRepositoryWorkTool extends Tool implements RequiresSystemAgent
             ['repository' => $repo->slug, 'open_pull_requests' => $open],
             guidance: $open === []
                 ? 'Nothing open — the repository is clear.'
-                : 'If any of these covers what you were about to start, say so and ask before duplicating it.'
+                : 'If one of these covers what you were about to start, say so and ask before duplicating it. To work '
+                    . 'on one, pass its url as pull_request when you dispatch the job.'
         );
     }
 }

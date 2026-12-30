@@ -296,6 +296,91 @@ final class MercuryArTest extends ScribeTestCase
         );
     }
 
+    public function testOurUnlinkedInvoiceWithTheSameNumberAndTotalIsLinkedInsteadOfBookedTwice(): void
+    {
+        $customer = $this->customerWithEmail('Initech LLC', 'ap@initech.test');
+        $customer->set(CustomFieldEnum::CUSTOMER_ID->value, 'mcus-1');
+        $invoice = $this->issueTestInvoice($customer, 5_000.00);
+        $before = $this->journalEntryCount();
+
+        $result = new PullMercuryInvoicesAction(
+            app: $this->kanvasApp,
+            company: $this->company,
+            user: static::$cachedUser,
+            invoiceService: $this->invoiceServiceListing([[
+                'id' => 'minv-same-number',
+                'invoiceNumber' => $invoice->invoice_number,
+                'status' => 'Unpaid',
+                'amount' => 5_000.00,
+                'customerId' => 'mcus-1',
+            ]]),
+        )->execute();
+
+        $this->assertSame(['synced' => 1, 'imported' => 0, 'skipped' => 0], $result);
+        $this->assertSame('minv-same-number', (string) $invoice->refresh()->get(CustomFieldEnum::INVOICE_ID->value));
+        $this->assertSame('Unpaid', $invoice->metadata['mercury_status']);
+        $this->assertSame($before, $this->journalEntryCount(), 'Linking books nothing.');
+    }
+
+    public function testAnotherCustomersInvoiceWithTheSameNumberAndTotalIsNotLinked(): void
+    {
+        $ours = $this->customerWithEmail('Initech LLC', 'ap@initech.test');
+        $theirs = $this->customerWithEmail('Globex LLC', 'ap@globex.test');
+        $theirs->set(CustomFieldEnum::CUSTOMER_ID->value, 'mcus-globex');
+        $invoice = $this->issueTestInvoice($ours, 5_000.00);
+
+        $result = new PullMercuryInvoicesAction(
+            app: $this->kanvasApp,
+            company: $this->company,
+            user: static::$cachedUser,
+            invoiceService: $this->invoiceServiceListing([[
+                'id' => 'minv-other-customer',
+                'invoiceNumber' => $invoice->invoice_number,
+                'status' => 'Unpaid',
+                'amount' => 5_000.00,
+                'customerId' => 'mcus-globex',
+            ]]),
+        )->execute();
+
+        $this->assertSame(['synced' => 0, 'imported' => 0, 'skipped' => 1], $result);
+        $this->assertNull($invoice->refresh()->get(CustomFieldEnum::INVOICE_ID->value));
+    }
+
+    public function testANumberTakenByADeletedInvoiceIsSkippedAndTheRestStillImport(): void
+    {
+        $customer = $this->customerWithEmail('Initech LLC', 'ap@initech.test');
+        $customer->set(CustomFieldEnum::CUSTOMER_ID->value, 'mcus-1');
+        $deleted = $this->issueTestInvoice($customer, 700.00);
+        $deleted->is_deleted = 1;
+        $deleted->saveQuietly();
+
+        $result = new PullMercuryInvoicesAction(
+            app: $this->kanvasApp,
+            company: $this->company,
+            user: static::$cachedUser,
+            invoiceService: $this->invoiceServiceListing([
+                [
+                    'id' => 'minv-taken-number',
+                    'invoiceNumber' => $deleted->invoice_number,
+                    'status' => 'Unpaid',
+                    'amount' => 700.00,
+                    'customerId' => 'mcus-1',
+                ],
+                [
+                    'id' => 'minv-after',
+                    'invoiceNumber' => 'MERC-AFTER-' . uniqid(),
+                    'status' => 'Unpaid',
+                    'amount' => 300.00,
+                    'customerId' => 'mcus-1',
+                ],
+            ]),
+        )->execute();
+
+        $this->assertSame(['synced' => 0, 'imported' => 1, 'skipped' => 1], $result);
+        $this->assertSame(0, Invoice::query()->where('external_id', 'minv-taken-number')->count());
+        $this->assertSame(1, Invoice::query()->where('external_id', 'minv-after')->count());
+    }
+
     public function testACancelledMercuryInvoiceIsNotImported(): void
     {
         $customer = $this->customerWithEmail('Initech LLC', 'ap@initech.test');

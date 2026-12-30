@@ -43,6 +43,7 @@ class AgentManagementMutation
             ? Agent::getByIdFromCompanyApp((int) $input['parent_agent_id'], $company, $app)
             : null;
         $llmConfig = $this->resolveLlmConfig($input['agent_llm_config_id'] ?? null, $company, $app);
+        $tools = isset($input['tool_ids']) ? $this->resolveTools($input['tool_ids'], $company, $app) : null;
 
         $input = $this->mapRoleToFields($input);
 
@@ -83,7 +84,7 @@ class AgentManagementMutation
             smsConfig: $smsConfig,
             whatsappConfig: $whatsappConfig,
             reachOutConfig: $reachOutConfig,
-            tools: isset($input['tool_ids']) ? $this->resolveTools($input['tool_ids'], $app) : null,
+            tools: $tools,
             parentAgent: $parentAgent,
             createdBy: auth()->user(),
             isSubAgent: (bool) ($input['is_sub_agent'] ?? false),
@@ -96,8 +97,8 @@ class AgentManagementMutation
             $this->syncSwarms($agent, $input['swarm_ids'], $company, $app);
         }
 
-        if (isset($input['tool_ids'])) {
-            $this->syncTools($agent, $input['tool_ids'], $app);
+        if ($tools !== null) {
+            $this->syncTools($agent, $tools);
         }
 
         new RebuildAgentToolInstructionsAction($agent, $app)->execute();
@@ -147,6 +148,7 @@ class AgentManagementMutation
             ? Agent::getByIdFromCompanyApp((int) $input['parent_agent_id'], $company, $app)
             : null;
         $llmConfig = $this->resolveLlmConfig($input['agent_llm_config_id'] ?? null, $company, $app);
+        $tools = isset($input['tool_ids']) ? $this->resolveTools($input['tool_ids'], $company, $app) : null;
 
         $input = $this->mapRoleToFields($input);
 
@@ -205,8 +207,8 @@ class AgentManagementMutation
             $this->syncSwarms($agent, $input['swarm_ids'], $company, $app);
         }
 
-        if (isset($input['tool_ids'])) {
-            $this->syncTools($agent, $input['tool_ids'], $app);
+        if ($tools !== null) {
+            $this->syncTools($agent, $tools);
         }
 
         new RebuildAgentToolInstructionsAction($agent, $app)->execute();
@@ -374,29 +376,27 @@ class AgentManagementMutation
      *
      * @return array<int, Tool>
      */
-    private function resolveTools(array $toolIds, AppInterface $app): array
+    private function resolveTools(array $toolIds, CompanyInterface $company, AppInterface $app): array
     {
         $tools = [];
         foreach ($toolIds as $toolId) {
-            /** @var Tool $tool */
-            $tool = Tool::query()
+            $tools[] = Tool::query()
                 ->where('id', (int) $toolId)
-                ->whereIn('apps_id', [0, $app->getId()])
-                ->firstOrFail();
-            $tools[] = $tool;
+                ->fromAppOrGlobal($app)
+                ->availableToCompany($company->getId())
+                ->first()
+                ?? throw new ValidationException(sprintf('Tool #%d is not available to this company.', (int) $toolId));
         }
 
         return $tools;
     }
 
     /**
-     * @param array<int, string> $toolIds
+     * @param array<int, Tool> $tools
      */
-    private function syncTools(Agent $agent, array $toolIds, AppInterface $app): void
+    private function syncTools(Agent $agent, array $tools): void
     {
-        $ids = array_map(fn (Tool $tool): int => $tool->getId(), $this->resolveTools($toolIds, $app));
-
-        $agent->selectedTools()->sync($ids);
+        $agent->selectedTools()->sync(array_map(fn (Tool $tool): int => $tool->getId(), $tools));
     }
 
     /**

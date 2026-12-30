@@ -19,7 +19,7 @@ use Override;
  * payment status. Resolves the version tenant-scoped first (participant rows carry no apps/company
  * columns, so scoping goes through the parent version). Company-scoped.
  */
-#[AgentTool(name: 'List Event Participants', category: 'events')]
+#[AgentTool(name: 'List Event Participants', category: 'events', readOnly: true)]
 class ListEventParticipantsTool extends Tool
 {
     use HasKanvasContext;

@@ -4,18 +4,22 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\HubSpot\Actions;
 
+use Baka\Support\Str;
 use Kanvas\Connectors\HubSpot\Enums\CustomFieldEnum;
 use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
 use Kanvas\Connectors\HubSpot\Exceptions\HubSpotApiException;
 use Kanvas\Connectors\HubSpot\Mapping\ActivityRenderer;
+use Kanvas\Connectors\HubSpot\Support\HubSpotAssociations;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnection;
 use Kanvas\Connectors\HubSpot\Support\HubSpotLink;
+use Kanvas\Connectors\HubSpot\Support\HubSpotOwners;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Users\Models\Users;
 
 /**
  * A HubSpot note, call, email, meeting or task → a note on its lead (the lead of its first linked
@@ -55,14 +59,57 @@ final class SyncHubSpotActivityAction
             throw $e;
         }
 
-        $body = ActivityRenderer::render($this->type, (array) ($activity['properties'] ?? []));
-        $note = $this->recordOn($this->leadOf($activity), $this->personOf($activity), $body);
+        $properties = (array) ($activity['properties'] ?? []);
+        $body = ActivityRenderer::render($this->type, $properties);
+        $author = self::authorOf($this->connection, $properties);
+        $note = $this->recordOn($this->leadOf($activity), $this->personOf($activity), $body, $author);
 
         if ($note instanceof Message) {
             $this->connection->links()->set($note, CustomFieldEnum::ENGAGEMENT_ID, $this->linkId());
+            self::stampFromHubSpot($note, $properties, $author);
         }
 
         return $note;
+    }
+
+    /**
+     * The note is dated when the activity happened, not when it was synced (the feed is ordered by
+     * `created_at`, and activities arrive in whatever order the webhooks and the reconciler bring them),
+     * and is written by the activity's owner when they are a Kanvas user.
+     *
+     * @param array<string, mixed> $properties
+     */
+    public static function stampFromHubSpot(Message $note, array $properties, Users $author): void
+    {
+        $occurredAt = ActivityRenderer::occurredAt($properties)?->setTimezone(config('app.timezone'));
+
+        if ($occurredAt !== null && ! $note->created_at?->equalTo($occurredAt)) {
+            $note->created_at = $occurredAt;
+        }
+
+        $note->users_id = $author->getId();
+
+        if ($note->isDirty()) {
+            $note->saveQuietly();
+        }
+    }
+
+    /**
+     * The activity's HubSpot owner as a Kanvas user, else whoever connected HubSpot.
+     *
+     * @param array<string, mixed> $properties
+     */
+    public static function authorOf(HubSpotConnection $connection, array $properties): Users
+    {
+        $userId = HubSpotOwners::userForOwner(
+            $connection->company,
+            Str::trimToNull((string) ($properties['hubspot_owner_id'] ?? ''))
+        );
+        $owner = $userId === null
+            ? null
+            : Users::query()->where('id', $userId)->where('is_deleted', 0)->first();
+
+        return $owner ?? $connection->user;
     }
 
     /**
@@ -78,8 +125,12 @@ final class SyncHubSpotActivityAction
         return self::linkIdFor($this->type, $this->activityId);
     }
 
-    private function recordOn(?Lead $lead, ?People $person, string $body): ?Message
-    {
+    private function recordOn(
+        ?Lead $lead,
+        ?People $person,
+        string $body,
+        Users $author
+    ): ?Message {
         $note = match (true) {
             $lead instanceof Lead => new RecordLeadNoteAction($lead),
             $person instanceof People => new RecordPeopleNoteAction($person),
@@ -89,7 +140,7 @@ final class SyncHubSpotActivityAction
         return $note?->execute(
             body: $body,
             tag: 'hubspot',
-            actingUser: $this->connection->user,
+            actingUser: $author,
             fromIa: false,
             isPublic: true,
             messageTypeVerb: LeadMessageTypeEnum::NOTES->value,
@@ -135,13 +186,9 @@ final class SyncHubSpotActivityAction
      */
     private function associated(array $activity, string $objectType): array
     {
-        $ids = array_map(
+        return HubSpotAssociations::sorted(array_map(
             fn (array $association): string => (string) ($association['id'] ?? ''),
             (array) ($activity['associations'][$objectType]['results'] ?? [])
-        );
-        $ids = array_values(array_unique(array_filter($ids)));
-        sort($ids, SORT_NATURAL);
-
-        return $ids;
+        ));
     }
 }

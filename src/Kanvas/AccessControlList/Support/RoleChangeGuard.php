@@ -16,6 +16,9 @@ use Nuwave\Lighthouse\Exceptions\AuthorizationException;
  */
 final class RoleChangeGuard
 {
+    /** These read every company in the app, which an admin of one company does not. */
+    private const array APP_WIDE_PERMISSIONS = ['view-all-orders', 'view-all-user-profile'];
+
     public static function assertCanChange(
         Users $actor,
         Users $target,
@@ -33,6 +36,30 @@ final class RoleChangeGuard
     {
         if ($roleName === RolesEnums::OWNER->value && ! $actor->isOwnerOf($app)) {
             throw new AuthorizationException('Only an owner of this app can change owner roles.');
+        }
+    }
+
+    public static function assertCanGrantPermission(
+        Users $actor,
+        Users $target,
+        string $permission,
+        AppInterface $app
+    ): void {
+        self::assertCanRemovePermission($actor, $target, $app);
+
+        if (
+            in_array($permission, self::APP_WIDE_PERMISSIONS, true)
+            && ! $actor->isOwnerOf($app)
+            && ! $actor->can($permission)
+        ) {
+            throw new AuthorizationException('You can only give this permission if you have it yourself.');
+        }
+    }
+
+    public static function assertCanRemovePermission(Users $actor, Users $target, AppInterface $app): void
+    {
+        if ($target->isOwnerOf($app) && ! $actor->isOwnerOf($app)) {
+            throw new AuthorizationException('Only an owner of this app can change the permissions of an owner.');
         }
     }
 

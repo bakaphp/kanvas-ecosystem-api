@@ -251,6 +251,29 @@ filed on the channel it went through, `after-follow-up` workflow, `lead.follow_u
   toggle, or `set_lead_follow_up_enabled`, which `get_lead_follow_up_plan` points the agent to while
   `awaits_stage_follow_up_approval` is true (last plan exhausted and follow-up still off). No answer
   means no follow-up. The other endings leave the toggle alone and the stage follow-up applies again.
+- **Who asks, and how the answer comes back.** `AskStageFollowUpApprovalAction` has the lead's
+  assistant (the agent of the session on `ai-assist-{lead id}`) post the question on that channel and
+  push it to the person who set the plan (`AskUserForDecisionAction`, generic: any agent asking a
+  person to decide). The two answers ride on the message as `artifacts`, an `actions` block
+  (`ArtifactBlockService`), never as a fence in `content`: SalesAssist draws no artifacts yet and would
+  show the JSON. Picking an option sends its `message` as the person's own chat message, a whole
+  sentence naming the lead, so a button and a typed answer reach the assistant the same way and both
+  end in `set_lead_follow_up_enabled`. The question is linked to the lead and to its person
+  (`Message::addLeadAndPerson()`). A lead with no AI Assist channel gets the database notification
+  only. `lead.follow_up.approval.requested` records which (`asked_on`).
+- **The answer.** `LeadFollowUpPlanService::stageFollowUpApproval()`: `none`, `pending`, `approved`,
+  `declined` (also on `Lead.followUpPlan.stage_follow_up_approval`). Approved is follow-up being on
+  again, whoever switched it and from where. An answer given through the tool is also stored on the
+  ended plan: a "no" (`approval_declined_at`, `declineStageFollowUp()`), because follow-up was already
+  off and the lead would otherwise read as still waiting, and a "yes" (`approval_approved_at`,
+  `approveStageFollowUp()`), so follow-up going off again later (a sold lead, a person's "stop") does
+  not read as an unanswered question. A yes given only on the lead view toggle is not stored, so that case
+  still reads pending after a later switch-off. The three writers of the ended plan (asked, yes, no)
+  go through `updateEndedPlan()`: a fresh read under one lock per lead, since the field is rewritten
+  whole. Ending a plan takes the same lock (`LeadFollowUpPlanService::end()`), and the asked mark
+  only lands on the plan the question was about (`isSamePlanAs()`). The agent that asks is `Session::answeringOn($channel)`, the same pick as the activity that
+  answers on the channel; it still needs the follow-up tools to act on the answer, and a "yes" on a
+  stage with no follow-up of its own is reported with `regular_follow_up_blocked_by`. A new plan replaces the ended one and with it the marks.
 - **The pipeline keeps walking while a plan runs.** The plan flags `started_stage_id` and keeps
   `stage_clock_at`, when the lead's current stage started waiting (the stage's `stage_entered_at` when
   the plan was set, then every stage change, written by `LeadObserver`). After each plan touch,
@@ -301,6 +324,17 @@ is a cutoff: a lead created before it skips with `lead_created_before_follow_up_
 runs included, and the fan-out query never queues it. Unset, empty or unparseable means no cutoff, so
 a typo in the setting never silences every lead. Read through
 `LeadConfigurationService::getFollowUpStartDate()` in both places.
+
+The company setting `lead_follow_up_support_delay_minutes`
+(`IntelligenceConfigurationEnum::LEAD_FOLLOW_UP_SUPPORT_DELAY_MINUTES`) is an extra window on top of the
+stage's `interval_minutes`, only while the lead is in support mode (`Lead::isAiSupport()`): a stage of
+1440 with a delay of 120 follows up after 1560 minutes of silence. Unset, zero or not a number means no
+extra wait. It is read through `LeadConfigurationService::getFollowUpSupportDelayMinutes()` and added in
+`LeadFollowUpEligibilityService::stageWaitMinutes()`, which `tooSoonReason()` (fan-out and action) and
+the supervisor's overdue audit share. A person's plan keeps its own schedule, and a forced run skips
+the wait as it skips `too_soon`. Support mode is the mode at the moment of the check: a lead type in support only during
+open hours waits the window only then. A mode a person picked by hand already pauses the lead
+(`ai_mode_manual`), so the window only reaches leads in support by their type's or company's default.
 
 **A person turning follow-up on pins it** (`ai_follow_up_manual`, `LeadConfigurationEnum::AI_FOLLOW_UP_IS_MANUAL`),
 the way `lead_ai_mode_is_manual` pins a hand-picked AI mode. The `FOLLOW_UP_ON` and `MANUAL_FON`

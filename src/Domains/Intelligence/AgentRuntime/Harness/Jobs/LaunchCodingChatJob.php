@@ -22,6 +22,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CheckoutInUseException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\SessionEndedException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CheckoutHolderNotice;
@@ -160,6 +161,8 @@ class LaunchCodingChatJob implements ShouldQueue
             foreach (HeldChatMessages::handOver($session, static fn (): array => HeldChatMessages::take($session)) as $held) {
                 $harness->steer($session, $held);
             }
+        } catch (SessionEndedException) {
+            return;
         } catch (CheckoutInUseException $e) {
             if ($session->isTaskRun()) {
                 $this->waitForTheCheckout($session, $e);

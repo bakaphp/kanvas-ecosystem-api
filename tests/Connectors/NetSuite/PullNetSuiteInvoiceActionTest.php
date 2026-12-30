@@ -41,8 +41,12 @@ class PullNetSuiteInvoiceActionTest extends ScribeTestCase
     /**
      * @param list<array{0: string, 1: string, 2: float, 3: float}> $lines
      */
-    private function invoiceFor(array $lines, ?float $total = null, float $paid = 0.0): void
-    {
+    private function invoiceFor(
+        array $lines,
+        ?float $total = null,
+        float $paid = 0.0,
+        float $discount = 0.0
+    ): void {
         foreach ($lines as [$barcode, $description]) {
             $this->netsuiteItem($barcode, $description);
         }
@@ -54,7 +58,8 @@ class PullNetSuiteInvoiceActionTest extends ScribeTestCase
             'SO' . $this->run,
             $lines,
             $total,
-            $paid
+            $paid,
+            $discount
         );
     }
 
@@ -98,6 +103,27 @@ class PullNetSuiteInvoiceActionTest extends ScribeTestCase
         $this->assertSame($first->getId(), $second->getId());
         $this->assertSame(InvoiceDocumentStatusEnum::PAID, $second->document_status);
         $this->assertSame(1, Invoice::query()->where('external_id', 'INV' . $this->run)->count());
+    }
+
+    public function testAHeaderDiscountBecomesACreditLineSoTheInvoiceImports(): void
+    {
+        // Item lines at gross; NetSuite applies the discount on the header only.
+        $this->invoiceFor(
+            [
+                ['45' . $this->run . '05', 'Sample Marker Teal', 4, 5.25],
+                ['45' . $this->run . '06', 'Sample Ink Refill', 10, 1.80],
+            ],
+            discount: 1.95,
+        );
+
+        $invoice = $this->action()->executeById('INV' . $this->run);
+
+        $this->assertEqualsWithDelta(37.05, (float) $invoice->total_native, 0.001);
+        $this->assertEqualsWithDelta(37.05, (float) $invoice->balance_due_native, 0.001);
+        $this->assertCount(3, $invoice->lines);
+        $discountLine = $invoice->lines->firstWhere('description', 'Volume Discount');
+        $this->assertNotNull($discountLine);
+        $this->assertEqualsWithDelta(-1.95, (float) $discountLine->unit_price_native, 0.001);
     }
 
     public function testAnInvoiceWhoseLinesDoNotAddUpToItsTotalIsRefused(): void

@@ -41,6 +41,8 @@ final class HubSpotInboundTest extends TestCase
 
     private const string ENDPOINT = 'http://localhost/v1/receiver/hubspot';
 
+    private const string SIGNED_ENDPOINT = 'https://localhost/v1/receiver/hubspot';
+
     private const int SIGNED_AT_MS = 1_765_000_000_000;
 
     protected $connectionsToTransact = [null, 'workflow', 'inventory', 'crm', 'social'];
@@ -139,6 +141,43 @@ final class HubSpotInboundTest extends TestCase
         ], '777');
 
         $this->assertSame(['2', '3'], array_column($objects, 'id'));
+    }
+
+    public function test_a_merge_moves_the_merged_contacts_person_onto_an_unlinked_survivor(): void
+    {
+        $merged = $this->linkedPerson('3');
+        $this->fakeContact(['email' => 'rosa-' . uniqid() . '@example.test']);
+
+        $person = new SyncHubSpotContactAction($this->hubSpotConnection(), '8', [$this->contactMerge()])->execute();
+
+        $this->assertSame($merged->getId(), $person->getId());
+        $this->assertSame('8', $this->links()->objectId($merged->refresh(), CustomFieldEnum::CONTACT_ID));
+    }
+
+    public function test_a_merge_into_a_contact_already_linked_keeps_its_person_and_links_no_second_one(): void
+    {
+        $survivor = $this->linkedPerson('8');
+        $merged = $this->linkedPerson('3');
+        $this->fakeContact(['email' => 'rosa-' . uniqid() . '@example.test']);
+
+        $person = new SyncHubSpotContactAction($this->hubSpotConnection(), '8', [$this->contactMerge()])->execute();
+
+        $this->assertSame($survivor->getId(), $person->getId());
+        $this->assertSame('3', $this->links()->objectId($merged->refresh(), CustomFieldEnum::CONTACT_ID));
+    }
+
+    public function test_an_association_change_syncs_the_record_the_association_starts_from(): void
+    {
+        $objects = HubSpotEvents::byObject([
+            ['subscriptionType' => 'deal.associationChange', 'associationType' => 'DEAL_TO_CONTACT', 'fromObjectId' => 901, 'toObjectId' => 8],
+            ['subscriptionType' => 'company.associationChange', 'associationType' => 'COMPANY_TO_CONTACT', 'fromObjectId' => 31, 'toObjectId' => 8],
+            ['subscriptionType' => 'deal.associationChange', 'associationType' => 'CONTACT_TO_DEAL', 'fromObjectId' => 8, 'toObjectId' => 901],
+        ], '777');
+
+        $this->assertSame(
+            [[ObjectTypeEnum::DEAL, '901'], [ObjectTypeEnum::COMPANY, '31']],
+            array_map(fn (array $object): array => [$object['type'], $object['id']], $objects)
+        );
     }
 
     public function test_a_deal_becomes_a_lead_whose_person_is_the_lowest_contact_and_the_rest_participants(): void
@@ -291,6 +330,25 @@ final class HubSpotInboundTest extends TestCase
         Http::assertNothingSent();
     }
 
+    private function linkedPerson(string $contactId): People
+    {
+        $person = People::factory()
+            ->withAppId($this->kanvasApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->create();
+        $this->links()->set($person, CustomFieldEnum::CONTACT_ID, $contactId);
+
+        return $person;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function contactMerge(): array
+    {
+        return ['subscriptionType' => 'contact.merge', 'objectId' => 8, 'primaryObjectId' => 8, 'mergedObjectIds' => [3]];
+    }
+
     /**
      * @param array<string, string> $properties
      */
@@ -333,19 +391,47 @@ final class HubSpotInboundTest extends TestCase
         $this->fakeHubSpot($routes);
     }
 
-    /**
-     * @param list<array<string, mixed>> $events
-     */
-    private function deliver(array $events, string $secret = 'kanvas-secret')
+    public function test_a_delivery_the_load_balancer_forwards_as_http_on_443_is_checked_against_the_https_url(): void
     {
+        Queue::fake([SyncHubSpotObjectJob::class]);
+        $events = [['portalId' => self::HUB, 'subscriptionType' => 'contact.creation', 'objectId' => 77]];
+
+        $this->deliver($events, headers: [
+            'HTTP_X_FORWARDED_PROTO' => 'http',
+            'HTTP_X_FORWARDED_PORT' => '443',
+        ])->assertOk();
+
+        Queue::assertPushed(SyncHubSpotObjectJob::class, 1);
+    }
+
+    public function test_a_delivery_signed_over_http_is_refused(): void
+    {
+        $events = [['portalId' => self::HUB, 'subscriptionType' => 'contact.creation', 'objectId' => 77]];
+
+        $this->deliver($events, signedUrl: self::ENDPOINT)->assertStatus(401);
+    }
+
+    /**
+     * Sent over http, as the load balancer forwards it, and signed over the https URL HubSpot targets.
+     *
+     * @param list<array<string, mixed>> $events
+     * @param array<string, string> $headers
+     */
+    private function deliver(
+        array $events,
+        string $secret = 'kanvas-secret',
+        string $signedUrl = self::SIGNED_ENDPOINT,
+        array $headers = []
+    ) {
         $body = json_encode($events);
         $timestamp = (string) (int) floor(microtime(true) * 1000);
-        $signature = base64_encode(hash_hmac('sha256', 'POST' . self::ENDPOINT . $body . $timestamp, $secret, true));
+        $signature = base64_encode(hash_hmac('sha256', 'POST' . $signedUrl . $body . $timestamp, $secret, true));
 
         return $this->call('POST', self::ENDPOINT, [], [], [], [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_HUBSPOT_SIGNATURE_V3' => $signature,
             'HTTP_X_HUBSPOT_REQUEST_TIMESTAMP' => $timestamp,
+            ...$headers,
         ], $body);
     }
 }

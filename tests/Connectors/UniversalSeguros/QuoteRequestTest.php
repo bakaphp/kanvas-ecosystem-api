@@ -103,6 +103,33 @@ class QuoteRequestTest extends TestCase
         $this->assertArrayNotHasKey('fraccionamientoPago', $payload['data']['terminos']);
     }
 
+    public function testARentCarEchoedWithoutCodesIsDroppedInsteadOfCrashing(): void
+    {
+        $input = $this->expressInput();
+        $input['terminos']['rentCar'] = [
+            'codCategoria' => null,
+            'categoria' => '',
+            'codDias' => null,
+            'descDias' => '',
+            'dias' => 0,
+            'prima' => 0,
+        ];
+
+        $payload = QuoteRequest::make(ProductEnum::PARA_TU_AUTO, $input)->toArray();
+
+        $this->assertArrayNotHasKey('rentCar', $payload['data']['terminos']);
+    }
+
+    public function testAChosenRentCarIsKept(): void
+    {
+        $input = $this->expressInput();
+        $input['terminos']['rentCar'] = ['codCategoria' => 'B', 'codDias' => '15'];
+
+        $payload = QuoteRequest::make(ProductEnum::PARA_TU_AUTO, $input)->toArray();
+
+        $this->assertSame(['codCategoria' => 'B', 'codDias' => '15'], $payload['data']['terminos']['rentCar']);
+    }
+
     public function testAWhollyNullNestedObjectIsTreatedAsAbsent(): void
     {
         $input = $this->expressInput();

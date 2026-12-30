@@ -82,16 +82,7 @@ class VerifyPeopleIdAction
 
         $getDocsDriversLicense = IdVerificationService::toDriverLicenseScan($verificationData);
 
-        $resultsFromIntellicheck = [
-            'intelicheck' => $verificationResults['status'] == 'green' || $verificationResults['status'] == 'flag' ? true : false,
-            'status' => $verificationResults['status'],
-            'message' => $verificationResults['message'],
-            'scandit' => $verificationResults['status'] == 'green' || $verificationResults['status'] == 'flag' ? true : false,
-            'expired' => $verificationResults['status'] == 'flag' ? true : false,
-            'ocMatch' => $verificationResults['ocMatch'] ?? false,
-            'intellicheck_workflow_response' => $reportData['status'] === 'green' ? 'passed' : $reportData['status'],
-            'intellicheckResponse' => $reportData['status'] === 'green' ? 'passed' : $reportData['status'],
-        ];
+        $resultsFromIntellicheck = IdVerificationService::toIdVerificationField($verificationResults);
 
         $lead = $this->lead;
         $people = $this->people;
@@ -273,8 +264,10 @@ class VerifyPeopleIdAction
      * scan's engagement or reuses this person's. Reuse is opt-in because it moves where the legacy
      * callers' files land — see `Connectors/Intellicheck/CLAUDE.md`.
      */
-    public function resolveEngagement(?Engagement $parentEngagement = null, bool $reuseExistingEngagement = false): ?Engagement
-    {
+    public function resolveEngagement(
+        ?Engagement $parentEngagement = null,
+        bool $reuseExistingEngagement = false
+    ): ?Engagement {
         if ($parentEngagement !== null) {
             return $this->createEngagement($parentEngagement);
         }

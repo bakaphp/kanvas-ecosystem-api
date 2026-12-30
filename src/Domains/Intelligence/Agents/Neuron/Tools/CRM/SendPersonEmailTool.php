@@ -190,7 +190,7 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
             'subject' => $subject,
             'message_id' => $persisted['message']->getId(),
             'channel_id' => $persisted['channel']->getId(),
-            'attachments' => $this->describeEmailAttachments($attachments),
+            'attachments' => $this->describeSentFiles($attachments),
         ], guidance: 'Email sent and logged on the person. Tell them it is on the way, in one short line.'
             . $this->rejectedCcNote(
                 $ccResult['rejected'],

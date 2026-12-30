@@ -50,6 +50,7 @@ class NotifyPlanOwnerOfBlockedPlanJob implements ShouldQueue
         public readonly Plan $plan,
         public readonly ?string $blockOutcomeId = null,
     ) {
+        $this->onQueue('agent-wakes');
     }
 
     public function handle(): void

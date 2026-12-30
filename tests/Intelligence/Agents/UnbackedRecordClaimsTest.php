@@ -13,11 +13,16 @@ use Kanvas\Intelligence\Agents\ChatHistory\KanvasHistoryTrimmer;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
+use Kanvas\Intelligence\Agents\Services\AgentTurnCancellationService;
 use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use Kanvas\Intelligence\Agents\Services\UnbackedRecordClaimsService;
+use NeuronAI\Agent\AgentState;
 use NeuronAI\Chat\History\ChatHistory;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\UserMessage;
+use NeuronAI\Exceptions\RunInFlightException;
+use NeuronAI\Workflow\WorkflowStatus;
+use Override;
 use Tests\Stubs\Intelligence\FabricatingNeuronAgentStub;
 use Tests\TestCase;
 
@@ -219,8 +224,43 @@ class UnbackedRecordClaimsTest extends TestCase
         $this->assertStringEndsWith(UnbackedRecordClaimsService::DENIAL_WARNING, $reply);
     }
 
-    private function fabricatingHandler(): FabricatingNeuronAgentStub
+    /** The reply stands, so the turn is over and its stop goes with it, instead of hitting the next message. */
+    public function test_a_correction_refused_by_a_busy_thread_still_consumes_the_stop(): void
     {
+        FabricatingNeuronAgentStub::$replies = [FabricatingNeuronAgentStub::REPLY];
+        $handler = $this->fabricatingHandler(new class () extends FabricatingNeuronAgentStub {
+            private int $calls = 0;
+
+            #[Override]
+            public function chat(mixed $messages = [], bool $stream = false): AgentState
+            {
+                if (++$this->calls === 1) {
+                    return parent::chat($messages, $stream);
+                }
+
+                new AgentTurnCancellationService($this->getThreadId(), $this->agent->getId())->request();
+
+                throw new RunInFlightException(
+                    workflowId: $this->getThreadId(),
+                    runId: 'run-1',
+                    status: WorkflowStatus::Running,
+                    executionAttempt: 1,
+                    leaseExpiresAt: time() + 600,
+                );
+            }
+        });
+
+        $reply = $this->runTurn($handler, 'create the invoice', yieldsToRunningTurn: true);
+
+        $this->assertStringContainsString('23026', $reply);
+        $this->assertFalse(
+            new AgentTurnCancellationService($handler->getThreadId(), $this->fabricatingAgent->getId())->isRequested()
+        );
+    }
+
+    private function fabricatingHandler(
+        FabricatingNeuronAgentStub $handler = new FabricatingNeuronAgentStub()
+    ): FabricatingNeuronAgentStub {
         $app = app(Apps::class);
         $user = auth()->user();
         $company = $user->getCurrentCompany();
@@ -231,7 +271,6 @@ class UnbackedRecordClaimsTest extends TestCase
         $agent = Agent::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create([
             'agent_type_id' => $type->getId(),
         ]);
-        $handler = new FabricatingNeuronAgentStub();
         $handler->setConfiguration(agent: $agent, user: $user);
         $this->fabricatingAgent = $agent;
 
@@ -241,8 +280,12 @@ class UnbackedRecordClaimsTest extends TestCase
     /**
      * @param list<string> $media
      */
-    private function runTurn(FabricatingNeuronAgentStub $handler, string $message, array $media = []): string
-    {
+    private function runTurn(
+        FabricatingNeuronAgentStub $handler,
+        string $message,
+        array $media = [],
+        bool $yieldsToRunningTurn = false
+    ): string {
         return new RunNeuronChatAction(
             agent: $this->fabricatingAgent,
             session: null,
@@ -251,6 +294,7 @@ class UnbackedRecordClaimsTest extends TestCase
             user: auth()->user(),
             handler: $handler,
             media: $media,
+            yieldsToRunningTurn: $yieldsToRunningTurn,
         )->execute();
     }
 

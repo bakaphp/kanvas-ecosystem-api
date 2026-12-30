@@ -78,12 +78,17 @@ final class FindOrCreateConversationChannelAction
             : $channel;
     }
 
+    /**
+     * The person's first: a lead has a channel of its own with the same slug, and taking that one
+     * for the person each time a teammate wrote on it last would open another for the lead.
+     */
     private function find(): ?Channel
     {
         return Channel::query()
             ->fromApp($this->app)
             ->fromCompany($this->company->getId())
             ->where('slug', $this->slug)
+            ->orderByRaw('entity_namespace <=> ? desc', [People::class])
             ->orderByDesc('last_message_id')
             ->first();
     }

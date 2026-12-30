@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Purchasing\Actions;
 
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
 use Kanvas\Scribe\Purchasing\Actions\Concerns\PersistsPurchaseOrderLines;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrder as PurchaseOrderData;
@@ -43,6 +44,15 @@ class UpdatePurchaseOrderAction
                 );
             }
 
+            $firstAttachment = $this->data->changes('sales_order_id') && $order->sales_order_id === null;
+
+            if ($firstAttachment || $this->data->changes('lines')) {
+                $this->assertSaleStillOpen(
+                    $order->sales_order_id !== null ? (int) $order->sales_order_id : $this->data->sales_order?->getId(),
+                    $this->data->changes('lines') ? $this->data->lines : []
+                );
+            }
+
             $order->forceFill($this->data->sent([
                 'currency' => $this->data->currency,
                 'order_date' => $this->data->order_date,
@@ -54,6 +64,10 @@ class UpdatePurchaseOrderAction
                 $order->vendor_organization_id = $this->data->vendor->getId();
             }
 
+            if ($this->data->changes('sales_order_id')) {
+                $this->attachSale($order);
+            }
+
             if ($this->data->changes('lines')) {
                 $this->persistLines($order, $this->data);
             } else {
@@ -62,5 +76,17 @@ class UpdatePurchaseOrderAction
 
             return $order->fresh(['lines']);
         });
+    }
+
+    /** Read under the lock: a sale another edit set meanwhile is never replaced. */
+    private function attachSale(PurchaseOrder $order): void
+    {
+        $saleId = $this->data->sales_order?->getId();
+
+        if ($order->sales_order_id !== null && (int) $order->sales_order_id !== $saleId) {
+            throw new ValidationException(PurchaseOrderData::SALE_IS_SET_ONCE);
+        }
+
+        $order->sales_order_id = $saleId;
     }
 }

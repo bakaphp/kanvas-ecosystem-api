@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Microsoft\OneDrive\Actions\Concerns;
 
+use Closure;
 use Kanvas\Connectors\Microsoft\OneDrive\Enums\OneDriveDocumentTypeEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Enums\OneDriveErrorReasonEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Exceptions\OneDriveException;
@@ -25,7 +26,19 @@ trait EditsOneDriveDocument
             );
         }
 
-        return $client->download($item);
+        return $client->download($item, $type->maxDownloadBytes());
+    }
+
+    /**
+     * @param Closure(string): string $edit takes the document's bytes and returns the edited ones
+     *
+     * @return array<string, mixed> the item as saved
+     */
+    private function editWord(OneDriveClient $client, string $pathOrId, Closure $edit): array
+    {
+        $downloaded = $this->downloadForEdit($client, $pathOrId, OneDriveDocumentTypeEnum::WORD);
+
+        return $this->replaceEdited($client, $downloaded['item'], $edit($downloaded['content']));
     }
 
     /**
