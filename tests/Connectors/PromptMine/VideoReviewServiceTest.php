@@ -53,9 +53,9 @@ final class VideoReviewServiceTest extends TestCase
     public function testTheAgentsApprovalPublishesAndItSeesTheWholeVideoInOrder(): void
     {
         $this->fakeFrameScan();
-        $frames = null;
-        VideoReviewAgent::fake(function (string $prompt, Collection $attachments) use (&$frames): array {
-            $frames = $attachments;
+        $sheets = null;
+        VideoReviewAgent::fake(function (string $prompt, Collection $attachments) use (&$sheets): array {
+            $sheets = $attachments;
 
             return $this->answer('approve', 'none');
         });
@@ -63,13 +63,45 @@ final class VideoReviewServiceTest extends TestCase
         $review = $this->review($this->makeVideo(seconds: 4, size: '1920x1080'), 'a giraffe in the city');
 
         $this->assertSame(ModerationVerdictEnum::ALLOWED, $review->verdict);
-        $this->assertCount(8, $frames, 'Two frames for every second');
-        $this->assertCount(8, $frames->map(fn (Image $frame): string => $frame->content())->unique());
-        $this->assertSame([854, 480], array_slice(getimagesizefromstring($frames->first()->content()), 0, 2));
+        $this->assertCount(6, $sheets, 'Twelve frames for every second, nine in each picture');
+        $this->assertCount(6, $sheets->map(fn (Image $sheet): string => $sheet->content())->unique());
+        $this->assertSame([1452, 822], array_slice(getimagesizefromstring($sheets->first()->content()), 0, 2));
         VideoReviewAgent::assertPrompted(fn (AgentPrompt $prompt): bool => $this->ranOn($prompt, Lab::Bedrock)
             && $prompt->model === VideoReviewAgent::DEFAULT_MODEL
-            && str_contains($prompt->prompt, '8 attached pictures')
+            && str_contains($prompt->prompt, '6 attached pictures')
             && str_contains($prompt->prompt, 'a giraffe in the city'));
+    }
+
+    #[DataProvider('shortScenes')]
+    public function testASceneOfATenthOfASecondReachesTheAgent(string $moment): void
+    {
+        $this->fakeFrameScan();
+        $sheets = null;
+        VideoReviewAgent::fake(function (string $prompt, Collection $attachments) use (&$sheets): array {
+            $sheets = $attachments;
+
+            return $this->answer('reject', 'sexual');
+        });
+
+        $this->review($this->makeVideo(
+            seconds: 8,
+            size: '480x270',
+            filter: "drawbox=color=magenta:t=fill:enable='{$moment}'",
+        ));
+
+        $this->assertTrue($sheets->contains(fn (Image $sheet): bool => $this->hasAMagentaFrame($sheet)));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function shortScenes(): array
+    {
+        return [
+            'the first frame' => ['eq(n,0)'],
+            'one frame in the middle' => ['eq(n,37)'],
+            'the last frame' => ['eq(n,79)'],
+        ];
     }
 
     public function testALongVideoStaysUnderThePictureLimitOfTheModel(): void
@@ -219,6 +251,7 @@ final class VideoReviewServiceTest extends TestCase
     {
         $request = new VideoReviewAgent()->reviewRequest('a cat', 16, 8.0);
 
+        $this->assertStringContainsString('One frame that breaks a rule is enough', $request);
         $this->assertStringContainsString('Reject nudity', $request);
         $this->assertStringContainsString('Implied nudity counts as nudity', $request);
         $this->assertStringContainsString('when the user asked for nudity', $request);
@@ -269,6 +302,25 @@ final class VideoReviewServiceTest extends TestCase
         $this->assertSame(VideoReviewAgent::DEFAULT_MODEL, AgentProviderService::resolveModel($agents->first()));
         $this->assertNotSame(auth()->user()->getId(), $agents->first()->user_id);
         $this->assertSame(0, AgentType::query()->where('handler', VideoReviewAgent::class)->where('apps_id', 0)->count());
+    }
+
+    private function hasAMagentaFrame(Image $sheet): bool
+    {
+        $picture = imagecreatefromstring($sheet->content());
+
+        for ($cell = 0; $cell < 9; $cell++) {
+            $color = imagecolorsforindex($picture, imagecolorat(
+                $picture,
+                ($cell % 3) * 486 + 240,
+                intdiv($cell, 3) * 276 + 135,
+            ));
+
+            if ($color['red'] > 200 && $color['green'] < 80 && $color['blue'] > 200) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function ranOn(AgentPrompt $prompt, Lab $provider): bool

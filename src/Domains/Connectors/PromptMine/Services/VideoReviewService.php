@@ -9,7 +9,6 @@ use Kanvas\Connectors\PromptMine\Agents\VideoReviewAgent;
 use Kanvas\Connectors\PromptMine\DataTransferObject\VideoReview;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Enums\VideoReviewCategoryEnum;
-use Kanvas\Filesystem\Services\ImageOptimizerService;
 use Laravel\Ai\Files\Image;
 use Laravel\Ai\Responses\Data\FinishReason;
 use Laravel\Ai\Responses\StructuredAgentResponse;
@@ -19,12 +18,12 @@ use Throwable;
 class VideoReviewService
 {
     private const int ATTEMPTS = 2;
-    private const int FRAMES_PER_SECOND = 2;
-    private const int MIN_FRAMES = 4;
+    private const int FRAMES_PER_SECOND = 12;
 
     /** Claude on Bedrock refuses a request with more pictures. */
-    private const int MAX_FRAMES = 20;
-    private const int FRAME_EDGE = 854;
+    private const int MAX_SHEETS = 20;
+    private const int SHEET_COLUMNS = 3;
+    private const int FRAME_EDGE = 480;
 
     public function __construct(
         protected Apps $app,
@@ -45,7 +44,7 @@ class VideoReviewService
 
         try {
             $seconds = VideoFrameService::duration($path);
-            $frames = $this->framesFor($path, $seconds);
+            $sheets = $this->sheetsFor($path, $seconds);
         } catch (Throwable $e) {
             report($e);
 
@@ -54,21 +53,21 @@ class VideoReviewService
 
         $agent = VideoReviewAgent::forApp($this->app);
 
-        return $this->askAgent($agent, $agent->reviewRequest($generationPrompt, count($frames), $seconds), $frames);
+        return $this->askAgent($agent, $agent->reviewRequest($generationPrompt, count($sheets), $seconds), $sheets);
     }
 
     /**
      * The video already cost the user a credit and minutes of waiting, so one bad answer gets a second try.
      *
-     * @param array<int, Image> $frames
+     * @param array<int, Image> $sheets
      */
-    private function askAgent(VideoReviewAgent $agent, string $request, array $frames): VideoReview
+    private function askAgent(VideoReviewAgent $agent, string $request, array $sheets): VideoReview
     {
         $review = $this->noAnswer();
 
         for ($attempt = 1; $attempt <= self::ATTEMPTS; $attempt++) {
             try {
-                $review = $this->ask($agent, $request, $frames);
+                $review = $this->ask($agent, $request, $sheets);
             } catch (Throwable $e) {
                 report($e);
                 $review = $this->noAnswer();
@@ -83,11 +82,11 @@ class VideoReviewService
     }
 
     /**
-     * @param array<int, Image> $frames
+     * @param array<int, Image> $sheets
      */
-    private function ask(VideoReviewAgent $agent, string $request, array $frames): VideoReview
+    private function ask(VideoReviewAgent $agent, string $request, array $sheets): VideoReview
     {
-        $response = $agent->promptWithConfig($request, $frames);
+        $response = $agent->promptWithConfig($request, $sheets);
         $model = $response->meta->model;
 
         if ($response->steps->last()?->finishReason === FinishReason::ContentFilter) {
@@ -122,21 +121,25 @@ class VideoReviewService
     /**
      * @return array<int, Image>
      */
-    private function framesFor(string $path, float $seconds): array
+    private function sheetsFor(string $path, float $seconds): array
     {
-        $count = (int) min(self::MAX_FRAMES, max(self::MIN_FRAMES, ceil($seconds * self::FRAMES_PER_SECOND)));
-        $frames = array_filter(array_map(
-            fn (string $frame): ?string => ImageOptimizerService::shrinkBinaryToJpeg($frame, self::FRAME_EDGE),
-            VideoFrameService::sample($path, $count),
-        ));
+        $framesPerSheet = self::SHEET_COLUMNS ** 2;
+        // Two places stay free for the first and the last frame, which come on top of the rate.
+        $framesPerSecond = min(self::FRAMES_PER_SECOND, (self::MAX_SHEETS * $framesPerSheet - 2) / $seconds);
+        $sheets = VideoFrameService::contactSheets(
+            path: $path,
+            framesPerSecond: $framesPerSecond,
+            columns: self::SHEET_COLUMNS,
+            frameEdge: self::FRAME_EDGE,
+        );
 
-        if (count($frames) < self::MIN_FRAMES) {
-            throw new RuntimeException('The video has too few readable frames to review: ' . count($frames));
+        if (count($sheets) < max(1, floor($seconds * $framesPerSecond / $framesPerSheet))) {
+            throw new RuntimeException('Only part of the video could be read: ' . count($sheets) . ' sheets');
         }
 
         return array_map(
-            fn (string $frame): Image => Image::fromBase64(base64_encode($frame), 'image/jpeg'),
-            array_values($frames),
+            fn (string $sheet): Image => Image::fromBase64(base64_encode($sheet), 'image/jpeg'),
+            $sheets,
         );
     }
 }

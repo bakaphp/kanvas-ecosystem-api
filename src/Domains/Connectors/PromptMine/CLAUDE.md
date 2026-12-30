@@ -12,9 +12,9 @@ Since then a finished video is private until it is reviewed, and **the review ag
 
 1. **Frame scan** (`GeneratedContentModerationService::checkVideoFile()`, free): it can only reject. A
    video it blocks never reaches the agent.
-2. **`VideoReviewAgent`** gets the whole clip as frames in playing order (two per second, 20 at most) and
-   answers approve or reject, with a category, what the video shows and the reason. **It is the only thing that can approve.** When the
-   frame scan is down, the agent still decides.
+2. **`VideoReviewAgent`** gets the whole clip as grids of nine frames in playing order (12 frames per second,
+   20 pictures at most) and answers approve or reject, with a category, what the video shows and the reason.
+   **It is the only thing that can approve.** When the frame scan is down, the agent still decides.
 
 | Outcome | Video | Credit | `video_processing_status` |
 |---|---|---|---|
@@ -51,7 +51,9 @@ Needs a Bedrock key: the app setting `kanvas-intelligence-bedrock-key`, else `AW
 ## Limits
 
 - **Sound is not reviewed.** laravel/ai cannot send video or audio to Bedrock; only frames reach the agent.
-- Something shown for less than half a second can fall between two frames, and a video over 10 seconds gets
-  fewer frames per second, because Claude on Bedrock takes 20 pictures in one request.
+- Claude on Bedrock takes 20 pictures in one request, which is why each one is a grid. That covers 12 frames
+  per second up to about 15 seconds; the models in the app make videos of 5 to 8. A longer video gets fewer
+  frames per second (6 at 30 seconds), so raise the grid before offering one.
+- One frame alone in a 24 fps video can fall between two of the 12, unless it is the first or the last.
 - The video already published before this existed is checked only by
   `kanvas:prompt-moderate-public-content`, which does not use the agent.

@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\PromptMine\Services;
 use FFMpeg\Coordinate\TimeCode;
 use FFMpeg\FFMpeg;
 use FFMpeg\FFProbe;
+use Illuminate\Support\Facades\File;
 
 class VideoFrameService
 {
@@ -35,5 +36,40 @@ class VideoFrameService
         }
 
         return $frames;
+    }
+
+    /**
+     * A model takes few pictures per request, so every picture is a square grid of frames.
+     *
+     * @return array<int, string> raw JPEG bytes in playing order, the last frame of the clip included
+     */
+    public static function contactSheets(string $path, float $framesPerSecond, int $columns, int $frameEdge): array
+    {
+        $directory = sys_get_temp_dir() . '/' . uniqid('contact_sheets_', true);
+        File::makeDirectory($directory);
+        $step = 1 / $framesPerSecond;
+
+        try {
+            FFMpeg::create()->getFFMpegDriver()->command([
+                '-y',
+                '-i',
+                $path,
+                '-an',
+                '-vf',
+                // The last frame is held for one more step, because the frame rate alone can skip it.
+                "tpad=stop_mode=clone:stop_duration={$step},fps={$framesPerSecond},"
+                    . "scale=w='if(gte(iw,ih),{$frameEdge},-2)':h='if(gte(iw,ih),-2,{$frameEdge})',"
+                    . "tile={$columns}x{$columns}:padding=6:color=white",
+                '-fps_mode',
+                'passthrough',
+                '-q:v',
+                '4',
+                "{$directory}/%04d.jpg",
+            ]);
+
+            return array_map(File::get(...), File::glob("{$directory}/*.jpg"));
+        } finally {
+            File::deleteDirectory($directory);
+        }
     }
 }
