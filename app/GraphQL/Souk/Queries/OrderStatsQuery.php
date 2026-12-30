@@ -9,6 +9,7 @@ use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Orders\Actions\ExportOrderPaymentsAction;
 use Kanvas\Souk\Orders\Actions\ExportPaymentsFinancialReportAction;
@@ -212,8 +213,24 @@ class OrderStatsQuery
      */
     private function assertCanReadAppOrders(Apps $app): void
     {
-        if ($app->get('B2B_MAIN_COMPANY_ID') === null && ! auth()->user()->isAdmin()) {
+        /** @var Users $user */
+        $user = auth()->user();
+
+        if ($app->get('B2B_MAIN_COMPANY_ID') !== null || $user->isAdmin()) {
+            return;
+        }
+
+        if (! $user->can('order-reports') || ! $this->worksForAppCompany($app, $user)) {
             throw new AuthorizationException('Only an admin can read the order reports of this app.');
+        }
+    }
+
+    private function worksForAppCompany(Apps $app, Users $user): bool
+    {
+        try {
+            return $user->currentCompanyId() === $app->getAppCompany()->getId();
+        } catch (ModelNotFoundException) {
+            return false;
         }
     }
 
