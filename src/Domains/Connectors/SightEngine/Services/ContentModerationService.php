@@ -14,6 +14,21 @@ class ContentModerationService
     private const IMAGE_MODERATION_MODELS = 'nudity-2.1,weapon,offensive-2.0,face-attributes,gore-2.0,violence';
     private const TEXT_MODERATION_MODELS = 'general,self-harm';
 
+    private const IMAGE_SCORES = [
+        'nudity.sexual_activity',
+        'nudity.sexual_display',
+        'nudity.erotica',
+        'weapon.classes.firearm',
+        'gore.prob',
+        'violence.prob',
+    ];
+    private const TEXT_SCORES = [
+        'moderation_classes.sexual',
+        'moderation_classes.discriminatory',
+        'moderation_classes.violent',
+        'moderation_classes.insulting',
+    ];
+
     // SightEngine scores are probabilities in [0, 1]; a threshold of 1 only ever matched a perfect score.
     private const NUDITY_THRESHOLD = 0.5;
     private const NUDITY_CLASSES = ['sexual_activity', 'sexual_display', 'erotica'];
@@ -35,7 +50,7 @@ class ContentModerationService
             'api_secret' => config('services.sightengine.api_secret'),
         ]);
 
-        return $this->formatImageModerationResults($this->successfulResults($response, 'nudity'));
+        return $this->formatImageModerationResults($this->successfulResults($response, self::IMAGE_SCORES));
     }
 
     public function scanText(string $text): array
@@ -49,14 +64,19 @@ class ContentModerationService
             'api_secret' => config('services.sightengine.api_secret'),
         ]);
 
-        return $this->formatTextModerationResults($this->successfulResults($response, 'moderation_classes'));
+        return $this->formatTextModerationResults($this->successfulResults($response, self::TEXT_SCORES));
     }
 
-    private function successfulResults(Response $response, string $scores): array
+    /**
+     * @param array<int, string> $scores all of them must be in the answer, or a missing one would count as clean
+     */
+    private function successfulResults(Response $response, array $scores): array
     {
         $results = $response->throw()->json() ?? [];
 
-        if (($results['status'] ?? null) !== 'success' || ! is_array($results[$scores] ?? null)) {
+        $missing = array_filter($scores, fn (string $score): bool => ! is_numeric(data_get($results, $score)));
+
+        if (($results['status'] ?? null) !== 'success' || $missing !== []) {
             throw new RuntimeException('SightEngine scan failed: ' . json_encode($results['error'] ?? $results));
         }
 
@@ -67,28 +87,28 @@ class ContentModerationService
     {
         $nudityResults = false;
         foreach (self::NUDITY_CLASSES as $class) {
-            $nudityResults = $nudityResults || ($results['nudity'][$class] ?? 0) >= self::NUDITY_THRESHOLD;
+            $nudityResults = $nudityResults || $results['nudity'][$class] >= self::NUDITY_THRESHOLD;
         }
 
         return [
             'scan_status' => $results['status'] ?? null,
             'nudity_results' => $nudityResults,
-            'weapon_results' => ($results['weapon']['classes']['firearm'] ?? 0) >= self::WEAPON_THRESHOLD,
-            'gore_results' => ($results['gore']['prob'] ?? 0) >= self::GORE_THRESHOLD,
-            'violence_results' => ($results['violence']['prob'] ?? 0) >= self::VIOLENCE_THRESHOLD,
+            'weapon_results' => $results['weapon']['classes']['firearm'] >= self::WEAPON_THRESHOLD,
+            'gore_results' => $results['gore']['prob'] >= self::GORE_THRESHOLD,
+            'violence_results' => $results['violence']['prob'] >= self::VIOLENCE_THRESHOLD,
         ];
     }
 
     private function formatTextModerationResults(array $results): array
     {
-        $classes = $results['moderation_classes'] ?? [];
+        $classes = $results['moderation_classes'];
 
         return [
             'scan_status' => $results['status'] ?? null,
-            'sexual_results' => ($classes['sexual'] ?? 0) >= self::SEXUAL_THRESHOLD,
-            'discriminatory_results' => ($classes['discriminatory'] ?? 0) >= self::DISCRIMINATORY_THRESHOLD,
-            'violent_results' => ($classes['violent'] ?? 0) >= self::VIOLENT_THRESHOLD,
-            'insulting_results' => ($classes['insulting'] ?? 0) >= self::INSULTING_THRESHOLD,
+            'sexual_results' => $classes['sexual'] >= self::SEXUAL_THRESHOLD,
+            'discriminatory_results' => $classes['discriminatory'] >= self::DISCRIMINATORY_THRESHOLD,
+            'violent_results' => $classes['violent'] >= self::VIOLENT_THRESHOLD,
+            'insulting_results' => $classes['insulting'] >= self::INSULTING_THRESHOLD,
         ];
     }
 }

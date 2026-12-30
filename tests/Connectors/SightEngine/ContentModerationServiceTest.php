@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\SightEngine;
 
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\SightEngine\Services\ContentModerationService;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -106,6 +107,34 @@ final class ContentModerationServiceTest extends TestCase
         $this->expectExceptionMessage('SightEngine');
 
         new ContentModerationService()->{$scan}($content);
+    }
+
+    #[TestWith(['nudity.erotica'])]
+    #[TestWith(['weapon.classes'])]
+    #[TestWith(['gore'])]
+    #[TestWith(['violence.prob'])]
+    public function testAnImageScanThatMissesOneScoreIsNotReadAsClean(string $missing): void
+    {
+        $answer = $this->imageResult([]);
+        Arr::forget($answer, $missing);
+        Http::fake(['api.sightengine.com/*' => Http::response($answer)]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('SightEngine');
+
+        new ContentModerationService()->scanImage('https://cdn.example.com/image.png');
+    }
+
+    #[TestWith([[]])]
+    #[TestWith([['discriminatory' => 0.0, 'violent' => 0.0, 'insulting' => 0.0]])]
+    public function testATextScanThatMissesOneScoreIsNotReadAsClean(array $scores): void
+    {
+        Http::fake(['api.sightengine.com/*' => Http::response(['status' => 'success', 'moderation_classes' => $scores])]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('SightEngine');
+
+        new ContentModerationService()->scanText('explicit text');
     }
 
     private function failureBody(): array
