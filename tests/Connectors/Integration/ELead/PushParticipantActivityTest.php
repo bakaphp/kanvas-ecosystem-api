@@ -29,7 +29,7 @@ final class PushParticipantActivityTest extends TestCase
     use DatabaseTransactions;
     use HasIntegrationCompany;
 
-    protected $connectionsToTransact = [null, 'crm', 'workflow', 'social'];
+    protected $connectionsToTransact = [null, 'crm', 'workflow', 'social', 'inventory'];
 
     private Companies $company;
     private mixed $previousSubscription;
@@ -82,8 +82,12 @@ final class PushParticipantActivityTest extends TestCase
         $participant = $lead->addCoBuyerParticipant($people);
         Event::fake([LeadBannerReadyEvent::class]);
 
-        new PushParticipantActivity(0, now()->toDateTimeString(), new StoredWorkflow(), [])
-            ->execute($participant, app(Apps::class), []);
+        new PushParticipantActivity(
+            0,
+            now()->toDateTimeString(),
+            new StoredWorkflow(),
+            []
+        )->execute($participant, app(Apps::class), []);
 
         $this->assertSame($people->getId(), $lead->fresh()->get('cobuyer-customer-imported')['id']);
         Event::assertDispatchedTimes(LeadBannerReadyEvent::class, 1);
