@@ -29,7 +29,6 @@ use Kanvas\Social\Messages\Actions\DistributeMessagesToUsersAction;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
-use Kanvas\Workflow\Enums\WorkflowEnum;
 use Laravel\Ai\Enums\Lab;
 use Throwable;
 
@@ -541,7 +540,7 @@ class VideoProcessingService
      */
     private function publish(array $nugget): Message
     {
-        $save = function () use ($nugget): Message {
+        return $this->entity->getConnection()->transaction(function () use ($nugget): Message {
             $this->entity->message = [
                 ...$this->entity->message,
                 'ai_video' => $nugget['video'],
@@ -554,18 +553,7 @@ class VideoProcessingService
                 parentMessage: $this->entity,
                 messageData: $nugget,
             )->execute();
-        };
-        $message = $this->entity->withoutWorkflows(
-            fn (): Message => $this->entity->getConnection()->transaction($save)
-        );
-
-        // After the commit, because a worker that starts before it reads the prompt while it is still private.
-        $this->entity->fireWorkflow(WorkflowEnum::UPDATED->value, params: ['app' => $this->entity->app]);
-        collect([$this->entity, $message])
-            ->filter(fn (Message $published): bool => $published->shouldBeSearchable())
-            ->each(fn (Message $published) => $published->searchable());
-
-        return $message;
+        });
     }
 
     /**

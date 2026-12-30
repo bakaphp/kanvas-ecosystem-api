@@ -9,8 +9,6 @@ use Baka\Search\Jobs\TenantAwareMakeSearchable;
 use Closure;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Queue\CallQueuedClosure;
-use Illuminate\Queue\Events\JobProcessing;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -24,8 +22,6 @@ use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
-use Kanvas\Workflow\Enums\WorkflowEnum;
-use Kanvas\Workflow\Rules\Models\RuleType;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -476,41 +472,6 @@ final class VideoProcessingModerationTest extends TestCase
             unserialize(serialize($job))->models,
             'The worker reads the rows again, and this one was rolled back'
         ));
-    }
-
-    public function testAPublishedVideoIsIndexedAndReachesItsRulesAfterTheCommit(): void
-    {
-        $prompt = $this->approvedVideoPrompt();
-        // With its final type already set, the last save changes nothing and runs no rule.
-        $prompt->message_types_id = MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->firstOrFail()->getId();
-        $prompt->saveQuietly();
-        config(['queue.default' => 'sync']);
-        $connection = $prompt->getConnection();
-        $levelOutside = $connection->transactionLevel();
-        $indexedAt = [];
-        $rulesReadAt = [];
-        $isPublished = false;
-        Event::listen(function (JobProcessing $event) use ($connection, &$indexedAt): void {
-            if ($event->job->resolveName() === TenantAwareMakeSearchable::class) {
-                foreach (unserialize($event->job->payload()['data']['command'])->models->modelKeys() as $id) {
-                    $indexedAt[$id][] = $connection->transactionLevel();
-                }
-            }
-        });
-        Message::updated(function (Message $message) use (&$isPublished): void {
-            $isPublished = $isPublished || $message->message['video_processing_status'] === 'COMPLETED';
-        });
-        RuleType::retrieved(function (RuleType $type) use ($connection, &$isPublished, &$rulesReadAt): void {
-            if ($isPublished && $type->name === WorkflowEnum::UPDATED->value) {
-                $rulesReadAt[] = $connection->transactionLevel();
-            }
-        });
-
-        $this->completeVideo($prompt);
-
-        $nugget = $prompt->children()->orderByDesc('id')->first();
-        $this->assertContains($levelOutside, $indexedAt[$nugget->getId()] ?? []);
-        $this->assertContains($levelOutside, $rulesReadAt);
     }
 
     public function testAVideoThatIsAlreadyPublishedIsNotRefundedWhenALaterStepFails(): void
