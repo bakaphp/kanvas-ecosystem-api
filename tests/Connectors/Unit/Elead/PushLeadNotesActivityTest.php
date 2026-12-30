@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Unit\Elead;
 
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Broadcasting\ShouldRescue;
 use Illuminate\Database\Eloquent\Collection;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
@@ -185,6 +186,7 @@ final class PushLeadNotesActivityTest extends TestCase
     private function assertBannerReady(string $action, mixed $event): void
     {
         $this->assertInstanceOf(LeadBannerReadyEvent::class, $event);
+        $this->assertInstanceOf(ShouldRescue::class, $event);
         $this->assertSame('lead-banner-test-lead-uuid', $event->broadcastOn()->name);
         $this->assertSame('lead.banner.ready', $event->broadcastAs());
         $this->assertSame(['action' => $action], $event->broadcastWith());
