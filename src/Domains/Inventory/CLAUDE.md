@@ -115,6 +115,14 @@ return config('scout.prefix') . ($app->get('app_custom_product_index') ?? 'produ
   `product_index` collection — fine for Algolia/Meili filtering by `apps_id`, but
   for clean Typesense NL search prefer a per-app custom index.
 
+### A second index for some products
+
+Scout writes one index per app. To also put a record in another one (a partner's catalog), use the workflow
+action `Baka\Search\Activities\PushEntityToSecondaryIndexActivity` (`index_name`, and `search_engine`:
+`algolia` or `typesense`) on a `variant-channel-saved` rule with the condition `channel_id == X`. Give
+`index_name` in full: `scout.prefix` is not added. A save that unpublishes the product from the channel
+removes the record; a bulk `->update()` on `products_variants_channels` fires no rule and leaves it there.
+
 ### What gets indexed — `Products::toSearchableArray()`
 Includes (non-exhaustive): `id`, `name`, `description`, `short_description`,
 `translations` (multilingual name/description), `categories`, `categories_flat`,
