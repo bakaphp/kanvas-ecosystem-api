@@ -316,8 +316,8 @@ product typed `vehicle`, price 0, owned by the buyer through `products.users_id`
 ```
 
 Lifecycle stays in the `insurance_*` custom fields. The FE sends `createOrderFromCart` with `order_type: "insurance"`,
-`items: [{variant_id: <vehicle variant>, quantity: 1, price: 0}, {variant_id: <plan variant>, quantity: 1, price: <quote total>}]`
-and `metadata.data.{quote_number, customer}`. `insuranceSearch` exposes `plan.variant_id` (the seeded product's variant, null
+`items: [{variant_id: <vehicle variant>, quantity: 1, price: 0}, {variant_id: <plan variant>, quantity: 1}]`
+and `metadata.data.{quote_number, customer, payment_term}`. A plan price it sends is ignored (see "Payment term"). `insuranceSearch` exposes `plan.variant_id` (the seeded product's variant, null
 when the plan is not seeded/published) so the FE can build the plan line. Souk knows nothing about insurance.
 
 - **The reader.** `ReadInsuranceOrderAction` returns an `InsuranceOrderData` (provider, product code, quote number, vehicle
@@ -455,7 +455,10 @@ code lives in its provider.
   signature). Re-selecting without a term clears the stored one. `ConvertInsuranceLeadToOrderAction` carries the term into the
   `PUT` and into `metadata.data.payment_term`.
 - **Cart path.** `ReadInsuranceOrderAction` reads `metadata.data.payment_term` (an unknown value fails the order as invalid) and the
-  `PUT` sends it; `assertPriceMatches` then rejects an item price that is not that term's amount.
+  `PUT` sends it. The order arrives with the plan line at 0: checkout ignores the client's price. The validator takes the price of that
+  term from the quote binding (`InsuranceQuoteBinding::priceFor`, stored when the quote was shown), `assertPriceMatches` rejects it when the
+  insurer now charges something else, and only then `PriceInsuranceOrderAction` writes it on the plan line and the order total. A refused
+  order stays at 0. Plan variants do not need `open-amount`; one that has it keeps the sent price, which must equal the insurer's.
 - **Default.** Annual. A monthly or four-installment term charges its first installment at emission; the later ones are the customer's to pay, see [Installments](#installments).
 
 ## Installments

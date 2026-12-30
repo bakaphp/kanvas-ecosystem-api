@@ -7,6 +7,7 @@ namespace Kanvas\Insurance\DataTransferObject;
 use Kanvas\Insurance\Contracts\InsuranceProviderInterface;
 use Kanvas\Insurance\Exceptions\InsuranceValidationException;
 use Kanvas\Insurance\Models\InsurancePlan;
+use Kanvas\Souk\Orders\Models\OrderItem;
 
 class VerifiedInsuranceOrder
 {
@@ -16,6 +17,7 @@ class VerifiedInsuranceOrder
         public readonly InsurancePlan $plan,
         public readonly InsuranceProviderInterface $provider,
         public readonly float $planPrice,
+        public readonly OrderItem $planItem,
     ) {
     }
 

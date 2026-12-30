@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Insurance\Actions\AttachQuoteToOrderAction;
 use Kanvas\Insurance\Actions\ConfirmQuoteWithInsurerAction;
+use Kanvas\Insurance\Actions\PriceInsuranceOrderAction;
 use Kanvas\Insurance\Actions\ReadInsuranceOrderAction;
 use Kanvas\Insurance\Actions\RecordInsuranceStatusAction;
 use Kanvas\Insurance\Actions\StampInsuranceQuoteAction;
@@ -36,7 +37,7 @@ use Throwable;
 
 #[WorkflowAction(
     name: 'Insurance Attach Quote',
-    description: 'Validates a freshly created insurance order and binds its quote with the insurer. Checks the plan, the vehicle, the customer data and that the insurer\'s price still matches, then stamps the quote number, premium, tax and total on the order. '
+    description: 'Validates a freshly created insurance order and binds its quote with the insurer. Checks the plan, the vehicle, the customer data and that the insurer\'s price still matches, sets that price on the plan line when the order arrived without one, then stamps the quote number, premium, tax and total on the order. '
         . 'Use it on \'Order created\' for the insurance order type, and configure that rule as NOT async so a rejection is known before the buyer pays. '
         . 'It never throws on a bad quote: it marks the order failed (final status), stores a customer-safe reason in insurance_failure_reason and releases any held payment. '
         . 'It skips orders that already carry a quote, orders that are not insurance orders and policies the user registered themselves. '
@@ -176,6 +177,8 @@ class AttachInsuranceQuoteActivity extends KanvasActivity implements WorkflowAct
         InsuranceOrderData $data,
         QuoteResult $quote
     ): void {
+        new PriceInsuranceOrderAction($order, $verified)->execute();
+
         new StampInsuranceQuoteAction(
             order: $order,
             providerName: $verified->provider->name(),

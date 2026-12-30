@@ -45,6 +45,7 @@ use Kanvas\Insurance\Services\InsuranceQuoteSignature;
 use Kanvas\Insurance\Services\InsuranceStatus;
 use Kanvas\Insurance\Services\VehicleKeyNormalizer;
 use Kanvas\Inventory\Products\Models\Products;
+use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Payments\Models\PaymentMethods;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Orders\Models\Order;
@@ -66,6 +67,7 @@ use Kanvas\Workflow\Rules\Models\RuleCondition;
 use Kanvas\Workflow\Rules\Models\RuleType;
 use Kanvas\Workflow\Rules\Models\RuleWorkflowAction;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Connectors\Traits\HasIntegrationCompany;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 use Tests\GraphQL\Souk\Traits\PaymentCases;
@@ -302,6 +304,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertEqualsWithDelta($options['ANNUAL']['amount'], $entry['total'], 0.001);
         $monthly = (float) $options['MONTHLY']['amount'];
 
+        $this->letTheClientPricePlans($entry);
         $underpriced = $this->createFromCart($entry, ['term' => 'monthly', 'planPrice' => (float) $entry['total']]);
         $this->assertOrderFailed($underpriced);
 
@@ -360,6 +363,55 @@ final class InsuranceJourneyTest extends TestCase
                 vehicleVariantId: (int) $lead->get(InsuranceCustomFieldEnum::VEHICLE_VARIANT_ID->value),
                 paymentTerm: 'annual',
             )
+        );
+    }
+
+    #[DataProvider('cartTerms')]
+    public function testTheCartPathChargesTheInsurerPriceOfTheChosenTerm(?string $term, string $period): void
+    {
+        $order = $this->createFromCart($this->directQuoteEntry(), ['term' => $term, 'planPrice' => 1.0]);
+        $expected = FakeUniversalServer::PERIODS[$period][2];
+
+        $this->assertSame(
+            InsuranceOrderStatusEnum::QUOTED->value,
+            $order->orderStatus?->slug,
+            (string) $order->get(InsuranceCustomFieldEnum::FAILURE_REASON->value)
+        );
+        $this->assertEqualsWithDelta($expected, (float) $order->total_gross_amount, 0.001);
+        $this->assertEqualsWithDelta($expected, (float) $order->total_net_amount, 0.001);
+
+        $prices = $order->items()
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($item): float => (float) $item->unit_price_net_amount);
+        $this->assertEqualsWithDelta([0.0, $expected], $prices->all(), 0.001);
+    }
+
+    public static function cartTerms(): array
+    {
+        return [
+            'no term means annual' => [null, 'A'],
+            'annual' => ['annual', 'A'],
+            'monthly' => ['monthly', 'M'],
+            'four monthly' => ['four_monthly', 'T'],
+        ];
+    }
+
+    public function testACartOrderIsNeverPricedWhenTheTermOrTheQuotedPriceDoesNotHold(): void
+    {
+        $notOffered = $this->createFromCart($this->directQuoteEntry(), ['term' => 'quarterly']);
+        $this->assertOrderFailed($notOffered);
+        $this->assertSame(0.0, (float) $notOffered->total_gross_amount);
+
+        $entry = $this->directQuoteEntry();
+        $this->universal->periods['A'] = [6034.48, 965.52, 7000.0];
+        $repriced = $this->createFromCart($entry);
+
+        $this->assertOrderFailed($repriced);
+        $this->assertSame(0.0, (float) $repriced->total_gross_amount);
+        $this->assertSame(
+            'The price of the plan changed, please search again',
+            $repriced->get(InsuranceCustomFieldEnum::FAILURE_REASON->value)
         );
     }
 
@@ -466,6 +518,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame(0, $this->universal->callCount('updateQuote'));
         $this->assertSame(1, $this->universal->callCount('quote'));
 
+        $this->letTheClientPricePlans($entry);
         $underpriced = $this->createFromCart($entry, ['planPrice' => 1.0]);
         $this->assertOrderFailed($underpriced);
         $this->assertSame(0, $underpriced->payments()->count());
@@ -916,6 +969,14 @@ final class InsuranceJourneyTest extends TestCase
             'quote_number' => $quote['quote_number'],
             'total' => $quote['total'],
         ];
+    }
+
+    private function letTheClientPricePlans(array $entry): void
+    {
+        Variants::findOrFail($entry['plan']['variant_id'])->addAttributes(
+            $this->kanvasUser,
+            [['name' => 'Open Amount', 'value' => '1']]
+        );
     }
 
     private function createFromCart(array $entry, array $tamper = []): Order
