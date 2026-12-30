@@ -41,8 +41,12 @@ class AgentApprovalFlowTest extends TestCase
         return [$app, $user->getCurrentCompany(), $user];
     }
 
-    private function makeProject(Apps $app, Companies $company, Users $owner, string $title): Project
-    {
+    private function makeProject(
+        Apps $app,
+        Companies $company,
+        Users $owner,
+        string $title
+    ): Project {
         $agent = Agent::factory()
             ->withAppId($app->getId())
             ->withCompanyId($company->getId())
@@ -101,10 +105,11 @@ class AgentApprovalFlowTest extends TestCase
         $approved = new ApproveAgentMessageAction(
             $message,
             null,
-            ['project_id' => (int) $target->id],
+            ['project_id' => (int) $target->id, 'content' => 'Untrusted replacement'],
         )->execute();
 
         $this->assertFalse($approved->isLocked());
+        $this->assertStringContainsString('Ship Friday', $target->defaultChannel->messages()->sole()->contentText());
         $this->assertSame(
             MessageApproval::STATUS_APPROVED,
             MessageApproval::status($approved),

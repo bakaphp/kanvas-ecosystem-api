@@ -203,6 +203,14 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Messages\\MessageApprovalMutation@approve"
         )
+    resolveSignalReviewItem(
+        id: ID!
+        external_id: String!
+        project_id: ID
+    ): Message!
+        @field(
+            resolver: "App\\GraphQL\\NervousSystem\\Mutations\\Orchestrator\\SignalReviewMutation@resolve"
+        )
     rejectAgentMessage(id: ID!, reason: String): Boolean!
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Messages\\MessageApprovalMutation@reject"

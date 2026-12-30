@@ -41,8 +41,7 @@ use Throwable;
  * organization. So the same note is also written on the record's account, and the agent is told to
  * save its summary there too.
  *
- * Nothing is written when the company has no agent for the role: a signal nobody will read is
- * left in the webhook request and the routing log instead.
+ * Missing agents and failed writes leave the signal with the caller for review.
  */
 class DeliverSignalToRecordAction
 {
@@ -193,6 +192,7 @@ class DeliverSignalToRecordAction
         return Message::query()
             ->withTrashed()
             ->fromApp($record->app)
+            ->fromCompany($record->company)
             ->where('slug', $slug)
             ->exists();
     }

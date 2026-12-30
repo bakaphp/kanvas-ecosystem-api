@@ -43,8 +43,12 @@ class RouteSignalActionTest extends TestCase
         return [$app, $user->getCurrentCompany(), $user];
     }
 
-    private function makeProject(Apps $app, Companies $company, Users $owner, string $title): Project
-    {
+    private function makeProject(
+        Apps $app,
+        Companies $company,
+        Users $owner,
+        string $title
+    ): Project {
         $agent = Agent::factory()
             ->withAppId($app->getId())
             ->withCompanyId($company->getId())
@@ -141,7 +145,7 @@ class RouteSignalActionTest extends TestCase
         $this->assertNull($decision->target);
     }
 
-    public function testClassifierNoneDrops(): void
+    public function testClassifierNoneTriages(): void
     {
         [$app, $company, $user] = $this->context();
         $acme = $this->makeProject($app, $company, $user, 'Acme');
@@ -154,14 +158,14 @@ class RouteSignalActionTest extends TestCase
 
         $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme]);
 
-        $this->assertSame(RoutingOutcomeEnum::DROP, $decision->outcome);
+        $this->assertSame(RoutingOutcomeEnum::TRIAGE, $decision->outcome);
     }
 
-    public function testNoCandidatesDrops(): void
+    public function testNoCandidatesTriages(): void
     {
         $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([]);
 
-        $this->assertSame(RoutingOutcomeEnum::DROP, $decision->outcome);
+        $this->assertSame(RoutingOutcomeEnum::TRIAGE, $decision->outcome);
     }
 
     public function testSoleLeadMatchForwardsWithoutLlm(): void
@@ -203,12 +207,11 @@ class RouteSignalActionTest extends TestCase
 
         $decision = new RouteSignalAction($this->signal(['pm@acme.io']), app(Apps::class))->execute([$acme], [RoutingCandidate::forLead($lead)]);
 
-        // A mid confidence still forwards: every candidate here is backed by an attendee.
-        $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
+        $this->assertSame(RoutingOutcomeEnum::APPROVAL, $decision->outcome);
         $this->assertSame((int) $acme->id, (int) $decision->project()?->id);
     }
 
-    public function testClassifierNoneAmongMatchesFallsBackToTheFirstByPriority(): void
+    public function testClassifierAbstentionAmongMatchesRequiresReview(): void
     {
         [$app, $company, $user] = $this->context();
         $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
@@ -225,7 +228,7 @@ class RouteSignalActionTest extends TestCase
             RoutingCandidate::forOrganization($organization),
         ]);
 
-        $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
-        $this->assertSame('lead:' . $lead->getId(), $decision->target?->key());
+        $this->assertSame(RoutingOutcomeEnum::TRIAGE, $decision->outcome);
+        $this->assertNull($decision->target);
     }
 }

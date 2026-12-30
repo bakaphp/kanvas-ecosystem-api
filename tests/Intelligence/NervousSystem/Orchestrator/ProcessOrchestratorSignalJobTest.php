@@ -6,6 +6,7 @@ namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Deals\Models\Deal;
@@ -15,7 +16,8 @@ use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SetMeetingRoutingAction;
-use Kanvas\NervousSystem\Orchestrator\Routing\Approval\ProjectRoutingApprovalHandler;
+use Kanvas\NervousSystem\Orchestrator\Routing\Approval\SignalReviewApprovalHandler;
+use Kanvas\NervousSystem\Orchestrator\Routing\Jobs\RetrySignalTriageJob;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectMemberRoleEnum;
@@ -33,11 +35,12 @@ class ProcessOrchestratorSignalJobTest extends TestCase
     use DatabaseTransactions;
     use MakesMeetingRoutingFixtures;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'hr', 'intelligence', 'social', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'hr', 'intelligence', 'social', 'workflow', 'ecosystem'];
 
     protected function setUp(): void
     {
         parent::setUp();
+        Queue::fake([RetrySignalTriageJob::class]);
 
         $this->fakeFileStorage();
     }
@@ -240,15 +243,30 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         $message = Message::getById($result['approval_message_id'], $app);
         $this->assertTrue($message->channels->contains($inbox->defaultChannel));
         $this->assertTrue($message->isLocked());
-        $this->assertSame('error_report', $message->message['approval']['context']['ingest_type']);
+        $this->assertSame(2, $message->message['approval']['context']['version']);
     }
 
-    public function testDropsWhenClassifierReturnsNoProject(): void
+    public function testTriagesWhenClassifierReturnsNoProject(): void
     {
         [$app, $company, $user] = $this->context();
         $this->makeProject($app, $company, $user, 'Acme');
 
-        $receiver = $this->orchestratorReceiver($app, $company, $user, ['signal_source' => 'read_ai']);
+        $inbox = $this->makeProject(
+            $app,
+            $company,
+            $user,
+            'Inbox',
+        );
+        $receiver = $this->orchestratorReceiver(
+            $app,
+            $company,
+            $user,
+            [
+                'signal_source' => 'read_ai',
+                'inbox_project_id' => $inbox->getId(),
+                'orchestrator_agent_id' => $inbox->agent_id,
+            ],
+        );
 
         // No member overlap → classifier runs; it decides no project fits.
         StructuredAnonymousAgent::fake([[
@@ -266,11 +284,10 @@ class ProcessOrchestratorSignalJobTest extends TestCase
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
 
-        $this->assertSame('dropped', $result['status']);
-        // The drop result carries the "why" so a human reading it knows the reason.
-        $this->assertSame('Internal FYI, no project.', $result['reason']);
+        $this->assertSame('triage', $result['status']);
+        $this->assertNotNull(Message::query()->findOrFail($result['approval_message_id'])->pendingApproval());
         $this->assertDatabaseHas('nervous_system_events', [
-            'event_type' => 'orchestrator.signal.dropped',
+            'event_type' => 'orchestrator.signal.triage',
         ], 'intelligence');
     }
 
@@ -345,8 +362,8 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         $message = Message::query()->where('id', $result['approval_message_id'])->first();
         $this->assertNotNull($message);
         $this->assertTrue($message->isLocked());
-        $this->assertSame(ProjectRoutingApprovalHandler::class, $message->message['approval']['handler']);
-        $this->assertSame((int) $target->id, (int) $message->message['approval']['context']['suggested_project_id']);
+        $this->assertSame(SignalReviewApprovalHandler::class, $message->message['approval']['handler']);
+        $this->assertSame((int) $target->id, (int) $message->message['approval']['context']['items'][0]['suggested_project_id']);
     }
 
     public function testErrorsWhenReceiverHasNoValidSource(): void
@@ -495,7 +512,7 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         Bus::assertNotDispatched(WakeAgentInSessionJob::class);
     }
 
-    public function testALeadMeetingWithNoSalesManagerIsOnlyLogged(): void
+    public function testALeadMeetingWithNoSalesManagerIsHeld(): void
     {
         Bus::fake([WakeAgentInSessionJob::class]);
 
@@ -515,15 +532,14 @@ class ProcessOrchestratorSignalJobTest extends TestCase
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))->execute();
 
-        $this->assertSame('skipped', $result['status']);
+        $this->assertSame('escalation_pending', $result['status']);
         Bus::assertNotDispatched(WakeAgentInSessionJob::class);
         $this->assertDatabaseHas('nervous_system_events', [
-            'event_type' => 'orchestrator.signal.skipped',
-            'source_entity_id' => $lead->getId(),
+            'event_type' => 'orchestrator.signal.escalation_pending',
         ], 'intelligence');
     }
 
-    public function testAnInternalMeetingWithNoConfidentProjectIsDroppedNotTriaged(): void
+    public function testAnInternalMeetingWithoutAnInboxIsHeld(): void
     {
         $company = $this->freshCompany();
         $staff = Users::factory()->create(['email' => $this->uniqueEmail('ourco-test.io')]);
@@ -553,8 +569,8 @@ class ProcessOrchestratorSignalJobTest extends TestCase
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$staff->email])))->execute();
 
-        $this->assertSame('dropped', $result['status']);
-        $this->assertSame('Internal meeting, no project match.', $result['reason']);
+        $this->assertSame('escalation_pending', $result['status']);
+        $this->assertGreaterThan(0, $result['review_id']);
     }
 
     public function testAProjectsOnlyReceiverNeverRoutesToALead(): void
@@ -573,7 +589,7 @@ class ProcessOrchestratorSignalJobTest extends TestCase
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))->execute();
 
-        $this->assertSame('dropped', $result['status']);
+        $this->assertSame('escalation_pending', $result['status']);
         $this->assertArrayNotHasKey('lead_id', $result);
     }
 }

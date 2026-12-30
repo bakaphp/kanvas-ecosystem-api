@@ -378,6 +378,10 @@ class DeliverSignalToRecordActionTest extends TestCase
         $this->assertSame(SignalDeliveryStatusEnum::NO_AGENT, $result->status);
         $this->assertNull($result->messageId);
         Bus::assertNotDispatched(WakeAgentInSessionJob::class);
+
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $retry = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $this->meetingSignal([]))->execute();
+        $this->assertSame(SignalDeliveryStatusEnum::DELIVERED, $retry->status);
     }
 
     public function testAnOrganizationMeetingGoesToThePmWithTheOrganizationNoteTool(): void

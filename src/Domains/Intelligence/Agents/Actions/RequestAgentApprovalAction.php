@@ -39,6 +39,7 @@ class RequestAgentApprovalAction
         private readonly array $context = [],
         private readonly string $verb = 'agent-approval-request',
         private readonly ?Model $entity = null,
+        private readonly ?string $slug = null,
     ) {
     }
 
@@ -57,6 +58,7 @@ class RequestAgentApprovalAction
             runWorkflow: false,
             entity: $this->entity,
             messageTypeName: $this->verb,
+            slug: $this->slug,
         )->execute();
 
         new RequestMessageApprovalAction(

@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Kanvas\Approvals\Contracts\ApprovalDecisionGuard;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
 use Kanvas\Approvals\Enums\ApprovalDecisionEnum;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
@@ -191,6 +192,15 @@ class ApprovalRequest extends BaseModel
      * Every action that changes a decision opens with this, so a closed request cannot be decided
      * twice and they all say the same thing when it is.
      */
+    public function assertDecisionAllowed(bool $approve): void
+    {
+        $this->assertPending();
+        $handler = $this->policy?->handlerInstance();
+        if ($handler instanceof ApprovalDecisionGuard) {
+            $handler->assertDecisionAllowed($this, $approve);
+        }
+    }
+
     public function assertPending(): void
     {
         if ($this->status !== ApprovalStatusEnum::PENDING) {
