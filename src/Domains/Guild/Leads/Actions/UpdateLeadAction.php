@@ -46,8 +46,8 @@ class UpdateLeadAction
 
             $people = PeoplesRepository::getById($this->leadData->people_id, $company);
 
-            if ($this->leadData->status_id) {
-                $leadStatus = LeadStatus::getById($this->leadData->status_id);
+            if ($this->leadData->status_id !== null) {
+                $leadStatus = LeadStatus::getVisibleById($this->leadData->status_id, $this->lead->app, $company);
             }
 
             if ($this->leadData->type_id) {
@@ -104,7 +104,7 @@ class UpdateLeadAction
             $lead->firstname = $people->firstname;
             $lead->lastname = $people->lastname;
             $lead->email = $people->getEmails()->first()?->value ?? $lead->email ?? '';
-            $lead->leads_status_id = $this->leadData->status_id ? $leadStatus->getId() : $lead->leads_status_id ?? 0;
+            $lead->leads_status_id = $leadStatus->id ?? $lead->leads_status_id ?? 0;
             $lead->leads_types_id = $this->leadData->type_id ? $leadType->getId() : $lead->leads_types_id ?? null;
             $lead->leads_sources_id = $this->leadData->source_id ? $leadSource->getId() : $lead->leads_sources_id ?? 0;
             $lead->leads_sub_sources_id = $this->leadData->sub_source_id ?? $lead->leads_sub_sources_id;

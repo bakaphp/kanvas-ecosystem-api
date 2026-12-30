@@ -23,6 +23,7 @@ use Kanvas\Guild\Models\BaseModel;
  * @property string $name
  * @property int $is_default
  * @property bool $is_open
+ * @property string|null $color
  * @property string $created_at
  * @property string $updated_at
  * @property int $is_deleted
@@ -73,6 +74,15 @@ class LeadStatus extends BaseModel
         '3rd attempt',
         'attempted to contact',
     ];
+
+    public static function getVisibleById(int $id, AppInterface $app, CompanyInterface $company): self
+    {
+        return self::query()
+            ->fromPublicOrCurrentApp($app)
+            ->fromCompanyAndGlobal($company)
+            ->notDeleted()
+            ->findOrFail($id);
+    }
 
     public static function looksOpen(string $name, bool $isDefault = false): bool
     {
