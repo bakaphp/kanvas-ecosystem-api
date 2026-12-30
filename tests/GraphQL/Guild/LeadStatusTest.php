@@ -118,6 +118,37 @@ class LeadStatusTest extends TestCase
         $this->assertNotEmpty($response->json('errors'));
     }
 
+    public function testUpdateLeadStatusRejectsMalformedColorBeforeSaving(): void
+    {
+        $input = ['name' => fake()->uuid(), 'is_default' => 0, 'color' => '#abcdef'];
+        $id = $this->graphQL(<<<'GRAPHQL'
+            mutation ($input: LeadStatusInput!) {
+                createLeadStatus(input: $input) { id }
+            }
+            GRAPHQL, compact('input'))->assertGraphQLErrorFree()->json('data.createLeadStatus.id');
+
+        $input['color'] = '#abc';
+        $this->graphQL(<<<'GRAPHQL'
+            mutation ($id: ID!, $input: LeadStatusInput!) {
+                updateLeadStatus(id: $id, input: $input) { color }
+            }
+            GRAPHQL, compact('id', 'input'))->assertGraphQLValidationKeys(['input.color']);
+
+        $this->assertDatabaseHas('leads_status', ['id' => $id, 'color' => '#abcdef'], 'crm');
+    }
+
+    public function testBothGlobalLeadStatusColorsArePersisted(): void
+    {
+        foreach (['Active' => '#22C55E', 'Inactive' => '#9CA3AF'] as $name => $color) {
+            $this->assertDatabaseHas('leads_status', [
+                'apps_id' => 0,
+                'companies_id' => 0,
+                'name' => $name,
+                'color' => $color,
+            ], 'crm');
+        }
+    }
+
     public function testCreateLeadStatusWithoutColorIsNull(): void
     {
         $this->graphQL(
