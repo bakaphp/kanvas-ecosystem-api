@@ -25,10 +25,9 @@ class SignalReviewItem extends BaseModel
 
     public function excerpt(): string
     {
-        $text = trim($this->content);
-        $length = min(self::EXCERPT_LIMIT, mb_strlen($text));
-
-        return $length > 0 ? mb_substr($text, 0, $length - 1) . '…' : '';
+        return mb_strlen($this->content) <= self::EXCERPT_LIMIT
+            ? $this->content
+            : mb_substr($this->content, 0, self::EXCERPT_LIMIT - 1) . '…';
     }
 
     public function transition(Status $next): void

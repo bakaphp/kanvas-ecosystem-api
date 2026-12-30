@@ -71,7 +71,7 @@ class MessageObserver
         }
 
         if (str_contains($message->contentText(), '@')
-            || ($message->parent_id && str_starts_with((string) $message->parent?->slug, 'signal-review-'))) {
+            || ($message->parent_id && ! AgentChannelActivity::isAgentAuthored($message))) {
             ProcessMessageMentionsJob::dispatch($message);
         }
     }

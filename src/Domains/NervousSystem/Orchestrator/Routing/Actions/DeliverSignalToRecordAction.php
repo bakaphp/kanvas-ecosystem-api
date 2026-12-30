@@ -62,7 +62,7 @@ class DeliverSignalToRecordAction
         }
     }
 
-    public function execute(bool $wakeAgent = true): SignalDeliveryResult
+    public function execute(): SignalDeliveryResult
     {
         /** @var Deal|Lead|Organization|People $record */
         $record = $this->target->record;
@@ -107,7 +107,7 @@ class DeliverSignalToRecordAction
             );
         }
 
-        if (! $wakeAgent || ! $agent?->user) {
+        if (! $agent?->user) {
             return new SignalDeliveryResult(
                 SignalDeliveryStatusEnum::SAVED,
                 'Saved as an internal note.',

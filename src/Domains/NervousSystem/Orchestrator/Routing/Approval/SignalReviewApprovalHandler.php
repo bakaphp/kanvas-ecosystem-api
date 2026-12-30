@@ -12,10 +12,11 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveSignalReviewItemAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Enums\SignalReviewItemStatusEnum as Status;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
+use Kanvas\Social\Messages\Contracts\WakesAuthorOnReply;
 use Kanvas\Social\Messages\Models\Message;
 use Override;
 
-final class SignalReviewApprovalHandler extends ProjectRoutingApprovalHandler implements ApprovalDecisionGuard, ApprovalRejectionHandlerInterface
+final class SignalReviewApprovalHandler extends ProjectRoutingApprovalHandler implements ApprovalDecisionGuard, ApprovalRejectionHandlerInterface, WakesAuthorOnReply
 {
     public const string KIND = 'signal_review';
 

@@ -18,7 +18,9 @@ use Override;
 final class ListSignalReviewItemsTool extends SignalReviewTool
 {
     protected string $name = 'list_signal_review_items';
-    protected ?string $description = 'List pending topics and suggestions the current approver can decide.';
+    private const int CONTENT_PAGE_SIZE = 4000;
+
+    protected ?string $description = 'List pending topics for the current approver or read one topic in full with item_id.';
 
     #[Override]
     protected function properties(): array
@@ -42,11 +44,28 @@ final class ListSignalReviewItemsTool extends SignalReviewTool
                 description: 'For the next page pass next_before_id.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'item_id',
+                type: PropertyType::INTEGER,
+                description: 'Read this pending item only, including up to 4000 characters of content.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'content_offset',
+                type: PropertyType::INTEGER,
+                description: 'With item_id, pass next_content_offset to continue reading. Defaults to zero.',
+                required: false,
+            ),
         ];
     }
 
-    public function __invoke(?int $limit = null, ?int $message_id = null, ?int $before_id = null): array
-    {
+    public function __invoke(
+        ?int $limit = null,
+        ?int $message_id = null,
+        ?int $before_id = null,
+        ?int $item_id = null,
+        ?int $content_offset = null,
+    ): array {
         $limit = min(25, max(1, $limit ?? 10));
         $items = [];
         $reviews = SignalReview::query()->fromApp($this->app)->fromCompany($this->company->getId())
@@ -55,6 +74,7 @@ final class ListSignalReviewItemsTool extends SignalReviewTool
         $pending = SignalReviewItem::query()->fromApp($this->app)->fromCompany($this->company->getId())
             ->notDeleted()->whereNotIn('status', Status::TERMINAL)
             ->whereIn('review_id', (clone $reviews)->select('id'))
+            ->when($item_id !== null, fn ($q) => $q->whereKey($item_id))
             ->when($before_id !== null, fn ($q) => $q->where('id', '<', $before_id))
             ->lazyByIdDesc(25);
         $review = null;
@@ -75,7 +95,7 @@ final class ListSignalReviewItemsTool extends SignalReviewTool
             if (count($items) === $limit) {
                 return ['items' => $items, 'has_more' => true, 'next_before_id' => $items[$limit - 1]['item_id']];
             }
-            $items[] = [
+            $topic = [
                 'message_id' => $review->approval_message_id,
                 'signal' => $review->original_signal['title'],
                 'topic' => $item->segment_index ?: 1,
@@ -87,6 +107,13 @@ final class ListSignalReviewItemsTool extends SignalReviewTool
                 'suggested_name' => $item->suggested_name,
                 'confidence' => $item->confidence,
             ];
+            if ($item_id !== null) {
+                $offset = max(0, $content_offset ?? 0);
+                $topic['content'] = mb_substr($item->content, $offset, self::CONTENT_PAGE_SIZE);
+                $next = $offset + mb_strlen($topic['content']);
+                $topic['next_content_offset'] = $next < mb_strlen($item->content) ? $next : null;
+            }
+            $items[] = $topic;
         }
 
         return ['items' => $items, 'has_more' => false];

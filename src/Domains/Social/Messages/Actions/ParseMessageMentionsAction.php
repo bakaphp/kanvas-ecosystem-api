@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Social\Messages\Actions;
 
 use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
-use Kanvas\NervousSystem\Orchestrator\Routing\Approval\SignalReviewApprovalHandler;
+use Kanvas\Social\Messages\Contracts\WakesAuthorOnReply;
 use Kanvas\Social\Messages\Events\MessageMentionsStoredEvent;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\Messages\Support\MessageApproval;
@@ -13,6 +13,8 @@ use Kanvas\Users\Models\UsersAssociatedApps;
 
 class ParseMessageMentionsAction
 {
+    private const int MAX_REPLY_DEPTH = 16;
+
     public function __construct(
         private readonly Message $message,
     ) {
@@ -26,21 +28,13 @@ class ParseMessageMentionsAction
         $content = $this->message->contentText();
 
         $handles = $this->extractHandles($content);
-        if ($handles === []) {
-            $parent = $this->message->parent_id ? $this->message->parent : null;
-            if ($parent && trim($content) !== '' && ! AgentChannelActivity::isAgentAuthored($this->message)
-                && (int) $parent->apps_id === (int) $this->message->apps_id
-                && (int) $parent->companies_id === (int) $this->message->companies_id
-                && MessageApproval::handler($parent) === SignalReviewApprovalHandler::class
-                && MessageApproval::isPending($parent) && $parent->isLocked()) {
-                MessageMentionsStoredEvent::dispatch($this->message, [(int) $parent->users_id]);
+        $mentionedUserIds = $handles === [] ? [] : $this->resolveMentions($handles);
+        if ($mentionedUserIds === []) {
+            if ($this->message->parent_id && trim($content) !== ''
+                && ! AgentChannelActivity::isAgentAuthored($this->message)) {
+                $this->wakeApprovalAuthor();
             }
 
-            return [];
-        }
-
-        $mentionedUserIds = $this->resolveMentions($handles);
-        if ($mentionedUserIds === []) {
             return [];
         }
 
@@ -53,6 +47,28 @@ class ParseMessageMentionsAction
         MessageMentionsStoredEvent::dispatch($this->message, $mentionedUserIds);
 
         return $mentionedUserIds;
+    }
+
+    private function wakeApprovalAuthor(): void
+    {
+        $id = $this->message->parent_id;
+        for ($depth = 0; $id && $depth < self::MAX_REPLY_DEPTH; $depth++) {
+            $parent = Message::query()
+                ->fromApp($this->message->apps_id)->fromCompany($this->message->companies_id)
+                ->notDeleted()->find($id);
+            if (! $parent) {
+                return;
+            }
+            $handler = MessageApproval::handler($parent);
+            if ($handler && is_a($handler, WakesAuthorOnReply::class, true)) {
+                if (MessageApproval::isPending($parent) && $parent->isLocked()) {
+                    MessageMentionsStoredEvent::dispatch($this->message, [(int) $parent->users_id]);
+                }
+
+                return;
+            }
+            $id = $parent->parent_id;
+        }
     }
 
     /**
@@ -78,8 +94,7 @@ class ParseMessageMentionsAction
     }
 
     /**
-     * By app only — `displayname` is unique per app and often lives at the app-global
-     * `companies_id = 0`. The listener re-scopes the user to the company to confirm it's an agent.
+     * Handles can live on an app-global profile, but must belong to a member of this company.
      *
      * @param list<string> $handles
      *
@@ -87,8 +102,11 @@ class ParseMessageMentionsAction
      */
     private function resolveMentions(array $handles): array
     {
-        $userIds = UsersAssociatedApps::query()
-            ->where('apps_id', $this->message->apps_id)
+        $members = UsersAssociatedApps::query()->select('users_id')
+            ->fromApp($this->message->apps_id)->fromCompany($this->message->companies_id)->notDeleted();
+        $userIds = UsersAssociatedApps::query()->fromApp($this->message->apps_id)->notDeleted()
+            ->whereIn('companies_id', [0, $this->message->companies_id])
+            ->whereIn('users_id', $members)
             ->whereIn('displayname', $handles)
             ->pluck('users_id')
             ->all();

@@ -175,8 +175,6 @@ final readonly class ResolveSignalReviewItemAction
         if (! $id) {
             throw new ValidationException('Select a destination.');
         }
-        $wake = ! $review->items()->where('destination_type', $type)->where('destination_id', $id)
-            ->where('status', Status::RESOLVED)->exists();
         if ($type === 'project') {
             $project = Project::query()->fromApp($review->apps_id)->fromCompany($review->companies_id)->notDeleted()
                 ->where('id', '!=', $receiver->configuration['inbox_project_id'] ?? 0)->findOrFail($id);
@@ -188,7 +186,6 @@ final readonly class ResolveSignalReviewItemAction
                 $item->content,
                 $file,
                 $file ? $signal->digest($file) : null,
-                $wake,
             )->getId();
         } else {
             $lookup = static fn (string $model) => $model::query()
@@ -201,7 +198,7 @@ final readonly class ResolveSignalReviewItemAction
                 'organization' => RoutingCandidate::forOrganization($lookup(Organization::class)),
                 default => throw new ValidationException('Select a valid destination.'),
             };
-            $delivery = new DeliverSignalToRecordAction($target, $signal, $archive)->execute($wake);
+            $delivery = new DeliverSignalToRecordAction($target, $signal, $archive)->execute();
             if (! $delivery->status->reachedRecord()) {
                 throw new ValidationException('The proposed record is not available for delivery.');
             }
@@ -237,13 +234,11 @@ final readonly class ResolveSignalReviewItemAction
         string $content,
         ?Filesystem $file,
         ?string $body,
-        bool $wake = true,
     ): Message {
         return new IngestToProjectAction(
             project: $project,
             type: $type,
             content: $content,
-            wakeAgent: $wake,
             body: $file !== null ? $body : null,
             storedFiles: $file !== null ? [$file] : [],
         )->execute();

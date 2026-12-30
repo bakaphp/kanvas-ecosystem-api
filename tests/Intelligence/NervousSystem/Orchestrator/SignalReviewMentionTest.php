@@ -20,8 +20,14 @@ final class SignalReviewMentionTest extends SignalReviewTestCase
 {
     #[TestWith([true])]
     #[TestWith([false])]
-    public function testHumanReplyRoutesThroughTheProjectAgent(bool $mention): void
-    {
+    #[TestWith([false, 'Create a lead for contact@example.test'])]
+    #[TestWith([false, 'Send topic one to @former-member'])]
+    #[TestWith([false, 'Send topic one to the Orchard rollout project.', true])]
+    public function testHumanReplyRoutesThroughTheProjectAgent(
+        bool $mention,
+        string $instruction = 'Send topic one to the Orchard rollout project.',
+        bool $nested = false,
+    ): void {
         $app = $this->receiver->app;
         $company = $this->receiver->company;
         $inbox = $this->provision();
@@ -46,22 +52,34 @@ final class SignalReviewMentionTest extends SignalReviewTestCase
         $this->assertSame(0, $destination->defaultChannel->messages()->count());
         Queue::assertNotPushed(ProcessMessageMentionsJob::class);
 
-        $text = ($mention ? "@{$profile->displayname} " : '') . 'Send topic one to the Orchard rollout project.';
-        $create = new CreateMessageAction(new MessageInput(
-            app: $app,
-            company: $company,
-            user: $this->testUser(),
-            type: new CreateMessageTypeAction(new MessageTypeInput(
-                $app->getId(),
-                0,
-                'note',
-                'note',
-            ))->execute(),
-            message: ['content' => $text, 'from_ia' => false],
-            parent_id: $card->getId(),
-        ));
-        $create->runWorkflow = false;
-        $reply = $create->execute();
+        if (str_contains($instruction, '@former-member')) {
+            $membership = $company->associateUserApp(Users::factory()->create(), $app, 1);
+            $membership->displayname = 'former-member';
+            $membership->is_deleted = true;
+            $membership->saveQuietly();
+        }
+
+        $post = function (Message $parent, Users $user, string $text) use ($app, $company, $author): Message {
+            $create = new CreateMessageAction(new MessageInput(
+                app: $app,
+                company: $company,
+                user: $user,
+                type: new CreateMessageTypeAction(new MessageTypeInput(
+                    $app->getId(),
+                    0,
+                    'note',
+                    'note',
+                ))->execute(),
+                message: ['content' => $text, 'from_ia' => $user === $author],
+                parent_id: $parent->getId(),
+            ));
+            $create->runWorkflow = false;
+
+            return $create->execute();
+        };
+        $parent = $nested ? $post($card, $author, 'Which project?') : $card;
+        Queue::fake();
+        $reply = $post($parent, $this->testUser(), ($mention ? "@{$profile->displayname} " : '') . $instruction);
         Queue::pushed(ProcessMessageMentionsJob::class)->sole()->handle();
         $wake = Queue::pushed(WakeAgentForProjectJob::class)->sole();
         $this->assertSame($reply->getId(), $wake->mentionMessageId);

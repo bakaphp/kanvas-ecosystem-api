@@ -21,6 +21,7 @@ use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Jobs\RetrySignalTriageJob;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
+use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReviewItem;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Models\Project;
@@ -66,7 +67,11 @@ final class SignalReviewToolsTest extends SignalReviewTestCase
         $this->assertNotNull($first->resolved_message_id);
         Queue::assertNotPushed(WakeAgentInSessionJob::class);
         Queue::assertNotPushed(WakeAgentForProjectJob::class);
-        $this->assertSame([], array_keys(Queue::pushedJobs()));
+        foreach (array_keys(Queue::pushedJobs()) as $job) {
+            foreach (Queue::pushed($job) as $queued) {
+                $this->assertSame('sync', $queued->connection);
+            }
+        }
         $db->commit();
         $wake = $type === 'project' ? WakeAgentForProjectJob::class : WakeAgentInSessionJob::class;
         if ($type !== 'person') {
@@ -84,10 +89,26 @@ final class SignalReviewToolsTest extends SignalReviewTestCase
         $this->assertSame($type, $second->destination_type);
         $this->assertNotSame($first->resolved_message_id, $second->resolved_message_id);
         if ($type !== 'person') {
-            Queue::assertPushed($wake, 1);
+            Queue::assertPushed($wake, 2);
         }
         $this->assertSame($this->testUser()->id, $second->resolver_id);
         $this->assertSame('resolved', $review->refresh()->state);
+    }
+
+    public function testSeparateApprovalsWakeTheSameProjectAgain(): void
+    {
+        $this->provision();
+        $project = $this->project('Destination');
+        $review = $this->hold($project);
+        $route = new RouteSignalReviewItemTool()
+            ->withContext($this->receiver->app, $this->receiver->company, $this->testUser())
+            ->forConversationHuman($this->testUser());
+        [$first, $second] = $review->items;
+        $this->assertArrayNotHasKey('error', $route($first->id, 'project', $project->id));
+        Queue::assertPushed(WakeAgentForProjectJob::class, 1);
+        $this->travel(1)->hour();
+        $this->assertArrayNotHasKey('error', $route($second->id, 'project', $project->id));
+        Queue::assertPushed(WakeAgentForProjectJob::class, 2);
     }
 
     public function testRetryWaitsForTheOutermostCommit(): void
@@ -115,6 +136,35 @@ final class SignalReviewToolsTest extends SignalReviewTestCase
         $this->assertSame([], $search($review->approval_message_id, 'project', $foreign->title)['matches']);
         $this->assertArrayHasKey('error', $route($review->items()->sole()->id, 'project', $foreign->id));
         $this->assertSame(0, $foreign->defaultChannel->messages()->count());
+    }
+
+    public function testExcerptOnlyTruncatesBeyondTheLimit(): void
+    {
+        $item = new SignalReviewItem();
+        foreach (['Deployment complete', str_repeat('字', 300)] as $text) {
+            $item->content = $text;
+            $this->assertSame($text, $item->excerpt());
+        }
+        $item->content .= 'x';
+        $this->assertSame(str_repeat('字', 299) . '…', $item->excerpt());
+    }
+
+    public function testApproverCanReadOneFullTopicInPages(): void
+    {
+        $this->provision();
+        $review = $this->hold($this->project('Suggestion'));
+        $item = $review->items->last();
+        $item->content = str_repeat('字', 4000) . 'Details';
+        $item->saveOrFail();
+        $context = [$this->receiver->app, $this->receiver->company, $this->testUser()];
+        $list = new ListSignalReviewItemsTool()->withContext(...$context)->forConversationHuman($this->testUser());
+        $this->assertArrayNotHasKey('content', $list()['items'][0]);
+        $items = $list(item_id: $item->id)['items'];
+        $this->assertCount(1, $items);
+        $this->assertSame(4000, $items[0]['next_content_offset']);
+        $end = $list(item_id: $item->id, content_offset: $items[0]['next_content_offset'])['items'][0];
+        $this->assertNull($end['next_content_offset']);
+        $this->assertSame($item->content, $items[0]['content'] . $end['content']);
     }
 
     public function testQueuePagesWithoutRepeatingTopics(): void
@@ -157,6 +207,7 @@ final class SignalReviewToolsTest extends SignalReviewTestCase
             $dismiss = new DismissSignalReviewItemTool()->withContext(...$context)->forConversationHuman($human);
             $list = new ListSignalReviewItemsTool()->withContext(...$context)->forConversationHuman($human);
             $this->assertSame([], $list()['items']);
+            $this->assertSame([], $list(item_id: $item->id)['items']);
             $this->assertArrayHasKey('error', $create($item->id, 'person', 'Contact'));
             $this->assertArrayHasKey('error', $route($item->id, 'project', $project->id));
             $this->assertArrayHasKey('error', $dismiss($item->id, 'Duplicate'));
@@ -210,7 +261,7 @@ final class SignalReviewToolsTest extends SignalReviewTestCase
         $card = Message::findOrFail($review->approval_message_id);
         $excerpt = MessageApproval::context($card)['items'][0]['excerpt'];
         $this->assertNotEmpty($excerpt);
-        $this->assertNotSame($item->content, $excerpt);
+        $this->assertSame($item->excerpt(), $excerpt);
         $this->assertStringContainsString($excerpt, $card->contentText());
         $context = [$this->receiver->app, $this->receiver->company, $this->testUser()];
         $list = new ListSignalReviewItemsTool()->withContext(...$context)->forConversationHuman($this->testUser());

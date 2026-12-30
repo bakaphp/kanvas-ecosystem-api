@@ -20,11 +20,13 @@ use Override;
 final class SignalReviewQueue extends QueueManager
 {
     private Collection $pending;
+    private QueueManager $original;
 
     public static function defer(Closure $operation): mixed
     {
         $original = Queue::getFacadeRoot();
         $buffer = new self(app());
+        $buffer->original = $original;
         $buffer->pending = collect();
         Queue::swap($buffer);
 
@@ -44,6 +46,11 @@ final class SignalReviewQueue extends QueueManager
     #[Override]
     public function connection($name = null): QueueConnection
     {
+        // dispatch_sync explicitly selects sync; a null connection must still wait for commit.
+        if ($name === 'sync') {
+            return $this->original->connection($name);
+        }
+
         return new class ($this->pending, $name) extends NullQueue {
             public function __construct(private Collection $pending, private ?string $connection)
             {
