@@ -10,12 +10,16 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\PromptMine\Agents\VideoReviewAgent;
+use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
 use Kanvas\Connectors\PromptMine\Notifications\VideoProcessingPushNotification;
 use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use PHPUnit\Framework\Attributes\Group;
+use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
+use Tests\Connectors\PromptMine\Concerns\MakesTestVideos;
 use Tests\TestCase;
 
 #[Group('serial')]
@@ -23,8 +27,9 @@ final class VideoProcessingModerationTest extends TestCase
 {
     use CreatesPromptMessages;
     use DatabaseTransactions;
+    use MakesTestVideos;
 
-    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'social'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
 
     private const string ENDPOINT = 'https://api.openai.com/v1/moderations';
 
@@ -38,7 +43,9 @@ final class VideoProcessingModerationTest extends TestCase
         config(['ai.providers.openai.key' => 'test-openai-key']);
         Notification::fake();
         Http::preventStrayRequests();
-        $video = $this->makeVideoBytes();
+        $path = $this->makeVideo(seconds: 8);
+        $video = (string) file_get_contents($path);
+        @unlink($path);
         SafeUrlFetcher::fake(fn (string $url): string => $video);
     }
 
@@ -52,9 +59,10 @@ final class VideoProcessingModerationTest extends TestCase
         parent::tearDown();
     }
 
-    public function testAnExplicitVideoIsNeitherPublishedNorStored(): void
+    public function testAVideoTheAgentRejectsIsNeitherPublishedNorStored(): void
     {
-        Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: true))]);
+        Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
+        VideoReviewAgent::fake([$this->agentAnswer('reject', 'violence')]);
         auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
         [$prompt, $response] = $this->videoPromptWithResponse();
 
@@ -64,6 +72,9 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertSame(0, (int) $prompt->is_public);
         $this->assertSame('BLOCKED', $prompt->message['video_processing_status']);
         $this->assertTrue($prompt->message['nsfw_flag']);
+        $this->assertSame('Video rejected by content moderation: violence', $prompt->message['nsfw_reason']);
+        $this->assertSame('blocked', $prompt->get(CustomFieldEnum::VIDEO_REVIEW->value)['verdict']);
+        $this->assertSame('violence', $prompt->get(CustomFieldEnum::VIDEO_REVIEW->value)['category']);
         $this->assertArrayNotHasKey('ai_video', $prompt->message);
         $this->assertTrue($response->fresh()->message['nsfw_flag']);
         Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
@@ -74,9 +85,10 @@ final class VideoProcessingModerationTest extends TestCase
         );
     }
 
-    public function testAVideoThatCouldNotBeModeratedIsFailedNotPublished(): void
+    public function testAVideoTheAgentCouldNotReviewIsFailedNotPublished(): void
     {
-        Http::fake([self::ENDPOINT => Http::response(['error' => 'down'], 500)]);
+        Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
+        VideoReviewAgent::fake(fn () => throw new RuntimeException('Bedrock is down'));
         auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
         [$prompt, $response] = $this->videoPromptWithResponse();
 
@@ -95,9 +107,10 @@ final class VideoProcessingModerationTest extends TestCase
         );
     }
 
-    public function testACleanVideoIsPublishedAndItsOwnerNotified(): void
+    public function testAVideoTheAgentApprovesIsPublishedAndItsOwnerNotified(): void
     {
         Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
+        VideoReviewAgent::fake([$this->agentAnswer('approve', 'none')]);
         config(['filesystems.disks.s3' => [
             ...config('filesystems.disks.s3'),
             'key' => 'test', 'secret' => 'test', 'region' => 'us-east-1', 'bucket' => 'test',
@@ -112,6 +125,7 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertSame('COMPLETED', $prompt->message['video_processing_status'], json_encode($prompt->message));
         $this->assertSame(1, (int) $prompt->is_public);
         $this->assertNotEmpty($prompt->message['ai_video']);
+        $this->assertSame('allowed', $prompt->get(CustomFieldEnum::VIDEO_REVIEW->value)['verdict']);
         // The job carries no templates, which used to crash the "video is ready" notification.
         Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
     }
@@ -163,6 +177,11 @@ final class VideoProcessingModerationTest extends TestCase
         $service->complete('https://v3.fal.media/files/video.mp4');
     }
 
+    private function agentAnswer(string $decision, string $category): array
+    {
+        return ['shows' => 'A test pattern.', 'category' => $category, 'decision' => $decision, 'reason' => 'Test.'];
+    }
+
     private function moderationResult(bool $sexual): array
     {
         return ['results' => [[
@@ -170,20 +189,5 @@ final class VideoProcessingModerationTest extends TestCase
             'categories' => ['sexual' => $sexual, 'sexual/minors' => false],
             'category_scores' => ['sexual' => $sexual ? 0.95 : 0.01, 'sexual/minors' => 0.0],
         ]]];
-    }
-
-    private function makeVideoBytes(): string
-    {
-        $path = tempnam(sys_get_temp_dir(), 'moderation_video_') . '.mp4';
-        exec(
-            'ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=8:size=160x120:rate=5 -pix_fmt yuv420p '
-            . escapeshellarg($path),
-            result_code: $exitCode
-        );
-        $this->assertSame(0, $exitCode, 'ffmpeg must be available to build the test video');
-        $bytes = (string) file_get_contents($path);
-        @unlink($path);
-
-        return $bytes;
     }
 }

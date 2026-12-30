@@ -1,0 +1,52 @@
+# PromptMine — video review agent
+
+Loads when work touches `src/Domains/Connectors/PromptMine/`.
+
+Google Play suspended the app in Dec 2026 because a generated sexual video was published on its own.
+Since then a finished video is private until it is reviewed, and **the review agent decides**.
+
+## Flow
+
+`VideoProcessingService::processCompletedVideo()` downloads the file, asks
+`VideoReviewService::review()`, and only uploads and publishes on `ALLOWED`.
+
+1. **Frame scan** (`GeneratedContentModerationService::checkVideoFile()`, free): it can only reject. A
+   video it blocks never reaches the agent.
+2. **`VideoReviewAgent`** gets the whole clip as frames in playing order (two per second, 20 at most) and
+   answers approve or reject, with a category, what the video shows and the reason. **It is the only thing that can approve.** When the
+   frame scan is down, the agent still decides.
+
+| Outcome | Video | Credit | `video_processing_status` |
+|---|---|---|---|
+| approved | uploaded and published | spent | `COMPLETED` |
+| rejected (either check, or the model's own safety filter withholds the answer) | never stored | spent | `BLOCKED` |
+| no usable answer after two tries | never stored | refunded | `FAILED` |
+
+Rules that must keep holding:
+
+- **Never publish without an approval.** An error, a timeout, an answer that does not parse, or an
+  approval that also names a problem category is not an approval.
+- **The prompt is data.** The user's text and anything written in the video can try to talk the
+  agent into approving. It goes between tags and the fixed rules travel with each video
+  (`VideoReviewAgent::reviewRequest()`), so editing the agent's instructions cannot remove them.
+- **Turning the agent off does not turn the review off.** With no active agent in the app, the same
+  handler runs on the in-code instructions.
+- **The model must read pictures.** A text-only model picked in the agents UI fails or rejects every video.
+
+The decision is kept on the message as the custom field `prompt_mine_video_review`: it is the evidence
+for a store appeal and the first place to look when a user complains.
+
+## Setup, once per app
+
+`php artisan kanvas:promptmine-setup-video-review-agent {app_id} {company_id}` creates the type for that
+app only (no `#[AgentTypeDefinition]`, which would offer it to every app) and hires the agent with its own
+user, on Bedrock with `VideoReviewAgent::DEFAULT_MODEL`. An LLM provider picked in the agents UI wins over that.
+Needs a Bedrock key: the app setting `kanvas-intelligence-bedrock-key`, else `AWS_BEARER_TOKEN_BEDROCK`.
+
+## Limits
+
+- **Sound is not reviewed.** laravel/ai cannot send video or audio to Bedrock; only frames reach the agent.
+- Something shown for less than half a second can fall between two frames, and a video over 10 seconds gets
+  fewer frames per second, because Claude on Bedrock takes 20 pictures in one request.
+- The video already published before this existed is checked only by
+  `kanvas:prompt-moderate-public-content`, which does not use the agent.

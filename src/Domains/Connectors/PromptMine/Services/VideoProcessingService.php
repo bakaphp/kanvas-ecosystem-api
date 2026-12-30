@@ -15,7 +15,9 @@ use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
-use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
+use Kanvas\Connectors\PromptMine\DataTransferObject\VideoReview;
+use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
+use Kanvas\Connectors\PromptMine\Enums\VideoReviewCategoryEnum;
 use Kanvas\Connectors\PromptMine\Notifications\VideoProcessingPushNotification;
 use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Filesystem\Models\Filesystem;
@@ -39,9 +41,9 @@ class VideoProcessingService
         protected Message $entity,
         protected Apps $app,
         protected array $config = [],
-        protected ?GeneratedContentModerationService $moderation = null,
+        protected ?VideoReviewService $videoReview = null,
     ) {
-        $this->moderation ??= new GeneratedContentModerationService($this->app);
+        $this->videoReview ??= new VideoReviewService($this->app);
     }
 
     public function checkVideoProcessingStatus(
@@ -265,11 +267,12 @@ class VideoProcessingService
 
         try {
             $tempFile = $this->downloadVideo($videoUrl);
-            // Moderate before the upload: a rejected video never reaches our storage, the feed or followers.
-            $verdict = $this->moderation->checkVideoFile($tempFile);
+            // Review before the upload: a rejected video never reaches our storage, the feed or followers.
+            $review = $this->videoReview->review($tempFile, $this->generationPrompt());
+            $this->entity->set(CustomFieldEnum::VIDEO_REVIEW->value, $review->toArray());
 
-            if (! $verdict->isAllowed()) {
-                $this->rejectVideo($verdict, $params);
+            if (! $review->verdict->isAllowed()) {
+                $this->rejectVideo($review, $params);
 
                 return;
             }
@@ -286,12 +289,21 @@ class VideoProcessingService
         }
     }
 
-    protected function rejectVideo(ModerationVerdictEnum $verdict, array $params): void
+    private function generationPrompt(): ?string
     {
-        $isBlocked = $verdict->isBlocked();
-        $reason = $isBlocked
-            ? 'Video flagged as NSFW by content moderation'
-            : 'Content moderation is unavailable, the video was not published';
+        $prompt = $this->entity->message['prompt'] ?? null;
+
+        return is_string($prompt) ? $prompt : null;
+    }
+
+    protected function rejectVideo(VideoReview $review, array $params): void
+    {
+        $isBlocked = $review->verdict->isBlocked();
+        $reason = match (true) {
+            ! $isBlocked => 'Content moderation is unavailable, the video was not published',
+            $review->category === VideoReviewCategoryEnum::SEXUAL => 'Video flagged as NSFW by content moderation',
+            default => "Video rejected by content moderation: {$review->category->value}",
+        };
         $moderationFields = $isBlocked
             ? ['nsfw_flag' => true, 'nsfw_reason' => $reason]
             : ['error' => true, 'error_reason' => $reason];
@@ -319,7 +331,7 @@ class VideoProcessingService
         try {
             $this->failedNotification([
                 'error' => $isBlocked
-                    ? 'Your video was flagged as not safe for work and was not published.'
+                    ? 'Your video did not pass our content review and was not published.'
                     : 'We could not publish your video, please try again.',
             ], $params);
         } catch (Throwable $e) {

@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\PromptMine\Services;
 
 use Baka\Contracts\AppInterface;
-use FFMpeg\Coordinate\TimeCode;
-use FFMpeg\FFMpeg;
-use FFMpeg\FFProbe;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\PromptMine\Enums\ConfigurationEnum;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
@@ -61,7 +58,7 @@ class GeneratedContentModerationService
     public function checkVideoFile(string $path): ModerationVerdictEnum
     {
         try {
-            $frames = $this->extractFrames($path);
+            $frames = VideoFrameService::sample($path, self::VIDEO_FRAME_SAMPLES);
         } catch (Throwable $e) {
             report($e);
 
@@ -158,27 +155,5 @@ class GeneratedContentModerationService
         $threshold = $this->app->get(ConfigurationEnum::MODERATION_SEXUAL_THRESHOLD->value);
 
         return is_numeric($threshold) ? (float) $threshold : self::DEFAULT_SEXUAL_THRESHOLD;
-    }
-
-    /**
-     * @return array<string> raw JPEG bytes, sampled evenly so a clip that turns explicit midway is caught
-     */
-    private function extractFrames(string $path): array
-    {
-        $duration = (float) FFProbe::create()->format($path)->get('duration');
-        $video = FFMpeg::create()->open($path);
-        $frames = [];
-
-        for ($sample = 1; $sample <= self::VIDEO_FRAME_SAMPLES; $sample++) {
-            $second = $duration > 0 ? $duration * $sample / (self::VIDEO_FRAME_SAMPLES + 1) : 0;
-            // image2pipe streams the MJPEG frame to stdout, so no temp file is written or read back.
-            $bytes = $video->frame(TimeCode::fromSeconds($second))->save('', false, true);
-
-            if (is_string($bytes) && $bytes !== '') {
-                $frames[] = $bytes;
-            }
-        }
-
-        return $frames;
     }
 }

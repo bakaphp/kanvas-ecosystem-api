@@ -9,10 +9,13 @@ use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
+use Tests\Connectors\PromptMine\Concerns\MakesTestVideos;
 use Tests\TestCase;
 
 final class GeneratedContentModerationServiceTest extends TestCase
 {
+    use MakesTestVideos;
+
     private const string ENDPOINT = 'https://api.openai.com/v1/moderations';
 
     protected function setUp(): void
@@ -186,18 +189,5 @@ final class GeneratedContentModerationServiceTest extends TestCase
                 'category_scores' => ['sexual' => $sexualScore, 'sexual/minors' => 0.0, 'violence' => 0.0],
             ]],
         ];
-    }
-
-    private function makeVideo(): string
-    {
-        $path = tempnam(sys_get_temp_dir(), 'moderation_video_') . '.mp4';
-        exec(
-            'ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=3:size=160x120:rate=10 -pix_fmt yuv420p '
-            . escapeshellarg($path),
-            result_code: $exitCode
-        );
-        $this->assertSame(0, $exitCode, 'ffmpeg must be available to build the test video');
-
-        return $path;
     }
 }
