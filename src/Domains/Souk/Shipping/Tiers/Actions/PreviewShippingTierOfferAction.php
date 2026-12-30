@@ -87,6 +87,8 @@ class PreviewShippingTierOfferAction
             throw new ValidationException('Unknown destination country');
         }
 
+        $this->destination->assertHasCity();
+
         return new ShipmentRequest(
             destinationCountry: $country,
             parcels: new DataCollection(

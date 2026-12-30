@@ -24,6 +24,8 @@ class GetCartShippingTierQuotesAction
 
     public function execute(): array
     {
+        $this->destination->assertHasCity();
+
         $request = new BuildShipmentRequestAction($this->app, $this->cart, $this->destination)->execute();
 
         if ($request === null) {

@@ -21,6 +21,9 @@ DHL owns the booking, the cancel flag and tracking. Connecting DHL creates two d
 - **The booking replays the quote.** The quote stamps `product_code` and `signature_code` into `metadata.shipping.booking_meta`; the booking sends exactly those. If the company's signature service changed since, it fails instead of re-deriving.
 - **The signature service is sent on `/rates` and `/shipments`.** Sending it only at booking makes every quote low.
 - **Planned times are in the pickup's local time** (company timezone, else the origin country's). DHL compares `plannedShippingDateAndTime` against the pickup close time as local time, so a UTC time is rejected every afternoon. After the close time or on a weekend the booking plans the next weekday at 09:00.
+- **`/rates` sends `nextBusinessDay: true`.** The quote plans the next weekday, which can be a day DHL does not pick up
+  (a holiday). Without the flag `/rates` answers 404 `996` and the shopper sees no DHL rate; with it DHL quotes the next
+  available pickup date.
 - **Each DHL location has its own booking cutoff, earlier than the close time and not exposed by the API.** A `5001` rejection (past the cutoff) is rebooked once for the next weekday; every other 4xx fails with DHL's `additionalDetails` in the message.
 - **DHL has no postal codes in the DR.** Origin and consignee postal codes are optional and sent as `""`; `/rates` and `/shipments` accept that.
 - **The admin's service catalog is `DhlProductEnum`, not an API call.** MyDHL has no product list, only `/rates` per shipment, and a picker must never quote. The enum holds the non-document products the account quotes (checked against `/rates` DO→DO and DO→US on 2026-12-21); add a case when the account starts quoting a new one.

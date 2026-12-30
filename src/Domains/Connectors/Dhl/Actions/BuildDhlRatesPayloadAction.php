@@ -36,6 +36,7 @@ class BuildDhlRatesPayloadAction
                 'number' => (string) $this->company->get(ConfigurationEnum::ACCOUNT_NUMBER->value),
             ]],
             'plannedShippingDateAndTime' => $this->plannedShippingDate()->format(self::PLANNED_TIME_FORMAT),
+            'nextBusinessDay' => true,
             'unitOfMeasurement' => 'metric',
             'isCustomsDeclarable' => self::crossesBorder($this->company, $this->destination['country_code'] ?? null),
             'packages' => array_map(fn (array $parcel): array => $this->packagePayload($parcel), $this->parcels),

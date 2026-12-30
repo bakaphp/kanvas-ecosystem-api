@@ -157,6 +157,9 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   `min_order_value`; at checkout the one-per-customer limit is checked too. A marker that fails any of these
   frees nothing. Under `USE_B2B_COMPANY_GROUP` quotes and orders are evaluated for the global company, so a
   coupon issued by the buyer's company is not honoured there.
+- **A city is required to ship.** Cart quotes, tier quotes, applying either one, the checkout re-quote and the
+  tier preview call `ShippingDestination::assertHasCity()`, whatever the carrier. A cart whose stored destination
+  has no city loses its Shipping condition on the next cart change, and the shopper picks shipping again.
 - **Checkout destination.** The re-quote uses the shipping address sent with the checkout call
   (`ShippingDestination::forAddress`, the quoted country when the address names none), and the quoted
   destination only when no address is sent. A paid payment intent is not re-quoted.

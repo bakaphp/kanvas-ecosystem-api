@@ -465,7 +465,7 @@ final class ShippingTierQuotingTest extends TestCase
             cart: $cart,
             provider: 'fake-a',
             service: 'std',
-            destination: new ShippingDestination(countryCode: 'us'),
+            destination: new ShippingDestination(countryCode: 'us', city: 'Miami'),
         )->execute();
         $this->createShippingTierOffer($this->createShippingTier($company));
 
@@ -496,7 +496,46 @@ final class ShippingTierQuotingTest extends TestCase
             company: $company,
             region: $this->region(),
             cart: $cart,
-            destination: new ShippingDestination(countryCode: 'do'),
+            destination: new ShippingDestination(countryCode: 'do', city: 'Santo Domingo'),
+        )->execute();
+    }
+
+    public function testATierCannotBeAppliedWithoutACity(): void
+    {
+        $company = $this->companyWithCarrierIntegration();
+        $this->createShippingTierOffer($this->createShippingTier($company));
+        FakeShippingRateProvider::$quotes['fake-a'] = [$this->fakeCarrierQuote('fake-a', 'std', 100.0)];
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage(ShippingDestination::CITY_REQUIRED_MESSAGE);
+
+        new ApplyShippingTierToCartAction(
+            app: app(Apps::class),
+            company: $company,
+            region: $this->region(),
+            cart: $this->cartWithOneItem(),
+            tier: 'standard',
+            destination: new ShippingDestination(countryCode: 'us'),
+        )->execute();
+    }
+
+    public function testCheckoutRefusesAnAddressWithoutACity(): void
+    {
+        $company = $this->companyWithCarrierIntegration();
+        $this->createShippingTierOffer($this->createShippingTier($company));
+        FakeShippingRateProvider::$quotes['fake-a'] = [$this->fakeCarrierQuote('fake-a', 'std', 100.0)];
+        $cart = $this->cartWithOneItem();
+        $this->applyTier($company, $cart, 'standard');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage(ShippingDestination::CITY_REQUIRED_MESSAGE);
+
+        new RequoteCartShippingAction(
+            app: app(Apps::class),
+            company: $company,
+            region: $this->region(),
+            cart: $cart,
+            destination: new ShippingDestination(countryCode: 'us'),
         )->execute();
     }
 
@@ -507,7 +546,7 @@ final class ShippingTierQuotingTest extends TestCase
             company: $company,
             region: $this->region(),
             cart: $cart,
-            destination: new ShippingDestination(countryCode: 'us'),
+            destination: new ShippingDestination(countryCode: 'us', city: 'Miami'),
         )->execute();
     }
 
@@ -523,7 +562,7 @@ final class ShippingTierQuotingTest extends TestCase
             company: $company,
             region: $region ?? $this->region(),
             request: $request,
-            destination: new ShippingDestination(countryCode: 'us'),
+            destination: new ShippingDestination(countryCode: 'us', city: 'Miami'),
         )->execute();
     }
 
@@ -547,7 +586,7 @@ final class ShippingTierQuotingTest extends TestCase
             region: $this->region(),
             cart: $cart,
             tier: $tier,
-            destination: new ShippingDestination(countryCode: 'us'),
+            destination: new ShippingDestination(countryCode: 'us', city: 'Miami'),
         )->execute();
     }
 

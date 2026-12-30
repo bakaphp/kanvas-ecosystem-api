@@ -36,6 +36,8 @@ class GetCartShippingQuotesAction
             throw new ValidationException(self::TIERS_ONLY_MESSAGE);
         }
 
+        $this->destination->assertHasCity();
+
         $request = new BuildShipmentRequestAction(
             app: $this->app,
             cart: $this->cart,
