@@ -159,6 +159,26 @@ final class VideoProcessingModerationTest extends TestCase
         Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
     }
 
+    public function testAFailedSaveNeitherLosesNorRepeatsTheRefund(): void
+    {
+        Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
+        VideoReviewAgent::fake(fn () => throw new RuntimeException('Bedrock is down'));
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+        Message::saving(fn (Message $message) => ($message->message['video_processing_status'] ?? null) === 'FAILED'
+            ? throw new RuntimeException('The database is down')
+            : null);
+
+        try {
+            $this->completeVideo($prompt);
+            $this->fail('The failed save must reach the caller');
+        } catch (RuntimeException $e) {
+            $this->assertSame('The database is down', $e->getMessage());
+        }
+
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+    }
+
     public function testAVideoThatIsAlreadyPublishedIsNotRefundedWhenALaterStepFails(): void
     {
         $prompt = $this->approvedVideoPrompt();

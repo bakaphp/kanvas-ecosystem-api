@@ -32,8 +32,8 @@ Rules that must keep holding:
   (`VideoReviewAgent::reviewRequest()`), so editing the agent's instructions cannot remove them.
 - **Implied nudity and requests for nudity are rejected too.** Without these two rules the same towel or
   hot-spring video passed in one run and failed in the next, and the post shows the user's request publicly.
-- **Refund as the last step** of `withholdVideo()`: its callers refund on an exception, so an earlier refund
-  can be paid twice.
+- **Refund through `VideoProcessingService::refundCredit()`.** Several failure paths can run for one video; it
+  pays the credit back once, and before the save, so a failed save cannot lose it.
 - **Turning the agent off does not turn the review off.** With no active agent in the app, the same
   handler runs on the in-code instructions.
 - **The model must read pictures.** A text-only model picked in the agents UI fails or rejects every video.

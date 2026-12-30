@@ -37,6 +37,8 @@ class VideoProcessingService
 {
     private const THUMBNAIL_FRAME_SECONDS = 5;
 
+    private bool $isCreditRefunded = false;
+
     public function __construct(
         protected Message $entity,
         protected Apps $app,
@@ -52,7 +54,6 @@ class VideoProcessingService
         array $params = []
     ): void {
         $key = IntegrationsEnum::PROMPT_MINE->value . '_video_processed_' . $requestId;
-        $orderCredit = new MessageOrderFulfillmentAction($this->entity);
 
         // Check if this video has already been processed
         if ($this->entity->get($key)) {
@@ -84,7 +85,7 @@ class VideoProcessingService
                 $this->processCompletedVideo($result['video_url'], $requestId, $params);
             } elseif ($result['status'] === 'FAILED') {
                 // Update status to failed
-                $orderCredit->execute('video', true); // Refund credit
+                $this->refundCredit();
                 $this->updateVideoProcessingStatus('FAILED', $result['error'] ?? 'Video processing failed');
                 $this->failedNotification($result, $params);
             } else {
@@ -92,7 +93,7 @@ class VideoProcessingService
                 $this->scheduleVideoProcessingRetry($requestId, $videoModel, $params);
             }
         } catch (Exception $e) {
-            $orderCredit->execute('video', true); // Refund credit
+            $this->refundCredit();
             report($e);
             $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
         }
@@ -335,6 +336,19 @@ class VideoProcessingService
         );
     }
 
+    /**
+     * Several failure paths can run for one video, and the credit was charged once.
+     */
+    private function refundCredit(): void
+    {
+        if ($this->isCreditRefunded) {
+            return;
+        }
+
+        new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
+        $this->isCreditRefunded = true;
+    }
+
     private function withholdVideo(string $status, string $reason, string $notice, array $params): void
     {
         $isBlocked = $status === 'BLOCKED';
@@ -349,17 +363,18 @@ class VideoProcessingService
             'video_error' => $reason,
         ];
         $this->entity->is_public = 0;
+
+        // Before the save, so a failed save cannot lose the refund.
+        if (! $isBlocked) {
+            $this->refundCredit();
+        }
+
         $this->entity->save();
 
         $chatResponse = $this->entity->children()->first();
         if ($chatResponse instanceof Message) {
             $chatResponse->message = [...$chatResponse->message, ...$fields];
             $chatResponse->save();
-        }
-
-        // Last step that can throw: the callers refund on an exception, so an earlier refund would be paid twice.
-        if (! $isBlocked) {
-            new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
         }
 
         try {
