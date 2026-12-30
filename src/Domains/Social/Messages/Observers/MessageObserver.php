@@ -14,6 +14,7 @@ use Kanvas\Social\Messages\Actions\CheckMessagePostLimitAction;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Jobs\ProcessMessageMentionsJob;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Support\MessageApproval;
 use Kanvas\Social\Messages\Validations\MessageSchemaValidator;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 
@@ -70,8 +71,7 @@ class MessageObserver
             return;
         }
 
-        if (str_contains($message->contentText(), '@')
-            || ($message->parent_id && ! AgentChannelActivity::isAgentAuthored($message))) {
+        if (str_contains($message->contentText(), '@') || MessageApproval::wakeableThreadRoot($message) !== null) {
             ProcessMessageMentionsJob::dispatch($message);
         }
     }

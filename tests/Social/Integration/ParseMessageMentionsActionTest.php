@@ -16,6 +16,7 @@ use Kanvas\Social\Messages\Events\MessageMentionsStoredEvent;
 use Kanvas\Social\Messages\Jobs\ProcessMessageMentionsJob;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
+use Kanvas\Users\Models\Users;
 use Kanvas\Users\Models\UsersAssociatedApps;
 use Tests\TestCase;
 
@@ -54,6 +55,60 @@ class ParseMessageMentionsActionTest extends TestCase
             ->update(['displayname' => $displayname]);
 
         return $user->getId();
+    }
+
+    public function testResolvesMentionWithOnlyAnAppWideProfile(): void
+    {
+        Event::fake([MessageMentionsStoredEvent::class]);
+        Bus::fake([ProcessMessageMentionsJob::class]);
+        $app = app(Apps::class);
+        $target = Users::factory()->create();
+        $profile = auth()->user()->getAppProfile($app)->replicate();
+        $profile->users_id = $target->getId();
+        $profile->companies_id = 0;
+        $profile->email = $target->email;
+        $profile->displayname = 'target-' . $target->getId();
+        $profile->saveOrFail();
+
+        $message = $this->makeMessage("Please review @{$profile->displayname}");
+        $this->assertFalse(UsersAssociatedApps::query()->fromApp($app)->fromCompany($message->companies_id)
+            ->where('users_id', $target->getId())->exists());
+        $this->assertSame([$target->getId()], new ParseMessageMentionsAction($message)->execute());
+        Event::assertDispatched(MessageMentionsStoredEvent::class);
+    }
+
+    public function testOrdinaryReplyWithoutMentionsDoesNotQueueMentionProcessing(): void
+    {
+        Bus::fake([ProcessMessageMentionsJob::class]);
+        $parent = $this->makeMessage('Ordinary discussion');
+        $this->postPlainReply($parent);
+
+        Bus::assertNotDispatched(ProcessMessageMentionsJob::class);
+    }
+
+    public function testUnavailableApprovalHandlerDoesNotBlockAReplyOrQueueProcessing(): void
+    {
+        Bus::fake([ProcessMessageMentionsJob::class]);
+        $parent = $this->makeMessage('Pending request');
+        $parent->addMessage(['approval' => ['status' => 'pending', 'handler' => 'MissingApprovalHandler']]);
+        $parent->setLock();
+        $this->postPlainReply($parent);
+
+        Bus::assertNotDispatched(ProcessMessageMentionsJob::class);
+    }
+
+    private function postPlainReply(Message $parent): void
+    {
+        $reply = new CreateMessageAction(new MessageInput(
+            app: $parent->app,
+            company: $parent->company,
+            user: $parent->user,
+            type: $parent->messageType,
+            message: ['content' => 'Thanks for the update'],
+            parent_id: $parent->getId(),
+        ));
+        $reply->runWorkflow = false;
+        $reply->execute();
     }
 
     public function testResolvesAndStoresMentionByDisplayname(): void
