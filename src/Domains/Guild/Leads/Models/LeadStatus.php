@@ -77,17 +77,11 @@ class LeadStatus extends BaseModel
 
     public static function getVisibleById(int $id, AppInterface $app, CompanyInterface $company): self
     {
-        $query = self::query()
+        return self::query()
             ->fromPublicOrCurrentApp($app)
             ->fromCompanyAndGlobal($company)
-            ->notDeleted();
-
-        // A submitted branch can identify a different company from the authenticated context.
-        if (auth()->check()) {
-            $query->fromPublicOrCurrentApp()->fromCompanyAndGlobal();
-        }
-
-        return $query->findOrFail($id);
+            ->notDeleted()
+            ->findOrFail($id);
     }
 
     public static function looksOpen(string $name, bool $isDefault = false): bool
