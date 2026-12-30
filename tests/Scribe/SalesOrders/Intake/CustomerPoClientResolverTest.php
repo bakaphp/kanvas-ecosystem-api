@@ -136,6 +136,19 @@ class CustomerPoClientResolverTest extends TestCase
         $this->assertNull($this->foundByName('Corner Art Shop, Inc.'));
     }
 
+    public function testALetterWrittenAsTwoStillCounts(): void
+    {
+        $sharp = $this->customerNamed('Straße Kunst');
+        $joined = $this->customerNamed('Atelier Œuvre');
+
+        $this->assertSame($sharp->getId(), $this->foundByName('Strasse Kunst, Inc.'));
+        $this->assertSame($joined->getId(), $this->foundByName('Atelier Oeuvre Ltd.'));
+
+        $this->customerNamed('Strasse Kunst');
+
+        $this->assertNull($this->foundByName('Strasse Kunst, Inc.'));
+    }
+
     public function testAnExactNameWinsOverAnObviousOne(): void
     {
         $this->customerNamed('Corner Art Shop');

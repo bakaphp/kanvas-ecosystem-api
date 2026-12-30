@@ -123,8 +123,8 @@ class CustomerPoClientResolver
             return null;
         }
 
-        // Letters in order, so punctuation inside a stored name ("R.A.M. Studio") does not hide it.
-        $letters = mb_str_split(str_replace(' ', '', $wanted));
+        // In order, so punctuation does not hide a name; a stored "ß", "æ" or "œ" is one character to LIKE.
+        $letters = mb_str_split((string) preg_replace('/ss|ae|oe| /', '', $wanted));
 
         $match = $this->theOnly(
             $this->customers()
