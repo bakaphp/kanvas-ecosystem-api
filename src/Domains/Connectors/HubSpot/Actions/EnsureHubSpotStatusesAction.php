@@ -41,14 +41,7 @@ final class EnsureHubSpotStatusesAction
 
     private function closedStatus(string $name): int
     {
-        $existing = LeadStatus::query()
-            ->notDeleted()
-            ->whereIn('apps_id', [0, $this->app->getId()])
-            ->whereIn('companies_id', [0, $this->company->getId()])
-            ->whereRaw('LOWER(name) = ?', [strtolower($name)])
-            ->orderByDesc('companies_id')
-            ->orderByDesc('apps_id')
-            ->first();
+        $existing = LeadStatus::findVisibleByName($name, $this->app, $this->company);
 
         if ($existing instanceof LeadStatus) {
             return $existing->getId();

@@ -86,14 +86,7 @@ class SyncZohoLeadAction
 
         $status = ! empty($zohoLead->Lead_Status) ? strtolower($zohoLead->Lead_Status) : '';
 
-        $leadStatus = LeadStatus::firstOrCreate(
-            [
-                'name' => $status,
-            ],
-            [
-                'is_default' => 0,
-            ]
-        );
+        $leadStatus = LeadStatus::firstOrCreateVisible($status, $this->app, $this->company);
 
         $ownerUser = $this->resolveZohoOwner($this->app, $zohoLead->Owner);
         $leadSource = $this->resolveLeadSource($zohoLead->Lead_Source);

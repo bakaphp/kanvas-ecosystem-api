@@ -91,14 +91,7 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
         $this->appendDealNotes($lead, $zohoDealInfo);
         $this->syncDealOutcome($lead, $zohoDealInfo);
 
-        $leadStatus = LeadStatus::firstOrCreate(
-            [
-                'name' => $dealStage,
-            ],
-            [
-                'is_default' => 0,
-            ]
-        );
+        $leadStatus = LeadStatus::firstOrCreateVisible($dealStage, $lead->app, $lead->company);
 
         $lead->leads_status_id = $leadStatus->id;
         $lead->saveOrFail();
