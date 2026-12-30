@@ -6,12 +6,15 @@ namespace Tests\Guild\Leads;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
+use Kanvas\Apps\Models\AppKey;
+use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Handoffs\Actions\EscalateOverdueHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\MoveHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\OpenHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\RespondToHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\SetupHandoffAgentAction;
+use Kanvas\Guild\Leads\Handoffs\DataTransferObject\Handoff as HandoffData;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffResolutionTimingEnum;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffResponseEnum;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffStageKindEnum;
@@ -21,6 +24,7 @@ use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Handoffs\Models\HandoffUser;
 use Kanvas\Guild\Leads\Handoffs\Notifications\HandoffOverdueNotification;
 use Kanvas\Guild\Leads\Handoffs\Services\HandoffDeadlineService;
+use Kanvas\Guild\Leads\Handoffs\Services\HandoffReportService;
 use Kanvas\Guild\Leads\Handoffs\Services\HandoffSettingService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadMessageLedgerService;
@@ -34,10 +38,13 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\HandOffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RespondToLeadHandoffTool;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
+use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
+use Kanvas\NervousSystem\Ledger\Events\LedgerEventBroadcast;
 use Kanvas\NervousSystem\Ledger\Jobs\WakeAgentForLedgerEventJob;
 use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\NervousSystem\Ledger\Models\EventSubscription;
 use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
@@ -109,6 +116,7 @@ final class HandoffLifecycleTest extends TestCase
     {
         $lead = $this->lead();
         $lead->company->set('handoff_urgent_minutes', 30);
+        $this->beforeApplicationDestroyed(fn () => $lead->company->del('handoff_urgent_minutes'));
 
         $result = new HandOffAction($lead, $this->currentApp(), ['urgency' => 'urgent'])->execute();
         $handoff = Handoff::query()->findOrFail($result['handoff_id']);
@@ -402,6 +410,9 @@ final class HandoffLifecycleTest extends TestCase
     {
         $lead = $this->lead();
         $lead->company->set(EscalateOverdueHandoffAction::ALERT_SETTING, 0);
+        $this->beforeApplicationDestroyed(
+            fn () => $lead->company->del(EscalateOverdueHandoffAction::ALERT_SETTING)
+        );
         $handoff = $this->handedOff($lead);
         $manager = Users::factory()->create();
         HandoffUser::query()->create([
@@ -460,7 +471,7 @@ final class HandoffLifecycleTest extends TestCase
             RespondToHandoffAction::RESPONDED_EVENT,
             EscalateOverdueHandoffAction::OVERDUE_EVENT,
             ...array_map(
-                fn (HandoffStageKindEnum $kind): string => MoveHandoffAction::EVENT_PREFIX . $kind->value,
+                fn (HandoffStageKindEnum $kind): string => Handoff::LEDGER_PREFIX . $kind->value,
                 array_filter(HandoffStageKindEnum::cases(), fn (HandoffStageKindEnum $kind): bool => $kind !== HandoffStageKindEnum::GENERATED)
             ),
         ];
@@ -568,6 +579,79 @@ final class HandoffLifecycleTest extends TestCase
 
         $this->assertNull($handoff->participant($owner)->response);
         $this->assertCount(0, $this->ledger($lead, RespondToHandoffAction::RESPONDED_EVENT));
+    }
+
+    public function testAnAnswerReadBeforeSomeoneClosedTheHandoffLeavesNoTrace(): void
+    {
+        $lead = $this->lead();
+        $stale = $this->handedOff($lead);
+        $owner = $this->owner($lead);
+        $this->assertTrue($stale->isOpen());
+        new MoveHandoffAction(Handoff::openFor($lead), HandoffStageKindEnum::RESOLVED, $owner)->execute();
+
+        try {
+            new RespondToHandoffAction($stale, $owner, HandoffResponseEnum::CANCEL)->execute();
+            $this->fail('An answer to a closed handoff was accepted.');
+        } catch (ValidationException) {
+        }
+
+        $this->assertNull($stale->participant($owner)->response);
+        $this->assertCount(0, $this->ledger($lead, RespondToHandoffAction::RESPONDED_EVENT));
+    }
+
+    public function testAYesReadBeforeTheHandoffWasAcknowledgedIsStillRecorded(): void
+    {
+        $lead = $this->lead();
+        $stale = $this->handedOff($lead);
+        $owner = $this->owner($lead);
+        $this->assertSame(HandoffStageKindEnum::GENERATED, $stale->stage->kind);
+        $this->sellerWrote($lead);
+
+        $handoff = new RespondToHandoffAction($stale, $owner, HandoffResponseEnum::YES)->execute();
+
+        $this->assertSame(HandoffStageKindEnum::ACKNOWLEDGED, $handoff->stage->kind);
+        $this->assertSame(HandoffResponseEnum::YES, $handoff->participant($owner)->response);
+    }
+
+    public function testARequestThatFindsTheHandoffJustClosedOpensANewOne(): void
+    {
+        $lead = $this->lead();
+        $first = $this->handedOff($lead);
+        $owner = $this->owner($lead);
+        $closed = false;
+        Handoff::retrieved(function (Handoff $read) use (&$closed): void {
+            if (! $closed) {
+                $closed = true;
+                Handoff::query()->whereKey($read->getKey())->update(['open_key' => null]);
+            }
+        });
+
+        $opened = new OpenHandoffAction(new HandoffData(
+            lead: $lead,
+            handoffType: 'human',
+            owner: $owner,
+            managers: collect(),
+            notified: collect([$owner]),
+        ))->execute();
+
+        $this->assertNotSame($first->getKey(), $opened->getKey());
+        $this->assertTrue($opened->isOpen());
+        $this->assertSame(0, $first->refresh()->reminders_count);
+    }
+
+    public function testAHandoffsOwnRowKeepsItsFreeTextOffThePublicLedgerChannel(): void
+    {
+        $event = new LedgerEvent();
+        $event->source_entity_type = Handoff::class;
+        $event->event_type = 'created';
+        $event->status = EventStatusEnum::INFO->value;
+        $event->occurred_at = now();
+        $event->payload = ['attributes' => ['summary' => 'She lost her job.', 'need' => 'FINANCING']];
+
+        $sent = new LedgerEventBroadcast($event)->broadcastWith()['payload']['attributes'];
+
+        $this->assertSame('[redacted]', $sent['summary']);
+        $this->assertSame('FINANCING', $sent['need']);
     }
 
     public function testAButtonPressedLateDoesNotAnswerANewerHandoff(): void
@@ -680,6 +764,40 @@ final class HandoffLifecycleTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $report[0]['cancelled']);
         $this->assertSame(0, $report[0]['need_met']);
         $this->assertEqualsWithDelta(30, $report[0]['average_late_by_minutes'], 1);
+    }
+
+    public function testTheReportNeverCountsAnotherCompanysHandoffs(): void
+    {
+        $this->handedOff($this->lead());
+        $other = $this->otherCompany();
+        $this->handedOff($this->lead())->update(['companies_id' => $other->getId()]);
+        app()->instance(AppKey::class, new AppKey());
+        app()->forgetInstance(CompaniesBranches::class);
+
+        $report = HandoffReportService::byOwner(
+            app: $this->currentApp(),
+            company: $other,
+            from: now()->subHour(),
+            to: now()->addHour(),
+        );
+
+        $this->assertSame(1, (int) $report->sum('total'));
+    }
+
+    public function testAnotherCompanysMessageIsNotLinkedToTheHandoff(): void
+    {
+        $message = Message::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->otherCompany()->getId())
+            ->create();
+
+        $result = new HandOffAction(
+            $this->lead(),
+            $this->currentApp(),
+            ['message_id' => $message->getId()]
+        )->execute();
+
+        $this->assertNull(Handoff::query()->findOrFail($result['handoff_id'])->message_id);
     }
 
     public function testAPersonWritingToTheCustomerAcknowledgesTheHandoff(): void

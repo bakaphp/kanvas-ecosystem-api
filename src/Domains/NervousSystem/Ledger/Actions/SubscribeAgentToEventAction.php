@@ -21,8 +21,8 @@ class SubscribeAgentToEventAction
     public function execute(): EventSubscription
     {
         $subscription = EventSubscription::withTrashed()->firstOrNew([
-            'apps_id' => $this->data->app->getId(),
-            'companies_id' => $this->data->company->getId(),
+            'apps_id' => $this->data->agent->apps_id,
+            'companies_id' => $this->data->agent->companies_id,
             'agent_id' => $this->data->agent->getId(),
             'event_type' => $this->data->eventType,
         ]);

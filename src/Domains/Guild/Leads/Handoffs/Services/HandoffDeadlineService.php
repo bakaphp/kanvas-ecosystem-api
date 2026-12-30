@@ -33,8 +33,7 @@ final class HandoffDeadlineService
     /** The company's own window, else the app's, else ours. */
     public static function minutes(Lead $lead, HandoffUrgencyEnum $urgency): int
     {
-        $setting = (string) $urgency->minutesSetting();
-        $configured = $lead->company->get($setting) ?? $lead->app->get($setting);
+        $configured = HandoffSettingService::value($lead, (string) $urgency->minutesSetting());
 
         return is_numeric($configured) && (int) $configured > 0
             ? (int) $configured

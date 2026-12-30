@@ -28,7 +28,8 @@ use Throwable;
  *
  * A classifier agent is handed the record the event is about and its answer is written on the
  * ledger (`ledger.agent.evaluated`); nothing here acts on that answer, a listener of that event
- * may. An agent of another type is only recorded as woken. Whatever runs here must stay inside `LedgerWakeScope::during()`.
+ * may. An agent of another type is only recorded as woken. Whatever runs here must stay inside
+ * `LedgerWakeScope::during()`.
  */
 class WakeAgentForLedgerEventJob implements ShouldQueue
 {

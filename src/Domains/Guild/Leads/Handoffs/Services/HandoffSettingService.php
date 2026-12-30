@@ -14,10 +14,16 @@ final class HandoffSettingService
     /** Whether the handoff agent's answer opens a handoff and notifies its people. Off unless set. */
     public const string AGENT_OPENS = 'handoff_agent_opens';
 
+    /** The company's own value, else the app's. */
+    public static function value(Lead $lead, string $setting): mixed
+    {
+        return $lead->company->get($setting) ?? $lead->app->get($setting);
+    }
+
     /** The company's own switch, else the app's, else ours. */
     public static function isOn(Lead $lead, string $setting, bool $default): bool
     {
-        $configured = $lead->company->get($setting) ?? $lead->app->get($setting);
+        $configured = self::value($lead, $setting);
 
         return $configured === null || $configured === '' ? $default : (bool) $configured;
     }

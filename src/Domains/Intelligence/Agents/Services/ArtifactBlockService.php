@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Services;
 
+use Baka\Support\Str;
 use Kanvas\Intelligence\Agents\Enums\ArtifactComponentEnum;
 
 /**
@@ -139,14 +140,29 @@ class ArtifactBlockService
             $this->blockPattern(),
             function (array $match): string {
                 $block = json_decode(trim($match[1]), true);
-                $props = is_array($block) && is_array($block['props'] ?? null) ? $block['props'] : [];
-                $title = is_array($block) ? trim((string) ($block['title'] ?? $props['title'] ?? $block['component'] ?? 'card')) : 'card';
-                $id = $props['id'] ?? null;
 
-                return '[card shown: ' . $title . (is_scalar($id) && (string) $id !== '' ? " #{$id}" : '') . ']';
+                return '[card shown: ' . $this->label(is_array($block) ? $block : [], 'card') . ']';
             },
             $text
         );
+    }
+
+    /**
+     * A card in words: its title, else its component, with the id of the record it names. Empty when
+     * it has neither and no `$untitled` is given.
+     *
+     * @param array<string, mixed> $block
+     */
+    public function label(array $block, string $untitled = ''): string
+    {
+        $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        $title = Str::trimmedScalarOrNull($block['title'] ?? null)
+            ?? Str::trimmedScalarOrNull($props['title'] ?? null)
+            ?? Str::trimmedScalarOrNull($block['component'] ?? null)
+            ?? $untitled;
+        $id = Str::trimmedScalarOrNull($props['id'] ?? null);
+
+        return $title !== '' && $id !== null ? $title . ' #' . $id : $title;
     }
 
     /**

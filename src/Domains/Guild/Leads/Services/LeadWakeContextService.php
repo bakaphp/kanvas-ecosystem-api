@@ -82,7 +82,7 @@ final class LeadWakeContextService
     {
         $handoffId = (int) ($event->payload['handoff_id'] ?? 0);
         $handoff = $handoffId > 0
-            ? $lead->handoffs()->where('is_deleted', 0)->find($handoffId)
+            ? $lead->handoffs()->find($handoffId)
             : Handoff::openFor($lead);
 
         if ($handoff === null) {

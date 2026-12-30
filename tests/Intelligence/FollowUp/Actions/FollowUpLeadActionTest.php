@@ -1219,9 +1219,6 @@ class FollowUpLeadActionTest extends TestCase
         $this->assertNull($lead->getFollowUpExhaustedReason());
     }
 
-    // ─────────────────────────────────────────────────────────────────────
-    // Pending check (company setting): hand off, wait for the customer, or remind
-    // ─────────────────────────────────────────────────────────────────────
     #[Group('serial')]
     public function testAFollowUpWaitingOnTheSalespersonHandsOffInsteadOfSending(): void
     {

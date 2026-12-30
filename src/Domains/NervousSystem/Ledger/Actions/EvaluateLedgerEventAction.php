@@ -49,7 +49,9 @@ class EvaluateLedgerEventAction
             $context = ['instruction' => $instruction, ...$context];
         }
 
-        return new ClassifyContentAction($this->agent, $this->agent->user ?? $this->agent->company->getAiAgentUserOrFail())
+        $user = $this->agent->user ?? $this->agent->company->getAiAgentUserOrFail();
+
+        return new ClassifyContentAction($this->agent, $user)
             ->execute((string) json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 

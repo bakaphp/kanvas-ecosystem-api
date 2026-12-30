@@ -19,7 +19,7 @@ class SetupHandoffAgentCommand extends Command
 
     public function handle(): int
     {
-        $agent = Agent::query()->notDeleted()->findOrFail((int) $this->argument('agent_id'));
+        $agent = Agent::getById((int) $this->argument('agent_id'));
         $this->overwriteAppService($agent->app);
 
         $eventTypes = new SetupHandoffAgentAction(

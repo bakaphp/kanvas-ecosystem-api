@@ -120,8 +120,12 @@ class WakeAgentOnLedgerEventListener
     /**
      * @param array{id: int, agent_id: int, instruction: string|null} $subscription
      */
-    private function audit(Event $event, Apps $app, array $subscription, int $debounce): void
-    {
+    private function audit(
+        Event $event,
+        Apps $app,
+        array $subscription,
+        int $debounce
+    ): void {
         new AppendEventAction(
             new EventData(
                 app: $app,

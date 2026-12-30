@@ -17,13 +17,11 @@ use Kanvas\Users\Models\Users;
  */
 class MoveHandoffAction
 {
-    public const string EVENT_PREFIX = Handoff::LEDGER_PREFIX;
-
     /** What `close_reason` holds. */
     private const int REASON_CHARS = 255;
 
     /**
-     * @param Users|null $by nobody when the system moves it (a closed lead, an agent's verdict)
+     * @param Users|null $by nobody when the system moves it (an agent's verdict, a message from someone not on it)
      * @param int|null $messageId the message that shows the move, when one does
      */
     public function __construct(
@@ -44,8 +42,7 @@ class MoveHandoffAction
         // The stage is read again under a lock, so two people answering at once cannot both move it
         // from the same stage, and a move the ledger could not record is not kept.
         return $this->handoff->getConnection()->transaction(function (): Handoff {
-            Handoff::query()->whereKey($this->handoff->getKey())->lockForUpdate()->first();
-            $this->handoff->refresh();
+            $this->handoff->refreshLocked();
 
             return $this->move();
         });
@@ -88,7 +85,7 @@ class MoveHandoffAction
         $this->handoff->unsetRelation('stage');
 
         $this->handoff->lead->emitLedgerEvent(
-            self::EVENT_PREFIX . $this->to->value,
+            Handoff::LEDGER_PREFIX . $this->to->value,
             payload: [
                 'handoff_id' => $this->handoff->getKey(),
                 'from' => $from->value,

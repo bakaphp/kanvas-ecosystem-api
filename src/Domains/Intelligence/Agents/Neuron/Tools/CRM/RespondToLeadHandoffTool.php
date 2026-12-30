@@ -78,8 +78,12 @@ class RespondToLeadHandoffTool extends Tool implements RequiresSystemAgent
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(int $lead_id, string $response, ?string $reason = null, ?int $handoff_id = null): array
-    {
+    public function __invoke(
+        int $lead_id,
+        string $response,
+        ?string $reason = null,
+        ?int $handoff_id = null
+    ): array {
         if (! $this->hasTenantContext()) {
             return $this->tenantContextMissingError('handoff answer');
         }

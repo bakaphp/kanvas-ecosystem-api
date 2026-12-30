@@ -26,7 +26,8 @@ input UpdateLedgerEventSubscriptionInput {
 
 extend type Query @guardByAdmin {
     ledgerEventSubscriptions(
-        where: _ @whereConditions(columns: ["agent_id", "event_type", "is_active"])
+        where: _
+            @whereConditions(columns: ["agent_id", "event_type", "is_active"])
         orderBy: _ @orderBy(columns: ["id", "event_type", "created_at"])
     ): [LedgerEventSubscription!]!
         @paginate(
@@ -38,10 +39,21 @@ extend type Query @guardByAdmin {
 
 extend type Mutation @guardByAdmin {
     "Subscribing an agent that already hears the event updates that subscription."
-    subscribeAgentToLedgerEvent(input: LedgerEventSubscriptionInput!): LedgerEventSubscription!
-        @field(resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@subscribe")
-    updateLedgerEventSubscription(id: ID!, input: UpdateLedgerEventSubscriptionInput!): LedgerEventSubscription!
-        @field(resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@update")
+    subscribeAgentToLedgerEvent(
+        input: LedgerEventSubscriptionInput!
+    ): LedgerEventSubscription!
+        @field(
+            resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@subscribe"
+        )
+    updateLedgerEventSubscription(
+        id: ID!
+        input: UpdateLedgerEventSubscriptionInput!
+    ): LedgerEventSubscription!
+        @field(
+            resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@update"
+        )
     deleteLedgerEventSubscription(id: ID!): Boolean!
-        @field(resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@delete")
+        @field(
+            resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@delete"
+        )
 }

@@ -124,15 +124,43 @@ type LeadHandoffOwnerReport {
 
 extend type Query @guard {
     "Response and compliance per lead owner over the handoffs generated between two moments."
-    leadHandoffOwnerReport(from: DateTime!, to: DateTime!, users_id: ID): [LeadHandoffOwnerReport!]!
-        @field(resolver: "App\\GraphQL\\Guild\\Queries\\Leads\\HandoffReportQuery@byOwner")
+    leadHandoffOwnerReport(
+        from: DateTime!
+        to: DateTime!
+        users_id: ID
+    ): [LeadHandoffOwnerReport!]!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Leads\\HandoffReportQuery@byOwner"
+        )
 
     "The handoff records with their stage, deadline and people. The dashboard counts are leadHandoffs."
     leadHandoffRecords(
-        where: _ @whereConditions(columns: ["id", "uuid", "leads_id", "handoff_type", "need", "urgency", "need_met", "resolution_timing", "handoff_pipeline_stage_id"])
+        where: _
+            @whereConditions(
+                columns: [
+                    "id"
+                    "uuid"
+                    "leads_id"
+                    "handoff_type"
+                    "need"
+                    "urgency"
+                    "need_met"
+                    "resolution_timing"
+                    "handoff_pipeline_stage_id"
+                ]
+            )
         open: Boolean @scope(name: "isOpenIs")
         overdue: Boolean @scope(name: "isOverdueIs")
-        orderBy: _ @orderBy(columns: ["id", "created_at", "updated_at", "last_reminded_at", "due_at"])
+        orderBy: _
+            @orderBy(
+                columns: [
+                    "id"
+                    "created_at"
+                    "updated_at"
+                    "last_reminded_at"
+                    "due_at"
+                ]
+            )
     ): [LeadHandoff!]!
         @paginate(
             model: "Kanvas\\Guild\\Leads\\Handoffs\\Models\\Handoff"
@@ -143,9 +171,21 @@ extend type Query @guard {
 
 extend type Mutation @guard {
     "Answer 'did you see this?' on a handoff you are part of: yes acknowledges it, cancel closes it, no moves nothing."
-    respondToLeadHandoff(id: ID!, response: LeadHandoffResponse!, reason: String): LeadHandoff!
-        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\HandoffMutation@respond")
+    respondToLeadHandoff(
+        id: ID!
+        response: LeadHandoffResponse!
+        reason: String
+    ): LeadHandoff!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\HandoffMutation@respond"
+        )
     "Only someone on the handoff can move it."
-    moveLeadHandoff(id: ID!, stage: LeadHandoffStageKind!, reason: String): LeadHandoff!
-        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\HandoffMutation@move")
+    moveLeadHandoff(
+        id: ID!
+        stage: LeadHandoffStageKind!
+        reason: String
+    ): LeadHandoff!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\HandoffMutation@move"
+        )
 }

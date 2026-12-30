@@ -11,11 +11,10 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\Data;
 
+/** The app and the company are the agent's. */
 class EventSubscription extends Data
 {
     public function __construct(
-        public readonly AppInterface $app,
-        public readonly CompanyInterface $company,
         public readonly Users $user,
         public readonly Agent $agent,
         public readonly string $eventType,
@@ -34,8 +33,6 @@ class EventSubscription extends Data
         $agent = Agent::getByIdFromCompanyApp((int) $data['agent_id'], $company, $app);
 
         return new self(
-            app: $app,
-            company: $company,
             user: $user,
             agent: $agent,
             eventType: trim((string) $data['event_type']),

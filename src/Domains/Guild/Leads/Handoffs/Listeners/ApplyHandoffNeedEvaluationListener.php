@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Handoffs\Listeners;
 
+use Carbon\CarbonInterface;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Handoffs\Actions\MoveHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Enums\HandoffStageKindEnum;
@@ -44,25 +45,38 @@ class ApplyHandoffNeedEvaluationListener
         try {
             $trigger = $this->trigger($evaluation, (int) ($payload['event_id'] ?? 0));
             $handoff = $trigger === null ? null : $this->handoff($trigger);
-            $evaluatedAt = $evaluation->occurred_at ?? now();
 
-            // Evaluations finish in any order: one older than the verdict already kept is dropped.
-            if ($handoff === null || $handoff->need_evaluated_at?->greaterThan($evaluatedAt)) {
+            if ($handoff === null) {
                 return;
             }
 
-            $reason = is_string($answer['reason'] ?? null)
-                ? mb_substr($answer['reason'], 0, self::REASON_CHARS)
-                : null;
-            $handoff->need_met = $answer['need_met'];
-            $handoff->need_evaluated_at = $evaluatedAt;
-            $handoff->need_evaluation = $reason;
-            $handoff->saveOrFail();
-
-            $this->follow($handoff, $answer, $reason);
+            $handoff->getConnection()->transaction(
+                fn () => $this->apply($handoff->refreshLocked(), $answer, $evaluation->occurred_at ?? now())
+            );
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * @param array<string, mixed> $answer
+     */
+    private function apply(Handoff $handoff, array $answer, CarbonInterface $evaluatedAt): void
+    {
+        // Evaluations finish in any order: one older than the verdict already kept is dropped.
+        if ($handoff->need_evaluated_at?->greaterThan($evaluatedAt)) {
+            return;
+        }
+
+        $reason = is_string($answer['reason'] ?? null)
+            ? mb_substr($answer['reason'], 0, self::REASON_CHARS)
+            : null;
+        $handoff->need_met = $answer['need_met'];
+        $handoff->need_evaluated_at = $evaluatedAt;
+        $handoff->need_evaluation = $reason;
+        $handoff->saveOrFail();
+
+        $this->follow($handoff, $answer, $reason);
     }
 
     /**
@@ -113,7 +127,7 @@ class ApplyHandoffNeedEvaluationListener
             ->where('leads_id', $trigger->source_entity_id)
             ->where('is_deleted', 0);
 
-        if (! str_starts_with($trigger->event_type, MoveHandoffAction::EVENT_PREFIX)) {
+        if (! str_starts_with($trigger->event_type, Handoff::LEDGER_PREFIX)) {
             return $handoffs->isOpenIs(true)->where('created_at', '<=', $trigger->occurred_at)->first();
         }
 

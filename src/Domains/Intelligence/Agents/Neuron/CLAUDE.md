@@ -616,7 +616,7 @@ in-memory store and a new thread per call, so the same content always meets the 
   that writes its own output section (a lead score with nine keys) gets those keys back; no output class,
   no enum of allowed values to keep in step with the prompt.
 - **The `classification` config only names a base prompt** (`ClassificationEnum`: `note_rank`,
-  `sentiment`, `lead_score`, in `Classification/Prompts/`). The agent's role overrides it section by section
+  `sentiment`, `lead_score`, `handoff`, in `Classification/Prompts/`). The agent's role overrides it section by section
   (background / steps / output), so a company tunes criteria and fields in the database without a deploy.
   An agent with an output section in its role needs no `classification`; one with neither is refused.
 - **A `few_shot` section in the role is appended as worked examples** (a string, or a list of strings or

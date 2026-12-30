@@ -45,8 +45,6 @@ class SetupHandoffAgentAction
 
         foreach ($eventTypes as $eventType) {
             new SubscribeAgentToEventAction(new EventSubscriptionData(
-                app: $this->agent->app,
-                company: $this->agent->company,
                 user: $this->user,
                 agent: $this->agent,
                 eventType: $eventType,

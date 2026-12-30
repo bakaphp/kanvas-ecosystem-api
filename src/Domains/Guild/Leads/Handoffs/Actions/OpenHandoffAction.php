@@ -86,9 +86,10 @@ class OpenHandoffAction
 
         // Read again under a lock: two requests at once must not lose a reminder, nor one of them
         // put back a deadline the other had just brought closer.
-        $handoff->getConnection()->transaction(function () use ($handoff, $urgency, $dueAt, $now): void {
-            Handoff::query()->whereKey($handoff->getKey())->lockForUpdate()->first();
-            $handoff->refresh();
+        $stillOpen = $handoff->getConnection()->transaction(function () use ($handoff, $urgency, $dueAt, $now): bool {
+            if (! $handoff->refreshLocked()->isOpen()) {
+                return false;
+            }
 
             // A new request can only bring the deadline closer: it never buys the seller more time.
             if ($handoff->due_at === null || $dueAt->lessThan($handoff->due_at)) {
@@ -99,7 +100,14 @@ class OpenHandoffAction
             $handoff->reminders_count++;
             $handoff->last_reminded_at = $now;
             $handoff->saveOrFail();
+
+            return true;
         });
+
+        // Someone closed it after it was read: this request is a new handoff, not a reminder.
+        if (! $stillOpen) {
+            return $this->execute();
+        }
 
         $this->involve($handoff);
 

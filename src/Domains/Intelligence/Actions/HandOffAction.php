@@ -319,7 +319,11 @@ class HandOffAction
                     ?? HandoffUrgencyEnum::NORMAL,
                 scheduledFor: $this->scheduledFor(),
                 message: $messageId > 0
-                    ? Message::query()->fromApp($this->lead->app)->notDeleted()->find($messageId)
+                    ? Message::query()
+                        ->fromApp($this->lead->app)
+                        ->fromCompany((int) $this->lead->companies_id)
+                        ->notDeleted()
+                        ->find($messageId)
                     : null,
             ))->execute();
         } catch (Throwable $e) {

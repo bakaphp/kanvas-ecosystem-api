@@ -99,7 +99,10 @@ final class AskOwnerAboutHandoffAction
             sprintf('%s needs a person.', $name),
             Str::trimToNull($this->handoff->summary),
             $minutes !== null && $minutes > 0
-                ? sprintf('It is expected to be resolved within %s.', CarbonInterval::minutes($minutes)->cascade()->forHumans())
+                ? sprintf(
+                    'It is expected to be resolved within %s.',
+                    CarbonInterval::minutes($minutes)->cascade()->forHumans()
+                )
                 : null,
             'Did you see this?',
         ];

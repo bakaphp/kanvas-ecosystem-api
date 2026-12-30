@@ -19,6 +19,7 @@ use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
+use Kanvas\Guild\Leads\Handoffs\Services\HandoffSettingService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
@@ -579,7 +580,9 @@ final class FollowUpLeadAction
 
         if (is_string($override) && $override !== '') {
             try {
-                return $this->withPendingCheck($this->withPlanPrompt(TemplateSandbox::render($override, $context), $config), $config);
+                $rendered = TemplateSandbox::render($override, $context);
+
+                return $this->withPendingCheck($this->withPlanPrompt($rendered, $config), $config);
             } catch (Throwable $e) {
                 report($e);
             }
@@ -590,7 +593,7 @@ final class FollowUpLeadAction
 
     private function checksPending(): bool
     {
-        return (bool) ($this->company->get(self::PENDING_CHECK_SETTING) ?? $this->app->get(self::PENDING_CHECK_SETTING));
+        return HandoffSettingService::isOn($this->lead, self::PENDING_CHECK_SETTING, default: false);
     }
 
     /**

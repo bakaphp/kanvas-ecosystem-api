@@ -30,7 +30,7 @@ final class HandoffReportService
         // A count over a column that is empty in every row sums to null, not to zero.
         $counts = collect([
             'open' => 'open_key IS NOT NULL',
-            'overdue' => 'open_key IS NOT NULL AND due_at < NOW()',
+            'overdue' => 'open_key IS NOT NULL AND due_at < ?',
             'acknowledged' => 'acknowledged_at IS NOT NULL',
             'action_taken' => 'action_taken_at IS NOT NULL',
             'resolved' => 'resolved_at IS NOT NULL',
@@ -44,7 +44,8 @@ final class HandoffReportService
 
         return Handoff::query()
             ->fromApp($app)
-            ->fromCompany($company)
+            // By id: under an app key with no branch, the scope widens a company model to every company.
+            ->fromCompany((int) $company->getId())
             ->notDeleted()
             ->whereBetween('created_at', [$from, $to])
             ->when($usersId !== null, fn ($query) => $query->where('users_id', $usersId))
@@ -57,7 +58,7 @@ final class HandoffReportService
                 'ROUND(AVG(TIMESTAMPDIFF(MINUTE, created_at, acknowledged_at))) AS average_minutes_to_acknowledge',
                 'ROUND(AVG(TIMESTAMPDIFF(MINUTE, created_at, resolved_at))) AS average_minutes_to_resolve',
                 'ROUND(AVG(late_by_minutes)) AS average_late_by_minutes',
-            ]))
+            ]), [now()])
             ->get()
             ->toBase();
     }

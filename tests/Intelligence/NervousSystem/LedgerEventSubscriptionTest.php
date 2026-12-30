@@ -91,7 +91,7 @@ final class LedgerEventSubscriptionTest extends TestCase
     {
         $other = Companies::factory()->create();
         $agent = Agent::factory()->withAppId($this->kanvasApp->getId())->withCompanyId($other->getId())->create();
-        $this->subscribe($agent, company: $other);
+        $this->subscribe($agent);
 
         $this->append();
 
@@ -265,13 +265,10 @@ final class LedgerEventSubscriptionTest extends TestCase
     private function subscribe(
         Agent $agent,
         string $eventType = self::EVENT,
-        ?Companies $company = null,
         ?string $instruction = null,
     ): EventSubscription {
         return new SubscribeAgentToEventAction(
             new EventSubscriptionData(
-                app: $this->kanvasApp,
-                company: $company ?? $this->company,
                 user: auth()->user(),
                 agent: $agent,
                 eventType: $eventType,

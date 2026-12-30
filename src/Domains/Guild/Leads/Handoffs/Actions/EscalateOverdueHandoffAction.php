@@ -85,9 +85,11 @@ class EscalateOverdueHandoffAction
         $lead = $this->handoff->lead;
 
         try {
+            $notification = new HandoffOverdueNotification($this->handoff, $manager);
+
             new CompanyNameNotificationService($lead->company, $lead->app)->send(
                 collect([$manager]),
-                $notification = new HandoffOverdueNotification($this->handoff, $manager),
+                $notification,
                 fn (string $fromCompany) => $notification->getSubject() . $fromCompany
             );
         } catch (Throwable $e) {

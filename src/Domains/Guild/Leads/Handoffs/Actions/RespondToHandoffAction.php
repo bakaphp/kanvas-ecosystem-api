@@ -30,12 +30,13 @@ class RespondToHandoffAction
     {
         $participant = $this->handoff->participant($this->user);
 
-        // Checked before anything is written: an answer that arrives late must leave no trace.
-        if (! $this->handoff->isOpen()) {
-            throw new ValidationException('This handoff is already closed, so the answer was not recorded.');
-        }
-
         return $this->handoff->getConnection()->transaction(function () use ($participant): Handoff {
+            // Checked under the lock and before anything is written: the ledger is on another
+            // connection, so an answer refused after its event would leave the event behind.
+            if (! $this->handoff->refreshLocked()->isOpen()) {
+                throw new ValidationException('This handoff is already closed, so the answer was not recorded.');
+            }
+
             $participant->response = $this->response;
             $participant->responded_at = now();
             $participant->saveOrFail();
@@ -47,10 +48,11 @@ class RespondToHandoffAction
                 actorId: $this->user->getId(),
             );
 
+            $stage = $this->handoff->stage->kind;
             $moveTo = match (true) {
                 $this->response === HandoffResponseEnum::CANCEL => HandoffStageKindEnum::CANCELLED,
-                $this->response === HandoffResponseEnum::YES
-                    && $this->handoff->stage->kind === HandoffStageKindEnum::GENERATED => HandoffStageKindEnum::ACKNOWLEDGED,
+                $this->response === HandoffResponseEnum::YES && $stage === HandoffStageKindEnum::GENERATED
+                    => HandoffStageKindEnum::ACKNOWLEDGED,
                 default => null,
             };
 

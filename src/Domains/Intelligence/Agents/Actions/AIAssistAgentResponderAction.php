@@ -82,14 +82,7 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
     {
         // The record a card names stays in the text: the next turn reads the text, not the card.
         return implode("\n\n", array_filter(array_map(
-            function (array $block): string {
-                $id = $block['props']['id'] ?? null;
-                $title = $block['title'] ?? $block['component'] ?? '';
-
-                return is_string($title) && $title !== '' && is_scalar($id) && (string) $id !== ''
-                    ? $title . ' #' . $id
-                    : (is_string($title) ? $title : '');
-            },
+            new ArtifactBlockService()->label(...),
             $this->artifacts
         )));
     }

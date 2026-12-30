@@ -38,6 +38,12 @@ class Handoff extends BaseModel
     /** Every event of a handoff is written on its lead's ledger under this prefix. */
     public const string LEDGER_PREFIX = 'lead.handoff.';
 
+    /**
+     * The same free text `Lead` keeps off the public ledger channels: this model's own created and
+     * updated rows carry it too.
+     */
+    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = ['summary', 'need_evaluation', 'close_reason'];
+
     protected $table = 'handoffs';
     protected $guarded = [];
 
@@ -103,6 +109,14 @@ class Handoff extends BaseModel
         return $open ? $query->whereNotNull('open_key') : $query->whereNull('open_key');
     }
 
+    /** Reads the row again under a lock, so what it says holds until the caller's transaction ends. */
+    public function refreshLocked(): self
+    {
+        self::query()->whereKey($this->getKey())->lockForUpdate()->first();
+
+        return $this->refresh();
+    }
+
     public function isOpen(): bool
     {
         return $this->open_key !== null;
@@ -112,7 +126,11 @@ class Handoff extends BaseModel
     {
         return $overdue
             ? $query->whereNotNull('open_key')->where('due_at', '<', now())
-            : $query->where(fn (Builder $q) => $q->whereNull('open_key')->orWhere('due_at', '>=', now())->orWhereNull('due_at'));
+            : $query->where(
+                fn (Builder $q) => $q->whereNull('open_key')
+                    ->orWhere('due_at', '>=', now())
+                    ->orWhereNull('due_at')
+            );
     }
 
     /** Still open after the time a person had to resolve it. */
