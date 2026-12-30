@@ -133,7 +133,7 @@ class VideoReviewService
             frameEdge: self::FRAME_EDGE,
         );
 
-        if (count($sheets) < max(1, floor($seconds * $framesPerSecond / $framesPerSheet))) {
+        if (count($sheets) < max(1, ceil(floor($seconds * $framesPerSecond) / $framesPerSheet))) {
             throw new RuntimeException('Only part of the video could be read: ' . count($sheets) . ' sheets');
         }
 

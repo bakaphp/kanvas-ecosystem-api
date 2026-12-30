@@ -15,6 +15,7 @@ use Kanvas\Connectors\PromptMine\Agents\VideoReviewAgent;
 use Kanvas\Connectors\PromptMine\DataTransferObject\VideoReview;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Enums\VideoReviewCategoryEnum;
+use Kanvas\Connectors\PromptMine\Services\VideoFrameService;
 use Kanvas\Connectors\PromptMine\Services\VideoReviewService;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -114,6 +115,16 @@ final class VideoReviewServiceTest extends TestCase
         $this->review($this->makeVideo(seconds: 30));
 
         VideoReviewAgent::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->attachments->count() === 20);
+    }
+
+    public function testAVideoWhoseLastPictureIsMissingIsNotApproved(): void
+    {
+        $this->fakeFrameScan();
+        VideoReviewAgent::fake([$this->answer('approve', 'none')]);
+        $path = $this->videoCutBeforeItsEnd();
+        $this->assertCount(10, VideoFrameService::contactSheets($path, 12, 3, 480), 'Eight seconds need eleven');
+
+        $this->assertSame(ModerationVerdictEnum::UNAVAILABLE, $this->review($path)->verdict);
     }
 
     #[DataProvider('answersThatDoNotApprove')]
@@ -390,5 +401,19 @@ final class VideoReviewServiceTest extends TestCase
                 'category_scores' => ['sexual' => $sexual ? 0.95 : 0.01, 'sexual/minors' => 0.0],
             ]]]),
         ]);
+    }
+
+    /**
+     * An unfinished download: the header still says eight seconds. Every frame is a key frame, so the cut is exact.
+     */
+    private function videoCutBeforeItsEnd(): string
+    {
+        $whole = $this->makeVideo(seconds: 8);
+        $path = $whole . '.cut.mp4';
+        exec('ffmpeg -loglevel error -y -i ' . escapeshellarg($whole) . ' -g 1 -movflags +faststart ' . escapeshellarg($path));
+        @unlink($whole);
+        file_put_contents($path, substr((string) file_get_contents($path), 0, (int) (filesize($path) * 0.92)));
+
+        return $path;
     }
 }

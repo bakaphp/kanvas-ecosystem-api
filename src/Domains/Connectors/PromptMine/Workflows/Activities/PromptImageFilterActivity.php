@@ -681,6 +681,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
             'result' => false,
             'message_id' => $entity->getId(),
             'message' => $reason,
+            'moderation_unavailable' => ! $isBlocked,
         ]);
     }
 

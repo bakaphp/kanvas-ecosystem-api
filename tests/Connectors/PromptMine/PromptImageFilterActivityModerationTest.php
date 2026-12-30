@@ -107,6 +107,7 @@ final class PromptImageFilterActivityModerationTest extends TestCase
 
         $this->assertFalse($result['result'], json_encode($result));
         $this->assertStringContainsString('moderation is unavailable', $result['message']);
+        $this->assertTrue($result['moderation_unavailable']);
         $stored = $prompt->fresh();
         $this->assertSame(0, (int) $stored->is_public);
         $this->assertTrue($stored->message['error']);
