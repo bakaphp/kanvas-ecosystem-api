@@ -91,11 +91,8 @@ class VideoReviewAgent extends KanvasLaravelAgent implements HasStructuredOutput
      */
     public function reviewRequest(?string $generationPrompt, int $sheets, float $seconds): string
     {
-        $generationPrompt = str_ireplace(
-            ['<generation_prompt>', '</generation_prompt>'],
-            '',
-            (string) $generationPrompt,
-        );
+        // Escaped, not removed: taking a tag out of a nested one leaves a working tag behind.
+        $generationPrompt = str_replace(['<', '>'], ['&lt;', '&gt;'], (string) $generationPrompt);
         $seconds = round($seconds, 1);
 
         return <<<PROMPT
