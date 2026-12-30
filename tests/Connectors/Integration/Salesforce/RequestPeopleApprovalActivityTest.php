@@ -5,21 +5,27 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\Salesforce;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Log;
 use Kanvas\Approvals\Enums\ApprovalTriggerEnum;
 use Kanvas\Approvals\Models\ApprovalPolicy;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Salesforce\Activities\RequestPeopleApprovalActivity;
+use Kanvas\Connectors\Salesforce\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Salesforce\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Salesforce\Enums\PeopleSalesforceSyncApprovalTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Guild\Leads\Models\LeadVariantInterest;
+use Kanvas\Guild\Leads\Services\LeadSummaryTextService;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
+use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionClass;
 use ReflectionMethod;
+use RuntimeException;
 use Tests\TestCase;
 
 /**
@@ -27,6 +33,7 @@ use Tests\TestCase;
  * (Guild\Customers\Activities\RequestPeopleContentApprovalActivity) has its own test — the two Activities
  * are independent, so this one no longer touches `approve_people`.
  */
+#[Group('serial')]
 final class RequestPeopleApprovalActivityTest extends TestCase
 {
     use DatabaseTransactions;
@@ -35,6 +42,8 @@ final class RequestPeopleApprovalActivityTest extends TestCase
 
     public function testOpensCreateSyncTypeWhenPeopleIsNewToSalesforce(): void
     {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->expects('generate')->andReturn('A contact will be created.');
         $app = app(Apps::class);
         $user = static::$cachedUser;
         $company = $user->getCurrentCompany();
@@ -63,6 +72,9 @@ final class RequestPeopleApprovalActivityTest extends TestCase
         $sync = ApprovalRequest::find($result['approval_request_id']);
         $this->assertSame(PeopleSalesforceSyncApprovalTypeEnum::CREATE->value, $sync->approval_type);
         $this->assertNotNull($sync->payload['lead_variant_interest_id']);
+        $this->assertSame($lead->getId(), $sync->payload['lead_id']);
+        $this->assertSame($lead->people->getId(), $sync->payload['people_id']);
+        $this->assertSame('A contact will be created.', $sync->payload['summary']);
 
         $interest = LeadVariantInterest::find($sync->payload['lead_variant_interest_id']);
         $this->assertSame($variant->getId(), $interest->variants_id);
@@ -71,6 +83,8 @@ final class RequestPeopleApprovalActivityTest extends TestCase
 
     public function testOpensUpdateSyncTypeWhenPeopleAlreadyHasASalesforceContactId(): void
     {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->expects('generate')->andReturn('The contact will be updated.');
         $app = app(Apps::class);
         $user = static::$cachedUser;
         $company = $user->getCurrentCompany();
@@ -94,10 +108,13 @@ final class RequestPeopleApprovalActivityTest extends TestCase
 
         $sync = ApprovalRequest::find($result['approval_request_id']);
         $this->assertSame(PeopleSalesforceSyncApprovalTypeEnum::UPDATE->value, $sync->approval_type);
+        $this->assertSame('The contact will be updated.', $sync->payload['summary']);
     }
 
     public function testSkipsVariantInterestSilentlyWhenVariantIdDoesNotExist(): void
     {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->expects('generate')->andReturn('A contact will be created.');
         $app = app(Apps::class);
         $user = static::$cachedUser;
         $company = $user->getCurrentCompany();
@@ -123,10 +140,13 @@ final class RequestPeopleApprovalActivityTest extends TestCase
 
         $sync = ApprovalRequest::find($result['approval_request_id']);
         $this->assertNull($sync->payload['lead_variant_interest_id']);
+        $this->assertSame('A contact will be created.', $sync->payload['summary']);
     }
 
     public function testOpensSyncApprovalWithoutAVariantInterestWhenPayloadHasNoProperty(): void
     {
+        $this->configureSummary('0');
+        $this->mock(LeadSummaryTextService::class)->shouldNotReceive('generate');
         $app = app(Apps::class);
         $user = static::$cachedUser;
         $company = $user->getCurrentCompany();
@@ -164,10 +184,17 @@ final class RequestPeopleApprovalActivityTest extends TestCase
 
         $this->assertTrue($result['requested']);
         $this->assertSame(0, LeadVariantInterest::where('leads_id', $lead->getId())->count());
+        $this->assertEquals([
+            'lead_id' => $lead->getId(),
+            'people_id' => $lead->people->getId(),
+            'lead_variant_interest_id' => null,
+        ], ApprovalRequest::find($result['approval_request_id'])->payload);
     }
 
     public function testDoesNotReopenWhenAlreadyPending(): void
     {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->expects('generate')->andReturn('A contact will be created.');
         $app = app(Apps::class);
         $user = static::$cachedUser;
         $company = $user->getCurrentCompany();
@@ -191,7 +218,12 @@ final class RequestPeopleApprovalActivityTest extends TestCase
             $lead,
             $app,
             $company,
-            $attempt,
+            $this->attempt(
+                $app,
+                $company,
+                $lead,
+                [],
+            ),
         );
 
         $this->assertTrue($first['requested']);
@@ -201,6 +233,11 @@ final class RequestPeopleApprovalActivityTest extends TestCase
 
     public function testSupersedesTheOlderPendingRequestWhenAutoRejectStalePendingIsEnabled(): void
     {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->shouldReceive('generate')->twice()->andReturn(
+            'First inquiry pending approval.',
+            'Second inquiry pending approval.',
+        );
         $app = app(Apps::class);
         $user = static::$cachedUser;
         $company = $user->getCurrentCompany();
@@ -248,10 +285,13 @@ final class RequestPeopleApprovalActivityTest extends TestCase
         $this->assertSame('Superseded by a more recent approval request', $old->reason);
         $this->assertNull($old->resolved_by_users_id);
         $this->assertSame('pending', $new->status->value);
+        $this->assertSame('Second inquiry pending approval.', $new->payload['summary']);
     }
 
     public function testAnAgentEditedPersonAlreadyInSalesforceOpensTheUpdateGate(): void
     {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->shouldNotReceive('generate');
         $app = app(Apps::class);
         $company = static::$cachedUser->getCurrentCompany();
         $this->seedSyncPolicies($app, $company);
@@ -268,6 +308,8 @@ final class RequestPeopleApprovalActivityTest extends TestCase
 
     public function testAnAgentEditedPersonNotYetInSalesforceOpensTheCreateGateAndRespectsPending(): void
     {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->shouldNotReceive('generate');
         $app = app(Apps::class);
         $company = static::$cachedUser->getCurrentCompany();
         $this->seedSyncPolicies($app, $company);
@@ -282,6 +324,142 @@ final class RequestPeopleApprovalActivityTest extends TestCase
             ApprovalRequest::find($first['approval_request_id'])->approval_type
         );
         $this->assertSame('already pending', $second['reason']);
+    }
+
+    public function testMissingSettingKeepsOriginalPayload(): void
+    {
+        $this->configureSummary(null);
+        $this->mock(LeadSummaryTextService::class)->shouldNotReceive('generate');
+        $app = app(Apps::class);
+        $company = static::$cachedUser->getCurrentCompany();
+        $this->seedSyncPolicies($app, $company);
+        $lead = Lead::factory()->withAppAndCompany($app->getId(), $company->getId())->create();
+
+        $result = $this->requestApproval($lead, $app, $company);
+        $this->assertEquals([
+            'lead_id' => $lead->getId(),
+            'people_id' => $lead->people->getId(),
+            'lead_variant_interest_id' => null,
+        ], ApprovalRequest::find($result['approval_request_id'])->payload);
+    }
+
+    public function testInvalidAttemptStillOpensWithoutAnEmptySummary(): void
+    {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->expects('generate')->andReturn(" \n ");
+        $app = app(Apps::class);
+        $company = static::$cachedUser->getCurrentCompany();
+        $this->seedSyncPolicies($app, $company);
+        $lead = Lead::factory()->withAppAndCompany($app->getId(), $company->getId())->create();
+
+        $result = $this->requestApproval(
+            $lead,
+            $app,
+            $company,
+            extraParams: ['attempt' => []],
+        );
+        $this->assertTrue($result['requested']);
+        $this->assertArrayNotHasKey('summary', ApprovalRequest::find($result['approval_request_id'])->payload);
+    }
+
+    public function testNoGenerationWithoutPolicy(): void
+    {
+        $this->configureSummary('1');
+        $this->mock(LeadSummaryTextService::class)->shouldNotReceive('generate');
+        $app = app(Apps::class);
+        $company = static::$cachedUser->getCurrentCompany();
+        $lead = Lead::factory()->withAppAndCompany($app->getId(), $company->getId())->create();
+
+        $this->assertFalse($this->requestApproval($lead, $app, $company)['requested']);
+    }
+
+    public function testGenerationFailureStillOpensAndRetryDoesNotSupersedeIt(): void
+    {
+        $this->configureSummary('1');
+        $app = app(Apps::class);
+        $company = static::$cachedUser->getCurrentCompany();
+        $this->seedSyncPolicies($app, $company);
+        $lead = Lead::factory()->withAppAndCompany($app->getId(), $company->getId())->create();
+        $attempt = $this->attempt(
+            $app,
+            $company,
+            $lead,
+            [],
+        );
+        Log::spy();
+        $this->mock(LeadSummaryTextService::class)->expects('generate')->andThrow(new RuntimeException('timeout'));
+        $run = fn () => $this->requestApproval(
+            $lead,
+            $app,
+            $company,
+            $attempt,
+            ['auto_reject_stale_pending' => true],
+        );
+
+        $first = $run();
+        $this->assertTrue($first['requested']);
+        $this->assertFalse($run()['requested']);
+        $request = ApprovalRequest::find($first['approval_request_id']);
+        $this->assertSame('pending', $request->status->value);
+        $this->assertArrayNotHasKey('summary', $request->payload);
+        Log::shouldHaveReceived('warning')->with('Salesforce approval summary generation failed', [
+            'company_id' => $lead->companies_id,
+            'lead_id' => $lead->getId(),
+            'people_id' => $lead->people_id,
+            'approval_type' => PeopleSalesforceSyncApprovalTypeEnum::CREATE->value,
+            'exception' => RuntimeException::class,
+        ])->once();
+    }
+
+    public function testRetriesReuseGeneratedSummaryAfterPersistenceFailure(): void
+    {
+        $this->configureSummary('1');
+        $app = app(Apps::class);
+        $company = static::$cachedUser->getCurrentCompany();
+        $this->seedSyncPolicies($app, $company);
+        $lead = Lead::factory()->withAppAndCompany($app->getId(), $company->getId())->create();
+        $attempt = $this->attempt(
+            $app,
+            $company,
+            $lead,
+            [],
+        );
+        $this->mock(LeadSummaryTextService::class)->expects('generate')->andReturn('A contact will be created.');
+        $activity = Mockery::mock(RequestPeopleApprovalActivity::class)
+            ->makePartial()
+            ->shouldAllowMockingProtectedMethods();
+        $activity->expects('openOrSupersede')->andThrow(new RuntimeException('write failed'));
+        $method = new ReflectionMethod(RequestPeopleApprovalActivity::class, 'requestApproval');
+        try {
+            $method->invokeArgs($activity, [$lead, $app, $company, ['attempt' => $attempt]]);
+            $this->fail('Approval persistence errors must propagate.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('write failed', $exception->getMessage());
+        }
+
+        $run = fn () => $this->requestApproval(
+            $lead,
+            $app,
+            $company,
+            $attempt,
+            ['auto_reject_stale_pending' => true],
+        );
+        $result = $run();
+        $this->assertFalse($run()['requested']);
+        $request = ApprovalRequest::find($result['approval_request_id']);
+        $this->assertSame('pending', $request->status->value);
+        $this->assertSame('A contact will be created.', $request->payload['summary']);
+    }
+
+    private function configureSummary(?string $value): void
+    {
+        $company = static::$cachedUser->getCurrentCompany();
+        $key = ConfigurationEnum::APPROVALS_LEAD_CONTEXT->value;
+        $original = $company->get($key);
+        $this->beforeApplicationDestroyed(
+            fn () => $original === null ? $company->del($key) : $company->set($key, $original)
+        );
+        $value === null ? $company->del($key) : $company->set($key, $value);
     }
 
     private function requestApproval(

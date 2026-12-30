@@ -7,7 +7,12 @@ namespace Kanvas\Connectors\Salesforce\Activities;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Kanvas\Approvals\Concerns\OpensApprovalWithSupersede;
+use Kanvas\Approvals\Repositories\ApprovalPolicyRepository;
+use Kanvas\Connectors\Salesforce\Actions\GeneratePeopleApprovalSummaryAction;
+use Kanvas\Connectors\Salesforce\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Salesforce\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Salesforce\Enums\PeopleSalesforceSyncApprovalTypeEnum;
 use Kanvas\Exceptions\ModelNotFoundException;
@@ -21,6 +26,7 @@ use Kanvas\Workflow\Contracts\WorkflowActivityInterface;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
 use Override;
+use Throwable;
 
 /**
  * Runs on Lead::AFTER_RUNNING_RECEIVER, and on People::AGENT_UPDATED when an agent's tool edits a
@@ -51,6 +57,8 @@ use Override;
 class RequestPeopleApprovalActivity extends KanvasActivity implements WorkflowActivityInterface
 {
     use OpensApprovalWithSupersede;
+
+    private const int RETRY_WINDOW = 3600;
 
     public $tries = 3;
 
@@ -99,18 +107,107 @@ class RequestPeopleApprovalActivity extends KanvasActivity implements WorkflowAc
             return ['requested' => false, 'reason' => 'lead has no people'];
         }
 
-        $interest = $this->resolveVariantInterest($lead, $app, $company, $params);
-
-        return $this->openOrSupersede(
-            $people,
-            $this->salesforceSyncApprovalType($people)->value,
-            [
-                'lead_id' => $lead->getId(),
-                'people_id' => $people->getId(),
-                'lead_variant_interest_id' => $interest?->getId(),
-            ],
-            $params,
+        $attempt = ($params['attempt'] ?? null) instanceof LeadAttempt ? $params['attempt'] : null;
+        $interest = $this->resolveVariantInterest(
+            $lead,
+            $app,
+            $company,
+            $attempt,
         );
+        $type = $this->salesforceSyncApprovalType($people);
+        $payload = [
+            'lead_id' => $lead->getId(),
+            'people_id' => $people->getId(),
+            'lead_variant_interest_id' => $interest?->getId(),
+        ];
+
+        $logFailure = static function (Throwable $exception) use ($lead, $type): void {
+            Log::warning('Salesforce approval summary generation failed', [
+                'company_id' => $lead->companies_id,
+                'lead_id' => $lead->getId(),
+                'people_id' => $lead->people_id,
+                'approval_type' => $type->value,
+                'exception' => $exception::class,
+            ]);
+        };
+
+        $enabled = rescue(
+            fn () => in_array($company->get(ConfigurationEnum::APPROVALS_LEAD_CONTEXT->value), ['1', 1, true], true),
+            $logFailure,
+            false,
+        );
+        if (! $enabled) {
+            return $this->openOrSupersede(
+                $people,
+                $type->value,
+                $payload,
+                $params,
+            );
+        }
+
+        $scope = "salesforce:approval:{$lead->apps_id}:{$lead->companies_id}:{$people->getId()}:{$type->value}";
+        $execution = $attempt?->getId() ?? 'workflow:' . ($this->storedWorkflow->id ?? 0) . ':' . ($this->index ?? 0);
+        $key = "{$scope}:{$lead->getId()}:{$execution}";
+        $lock = null;
+        try {
+            try {
+                $lock = Cache::lock($scope, 60);
+                $lock->block(20);
+                $pending = $people->pendingApproval($type->value);
+                if ($pending && ! ($params['auto_reject_stale_pending'] ?? false)) {
+                    return ['requested' => false, 'reason' => 'already pending'];
+                }
+
+                $state = Cache::get($key);
+                // A worker can die after insertion but before caching the new request id.
+                $insertedSinceAttempt = $state !== null && $pending !== null
+                    && $pending->getId() !== ($state['previous'] ?? null)
+                    && ($pending->payload['lead_id'] ?? null) == $lead->getId();
+                if (isset($state['opened']) || $insertedSinceAttempt) {
+                    return ['requested' => false, 'reason' => 'already requested'];
+                }
+
+                $marker = ['previous' => $pending?->getId()];
+                if (isset($state['summary'])) {
+                    $payload['summary'] = $state['summary'];
+                } elseif (
+                    $state === null
+                    && ApprovalPolicyRepository::findByType($people, $type->value) !== null
+                    && Cache::add($key, $marker, self::RETRY_WINDOW)
+                ) {
+                    $summary = app(GeneratePeopleApprovalSummaryAction::class)->execute(
+                        $lead,
+                        $type,
+                        $interest,
+                        $attempt,
+                    );
+                    if ($summary !== null) {
+                        $payload['summary'] = $summary;
+                        Cache::put($key, $marker + ['summary' => $summary], self::RETRY_WINDOW);
+                    }
+                }
+            } catch (Throwable $exception) {
+                $logFailure($exception);
+            }
+
+            $result = $this->openOrSupersede(
+                $people,
+                $type->value,
+                $payload,
+                $params,
+            );
+            if ($result['requested']) {
+                rescue(
+                    fn () => Cache::put($key, ['opened' => $result['approval_request_id']], self::RETRY_WINDOW),
+                    $logFailure,
+                    false,
+                );
+            }
+
+            return $result;
+        } finally {
+            rescue(fn () => $lock?->release(), $logFailure, false);
+        }
     }
 
     private function salesforceSyncApprovalType(People $people): PeopleSalesforceSyncApprovalTypeEnum
@@ -124,13 +221,9 @@ class RequestPeopleApprovalActivity extends KanvasActivity implements WorkflowAc
         Lead $lead,
         AppInterface $app,
         CompanyInterface $company,
-        array $params,
+        ?LeadAttempt $attempt,
     ): ?LeadVariantInterest {
-        /** @var LeadAttempt|null $attempt */
-        $attempt = $params['attempt'] ?? null;
-        $requestPayload = $attempt?->request ?? [];
-
-        $variantId = $requestPayload['variant_id'] ?? null;
+        $variantId = $attempt?->request['variant_id'] ?? null;
 
         if (! $variantId) {
             return null;
