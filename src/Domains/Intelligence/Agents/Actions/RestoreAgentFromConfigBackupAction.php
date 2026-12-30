@@ -33,7 +33,10 @@ class RestoreAgentFromConfigBackupAction
 
         $agent->update([
             'name' => $agentData['name'],
-            'public_name' => $agentData['public_name'] ?? $agent->public_name,
+            // A backup from before the field keeps the current value; a cleared one restores as cleared.
+            'public_name' => array_key_exists('public_name', $agentData)
+                ? $agentData['public_name']
+                : $agent->public_name,
             'description' => $agentData['description'],
             'soul' => $agentData['soul'],
             'instructions' => $agentData['instructions'],

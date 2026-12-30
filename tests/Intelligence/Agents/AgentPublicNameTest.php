@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -38,7 +39,8 @@ final class AgentPublicNameTest extends TestCase
 
     public function testWithoutAPublicNameTheCallUsesTheName(): void
     {
-        $this->assertSame('Pina Boo', new VoiceAgentSpecService($this->agent(['name' => 'Pina Boo']))->compile()['name']);
+        $agent = $this->agent(['name' => 'Pina Boo']);
+        $this->assertSame('Pina Boo', new VoiceAgentSpecService($agent)->compile()['name']);
         $this->assertSame('Pina Boo', $this->agent(['name' => 'Pina Boo', 'public_name' => '   '])->spokenName());
     }
 
@@ -80,7 +82,7 @@ final class AgentPublicNameTest extends TestCase
     /**
      * @param array<string, mixed> $extra
      */
-    private function saveAgent(Agent $agent, array $extra)
+    private function saveAgent(Agent $agent, array $extra): TestResponse
     {
         return $this->graphQL('
             mutation($input: AgentAiInput!) {
