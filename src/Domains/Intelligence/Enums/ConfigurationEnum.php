@@ -91,6 +91,8 @@ enum ConfigurationEnum: string
     case LEAD_FOLLOW_UP_SYNC_INTERVAL_MINUTES = 'lead_follow_up_sync_interval_minutes';
     // Company setting: leads created before this date are never followed up. Unset = all leads.
     case LEAD_FOLLOW_UP_START_DATE = 'lead_follow_up_start_date';
+    // Company setting: minutes added to the stage interval while the lead is in support mode. Unset = none.
+    case LEAD_FOLLOW_UP_SUPPORT_DELAY_MINUTES = 'lead_follow_up_support_delay_minutes';
     // Agent setting: company ids the agent may READ besides its own; writes stay on the home company.
     case AGENT_READ_ACCESS_COMPANIES = 'agent-read-access-companies';
 }

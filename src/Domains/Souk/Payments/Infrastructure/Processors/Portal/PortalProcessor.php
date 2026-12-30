@@ -23,6 +23,7 @@ use Kanvas\Connectors\EchoPay\Enums\AuthorizationStatusEnum;
 use Kanvas\Connectors\EchoPay\Enums\CardBrandEnum;
 use Kanvas\Connectors\EchoPay\Enums\ConfigurationEnum;
 use Kanvas\Connectors\EchoPay\Enums\CustomFieldEnum;
+use Kanvas\Connectors\EchoPay\Enums\DominicanProvinceEnum;
 use Kanvas\Connectors\EchoPay\Enums\PaymentStatusEnum as EchoPayStatusEnum;
 use Kanvas\Connectors\EchoPay\Exceptions\EchoPayException;
 use Kanvas\Connectors\EchoPay\Services\EchoPayService;
@@ -991,7 +992,10 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
             lastName: (string) ($paymentMethod->getMetadata('lastname') ?? $user->lastname ?? ''),
             address1: (string) ($paymentMethod->getMetadata('address') ?? ''),
             city: (string) ($paymentMethod->getMetadata('city') ?? ''),
-            administrativeArea: (string) ($paymentMethod->getMetadata('state') ?? ''),
+            administrativeArea: DominicanProvinceEnum::billingStateFor(
+                $paymentMethod->getMetadata('state'),
+                $paymentMethod->getMetadata('country')
+            ),
             postalCode: (string) ($paymentMethod->getMetadata('zip_code') ?? ''),
             country: (string) ($paymentMethod->getMetadata('country') ?? ''),
             email: (string) ($user->email ?? ''),
