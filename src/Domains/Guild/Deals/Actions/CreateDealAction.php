@@ -37,8 +37,7 @@ class CreateDealAction
             $deal->pipeline_stage_id = $this->data->pipelineStage?->getId() ?? 0;
             $deal->status_id = $this->data->statusId === null
                 ? 1
-                : LeadStatus::getVisibleById($this->data->statusId, $this->data->app, $this->data->company)
-                    ->getId();
+                : LeadStatus::getVisibleById($this->data->statusId, $this->data->app, $this->data->company)->getId();
             $deal->status = $this->data->status ?? 0;
             $deal->title = $this->data->title;
             $deal->description = $this->data->description;

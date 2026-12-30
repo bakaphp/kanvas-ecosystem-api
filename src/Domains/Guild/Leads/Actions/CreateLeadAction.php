@@ -62,8 +62,7 @@ class CreateLeadAction
             $newLead->description = $this->leadData->description;
             $newLead->leads_status_id = $this->leadData->status_id === null
                 ? 0
-                : LeadStatus::getVisibleById($this->leadData->status_id, $this->leadData->app, $this->company)
-                    ->getId();
+                : LeadStatus::getVisibleById($this->leadData->status_id, $this->leadData->app, $this->company)->getId();
             $newLead->reason_lost = $this->leadData->reason_lost;
             $newLead->pipeline_stage_id = $this->leadData->pipeline_stage_id;
 
