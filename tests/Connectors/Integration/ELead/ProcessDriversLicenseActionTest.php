@@ -4,15 +4,24 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\ELead;
 
+use Illuminate\Support\Facades\Event;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Elead\Actions\ProcessDriversLicenseAction;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
+use Kanvas\Connectors\Elead\Events\LeadBannerReadyEvent;
 use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Tests\TestCase;
 
 class ProcessDriversLicenseActionTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Event::fake([LeadBannerReadyEvent::class]);
+    }
+
     public function testReturnsNullAndSetsNoFlagWhenMessageHasNoDriversLicense(): void
     {
         $lead = $this->makeLead();
@@ -27,6 +36,7 @@ class ProcessDriversLicenseActionTest extends TestCase
 
         $this->assertNull($result);
         $this->assertNull($lead->fresh()->get(CustomFieldEnum::GET_DOCS_IMPORTER->value));
+        Event::assertNotDispatched(LeadBannerReadyEvent::class);
     }
 
     public function testSetsImporterFlagAndUpdatesPeopleWhenDriversLicenseSubmitted(): void
@@ -47,6 +57,11 @@ class ProcessDriversLicenseActionTest extends TestCase
         $this->assertIsArray($flag);
         $this->assertSame(1, $flag['active']);
         $this->assertSame('Drivers License Ready to be imported into eLead.', $flag['message']);
+        Event::assertDispatched(
+            LeadBannerReadyEvent::class,
+            fn (LeadBannerReadyEvent $event): bool => $event->leadUuid === (string) $lead->uuid
+                && $event->action === 'get-docs'
+        );
 
         $people = $lead->people->fresh();
         $this->assertSame($driverLicenseData['license'], $people->license_number);

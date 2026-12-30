@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Elead\Actions;
 
+use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
+use Kanvas\Connectors\Elead\Events\LeadBannerReadyEvent;
 use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Services\DriverLicenseVerificationService;
 use Kanvas\Guild\Customers\Models\People;
@@ -44,6 +46,7 @@ class ProcessDriversLicenseAction
             'message' => 'Drivers License Ready to be imported into eLead.',
             'date' => date('Y-m-d H:i:s'),
         ]);
+        LeadBannerReadyEvent::dispatch((string) $this->lead->uuid, ActionEnum::GET_DOCS->value);
 
         $license = $people->getDriverLicense();
 
