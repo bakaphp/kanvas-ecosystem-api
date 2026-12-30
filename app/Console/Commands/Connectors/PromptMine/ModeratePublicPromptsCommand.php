@@ -53,7 +53,8 @@ class ModeratePublicPromptsCommand extends Command
         $flagged = 0;
         $unavailable = 0;
 
-        $query = Message::fromApp($app)->where('is_public', 1)->where('is_deleted', 0);
+        // A private root can still have public replies, so postsIn() is what looks at is_public.
+        $query = Message::fromApp($app)->where('is_deleted', 0);
         $query = $ids !== []
             ? $query->whereIn('id', $ids)
             : $query->where(fn ($root) => $root->whereNull('parent_id')->orWhere('parent_id', 0))
@@ -137,13 +138,19 @@ class ModeratePublicPromptsCommand extends Command
     }
 
     /**
-     * All or nothing: a later scan skips a private root, so a child left public would never be found again.
+     * All or nothing: a reply left public still shows what was flagged.
      *
      * @param Collection<int, Message> $post
      */
     private function takeDown(Collection $post): void
     {
         $post->first()->getConnection()->transaction(fn () => $post->each($this->makePrivate(...)));
+
+        // The search record of a prompt holds a copy of its replies, and saving a reply does not renew it.
+        Message::whereIn('id', $post->pluck('parent_id')->filter()->diff($post->modelKeys()))
+            ->get()
+            ->filter(fn (Message $parent): bool => $parent->shouldBeSearchable())
+            ->each(fn (Message $parent) => $parent->searchable());
     }
 
     private function makePrivate(Message $message): void

@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\PromptMine;
 
+use Baka\Search\Jobs\TenantAwareMakeSearchable;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
@@ -138,6 +142,42 @@ final class ModeratePublicPromptsCommandTest extends TestCase
         $this->assertSame(0, (int) $reply->fresh()->is_public);
     }
 
+    public function testAScanByDateFindsAPublicRemixUnderAPromptThatIsAlreadyPrivate(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => 'tell me a story'], isPublic: 0);
+        $remix = $this->createPromptMessage(['prompt' => self::EXPLICIT_TEXT], parentId: $root->getId());
+        Message::where('id', $remix->getId())->update(['users_id' => Users::factory()->create()->getId()]);
+        // Far ahead, so the scan reads this thread and nothing else in the database.
+        Message::where('id', $root->getId())->update(['created_at' => '2037-01-01 10:00:00']);
+
+        $this->artisan(self::COMMAND, [
+            'app_id' => app(Apps::class)->getId(),
+            '--since' => '2037-01-01',
+            '--apply' => true,
+        ])->assertSuccessful();
+
+        $this->assertSame(0, (int) $remix->fresh()->is_public);
+        $this->assertArrayNotHasKey('nsfw_flag', $root->fresh()->message, 'Nothing of the original was public');
+    }
+
+    public function testHidingARemixRenewsTheSearchRecordOfTheOriginal(): void
+    {
+        $this->fakeModeration();
+        Queue::fake();
+        $root = $this->createPromptMessage(['prompt' => 'tell me a story']);
+        $remix = $this->createPromptMessage(['prompt' => self::EXPLICIT_TEXT], parentId: $root->getId());
+        Message::where('id', $remix->getId())->update(['users_id' => Users::factory()->create()->getId()]);
+        // The jobs of these saves have started, or a new one for the same record would not be queued.
+        $lock = new UniqueLock(app(Cache::class));
+        Queue::pushed(TenantAwareMakeSearchable::class)->each(fn ($job) => $lock->release($job));
+        $jobsBefore = $this->searchJobsFor($root);
+
+        $this->runCommand($root, apply: true);
+
+        $this->assertSame($jobsBefore + 1, $this->searchJobsFor($root));
+    }
+
     public function testAFailedTakedownLeavesTheRootPublicSoTheNextScanFindsIt(): void
     {
         $this->fakeModeration();
@@ -180,6 +220,14 @@ final class ModeratePublicPromptsCommandTest extends TestCase
 
         $this->assertSame(1, (int) Message::where('id', $root->getId())->value('is_public'));
         Http::assertNothingSent();
+    }
+
+    private function searchJobsFor(Message $message): int
+    {
+        return Queue::pushed(
+            TenantAwareMakeSearchable::class,
+            fn (TenantAwareMakeSearchable $job): bool => $job->models->contains($message)
+        )->count();
     }
 
     private function runCommand(Message $message, bool $apply = false): void
