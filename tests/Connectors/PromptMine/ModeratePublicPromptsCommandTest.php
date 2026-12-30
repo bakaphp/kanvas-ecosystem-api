@@ -112,6 +112,17 @@ final class ModeratePublicPromptsCommandTest extends TestCase
         $this->assertSame(0, (int) $root->fresh()->is_public);
     }
 
+    public function testAnExplicitAttachedPictureIsCaught(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => 'a harmless prompt']);
+        $root->addFileFromUrl('https://cdn.example.com/' . self::EXPLICIT_TEXT . '.png', 'image');
+
+        $this->runCommand($root, apply: true);
+
+        $this->assertSame(0, (int) $root->fresh()->is_public);
+    }
+
     public function testAnExplicitReplyDeepInTheThreadTakesTheWholePostDown(): void
     {
         $this->fakeModeration();

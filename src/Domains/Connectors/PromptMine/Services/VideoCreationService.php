@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\PromptMine\Services;
 
 use Baka\Contracts\AppInterface;
-use Exception;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
 use Kanvas\Connectors\PromptMine\Actions\ProcessVideoRequestAction;
 use Kanvas\Social\Messages\Models\Message;
+use Throwable;
 
 class VideoCreationService
 {
@@ -81,7 +81,7 @@ class VideoCreationService
                 'message' => $result['message'] ?? 'Video processing started',
                 'data' => $result,
             ];
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $charge->refundDeducted();
             $processVideoAction->forgetRequest();
 

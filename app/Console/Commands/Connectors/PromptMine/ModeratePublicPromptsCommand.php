@@ -152,7 +152,8 @@ class ModeratePublicPromptsCommand extends Command
         foreach ($post as $message) {
             $data = $this->messageData($message);
             $texts = [...$texts, ...$this->collectTexts($data)];
-            $mediaUrls = [...$mediaUrls, ...$this->collectMediaUrls($data)];
+            $attachedUrls = $message->getFiles()->pluck('url')->all();
+            $mediaUrls = [...$mediaUrls, ...$this->collectMediaUrls([$data, $attachedUrls])];
         }
 
         return $moderation->firstBlockingVerdict([

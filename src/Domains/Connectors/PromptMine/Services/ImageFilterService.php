@@ -207,7 +207,7 @@ class ImageFilterService
                 $requestId,
                 $imageFilter
             );
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $this->charge->refundDeducted();
             report($e);
 
@@ -707,7 +707,7 @@ class ImageFilterService
             'model' => 'fal-ai/' . $imageFilter,
         ]);
 
-        return $response->json();
+        return $response->json() ?? [];
     }
 
     /**

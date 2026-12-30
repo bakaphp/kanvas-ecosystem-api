@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\PromptMine\Workflows\Activities;
 
 use Baka\Contracts\AppInterface;
+use Closure;
 use Exception;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\ServerException;
 use Illuminate\Database\Eloquent\Model;
@@ -57,7 +59,7 @@ class LLMMessageResponseActivity extends KanvasActivity
             entity: $message,
             app: $app,
             integration: IntegrationsEnum::PROMPT_MINE,
-            integrationOperation: function ($message, $app, $integrationCompany, $additionalParams) use ($params) {
+            integrationOperation: $this->refundWhenItBreaks(function ($message, $app, $integrationCompany, $additionalParams) use ($params) {
                 $this->imageCharge = null;
                 $prompt = $message->message['prompt'] ?? null;
                 // use trim to avoid prompts with only spaces
@@ -66,6 +68,9 @@ class LLMMessageResponseActivity extends KanvasActivity
                         'error' => 'Prompt is empty',
                     ];
                 }
+
+                // Public again only when its result was checked, so an error on the way cannot leave it out.
+                $message->setPrivate();
 
                 $isTypeImage = isset($message->message['type']) && $message->message['type'] === MessageTypeEnum::IMAGE_FORMAT->value;
                 $isTypeVideo = isset($message->message['type']) && $message->message['type'] === MessageTypeEnum::VIDEO_FORMAT->value;
@@ -100,13 +105,18 @@ class LLMMessageResponseActivity extends KanvasActivity
                     $channel = $message->channels->first();
                     $channel->is_deleted = 1;
                     $channel->save();
-                    $result = $this->generateFilteredImageResponse($message, $params);
+
+                    try {
+                        $result = $this->generateFilteredImageResponse($message, $params);
+                    } finally {
+                        $channel->is_deleted = 0;
+                        $channel->save();
+                    }
+
                     $response = $result['response'];
                     $chatHistory = $result['chat_history'];
                     $isNotSafeForWork = $result['nsfw_flag'] ?? false;
                     $messageTypeKey = 'image';
-                    $channel->is_deleted = 0;
-                    $channel->save();
                 } elseif ($isTypeVideo) {
                     $result = $this->generateVideoResponse($message, $params);
                     $response = $result['response'];
@@ -188,6 +198,11 @@ class LLMMessageResponseActivity extends KanvasActivity
                     ),
                 ))->execute();
 
+                // The chat has its image now, so an error from here on does not give the credit back.
+                if (! $isNotSafeForWork && ! $error) {
+                    $this->imageCharge = null;
+                }
+
                 if ($promptChannel && empty($promptChannel->title) && isset($message->message['title']) && ! empty($message->message['title'])) {
                     $channelName = $this->cleanChannelTitle($message->message['title']);
                     $promptChannel->name = $channelName;
@@ -221,9 +236,25 @@ class LLMMessageResponseActivity extends KanvasActivity
                     'response' => $response,
                     'chat_history' => $chatHistory,
                 ];
-            },
+            }),
             company: $company,
         );
+    }
+
+    /**
+     * An error that escapes leaves the post private and without a reply, so its image is given back.
+     */
+    private function refundWhenItBreaks(callable $operation): Closure
+    {
+        return function (mixed ...$arguments) use ($operation): array {
+            try {
+                return $operation(...$arguments);
+            } catch (Throwable $e) {
+                $this->imageCharge?->refundDeducted();
+
+                throw $e;
+            }
+        };
     }
 
     protected function promptClient(Message $message): PromptClient
@@ -590,9 +621,9 @@ class LLMMessageResponseActivity extends KanvasActivity
             return null;
         }
 
-        // If it's a root message, return it directly (no need to check for NSFW)
+        // The prompt of the message found here is sent to the provider again, so a blocked one is not used.
         if ($currentMessage->isRoot()) {
-            return $currentMessage;
+            return ($currentMessage->message['nsfw_flag'] ?? false) ? null : $currentMessage;
         }
 
         $attempts = 0;
@@ -671,7 +702,7 @@ class LLMMessageResponseActivity extends KanvasActivity
                 } else {
                     $previousChatResponseMessage = $previousChatResponse->message['prompt'] ?? null;
                     $previousChatMessageChildren = $previousChatResponse->children()?->first();
-                    $params['previousImageUrl'] = $previousChatMessageChildren instanceof Message ? $previousChatMessageChildren->message['image'] : null;
+                    $params['previousImageUrl'] = $previousChatMessageChildren instanceof Message ? $previousChatMessageChildren->message['image'] ?? null : null;
                 }
 
                 $params['previousPrompts'] = $previousChatResponseMessage ? [$previousChatResponseMessage] : [];
@@ -708,8 +739,14 @@ class LLMMessageResponseActivity extends KanvasActivity
                 //messageId: $previousChatResponse->message['message_id'],
                 //params: $params
             );
-        } catch (ClientException | ServerException $e) {
-            $errorBody = $e->getResponse()->getBody()->getContents();
+        } catch (Throwable $e) {
+            if ($e instanceof BadResponseException) {
+                $errorBody = $e->getResponse()->getBody()->getContents();
+            } else {
+                report($e);
+                $errorBody = 'The image could not be generated';
+            }
+
             $isNotSafeForWork = Str::contains($errorBody, ['NSFW', 'blocked']);
 
             $endViaList = ['push', 'mail'];

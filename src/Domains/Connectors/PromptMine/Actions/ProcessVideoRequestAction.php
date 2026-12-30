@@ -322,7 +322,7 @@ class ProcessVideoRequestAction
             ])->post($apiUrl, $payload);
         }
 
-        return $response->json();
+        return $response->json() ?? [];
     }
 
     /**

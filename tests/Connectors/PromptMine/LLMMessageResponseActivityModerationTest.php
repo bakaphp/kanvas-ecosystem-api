@@ -8,9 +8,11 @@ use Baka\Contracts\AppInterface;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Queue\CallQueuedClosure;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\PromptMine\Client as PromptClient;
@@ -23,6 +25,7 @@ use Kanvas\Connectors\PromptMine\Workflows\Activities\PromptVideoFilterActivity;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Users\Events\UpdateUserProfileEvent;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
@@ -34,6 +37,7 @@ use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\Connectors\Traits\HasIntegrationCompany;
 use Tests\TestCase;
+use Throwable;
 
 #[Group('serial')]
 final class LLMMessageResponseActivityModerationTest extends TestCase
@@ -504,7 +508,9 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
     }
 
-    public function testALaterTurnStillGetsItsImageWhenTheTurnBeforeHasNone(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testALaterTurnStillGetsItsImageWhenTheTurnBeforeHasNone(bool $hasReply): void
     {
         $this->fakeModeration([$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)]);
         $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
@@ -512,11 +518,143 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
         $this->attachToChannel($firstPrompt, $prompt);
 
+        if ($hasReply) {
+            $this->createPromptMessage(['nugget' => 'a reply without an image'], parentId: $firstPrompt->getId());
+        }
+
         $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/second.png']]);
         $result = $this->runActivity($prompt, $client);
 
         $this->assertSame('https://cdn.example.com/second.png', $result['response'] ?? null, json_encode($result));
         $this->assertSame(1, (int) $prompt->fresh()->is_public);
+    }
+
+    public function testABlockedPromptIsNotSentWithTheNextOne(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)]);
+        $firstPrompt = $this->createPromptMessage([...$this->imagePrompt(), 'nsfw_flag' => true], isPublic: 0);
+        $this->createPromptMessage(['image' => self::NSFW_IMAGE_URL], parentId: $firstPrompt->getId());
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        $this->attachToChannel($firstPrompt, $prompt);
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/second.png']]);
+
+        $this->runActivity($prompt, $client);
+
+        $this->assertCount(1, $client->sentPrompts);
+        $this->assertSame([], $client->sentPrompts[0]['previousPrompts'] ?? []);
+    }
+
+    public function testAnImageProviderThatCannotBeReachedAnswersTheChatAndIsRefunded(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false)]);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        $client = $this->promptClient(imageError: new RuntimeException('Connection refused by SECRET-HOST'));
+
+        $this->runActivity($prompt, $client);
+
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        $this->assertStringNotContainsString('SECRET-HOST', json_encode($prompt->children()->sole()->message));
+        $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
+    }
+
+    public function testABlockedPromptStaysPrivateWhenItsReplyCannotBeWritten(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: true)]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        Message::creating(fn () => throw new RuntimeException('The database is down'));
+
+        $this->runActivity($prompt);
+
+        $this->assertSame(0, $prompt->children()->count());
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+    }
+
+    public function testAnImageThatBreaksAfterItWasMadeIsRefunded(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)]);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        Message::creating(fn () => throw new RuntimeException('The database is down'));
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/image.png']]);
+        $this->runActivity($prompt, $client);
+
+        $this->assertSame(0, $prompt->children()->count());
+        $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
+    }
+
+    public function testAnImageTheChatAlreadyHasKeepsItsChargeWhenALaterStepFails(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)]);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        Event::listen(UpdateUserProfileEvent::class, fn () => throw new RuntimeException('The queue is down'));
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/image.png']]);
+        $this->runActivity($prompt, $client);
+
+        $this->assertSame(1, $prompt->children()->count());
+        $this->assertSame(['image' => ['fal-ai/flux' => 1]], $this->credits());
+    }
+
+    public function testTheChatIsVisibleAgainWhenItsFilteredImageBreaks(): void
+    {
+        $this->fakeModeration(
+            [$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)],
+            [self::IMAGE_OPENAI_API_URL => Http::response(['error' => 'down'], 500)]
+        );
+        $prompt = $this->filterPrompt();
+        // The notification about the failure is the step that breaks.
+        Notification::swap(new class () extends NotificationFake {
+            public function send($notifiables, $notification): void
+            {
+                throw new RuntimeException('The queue is down');
+            }
+        });
+
+        $this->runActivity($prompt);
+
+        $this->assertSame(0, $prompt->children()->count());
+        $this->assertSame(0, (int) $prompt->channels()->sole()->is_deleted);
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testAVideoAnswerThatIsNotJsonIsRefunded(bool $isWorkflow): void
+    {
+        Queue::fake();
+        $this->fakeModeration(
+            [$this->moderationResult(sexual: false)],
+            [self::VIDEO_API_URL . '/*' => Http::response('<html>Bad gateway</html>')]
+        );
+        $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
+        $prompt = $this->createPromptMessage($this->videoPrompt('a giraffe walking through a city'), isPublic: 1);
+
+        $result = $this->sendVideo($prompt, $isWorkflow);
+
+        $this->assertFalse($result['result'] ?? null, json_encode($result));
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], $this->credits());
+    }
+
+    public function testAFilterResultThatIsNotJsonIsRefunded(): void
+    {
+        $this->fakeModeration(
+            [$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)],
+            [self::IMAGE_API_URL => Http::sequence()
+                ->push(['request_id' => 'request-1'])
+                ->push(['status' => 'COMPLETED'])
+                ->push('<html>Bad gateway</html>')]
+        );
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $prompt = $this->filterPrompt(['key' => 'fal-ai', 'value' => 'fal-ai/flux', 'name' => 'Flux']);
+
+        $this->runActivity($prompt);
+
+        Http::assertSent(fn (Request $request): bool => ($request->data()['operation'] ?? null) === 'result');
+        $this->assertSame(1, $prompt->children()->count());
+        $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
     }
 
     public function testAnUncheckedImageInALaterTurnOfTheChatIsRefundedToo(): void
@@ -686,12 +824,16 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         ];
     }
 
-    private function filterPrompt(): Message
-    {
+    /**
+     * @param array<string, string> $model
+     */
+    private function filterPrompt(
+        array $model = ['key' => 'openai', 'value' => 'gpt-image-1', 'name' => 'GPT Image']
+    ): Message {
         $prompt = $this->createPromptMessage([
             'prompt' => 'make it a cartoon',
             'type' => 'image-format',
-            'ai_model' => ['key' => 'openai', 'value' => 'gpt-image-1', 'name' => 'GPT Image'],
+            'ai_model' => $model,
             'ai_image' => ['https://cdn.example.com/original.png'],
         ], isPublic: 1);
         $prompt->addFileFromUrl('https://cdn.example.com/original.png', 'image');
@@ -821,11 +963,20 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
      * @param array<string, mixed> $chat
      * @param array<int|string, mixed> $image
      */
-    private function promptClient(array $chat = [], array $image = []): PromptClient
+    private function promptClient(array $chat = [], array $image = [], ?Throwable $imageError = null): PromptClient
     {
-        return new class (app(Apps::class), $chat, $image) extends PromptClient {
-            public function __construct(AppInterface $app, private array $chat, private array $image)
-            {
+        return new class (app(Apps::class), $chat, $image, $imageError) extends PromptClient {
+            /**
+             * @var array<int, array<string, mixed>>
+             */
+            public array $sentPrompts = [];
+
+            public function __construct(
+                AppInterface $app,
+                private array $chat,
+                private array $image,
+                private ?Throwable $imageError
+            ) {
                 parent::__construct($app);
             }
 
@@ -840,6 +991,21 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
                 string $prompt,
                 $params = []
             ): array {
+                $this->sentPrompts[] = $params;
+
+                return $this->imageError === null ? $this->image : throw $this->imageError;
+            }
+
+            public function continueImageChat(
+                string $previousImageUrl,
+                array $previousPrompts,
+                string $newPrompt,
+                string $model = '',
+                bool $subscribe = true,
+                array $additionalParams = []
+            ): array {
+                $this->sentPrompts[] = ['previousPrompts' => $previousPrompts];
+
                 return $this->image;
             }
         };

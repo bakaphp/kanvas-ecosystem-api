@@ -24,7 +24,6 @@ use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Notifications\ImageProcessingPushNotification;
 use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
 use Kanvas\Enums\AppSettingsEnums;
-use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
@@ -57,6 +56,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
      * @var array<int, int>
      */
     protected array $checkedFileIds = [];
+    protected bool $isPublished = false;
     protected const int MAX_STATUS_CHECKS = 30;
     protected const int STATUS_CHECK_DELAY = 2;
     public $tries = 3;
@@ -141,6 +141,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                 $this->charge->execute('image');
 
                 $this->checkedFileIds = $messageFiles->pluck('filesystem_id')->all();
+                $this->isPublished = false;
                 $fileUrl = $messageFiles->first()->url;
                 $fileSystemRecord = null;
                 $processedImageUrl = null;
@@ -153,23 +154,9 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                     // Process image based on the model type
                     if ($isOpenAi) {
                         $fileSystemRecord = $this->processImageWithOpenAI($fileUrl, $entity->message['prompt'], $entity, $params);
-                        if ($fileSystemRecord === null) {
-                            return $this->failWorkflow([
-                                'result' => false,
-                                'filter' => $imageFilter,
-                                'message' => 'Failed to retrieve processed image',
-                            ]);
-                        }
                     } elseif ($isGeminiBanana) {
                         // Process with Gemini-Nano-Banana
                         $fileSystemRecord = $this->processImageWithGeminiBanana($fileUrl, $entity->message['prompt'] ?? '', $entity, $imageFilter, $params);
-                        if ($fileSystemRecord === null) {
-                            return $this->failWorkflow([
-                                'result' => false,
-                                'filter' => $imageFilter,
-                                'message' => 'Failed to retrieve processed image',
-                            ]);
-                        }
                         // For Gemini-Nano-Banana, we don't have a separate processed URL since we upload directly
                         $processedImageUrl = null;
                     } else {
@@ -180,15 +167,10 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                             $entity,
                             $params
                         );
+                    }
 
-                        if ($fileSystemRecord === null) {
-                            return $this->failWorkflow([
-                                'result' => false,
-                                'filter' => $imageFilter,
-                                'request_id' => $requestId,
-                                'message' => 'Failed to retrieve processed image',
-                            ]);
-                        }
+                    if ($fileSystemRecord === null) {
+                        throw new Exception('Failed to retrieve processed image');
                     }
 
                     // Create nugget message and send notification - common for both methods
@@ -201,9 +183,12 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                         $requestId,
                         $imageFilter
                     );
-                } catch (Exception $e) {
-                    //report($e);
-                    $this->charge->refundDeducted();
+                } catch (Throwable $e) {
+                    if ($this->isPublished) {
+                        report($e);
+                    } else {
+                        $this->charge->refundDeducted();
+                    }
 
                     return $this->failWorkflow([
                         'result' => false,
@@ -588,17 +573,6 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
             return $this->rejectProcessedImage($entity, $verdict);
         }
 
-        // Create a new nugget message with the processed image
-        $createNuggetMessage = (new CreateNuggetMessageAction(
-            parentMessage: $entity,
-            messageData: [
-                'title' => trim($title),
-                'type' => 'image-format',
-                'image' => $cdnImageUrl,
-            ],
-            messageTypeVerb: 'chat-response',
-        ))->execute();
-
         $messageCopy = $entity->message;
         if ($isRemix) {
             $messageCopy['ai_image'] = array_merge(
@@ -614,8 +588,23 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
         }
         $entity->message = $messageCopy;
         new DetachUncheckedFilesAction($entity, $this->checkedFileIds)->execute();
-        $entity->is_public = 1;
-        $entity->save();
+
+        // Both or neither: the nugget is a public copy of an image that a failed save refunds.
+        $createNuggetMessage = $entity->getConnection()->transaction(function () use ($entity, $title, $cdnImageUrl): Message {
+            $entity->is_public = 1;
+            $entity->save();
+
+            return new CreateNuggetMessageAction(
+                parentMessage: $entity,
+                messageData: [
+                    'title' => trim($title),
+                    'type' => 'image-format',
+                    'image' => $cdnImageUrl,
+                ],
+                messageTypeVerb: 'chat-response',
+            )->execute();
+        });
+        $this->isPublished = true;
 
         $endViaList = $params['via'] ?? ['database'];
 
@@ -633,16 +622,14 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                 ],
             );
             $entity->user->notify($newMessageNotification);
-
-            $totalDelivery = new DistributeMessagesToUsersAction($entity, $this->app)->execute();
-        } catch (InternalServerErrorException $e) {
+        } catch (Throwable $e) {
             report($e);
+        }
 
-            return [
-                'result' => false,
-                'message' => 'Error in notification to user',
-                'exception' => $e,
-            ];
+        try {
+            $totalDelivery = new DistributeMessagesToUsersAction($entity, $this->app)->execute();
+        } catch (Throwable $e) {
+            report($e);
         }
 
         $result = [
@@ -815,7 +802,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
             'model' => $this->normalizeFalModel($imageFilter),
         ]);
 
-        return $response->json();
+        return $response->json() ?? [];
     }
 
     /**

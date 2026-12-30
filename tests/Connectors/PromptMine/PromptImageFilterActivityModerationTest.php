@@ -11,6 +11,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
@@ -26,6 +27,7 @@ use Kanvas\Workflow\Models\StoredWorkflow;
 use Laravel\Ai\AnonymousAgent;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
+use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\Connectors\Traits\HasIntegrationCompany;
 use Tests\TestCase;
@@ -219,17 +221,85 @@ final class PromptImageFilterActivityModerationTest extends TestCase
         Notification::assertSentTo($prompt->user, ImageProcessingPushNotification::class);
     }
 
+    /**
+     * @param array<string, string> $model
+     */
+    #[TestWith([['key' => 'openai', 'value' => 'gpt-image-1', 'name' => 'GPT Image']])]
+    #[TestWith([['key' => 'fal-ai', 'value' => 'flux', 'name' => 'Flux']])]
+    public function testAnAnswerWithoutAnImageIsRefunded(array $model): void
+    {
+        SafeUrlFetcher::fake(fn (string $url): string => 'the picture');
+        Http::fake([
+            self::MODERATION_ENDPOINT => Http::response($this->moderationBody(sexual: false)),
+            self::IMAGE_API_URL => Http::sequence()
+                ->push(['request_id' => 'request-1'])
+                ->push(['status' => 'COMPLETED'])
+                ->push('<html>Bad gateway</html>'),
+            self::IMAGE_OPENAI_API_URL => Http::response(['data' => 'unexpected']),
+        ]);
+        $this->setCredits(['image' => [$model['value'] => 2]]);
+        $prompt = $this->filterPrompt($model);
+
+        $result = $this->runWithInputImage($prompt, self::TEMPLATES);
+
+        $this->assertFalse($result['result'], json_encode($result));
+        $this->assertSame(['image' => [$model['value'] => 2]], $this->credits());
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+    }
+
+    public function testAnImageIsNotRefundedWhenAStepAfterItsPublicationFails(): void
+    {
+        $this->fakeFinishedImage();
+        $this->ensureMessageTypes();
+        $this->setCredits(['image' => ['gpt-image-1' => 2]]);
+        $prompt = $this->filterPrompt();
+        MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->update(['verb' => 'prompt-renamed']);
+
+        $this->runWithInputImage($prompt, self::TEMPLATES);
+
+        $this->assertSame(1, (int) $prompt->fresh()->is_public);
+        $this->assertSame(1, $prompt->children()->count());
+        $this->assertSame(['image' => ['gpt-image-1' => 1]], $this->credits());
+    }
+
+    public function testAnImageWhoseReplyCannotBeSavedIsNotPublishedAndIsRefunded(): void
+    {
+        $this->fakeFinishedImage();
+        $this->ensureMessageTypes();
+        $this->setCredits(['image' => ['gpt-image-1' => 2]]);
+        $prompt = $this->filterPrompt();
+        Message::creating(fn () => throw new RuntimeException('The database is down'));
+
+        $this->runWithInputImage($prompt, self::TEMPLATES);
+
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        $this->assertSame(0, $prompt->children()->count());
+        $this->assertSame(['image' => ['gpt-image-1' => 2]], $this->credits());
+    }
+
+    public function testAnImageWhosePostCannotBeSavedLeavesNoPublicCopy(): void
+    {
+        $this->fakeFinishedImage();
+        $this->ensureMessageTypes();
+        $this->setCredits(['image' => ['gpt-image-1' => 2]]);
+        $prompt = $this->filterPrompt();
+        Message::updating(function (Message $message) use ($prompt): void {
+            if ($prompt->is($message) && (int) $message->is_public === 1) {
+                throw new RuntimeException('The database is down');
+            }
+        });
+
+        $this->runWithInputImage($prompt, self::TEMPLATES);
+
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        $this->assertSame(0, $prompt->children()->count());
+        $this->assertSame(['image' => ['gpt-image-1' => 2]], $this->credits());
+    }
+
     public function testAPictureAttachedWhileTheImageIsMadeIsNotPublishedWithIt(): void
     {
         Http::fake([self::MODERATION_ENDPOINT => Http::response($this->moderationBody(sexual: false))]);
-        $app = app(Apps::class);
-
-        foreach (['prompt', 'chat-response'] as $verb) {
-            if (! MessageType::fromApp($app)->where('verb', $verb)->exists()) {
-                MessageType::factory()->create(['apps_id' => $app->getId(), 'verb' => $verb, 'name' => $verb]);
-            }
-        }
-
+        $this->ensureMessageTypes();
         $prompt = $this->filterPrompt();
         $prompt->addFileFromUrl('https://cdn.example.com/input.png', 'image');
         $checkedFileId = $prompt->getFiles()->sole()->filesystem_id;
@@ -241,6 +311,33 @@ final class PromptImageFilterActivityModerationTest extends TestCase
 
         $this->assertSame(1, (int) $prompt->fresh()->is_public);
         $this->assertSame('https://cdn.example.com/input.png', $prompt->fresh()->getFiles()->sole()->url);
+    }
+
+    private function fakeFinishedImage(): void
+    {
+        SafeUrlFetcher::fake(fn (string $url): string => 'the picture');
+        Http::fake([
+            self::MODERATION_ENDPOINT => Http::response($this->moderationBody(sexual: false)),
+            self::IMAGE_OPENAI_API_URL => Http::response([['b64_json' => base64_encode('the image')]]),
+        ]);
+        config(['filesystems.disks.s3' => [
+            ...config('filesystems.disks.s3'),
+            'key' => 'test', 'secret' => 'test', 'region' => 'us-east-1', 'bucket' => 'test',
+        ]]);
+        $disk = Storage::fake('s3');
+        Storage::extend('s3', fn () => $disk);
+        Storage::extend('gcs', fn () => $disk);
+    }
+
+    private function ensureMessageTypes(): void
+    {
+        $app = app(Apps::class);
+
+        foreach (['prompt', 'chat-response'] as $verb) {
+            if (! MessageType::fromApp($app)->where('verb', $verb)->exists()) {
+                MessageType::factory()->create(['apps_id' => $app->getId(), 'verb' => $verb, 'name' => $verb]);
+            }
+        }
     }
 
     private function runWithInputImage(Message $prompt, array $params = []): array

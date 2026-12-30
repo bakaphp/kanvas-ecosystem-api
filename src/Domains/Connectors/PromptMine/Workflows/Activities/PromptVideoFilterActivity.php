@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\PromptMine\Workflows\Activities;
 
 use Baka\Contracts\AppInterface;
-use Exception;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -20,6 +19,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
+use Throwable;
 
 #[WorkflowAction]
 class PromptVideoFilterActivity extends KanvasActivity
@@ -97,7 +97,7 @@ class PromptVideoFilterActivity extends KanvasActivity
                     $result['orderCredit'] = $orderCredit;
 
                     return $result;
-                } catch (Exception $e) {
+                } catch (Throwable $e) {
                     //report($e);
 
                     $charge->refundDeducted();
