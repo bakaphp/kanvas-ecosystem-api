@@ -338,6 +338,29 @@ class People extends BaseModel implements ExposesTemplateData
     }
 
     /**
+     * Cellphones first. One opted-out row closes its number on every row, as in
+     * ConsentGuard::isDestinationOptedOut().
+     *
+     * @return Collection<int, Contact>
+     */
+    public function getCallablePhones(): Collection
+    {
+        $phones = $this->getAllPhones();
+        $numberOf = fn (Contact $contact): string => Contact::normalizeValue(
+            (string) $contact->value,
+            (int) $contact->contacts_types_id
+        );
+        $optedOut = $phones->filter(fn (Contact $contact): bool => $contact->isOptedOut())->map($numberOf)->all();
+
+        return $phones->reject(fn (Contact $contact): bool => in_array($numberOf($contact), $optedOut, true));
+    }
+
+    public function phoneToCall(): ?string
+    {
+        return $this->getCallablePhones()->first()?->value;
+    }
+
+    /**
      * @psalm-suppress MixedReturnStatement
      */
     public function getPhones(): Collection
@@ -610,6 +633,20 @@ class People extends BaseModel implements ExposesTemplateData
             ->count();
     }
 
+    /**
+     * Reopens every row holding the address, since one still opted out keeps it blocked.
+     *
+     * @param list<int> $types see contactsMatching()
+     * @return int the contacts that changed
+     */
+    public function optInAddress(string $value, array $types): int
+    {
+        return $this->contactsMatching($value, $types)
+            ->filter(fn (Contact $contact): bool => $contact->isOptedOut())
+            ->each(fn (Contact $contact): bool => $contact->optIn())
+            ->count();
+    }
+
     public function setPhoneLandline(string $phoneNumber, bool $isLandline): int
     {
         return $this->phoneContactsMatching($phoneNumber)
@@ -721,34 +758,36 @@ class People extends BaseModel implements ExposesTemplateData
 
     protected function emailContactsMatching(string $email): Collection
     {
-        $normalizedEmail = Contact::normalizeValue($email, ContactTypeEnum::EMAIL->value);
-
-        return $this->contacts()
-            ->whereIn('contacts_types_id', Contact::EMAIL_TYPES)
-            ->get()
-            ->filter(
-                fn (Contact $contact): bool => Contact::normalizeValue(
-                    $contact->value,
-                    $contact->contacts_types_id,
-                ) === $normalizedEmail,
-            );
+        return $this->contactsMatching($email, Contact::EMAIL_TYPES);
     }
 
     protected function phoneContactsMatching(string $phoneNumber): Collection
     {
-        $normalizedPhone = Contact::normalizeValue(
-            $phoneNumber,
-            ContactTypeEnum::CELLPHONE->value,
-        );
+        return $this->contactsMatching($phoneNumber, Contact::PHONE_TYPES);
+    }
+
+    /**
+     * Every row holding the address: one number is often saved as both Phone and CellPhone.
+     *
+     * @param list<int> $types all of one kind (EMAIL_TYPES or PHONE_TYPES). Phone matching keeps the last
+     *                         10 digits, so an email address read as a phone could match a real number.
+     */
+    public function contactsMatching(string $value, array $types): Collection
+    {
+        $normalized = Contact::normalizeValue($value, $types[0]);
+
+        if ($normalized === '') {
+            return new Collection();
+        }
 
         return $this->contacts()
-            ->whereIn('contacts_types_id', Contact::PHONE_TYPES)
+            ->whereIn('contacts_types_id', $types)
             ->get()
             ->filter(
                 fn (Contact $contact): bool => Contact::normalizeValue(
-                    $contact->value,
-                    $contact->contacts_types_id,
-                ) === $normalizedPhone,
+                    (string) $contact->value,
+                    (int) $contact->contacts_types_id,
+                ) === $normalized,
             );
     }
 

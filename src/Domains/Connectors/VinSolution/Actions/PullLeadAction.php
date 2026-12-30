@@ -124,38 +124,13 @@ class PullLeadAction
                     $lead->setConnectedOnCrm($groupStatus === LeadGroupStatusEnum::CONTACTED);
                 }
 
-                //set communication channel
-                if ($lead->company->get('ai', false) || $triggerFirstMessage) {
-                    $this->setCommunicationChannel(
-                        $lead,
-                        $currentLead ?? []
-                    );
-                }
-
-                //$lead->searchable();
-                $this->addCoBuyerParticipant(
+                $this->readDetailsThenStartConversation(
                     $vinCompany,
                     $user,
                     $lead,
-                    $currentLead
+                    $currentLead,
+                    $triggerFirstMessage
                 );
-
-                $this->setVehicleOfInterest(
-                    $vinCompany,
-                    $user,
-                    $lead,
-                    $currentLead
-                );
-
-                $this->setTradeInVehicle(
-                    $vinCompany,
-                    $user,
-                    $lead,
-                    $currentLead
-                );
-
-                $this->bestEffort(fn () => new PullAppointmentsAction($lead)->execute());
-                $this->bestEffort(fn () => new PullLeadPayloadAction($lead)->execute());
 
                 $lead->refresh();
 
@@ -166,6 +141,48 @@ class PullLeadAction
 
             return [];
         });
+    }
+
+    /**
+     * The first message is written from what is on the lead, so it starts once everything is read. How
+     * new the lead is counts from before the reads: a slow CRM does not cost it its first message.
+     */
+    protected function readDetailsThenStartConversation(
+        Dealer $vinCompany,
+        User $user,
+        ModelsLead $lead,
+        array $currentLead,
+        bool $triggerFirstMessage
+    ): void {
+        $pulledAt = Carbon::now();
+
+        $this->addCoBuyerParticipant(
+            $vinCompany,
+            $user,
+            $lead,
+            $currentLead
+        );
+
+        $this->setVehicleOfInterest(
+            $vinCompany,
+            $user,
+            $lead,
+            $currentLead
+        );
+
+        $this->setTradeInVehicle(
+            $vinCompany,
+            $user,
+            $lead,
+            $currentLead
+        );
+
+        $this->bestEffort(fn () => new PullAppointmentsAction($lead)->execute());
+        $this->bestEffort(fn () => new PullLeadPayloadAction($lead)->execute());
+
+        if ($lead->company->get('ai', false) || $triggerFirstMessage) {
+            $this->setCommunicationChannel($lead, $currentLead, $pulledAt);
+        }
     }
 
     /**
@@ -196,18 +213,18 @@ class PullLeadAction
             && ModelsLead::getByCustomFieldTransactionSafe(CustomFieldEnum::LEADS->value, $vinLeadId, $this->company) === null;
     }
 
-    private function isWithin10Minutes(string $dateString): bool
+    private function isWithin10Minutes(string $dateString, Carbon $pulledAt): bool
     {
         $diffTime = $this->company->get(ConfigurationEnum::LEAD_TIME_DIFF_MINUTES->value, 5) ?? 5;
         $leadTimezone = $this->company->get('timezone', 'America/New_York') ?? $this->company->timezone ?? 'America/New_York';
 
         $leadDate = Carbon::parse($dateString)->setTimezone($leadTimezone);
-        $now = Carbon::now($leadTimezone);
+        $now = $pulledAt->copy()->setTimezone($leadTimezone);
 
         return $leadDate->diffInMinutes($now) <= $diffTime && $leadDate->isPast();
     }
 
-    private function setCommunicationChannel(ModelsLead $lead, array $currentLead): void
+    protected function setCommunicationChannel(ModelsLead $lead, array $currentLead, Carbon $pulledAt): void
     {
         //get a new fresh lead instance to avoid any issues with workflow state (disabled)
         $lead = ModelsLead::getById($lead->id);
@@ -227,7 +244,7 @@ class PullLeadAction
             || $lead->get(LeadsEnumsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value)
             || $showIsShowRoom === true
             || ! in_array(strtolower($leadTypeName), ['internet'])
-            || ! $this->isWithin10Minutes($createdAt)
+            || ! $this->isWithin10Minutes($createdAt, $pulledAt)
             || ! $lead->isActive()) {
             return;
         }
@@ -264,7 +281,7 @@ class PullLeadAction
         $lead->set('lead_first_contacted_at', Carbon::now()->toDateTimeString());
     }
 
-    private function addCoBuyerParticipant(
+    protected function addCoBuyerParticipant(
         Dealer $vinCompany,
         User $user,
         ModelsLead $lead,
@@ -310,7 +327,7 @@ class PullLeadAction
         }
     }
 
-    private function setVehicleOfInterest(
+    protected function setVehicleOfInterest(
         Dealer $vinCompany,
         User $user,
         ModelsLead $lead,
@@ -386,7 +403,7 @@ class PullLeadAction
         }
     }
 
-    private function setTradeInVehicle(
+    protected function setTradeInVehicle(
         Dealer $vinCompany,
         User $user,
         ModelsLead $lead,

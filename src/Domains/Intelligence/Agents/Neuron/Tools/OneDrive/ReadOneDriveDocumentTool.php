@@ -24,9 +24,12 @@ class ReadOneDriveDocumentTool extends Tool
     protected string $name = 'onedrive_read_document';
 
     protected ?string $description = 'Reads a document from the connected OneDrive and returns its content. '
-        . 'Can read .docx, .xlsx, .pdf, .pptx, .txt, .csv and .md files (not legacy .doc or .ppt). Word, PDF, '
-        . 'PowerPoint and text files return text (truncated when very long; slides are headed "# Slide N"; a scanned '
-        . 'PDF is read from its page images and comes with a `note` saying so); '
+        . 'Can read .docx, .xlsx, .pdf, .pptx, .txt, .csv and .md files (not legacy .doc or .ppt) and describe .jpg, '
+        . '.png, .webp and .heic pictures. Word, PDF, PowerPoint and text files return text; slides are headed '
+        . '"# Slide N", and a scanned PDF is read from its page images and comes with a `note` saying so. A long '
+        . 'document comes in parts: while `truncated` is true, call again with `offset` set to `next_offset`. Never '
+        . 'say what a document does or does not contain before reading it to the end; if you stop earlier, say how far '
+        . 'you read. '
         . 'Excel files return rows of cells, at most 500 rows and 50 columns per read (`truncated` is true when more '
         . 'exist: read a narrower range). Excel dates come back as serial numbers (e.g. 45000), not formatted dates.';
 
@@ -56,6 +59,12 @@ class ReadOneDriveDocumentTool extends Tool
                 description: 'Excel only: A1 range to read, e.g. "A1:D20". Defaults to the whole sheet.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'offset',
+                type: PropertyType::INTEGER,
+                description: 'Where to continue a long document: the `next_offset` of the previous call. Not for Excel.',
+                required: false,
+            ),
             $this->driveProperty(),
         ];
     }
@@ -67,7 +76,8 @@ class ReadOneDriveDocumentTool extends Tool
         string $path_or_id,
         ?string $sheet = null,
         ?string $range = null,
-        ?string $drive = null
+        ?string $drive = null,
+        ?int $offset = null
     ): array {
         return $this->attempt(fn () => new ReadOneDriveDocumentAction(
             $this->oneDrive($drive),
@@ -75,6 +85,7 @@ class ReadOneDriveDocumentTool extends Tool
             $sheet,
             $range,
             $this->actingAgent,
+            max(0, (int) $offset),
         )->execute());
     }
 }

@@ -19,25 +19,22 @@ type MessageComments {
     comment: Mixed!
 }
 
-extend type Mutation {
+extend type Mutation @guard {
     addComment(input: CommentInput!): MessageComments!
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Messages\\MessageCommentManagementMutation@addComment"
         )
-    updateComment(
-        id: ID!
-        input: CommentUpdateInput!
-    ): MessageComments!
+    updateComment(id: ID!, input: CommentUpdateInput!): MessageComments!
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Messages\\MessageCommentManagementMutation@updateComment"
         )
     deleteComment(id: ID!): Boolean!
-       @field(
+        @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Messages\\MessageCommentManagementMutation@delete"
         )
 }
 
-extend type Query {
+extend type Query @guard {
     comments(
         where: _
             @whereConditions(

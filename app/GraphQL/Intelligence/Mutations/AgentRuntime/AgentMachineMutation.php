@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Intelligence\Mutations\AgentRuntime;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenClaw\Actions\PingAgentMachineAction;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Providers\AgentRuntimeProviderFactory;
+use Kanvas\Intelligence\AgentRuntime\Runner\Actions\RevokeRunnerMachineAction;
 use Kanvas\Intelligence\Agents\Actions\CreateAgentMachineAction;
 use Kanvas\Intelligence\Agents\Actions\UpdateAgentMachineAction;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentMachine as AgentMachineData;
@@ -15,6 +17,8 @@ use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
 class AgentMachineMutation
 {
+    use ResolvesActingContext;
+
     public function create(mixed $root, array $request): AgentMachine
     {
         $user = auth()->user();
@@ -111,5 +115,15 @@ class AgentMachineMutation
         new PingAgentMachineAction($machine)->execute();
 
         return $machine->fresh();
+    }
+
+    public function revoke(mixed $root, array $request): AgentMachine
+    {
+        $ctx = $this->actingContext();
+
+        /** @var AgentMachine $machine */
+        $machine = AgentMachine::getByIdFromCompanyApp((int) $request['machine_id'], $ctx->company, $ctx->app);
+
+        return new RevokeRunnerMachineAction($machine)->execute();
     }
 }

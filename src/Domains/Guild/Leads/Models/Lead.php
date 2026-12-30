@@ -35,6 +35,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Concerns\HasConnectedStatus;
+use Kanvas\Guild\Leads\Concerns\HasFirstAnswer;
 use Kanvas\Guild\Leads\Concerns\HasPeopleAiState;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
@@ -125,6 +126,7 @@ class Lead extends BaseModel implements
     use TracksClosedAt;
     use TracksLastActivity;
     use HasConnectedStatus;
+    use HasFirstAnswer;
     use HasPeopleAiState;
 
     /**

@@ -6,12 +6,12 @@ namespace Kanvas\Intelligence\Agents\Actions\Outreach;
 
 use Baka\Support\Str;
 use Kanvas\Communication\Messages\Actions\FindOrCreateConversationChannelAction;
-use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Connectors\Twilio\Enums\MessageTypeEnum as TwilioMessageTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
+use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
@@ -122,7 +122,7 @@ class PersistOutboundMessageAction
             new PeopleChannelService()->recordOnPerson($message, $this->entity, $this->user);
         }
 
-        new LinkDeliveryMessageAction($message)->execute($providerResponse);
+        LeadEmailPlaceholders::linkDelivery($message, $this->content, $providerResponse);
 
         $message->fireWorkflow(
             WorkflowEnum::CREATED->value,

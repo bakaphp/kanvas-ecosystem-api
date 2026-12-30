@@ -32,7 +32,9 @@ class UpdateOrderAction
 
     public function execute(): ModelsOrder
     {
-        if ($this->order->payment_status === PaymentStatusEnum::PAID->value) {
+        $isPaid = $this->order->payment_status === PaymentStatusEnum::PAID->value;
+
+        if ($isPaid && ! $this->isAllowedAfterPayment()) {
             throw ValidationException::withMessages(['order' => 'paid_order_cannot_be_updated']);
         }
 
@@ -60,7 +62,7 @@ class UpdateOrderAction
             $lineItems = OrderItem::collect($lineItems, DataCollection::class);
         }
 
-        return DB::connection('commerce')->transaction(function () use ($lineItems, $hasItems, $originalValues) {
+        return DB::connection('commerce')->transaction(function () use ($lineItems, $hasItems, $originalValues, $isPaid) {
             $currentMetadata = is_array($this->order->metadata) ? $this->order->metadata : [];
             $newMetadata = is_array($this->orderData['metadata'] ?? null) ? $this->orderData['metadata'] : [];
 
@@ -75,7 +77,8 @@ class UpdateOrderAction
             $this->order->payment_status = $this->orderData['payment_status'] ?? $this->order->payment_status;
             $this->order->saveOrFail();
 
-            $supersededSnapshot = OrderTaxSnapshot::query()
+            // The snapshot of a paid order is the tax that was charged, so it stays in force.
+            $supersededSnapshot = $isPaid ? null : OrderTaxSnapshot::query()
                 ->where('order_id', $this->order->id)
                 ->where('status', '!=', TaxStatusEnum::SUPERSEDED->value)
                 ->first();
@@ -158,6 +161,18 @@ class UpdateOrderAction
 
             return $this->order;
         });
+    }
+
+    /**
+     * What was paid for is final, whatever the order type: only its progress can still change.
+     */
+    private function isAllowedAfterPayment(): bool
+    {
+        $paymentStatus = $this->orderData['payment_status'] ?? PaymentStatusEnum::PAID->value;
+
+        return $this->order->orderType?->isUpdatableAfterPayment() === true
+            && ! isset($this->orderData['items'])
+            && $paymentStatus === PaymentStatusEnum::PAID->value;
     }
 
     public function disableWorkflow(): self

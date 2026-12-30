@@ -9,6 +9,8 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
@@ -19,10 +21,12 @@ use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Guild\Customers\Concerns\AssertsContactUsed;
 use Tests\TestCase;
 
 final class ChannelPreferenceServiceTest extends TestCase
 {
+    use AssertsContactUsed;
     use DatabaseTransactions;
 
     protected $connectionsToTransact = [null, 'ecosystem', 'crm', 'social'];
@@ -50,15 +54,16 @@ final class ChannelPreferenceServiceTest extends TestCase
     public function testAPersonStandsForTheirActiveLead(): void
     {
         $person = $this->person();
+        $this->contact($person, '+18095550100');
         $lead = $this->leadOf($person);
-        $channel = $this->conversation('twilio-18095550100');
+        $channel = $this->conversation('twilio-8095550100');
 
         $this->assertTrue(new ChannelPreferenceService($person)->rememberChannelUsed($channel));
 
         $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
 
         foreach ([$person, $lead] as $entity) {
-            $this->assertSame($channel->uuid, $entity->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertContactUsed($entity, '+18095550100');
             $this->assertNull(
                 $entity->get(ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value),
                 'a message of ours leaves the medium alone'
@@ -69,15 +74,16 @@ final class ChannelPreferenceServiceTest extends TestCase
     public function testACustomersMessageRemembersItsMediumAndItsChannelTogether(): void
     {
         $person = $this->person();
+        $this->contact($person, '+18095550101');
         $lead = $this->leadOf($person);
-        $channel = $this->conversation('twilio-18095550101', owner: $lead);
+        $channel = $this->conversation('twilio-8095550101', owner: $lead);
 
         new ChannelPreferenceService($person, $lead)->rememberChannelUsed($channel, 'sms');
 
         foreach ([$person, $lead] as $entity) {
             $this->assertSame('sms', $entity->get(ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
             $this->assertSame($channel->uuid, $entity->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-            $this->assertSame($channel->uuid, $entity->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertContactUsed($entity, '+18095550101');
         }
     }
 
@@ -157,6 +163,7 @@ final class ChannelPreferenceServiceTest extends TestCase
     public function testALeadWithoutAChannelOfTheMediumKeepsThePreferenceItHad(): void
     {
         $person = $this->person();
+        $this->contact($person, '+18095550123');
         $lead = $this->leadOf($person);
         $sms = $this->conversation('twilio-8095550123', owner: $lead);
         $this->conversation('unknown-1', owner: $lead);
@@ -167,8 +174,76 @@ final class ChannelPreferenceServiceTest extends TestCase
             new ChannelPreferenceService($person, $lead)->rememberChannelUsed($conversation);
 
             $this->assertSame($sms->uuid, $lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-            $this->assertSame($conversation->uuid, $lead->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertContactUsed($lead, '+18095550123');
         }
+    }
+
+    /**
+     * @param list<string> $addresses the person's contacts
+     */
+    #[DataProvider('conversationsAndTheContactTheyAreHeldOn')]
+    public function testTheContactRememberedIsTheOneTheConversationIsHeldOn(
+        array $addresses,
+        string $slug,
+        string $expected
+    ): void {
+        $person = $this->person();
+        $lead = $this->leadOf($person);
+        array_walk($addresses, fn (string $address): Contact => $this->contact($person, $address));
+
+        new ChannelPreferenceService($person, $lead)->rememberChannelUsed($this->conversation($slug, owner: $person));
+
+        foreach ([$person, $lead] as $entity) {
+            $this->assertContactUsed($entity, $expected);
+        }
+    }
+
+    /**
+     * @return array<string, array{list<string>, string, string}>
+     */
+    public static function conversationsAndTheContactTheyAreHeldOn(): array
+    {
+        $contacts = ['+18095550130', '+18095550131', 'Buyer@Example.com', 'büyer@example.com', '+442079460958'];
+
+        return [
+            'a text to the second phone' => [$contacts, 'twilio-8095550131', '+18095550131'],
+            'a WhatsApp on that same phone' => [$contacts, 'wa-chat-8095550131-at-swhatsappnet', '+18095550131'],
+            'a WhatsApp through Respond.io' => [$contacts, 'respondio-8095550130', '+18095550130'],
+            'an email' => [$contacts, 'email-buyer-at-example-dot-com', 'buyer@example.com'],
+            'an email slug in the case the address was typed' => [
+                $contacts, 'email-Buyer-at-Example-dot-com', 'buyer@example.com',
+            ],
+            'an email slug with an accented capital' => [
+                $contacts, 'email-BÜYER-at-example-dot-com', 'büyer@example.com',
+            ],
+            'an email to an agent\'s own mailbox' => [
+                $contacts, 'agent-12-email-buyer-at-example-dot-com', 'buyer@example.com',
+            ],
+            'a number outside +1' => [$contacts, 'twilio-+442079460958', '+442079460958'],
+        ];
+    }
+
+    public function testAConversationOnNoContactOfThePersonLeavesTheLastOneKnown(): void
+    {
+        $person = $this->person();
+        $this->contact($person, '+18095550132');
+        new ChannelPreferenceService($person)->rememberChannelUsed($this->conversation('twilio-8095550132'));
+        $group = $this->conversation('wa-group-18095550132-1600000000-at-gus');
+
+        new ChannelPreferenceService($person)->rememberChannelUsed($group);
+
+        $this->assertContactUsed($person, '+18095550132');
+        $this->assertSame($group->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+    }
+
+    public function testARemovedContactIsNotRemembered(): void
+    {
+        $person = $this->person();
+        $this->contact($person, '+18095550133')->delete();
+
+        new ChannelPreferenceService($person)->rememberChannelUsed($this->conversation('twilio-8095550133'));
+
+        $this->assertNull($person->get(ConfigurationEnum::LAST_CONTACT_USED->value));
     }
 
     /**
@@ -178,41 +253,44 @@ final class ChannelPreferenceServiceTest extends TestCase
     public function testAMessageAboutALeadIsRememberedOnThatLeadAndOnThePerson(): void
     {
         $person = $this->person();
+        $this->contact($person, '+18095550103');
         $older = $this->leadOf($person);
         $newer = $this->leadOf($person);
         $this->assertTrue($newer->is(LeadsRepository::getPeopleActiveLead($person)));
-        $channel = $this->conversation('twilio-18095550103');
+        $channel = $this->conversation('twilio-8095550103');
 
         new ChannelPreferenceService($person, $older)->rememberChannelUsed($channel);
 
-        $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
-        $this->assertSame($channel->uuid, $older->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
-        $this->assertNull($newer->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertContactUsed($person, '+18095550103');
+        $this->assertContactUsed($older, '+18095550103');
+        $this->assertNull($newer->get(ConfigurationEnum::LAST_CONTACT_USED->value));
     }
 
     public function testAMessageAboutALeadThatIsNotActiveIsStillRememberedOnIt(): void
     {
         $person = $this->person();
+        $this->contact($person, '+18095550104');
         $lead = $this->lostLeadOf($person);
         $this->assertNull(LeadsRepository::getPeopleActiveLead($person));
-        $channel = $this->conversation('twilio-18095550104');
+        $channel = $this->conversation('twilio-8095550104');
 
         new ChannelPreferenceService($person, $lead)->rememberChannelUsed($channel);
 
-        $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
-        $this->assertSame($channel->uuid, $lead->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertContactUsed($person, '+18095550104');
+        $this->assertContactUsed($lead, '+18095550104');
     }
 
     public function testALeadOfAnotherPersonIsNeverWritten(): void
     {
         $person = $this->person();
+        $this->contact($person, '+18095550105');
         $strangersLead = $this->leadOf($this->person());
-        $channel = $this->conversation('twilio-18095550105');
+        $channel = $this->conversation('twilio-8095550105');
 
         new ChannelPreferenceService($person, $strangersLead)->rememberChannelUsed($channel);
 
-        $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
-        $this->assertNull($strangersLead->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertContactUsed($person, '+18095550105');
+        $this->assertNull($strangersLead->get(ConfigurationEnum::LAST_CONTACT_USED->value));
     }
 
     /**
@@ -224,7 +302,7 @@ final class ChannelPreferenceServiceTest extends TestCase
         $used = $this->conversation('email-someone@example.com');
         new ChannelPreferenceService($person)->rememberChannelUsed($used, 'email');
         $newLead = $this->leadOf($person);
-        $default = $this->conversation('twilio-18095550106', owner: $newLead);
+        $default = $this->conversation('twilio-8095550106', owner: $newLead);
 
         new ChannelPreferenceService($newLead)->suggestMedium('sms');
         new ChannelPreferenceService($newLead)->suggestPreferredChannel($default);
@@ -259,7 +337,7 @@ final class ChannelPreferenceServiceTest extends TestCase
         foreach ([$person, $lead] as $entity) {
             $this->assertNull($entity->get(ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
             $this->assertNull($entity->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-            $this->assertNull($entity->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertNull($entity->get(ConfigurationEnum::LAST_CONTACT_USED->value));
         }
     }
 
@@ -275,16 +353,19 @@ final class ChannelPreferenceServiceTest extends TestCase
             'default channel' => [['slug' => 'default-10', 'name' => ChannelNameEnum::DEFAULT->value]],
             'lead history' => [['slug' => 'lead-channel-10', 'name' => 'Lead 10']],
             'people history' => [['slug' => 'people-channel-10', 'name' => 'People 10']],
-            'a removed conversation' => [['slug' => 'twilio-18095550107', 'name' => '+18095550107', 'deleted' => true]],
+            'a removed conversation' => [['slug' => 'twilio-8095550107', 'name' => '+18095550107', 'deleted' => true]],
         ];
     }
 
     public function testAnUnchangedPreferenceIsNotWrittenAgain(): void
     {
         $person = $this->person();
+        $this->contact($person, '+18095550108');
         $lead = $this->leadOf($person);
-        $channel = $this->conversation('twilio-18095550108', owner: $lead);
+        $channel = $this->conversation('twilio-8095550108', owner: $lead);
         new ChannelPreferenceService($lead)->rememberChannelUsed($channel, 'sms');
+
+        $this->assertContactUsed($lead, '+18095550108');
 
         $writes = 0;
         DB::listen(function (QueryExecuted $query) use (&$writes): void {
@@ -327,6 +408,17 @@ final class ChannelPreferenceServiceTest extends TestCase
             ->withAppId(app(Apps::class)->getId())
             ->withCompanyId(auth()->user()->getCurrentCompany()->getId())
             ->create();
+    }
+
+    private function contact(People $person, string $address): Contact
+    {
+        return $person->contacts()->create([
+            'contacts_types_id' => str_contains($address, '@')
+                ? ContactTypeEnum::EMAIL->value
+                : ContactTypeEnum::CELLPHONE->value,
+            'value' => $address,
+            'weight' => 0,
+        ]);
     }
 
     private function leadOf(People $person): Lead

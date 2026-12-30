@@ -172,7 +172,7 @@ extend type Query @guard {
     ): [WorkflowRule!]!
         @paginate(
             model: "Kanvas\\Workflow\\Rules\\Models\\Rule"
-            scopes: ["fromApp", "notDeleted"]
+            scopes: ["fromApp", "notDeleted", "readableByCurrentUser"]
             defaultCount: 25
         )
     ruleTypes(

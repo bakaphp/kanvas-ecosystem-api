@@ -12,6 +12,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Jobs\SendUnrespondedAgentMessageJob;
+use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
@@ -36,12 +37,11 @@ trait HandlesSupportModeDelayedResponseTrait
             return null;
         }
 
-        $isWithinWorkingHours = $lead->company->isWithinWorkingHours(now());
-        $hasHumanMessage = $channel->messages()
-            ->where('message->from_human', true)
-            ->exists();
+        $waitsForPerson = new LeadConfigurationService()->holdsSupportModeAfterHours($lead)
+            || $lead->company->isWithinWorkingHours(now())
+            || $channel->messages()->where('message->from_human', true)->exists();
 
-        if (! $isWithinWorkingHours && ! $hasHumanMessage) {
+        if (! $waitsForPerson) {
             return null;
         }
 

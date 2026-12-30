@@ -31,6 +31,8 @@ class DynamicSubAgentTool extends Tool
     private const int MAX_RUNS = 3;
     private const int MAX_RUNS_ANSWERING_AS_TOOL = 10;
 
+    private bool $outsideContent = false;
+
     public function __construct(
         private readonly AgentRecord $agentRecord,
         private readonly ?Model $entity,
@@ -38,6 +40,7 @@ class DynamicSubAgentTool extends Tool
         private readonly ?Session $session = null,
         private readonly ?Lead $currentLead = null,
         private readonly ?string $threadId = null,
+        private readonly bool $unattended = false,
     ) {
         $this->name = Str::snake($this->agentRecord->name);
         $this->description = $this->agentRecord->soul
@@ -50,6 +53,16 @@ class DynamicSubAgentTool extends Tool
                 ? self::MAX_RUNS_ANSWERING_AS_TOOL
                 : self::MAX_RUNS
         );
+    }
+
+    /**
+     * The turn carries nobody's rights, so neither does the agent it delegates to.
+     */
+    public function forUnidentifiedRequester(): static
+    {
+        $this->outsideContent = true;
+
+        return $this;
     }
 
     #[Override]
@@ -80,6 +93,8 @@ class DynamicSubAgentTool extends Tool
             threadId: $parentThread . ':sub-agent:' . $this->agentRecord->getId(),
         );
 
+        $agent->setOutsideContentTurn($this->outsideContent);
+        $agent->setUnattendedTurn($this->unattended);
         $agent->setSession($this->session);
         $agent->setCurrentLead($this->currentLead);
 

@@ -512,6 +512,7 @@ final class FactoryStageTest extends TestCase
         $this->assertContains('start_factory_release', $tools);
         // "Code it" goes to the builder; looking for a coding tool told the person the app could not change.
         $this->assertStringContainsString('CODE IS THE FACTORY\'S WORK', $this->instructionsOf($pm));
+        $this->assertStringContainsString('AN ENGINEER AGENT IS NOT THE FACTORY', $this->instructionsOf($pm));
         $this->assertContains('answer_self_hosted_coding_permission', $tools);
         $this->assertContains('answer_self_hosted_coding_question', $tools);
     }

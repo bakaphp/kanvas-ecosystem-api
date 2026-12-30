@@ -91,6 +91,21 @@ final class ContactChannelVisibilityTest extends TestCase
         $this->assertFalse($whatsApp->fresh()->is_public);
     }
 
+    public function testRemovingAPhoneOutsideNorthAmericaHidesItsChannelAndAddingItBackShowsIt(): void
+    {
+        $people = $this->createPerson();
+        $phone = '+4420' . random_int(10000000, 99999999);
+        $contact = $people->addCellPhone($phone);
+        $sms = $this->openConversationChannel($people, 'sms', $phone);
+        $this->assertSame('twilio-' . $phone, $sms->slug, 'the slug keeps the plus sign a carrier sends');
+
+        $contact->delete();
+        $this->assertFalse($sms->fresh()->is_public);
+
+        $people->addCellPhone($phone);
+        $this->assertTrue($sms->fresh()->is_public);
+    }
+
     public function testAChannelStaysVisibleWhileAnyoneInTheCompanyHasTheAddress(): void
     {
         $people = $this->createPerson();

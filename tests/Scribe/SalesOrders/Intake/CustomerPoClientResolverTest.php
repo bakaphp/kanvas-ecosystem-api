@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Organizations\Actions\LinkOrganizationToCompanyAction;
+use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPo;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoClientResolver;
@@ -44,9 +45,9 @@ class CustomerPoClientResolverTest extends TestCase
         $this->personOf($customer, $this->seller, $buyer);
 
         $printedOnThePo = $this->resolver()->resolve(
-            $this->po(buyerName: 'The Corner Art Shop', buyerEmail: strtoupper($buyer))
+            $this->po(buyerName: 'Corner Art Shop Downtown', buyerEmail: strtoupper($buyer))
         );
-        $sentByIt = $this->resolver()->resolve($this->po(buyerName: 'The Corner Art Shop'), $owner);
+        $sentByIt = $this->resolver()->resolve($this->po(buyerName: 'Corner Art Shop Downtown'), $owner);
 
         $this->assertSame($customer->getId(), $printedOnThePo?->getId(), 'The name differs, the buyer is on file.');
         $this->assertSame($customer->getId(), $sentByIt?->getId());
@@ -105,6 +106,68 @@ class CustomerPoClientResolverTest extends TestCase
 
         $this->assertTrue($this->resolver()->sentByClient($customer, $buyer));
         $this->assertFalse($this->resolver()->sentByClient($customer, $this->buyerEmail()));
+    }
+
+    public function testANameThatIsObviouslyTheSameFindsTheCustomer(): void
+    {
+        $plain = $this->customerNamed('SLX ARTS');
+        $dotted = $this->customerNamed('R.A.M. Studio');
+        $accented = $this->customerNamed('Librairie Étoile-Nord');
+
+        $this->assertSame($plain->getId(), $this->foundByName('SLX Arts, Inc.'));
+        $this->assertSame($plain->getId(), $this->foundByName('The SLX Arts'));
+        $this->assertSame($dotted->getId(), $this->foundByName('RAM Studio LLC'));
+        $this->assertSame($accented->getId(), $this->foundByName('Librairie Etoile Nord Ltd.'));
+    }
+
+    public function testANameWithOneWordMoreOrLessFindsNoOne(): void
+    {
+        $this->customerNamed('SLX Arts Supply');
+
+        $this->assertNull($this->foundByName('SLX Arts'));
+        $this->assertNull($this->foundByName('SLX Arts Supply Depot'));
+    }
+
+    public function testTwoCustomersWithTheSameObviousNameLeaveThePoWaiting(): void
+    {
+        $this->customerNamed('Corner Art Shop');
+        $this->customerNamed('The Corner Art Shop');
+
+        $this->assertNull($this->foundByName('Corner Art Shop, Inc.'));
+    }
+
+    public function testALetterWrittenAsTwoStillCounts(): void
+    {
+        $sharp = $this->customerNamed('Straße Kunst');
+        $joined = $this->customerNamed('Atelier Œuvre');
+
+        $this->assertSame($sharp->getId(), $this->foundByName('Strasse Kunst, Inc.'));
+        $this->assertSame($joined->getId(), $this->foundByName('Atelier Oeuvre Ltd.'));
+
+        $this->customerNamed('Strasse Kunst');
+
+        $this->assertNull($this->foundByName('Strasse Kunst, Inc.'));
+    }
+
+    public function testAnExactNameWinsOverAnObviousOne(): void
+    {
+        $this->customerNamed('Corner Art Shop');
+        $exact = $this->customerNamed('The Corner Art Shop');
+
+        $this->assertSame($exact->getId(), $this->foundByName('The Corner Art Shop'));
+    }
+
+    private function foundByName(string $name): ?int
+    {
+        return $this->resolver()->resolve($this->po(buyerName: $name))?->getId();
+    }
+
+    private function customerNamed(string $name): Organization
+    {
+        $customer = $this->customerOrganization($this->seller, $name);
+        $customer->update(['name' => $name]);
+
+        return $customer;
     }
 
     private function resolver(): CustomerPoClientResolver

@@ -100,7 +100,7 @@ final class CreateLeadMessageActionTest extends TestCase
     }
 
     #[TestWith([LeadsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL])]
-    #[TestWith([LeadsConfigurationEnum::LAST_CHANNEL_USED])]
+    #[TestWith([LeadsConfigurationEnum::LAST_CONTACT_USED])]
     public function testAPreferenceThatCannotBeWrittenStillLetsAStopThrough(LeadsConfigurationEnum $preference): void
     {
         Exceptions::fake();

@@ -71,6 +71,7 @@ class Lead extends DataTransferObjectLead
     {
         $firstname = $customer->isBusiness ? $customer->businessName : $customer->firstName;
         $country = Countries::getByCode('US');
+        $consent = Customer::consent((string) $customer->id, $customer->company);
 
         return People::from([
             'app' => $customer->app,
@@ -85,6 +86,7 @@ class Lead extends DataTransferObjectLead
                         'value' => $email['address'],
                         'contacts_types_id' => ContactTypeEnum::EMAIL->value,
                         'weight' => 0,
+                        'is_opt_out' => $consent->optOutToPull($email['address'], true, $email['doNotEmail'] ?? null),
                     ],
                     $customer->emails
                 ),
@@ -97,6 +99,11 @@ class Lead extends DataTransferObjectLead
                         'weight' => isset($phone['phoneType']) && ((int)$phone['phoneType'] === 1 || strtolower($phone['phoneType']) === 'cellular')
                             ? 100
                             : 0,
+                        'is_opt_out' => $consent->optOutToPull(
+                            $phone['number'] ?? '',
+                            false,
+                            $phone['doNotText'] ?? null
+                        ),
                     ],
                     $customer->phones
                 )
@@ -116,6 +123,9 @@ class Lead extends DataTransferObjectLead
             'branch' => $customer->company->defaultBranch,
             'custom_fields' => [
                 CustomFieldEnum::CUSTOMER_ID->value => $customer->id,
+                CustomFieldEnum::CONSENT_LAST_READ->value => $consent->withLastRead(
+                    Customer::consentMarks($customer->emails, $customer->phones)
+                ),
             ],
         ]);
     }

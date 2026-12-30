@@ -18,6 +18,7 @@ use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
+use Tests\Communication\Fixtures\FakeLeadEmailBlocks;
 use Tests\Stubs\Workflow\RecordingActivity;
 use Tests\TestCase;
 use Tests\Workflow\Support\BuildsSyncRules;
@@ -70,6 +71,24 @@ class PersistOutboundMessageActionTest extends TestCase
             ->withAppId($this->kanvasApp->getId())
             ->withCompanyId($this->company->getId())
             ->create();
+    }
+
+    public function testAnEmailKeepsThePlaceholderAndRecordsItsOutcome(): void
+    {
+        config(['communication.lead_email_blocks' => FakeLeadEmailBlocks::class]);
+        $items = [['title' => 'Sedan', 'photo' => null, 'photos' => []]];
+        ['message' => $message] = new PersistOutboundMessageAction(
+            entity: $this->makeLead(),
+            user: $this->user,
+            channelType: LeadCommunicationChannelEnum::EMAIL->value,
+            recipient: 'prospect@example.com',
+            content: 'See [FILLED]',
+        )->execute(['channel' => 'email', 'block_items' => ['[FILLED]' => $items]]);
+
+        $stored = $message->fresh()->getMessage();
+        $this->assertSame('See [FILLED]', $stored['content']);
+        $this->assertEquals([['placeholder' => '[FILLED]', 'items' => $items]], $stored['email_blocks']);
+        $this->assertSame('email', $stored['raw_data']['channel']);
     }
 
     public function testAnEmailSendFiresMessageCreatedOnTheOutbound(): void

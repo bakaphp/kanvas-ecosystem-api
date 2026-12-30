@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 
 use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\SshClient;
+use Kanvas\Intelligence\AgentRuntime\Support\AgentFileTypes;
 use Override;
 
 /**
@@ -45,18 +46,7 @@ class CollectSessionOutputFilesAction extends CollectSessionScreenshotsAction
     #[Override]
     protected function mimeTypes(): array
     {
-        return [
-            'csv' => 'text/csv',
-            'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'xls' => 'application/vnd.ms-excel',
-            'json' => 'application/json',
-            'pdf' => 'application/pdf',
-            'txt' => 'text/plain',
-            'md' => 'text/markdown',
-            'png' => 'image/png',
-            'jpg' => 'image/jpeg',
-            'jpeg' => 'image/jpeg',
-        ];
+        return AgentFileTypes::MIME_TYPES;
     }
 
     #[Override]
@@ -68,6 +58,6 @@ class CollectSessionOutputFilesAction extends CollectSessionScreenshotsAction
     #[Override]
     protected function maxBytes(): int
     {
-        return 50 * 1024 * 1024;
+        return AgentFileTypes::MAX_BYTES;
     }
 }

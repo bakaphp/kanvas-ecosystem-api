@@ -6,6 +6,7 @@ namespace Kanvas\NervousSystem\Plan\Support;
 
 use Baka\Contracts\AppInterface;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Models\UsersAssociatedApps;
 use Throwable;
 
 /**
@@ -40,6 +41,37 @@ class MentionHandle
         return $displayname !== '' && preg_match('/^' . self::HANDLE_CHARS . '$/u', $displayname) === 1
             ? $displayname
             : null;
+    }
+
+    public static function neutralizeOthers(string $content, Users $recipient, AppInterface $app): string
+    {
+        // Match the parser's HTML view, but change only the mention marker in the original text.
+        $parts = preg_split('/(@|&commat;|&#0*64;|&#[xX]0*40;)/', $content, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $handles = [];
+        for ($i = 1; $i < count($parts); $i += 2) {
+            $text = html_entity_decode(strip_tags($parts[$i + 1]), ENT_QUOTES | ENT_HTML5);
+            if (preg_match('/^' . self::HANDLE_CHARS . '/u', $text, $match)) {
+                $handles[$i] = mb_strtolower($match[0]);
+            }
+        }
+        if ($handles === []) {
+            return $content;
+        }
+
+        $others = UsersAssociatedApps::query()
+            ->fromApp($app)
+            ->where('users_id', '!=', $recipient->getId())
+            ->whereIn('displayname', array_unique($handles))
+            ->pluck('displayname')
+            ->map(fn ($name) => mb_strtolower($name))
+            ->flip();
+        foreach ($handles as $index => $handle) {
+            if ($others->has($handle)) {
+                $parts[$index] = '＠';
+            }
+        }
+
+        return implode('', $parts);
     }
 
     /**

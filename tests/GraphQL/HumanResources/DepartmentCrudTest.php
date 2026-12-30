@@ -102,4 +102,24 @@ class DepartmentCrudTest extends TestCase
             ->assertSuccessful()
             ->assertJsonStructure(['data' => ['hrDepartments' => ['data']]]);
     }
+
+    public function testADailyBudgetIsKeptUntilItIsRemoved(): void
+    {
+        $update = 'mutation($id: ID!, $input: UpdateHrDepartmentInput!) {
+            updateHrDepartment(id: $id, input: $input) { daily_budget }
+        }';
+        $id = $this->graphQL('
+            mutation($input: HrDepartmentInput!) { createHrDepartment(input: $input) { id daily_budget } }
+        ', ['input' => ['name' => 'Budget ' . fake()->unique()->uuid(), 'daily_budget' => 8.5]])
+            ->assertJsonPath('data.createHrDepartment.daily_budget', 8.5)
+            ->json('data.createHrDepartment.id');
+
+        $this->graphQL($update, ['id' => $id, 'input' => ['code' => 'B1']])
+            ->assertJsonPath('data.updateHrDepartment.daily_budget', 8.5);
+        $this->graphQL($update, ['id' => $id, 'input' => ['daily_budget' => -1]])
+            ->assertGraphQLErrorMessage('Validation failed for the field [updateHrDepartment].');
+        $this->graphQL($update, ['id' => $id, 'input' => ['daily_budget' => null]])
+            ->assertGraphQLErrorFree()
+            ->assertJsonPath('data.updateHrDepartment.daily_budget', null);
+    }
 }

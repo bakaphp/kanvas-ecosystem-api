@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\FollowUp\Models;
 
 use Baka\Traits\NoAppRelationshipTrait;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Kanvas\Intelligence\Models\BaseModel;
+use Override;
 
 /**
  * Class FollowUpTemplate
@@ -27,6 +29,18 @@ class FollowUpTemplate extends BaseModel
     use NoAppRelationshipTrait;
     protected $table = 'follow_up_templates';
     protected $guarded = [];
+
+    #[Override]
+    public function scopeFromApp(Builder $query, mixed $app = null): Builder
+    {
+        return $query->whereHas('followUpDay', fn (Builder $parent) => $parent->fromApp($app));
+    }
+
+    #[Override]
+    public function scopeFromCompany(Builder $query, mixed $company = null): Builder
+    {
+        return $query->whereHas('followUpDay', fn (Builder $parent) => $parent->fromCompany($company));
+    }
 
     public function followUpDay(): BelongsTo
     {

@@ -7,6 +7,7 @@ namespace Tests\Connectors\Integration\Slack;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -47,6 +48,7 @@ final class SlackInboundAttachmentTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Sleep::fake();
 
         CapturingNeuronProvider::$lastMessages = [];
 

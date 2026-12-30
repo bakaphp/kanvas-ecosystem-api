@@ -4,18 +4,22 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Providers;
 
+use Aws\Exception\AwsException;
 use Aws\ResultInterface;
 use Baka\Support\Str;
 use Generator;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Support\Facades\Log;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\ContentBlocks\ReasoningContent;
 use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Chat\Messages\Usage;
 use NeuronAI\Providers\AWS\BedrockRuntime;
+use NeuronAI\Providers\AWS\StreamState;
 use NeuronAI\Providers\ProviderResponse;
 use Override;
+use Throwable;
 
 class KanvasBedrock extends BedrockRuntime
 {
@@ -31,7 +35,14 @@ class KanvasBedrock extends BedrockRuntime
 
     private const string REASONING_CONVERSATION = 'aws_reasoning_conversation';
 
+    private const string REFUSED_REASONING = '/invalid `?signature`? in `?thinking`? block/i';
+
     private const string FINGERPRINT_ALGORITHM = 'xxh128';
+
+    /** stream() creates its own state, so the only way to hand it ours is on assignment. */
+    protected StreamState $streamState {
+        set(StreamState $state) => new BedrockStreamState();
+    }
 
     /** Of the request last built, which is what the reply's reasoning is signed against. */
     private string $conversationFingerprint = '';
@@ -54,6 +65,8 @@ class KanvasBedrock extends BedrockRuntime
         $payload = parent::createPayLoad($messages);
 
         if (! self::isClaude($this->model)) {
+            $payload['messages'] = self::alternating($payload['messages']);
+
             return $payload;
         }
 
@@ -78,18 +91,53 @@ class KanvasBedrock extends BedrockRuntime
             $payload['messages'][$last]['content'][] = self::CACHE_POINT;
         }
 
-        $payload['messages'] = $this->keepNewestCachePoints($payload['messages'], $slots);
+        $payload['messages'] = self::alternating($this->keepNewestCachePoints($payload['messages'], $slots));
 
         return $payload;
+    }
+
+    /**
+     * Converse refuses two messages of the same role in a row, which is what a message that joins a turn
+     * after a tool result makes. Last, because everything above pairs the payload with its messages by index.
+     *
+     * @param array<int, array<string, mixed>> $messages
+     * @return list<array<string, mixed>>
+     */
+    private static function alternating(array $messages): array
+    {
+        $merged = [];
+
+        foreach ($messages as $message) {
+            $last = array_key_last($merged);
+
+            if ($last !== null && $merged[$last]['role'] === $message['role']) {
+                array_push($merged[$last]['content'], ...$message['content']);
+            } else {
+                $merged[] = $message;
+            }
+        }
+
+        return $merged;
+    }
+
+    #[Override]
+    public function chatAsync(Message ...$messages): PromiseInterface
+    {
+        return $this->converse($messages)->otherwise(function (Throwable $refusal) use ($messages): PromiseInterface {
+            $this->forgetRefusedReasoning($refusal, $messages);
+
+            return $this->converse($messages);
+        });
     }
 
     /**
      * BedrockRuntime::chatAsync() with the cache writes kept apart: upstream folds them into the input
      * count and names them nowhere, so a prompt written to the cache would be costed as plain input.
      * Same metadata key as Neuron's Anthropic provider, which is what the usage row reads.
+     *
+     * @param array<int, Message> $messages
      */
-    #[Override]
-    public function chatAsync(Message ...$messages): PromiseInterface
+    private function converse(array $messages): PromiseInterface
     {
         $payload = $this->createPayLoad($messages);
         $conversation = $this->conversationFingerprint;
@@ -122,8 +170,16 @@ class KanvasBedrock extends BedrockRuntime
     #[Override]
     public function stream(Message ...$messages): Generator
     {
-        /** @var ProviderResponse $response */
-        $response = yield from parent::stream(...$messages);
+        try {
+            /** @var ProviderResponse $response */
+            $response = yield from parent::stream(...$messages);
+        } catch (AwsException $refusal) {
+            $this->forgetRefusedReasoning($refusal, $messages);
+
+            /** @var ProviderResponse $response */
+            $response = yield from parent::stream(...$messages);
+        }
+
         $this->bindReasoning($response->message(), $this->conversationFingerprint);
 
         return $response;
@@ -170,6 +226,34 @@ class KanvasBedrock extends BedrockRuntime
         $this->conversationFingerprint = hash_final($conversation);
 
         return $mapped;
+    }
+
+    /**
+     * For a refusal the fingerprint did not foresee: with their stamps gone, keepReasoningOfThisConversation()
+     * leaves these blocks out of this request and the ones after it. Reasoning written from here on is kept.
+     * Rethrows any other failure, and a refusal with nothing left to drop.
+     *
+     * @param array<int, Message> $messages
+     */
+    private function forgetRefusedReasoning(Throwable $refusal, array $messages): void
+    {
+        $stamped = array_filter(
+            $messages,
+            static fn (Message $message): bool => $message->getMetadata(self::REASONING_CONVERSATION) !== null,
+        );
+
+        if ($stamped === [] || preg_match(self::REFUSED_REASONING, $refusal->getMessage()) !== 1) {
+            throw $refusal;
+        }
+
+        Log::warning('Claude refused its own reasoning; sending the request again without it.', [
+            'model' => $this->model,
+            'error' => $refusal->getMessage(),
+        ]);
+
+        foreach ($stamped as $message) {
+            $message->addMetadata(self::REASONING_CONVERSATION, null);
+        }
     }
 
     /**

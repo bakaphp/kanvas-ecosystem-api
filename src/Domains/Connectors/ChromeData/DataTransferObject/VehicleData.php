@@ -12,6 +12,7 @@ class VehicleData extends Data
      * @param ColorData[] $exteriorColors
      * @param ColorData[] $interiorColors
      * @param StyleData[] $styles
+     * @param array<string, list<string>> $equipment what the vehicle has, by heading
      */
     public function __construct(
         public readonly ?string $vin,
@@ -30,6 +31,7 @@ class VehicleData extends Data
         public readonly ?PriceData $basePrice,
         public readonly array $styles,
         public readonly ?string $responseStatus,
+        public readonly array $equipment = [],
     ) {
     }
 
@@ -67,6 +69,7 @@ class VehicleData extends Data
             basePrice: $data['basePrice'] ? PriceData::from($data['basePrice']) : null,
             styles: $styles,
             responseStatus: $data['responseStatus'] ?? null,
+            equipment: $data['equipment'] ?? [],
         );
     }
 }

@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingTaskAttempt;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -13,6 +14,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesTaskForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -119,6 +121,20 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
             )];
         }
 
+        $untried = $newStatus === TaskStatusEnum::BLOCKED
+            ? CodingTaskAttempt::missingReason($task, $this->contextAgent())
+            : null;
+
+        if ($untried !== null) {
+            return $this->invalidArgs(
+                $untried . ' Nothing changed.',
+                guidance: 'Its agent starts one now (dispatch_self_hosted_coding_task, or '
+                    . 'continue_self_hosted_coding_job for an existing pull request). An error from an earlier job '
+                    . 'is not a reason to block: it may be fixed since. If the new job fails or is refused, block '
+                    . 'the task with that reason. Anyone else leaves the task pending for its agent.'
+            );
+        }
+
         // Sending a task back with what to fix has to be able to change what it says.
         $description = Str::trimToNull($description);
 
@@ -156,6 +172,8 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
             ];
         }
 
+        $wasTerminal = $task->isTerminal();
+
         try {
             $updated = new UpdateTaskStatusAction(
                 task: $task,
@@ -174,6 +192,19 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
             'plan_id' => $updated->plan_id,
             'agent_id' => $updated->agent_id,
             'description_replaced' => $description !== null,
+            ...$newStatus === TaskStatusEnum::PENDING ? ['starts' => $this->whoStartsIt($updated, $wasTerminal)] : [],
         ];
+    }
+
+    private function whoStartsIt(Task $task, bool $wasTerminal): string
+    {
+        $woken = $wasTerminal ? $task->agentWokenByAReset() : null;
+
+        return match (true) {
+            $woken === null => 'Nobody was woken, so nothing is running. Give it to its agent with '
+                . 'assign_nervous_system_task to start it.',
+            $woken->getId() === $task->agent_id => $woken->name . ' is being woken to do it. Do not assign it again.',
+            default => $woken->name . ' owns the plan and is being woken to hand it out. Its own agent was not woken.',
+        };
     }
 }

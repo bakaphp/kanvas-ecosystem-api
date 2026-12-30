@@ -6,11 +6,14 @@ namespace Kanvas\Connectors\Movipass\Actions;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
+use Kanvas\Connectors\Movipass\Concerns\InteractsWithAssistanceCase;
 use Kanvas\Connectors\Movipass\Enums\CustomFieldEnum;
 use Kanvas\Souk\Orders\Models\Order;
 
 class GenerateRoadsideAssistancePinAction
 {
+    use InteractsWithAssistanceCase;
+
     public function __construct(
         protected readonly Order $order,
     ) {
@@ -18,36 +21,27 @@ class GenerateRoadsideAssistancePinAction
 
     public function execute(): string
     {
-        $metadata = $this->order->metadata ?? [];
-        $assistanceCase = $metadata['assistance_case'] ?? ($metadata['data']['assistance_case'] ?? []);
+        $assistanceCase = $this->assistanceCaseFrom($this->order);
+        $pin = (string) ($this->order->get(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN->value) ?? '');
 
-        // Idempotent: if PIN was already generated, return the stored plain PIN
-        $existingHash = $assistanceCase['pin_hash']
-            ?? $this->order->get(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN_HASH->value);
-
-        if ($existingHash !== null) {
-            return (string) ($this->order->get(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN->value) ?? '');
+        if (($assistanceCase['pin_hash'] ?? null) !== null) {
+            return $pin;
         }
 
-        $pin = $this->generatePin();
-        $pinHash = Hash::make($pin);
+        // Custom fields outlive a rolled back assignment: its PIN is written back to the case, not replaced.
+        $pinHash = $this->order->get(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN_HASH->value);
+
+        if ($pinHash === null || $pin === '') {
+            $pin = $this->generatePin();
+            $pinHash = Hash::make($pin);
+            $this->order->set(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN->value, $pin);
+            $this->order->set(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN_HASH->value, $pinHash);
+        }
 
         $assistanceCase['pin_hash'] = $pinHash;
         $assistanceCase['pin_generated_at'] = Carbon::now()->toISOString();
         $assistanceCase['pin'] = $pin;
-
-        $this->order->metadata = [
-            ...$metadata,
-            'assistance_case' => $assistanceCase,
-            'data' => [
-                ...($metadata['data'] ?? []),
-                'assistance_case' => $assistanceCase,
-            ],
-        ];
-        $this->order->saveQuietly();
-
-        $this->order->set(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN->value, $pin);
-        $this->order->set(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN_HASH->value, $pinHash);
+        $this->saveAssistanceCase($this->order, $assistanceCase);
 
         return $pin;
     }

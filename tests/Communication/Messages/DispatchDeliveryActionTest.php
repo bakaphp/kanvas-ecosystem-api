@@ -29,10 +29,12 @@ use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use RuntimeException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Guild\Customers\Concerns\AssertsContactUsed;
 use Tests\TestCase;
 
 final class DispatchDeliveryActionTest extends TestCase
 {
+    use AssertsContactUsed;
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
 
@@ -73,22 +75,23 @@ final class DispatchDeliveryActionTest extends TestCase
      */
     public function testAnAcceptedDeliveryIsTheConversationThePersonWasLastWrittenTo(): void
     {
-        $this->useFakeProvider();
+        $this->useFakeProvider()->usesSmsSlug = true;
         $this->defaultSmsConnection();
         $person = $this->personWithCellphone('+18095550143');
         $lead = $this->leadOf($person);
 
         $this->communication()->send($person, 'Your quote is ready', channels: ['sms']);
 
-        $channel = $this->conversationBySlug('fake-18095550143');
+        $channel = $this->conversationBySlug('twilio-8095550143');
         $this->assertSame($channel->uuid, $person->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-        $this->assertNull(
+        $this->assertSame(
+            $lead->socialChannels()->where('slug', $channel->slug)->sole()->uuid,
             $lead->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
             'the person\'s conversation is never the lead\'s channel'
         );
 
         foreach ([$person, $lead] as $entity) {
-            $this->assertSame($channel->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertContactUsed($entity, '+18095550143');
             $this->assertNull($entity->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
         }
     }
@@ -98,7 +101,7 @@ final class DispatchDeliveryActionTest extends TestCase
      */
     public function testASendAboutALeadIsRememberedOnThatLead(): void
     {
-        $this->useFakeProvider();
+        $this->useFakeProvider()->usesSmsSlug = true;
         $this->defaultSmsConnection();
         $person = $this->personWithCellphone('+18095550147');
         $older = $this->leadOf($person);
@@ -112,16 +115,14 @@ final class DispatchDeliveryActionTest extends TestCase
             tracking: new Tracking(leadId: (int) $older->getId())
         );
 
-        $channel = $this->conversationBySlug('fake-18095550147');
-
-        $this->assertSame($channel->uuid, $person->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
-        $this->assertSame($channel->uuid, $older->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
-        $this->assertNull($newer->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertContactUsed($person, '+18095550147');
+        $this->assertContactUsed($older, '+18095550147');
+        $this->assertNull($newer->get(LeadConfigurationEnum::LAST_CONTACT_USED->value));
     }
 
     public function testASendAboutALeadThatIsNotActiveIsStillRememberedOnIt(): void
     {
-        $this->useFakeProvider();
+        $this->useFakeProvider()->usesSmsSlug = true;
         $this->defaultSmsConnection();
         $person = $this->personWithCellphone('+18095550148');
         $lead = $this->leadOf($person);
@@ -143,10 +144,8 @@ final class DispatchDeliveryActionTest extends TestCase
             tracking: new Tracking(leadId: (int) $lead->getId())
         );
 
-        $channel = $this->conversationBySlug('fake-18095550148');
-
-        $this->assertSame($channel->uuid, $person->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
-        $this->assertSame($channel->uuid, $lead->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertContactUsed($person, '+18095550148');
+        $this->assertContactUsed($lead, '+18095550148');
     }
 
     /**
@@ -156,7 +155,7 @@ final class DispatchDeliveryActionTest extends TestCase
      */
     public function testASendTheCallerFilesIsRememberedOnTheConversationItsMessageIsIn(): void
     {
-        $this->useFakeProvider();
+        $this->useFakeProvider()->usesSmsSlug = true;
         $this->defaultSmsConnection();
         $person = $this->personWithCellphone('+18095550144');
         $lead = $this->leadOf($person);
@@ -174,9 +173,11 @@ final class DispatchDeliveryActionTest extends TestCase
                 ->exists(),
             'no conversation is opened ahead of the caller'
         );
-        $this->assertNull($person->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertNull($person->get(LeadConfigurationEnum::LAST_CONTACT_USED->value));
 
-        $filedOn = $this->conversationChannel($lead, 'wa-chat-');
+        $filedOn = $this->conversationChannel($lead);
+        $filedOn->slug = 'wa-chat-8095550144-at-swhatsappnet';
+        $filedOn->saveOrFail();
         $message = $this->fileInConversation($filedOn, $lead, 'fake-sms', ['content' => 'Hello', 'from_me' => true]);
         new LeadChannelService()->recordOnLeadAndPerson($message, $lead, auth()->user());
 
@@ -186,7 +187,7 @@ final class DispatchDeliveryActionTest extends TestCase
         ]);
 
         foreach ([$person, $lead] as $entity) {
-            $this->assertSame($filedOn->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertContactUsed($entity, '+18095550144');
             $this->assertSame($filedOn->uuid, $entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
         }
     }
@@ -197,12 +198,12 @@ final class DispatchDeliveryActionTest extends TestCase
      */
     public function testAMessageFiledOnHistoryAloneIsRememberedOnTheDeliverysExistingConversation(): void
     {
-        $this->useFakeProvider();
+        $this->useFakeProvider()->usesSmsSlug = true;
         $this->defaultSmsConnection();
         $person = $this->personWithCellphone('+18095550155');
         $lead = $this->leadOf($person);
         $conversation = $this->conversationChannel($lead);
-        $conversation->slug = 'fake-18095550155';
+        $conversation->slug = 'twilio-8095550155';
         $conversation->saveOrFail();
         $stranger = $this->personWithCellphone('+18095550156');
         $strangersLead = $this->leadOf($stranger);
@@ -231,7 +232,7 @@ final class DispatchDeliveryActionTest extends TestCase
         }
 
         foreach ([$person, $lead] as $entity) {
-            $this->assertSame($conversation->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertContactUsed($entity, '+18095550155');
             $this->assertSame(
                 $conversation->uuid,
                 $entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
@@ -243,7 +244,7 @@ final class DispatchDeliveryActionTest extends TestCase
             Channel::query()
                 ->fromApp($this->currentApp())
                 ->fromCompany($this->currentCompany())
-                ->where('slug', 'fake-18095550156')
+                ->where('slug', 'twilio-8095550156')
                 ->exists(),
             'a conversation that is not there is not opened'
         );
@@ -294,14 +295,14 @@ final class DispatchDeliveryActionTest extends TestCase
 
     public function testAPreferenceThatCannotBeWrittenLeavesTheDeliveryAccepted(): void
     {
-        $this->useFakeProvider();
+        $this->useFakeProvider()->usesSmsSlug = true;
         $this->defaultSmsConnection();
         $person = $this->personWithCellphone('+18095550153');
         $refused = false;
         Event::listen(
             'eloquent.saving: ' . AppsCustomFields::class,
             function (AppsCustomFields $field) use (&$refused): void {
-                if ($field->name === LeadConfigurationEnum::LAST_CHANNEL_USED->value) {
+                if ($field->name === LeadConfigurationEnum::LAST_CONTACT_USED->value) {
                     $refused = true;
 
                     throw new RuntimeException('custom fields are down');
@@ -443,6 +444,7 @@ final class DispatchDeliveryActionTest extends TestCase
             ->fromApp($this->currentApp())
             ->fromCompany($this->currentCompany())
             ->where('slug', $slug)
+            ->where('entity_namespace', People::class)
             ->sole();
     }
 
@@ -451,7 +453,7 @@ final class DispatchDeliveryActionTest extends TestCase
         foreach ([$person, $lead] as $entity) {
             $this->assertNull($entity->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
             $this->assertNull($entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-            $this->assertNull($entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertNull($entity->get(LeadConfigurationEnum::LAST_CONTACT_USED->value));
         }
     }
 

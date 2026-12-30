@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoLineStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\ToolProperty;
@@ -44,7 +45,7 @@ class FindCustomerOrderTool extends AbstractCustomerOrderTool
         $order = $this->salesOrderByNumber($order_number);
 
         if ($order === null) {
-            return $this->notFound($order_number);
+            return $this->orderNotFound($order_number);
         }
 
         return ['found' => true] + $this->summary($order) + [
@@ -79,7 +80,7 @@ class FindCustomerOrderTool extends AbstractCustomerOrderTool
             return [];
         }
 
-        $short = array_intersect(['out_of_stock', 'short'], (array) ($match['flags'] ?? []));
+        $short = array_intersect(CustomerPoLineStatusEnum::STOCK_FLAGS, (array) ($match['flags'] ?? []));
 
         return ['customer_po_line' => (int) $match['position']] + ($short === [] ? [] : [
             'stock' => reset($short),

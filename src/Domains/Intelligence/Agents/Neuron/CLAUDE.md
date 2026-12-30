@@ -28,8 +28,8 @@ the one company setting is `$company->set()`; unset means the default.
 | `agent_lead_summary_keys` | app, or **company** (wins) | `AgentRunConfigurationEnum::LEAD_SUMMARY_KEYS` | none | facts the lead summary tracks beyond its generic sections, named after lead custom fields; `Guild/Leads/Summary/CLAUDE.md` |
 | `agent_gemini_thinking` | app | `AgentRunConfigurationEnum::GEMINI_THINKING` | model default | `minimal` / `low` / `medium` / `high` sets Gemini's `thinkingLevel` on every chat step, an integer sets `thinkingBudget`; thought tokens land in the step's usage as `reasoning_tokens`, so compare before and after on one agent |
 | `agent_max_output_tokens` | app | `AgentRunConfigurationEnum::MAX_OUTPUT_TOKENS` | 65,536 (Gemini's ceiling) | the most tokens Claude on Bedrock writes in one model call, thinking included; an LLM config's own `maxTokens` wins. Sent because Bedrock stops Claude at 4,096 when a request names none, and a turn cut there before any text is not a reply (`AgentReplyCutOffException`). Lower it for an app on a Claude model that allows less, which Bedrock refuses by name |
-| `agent_still_working_updates_enabled` | app | `AgentRunConfigurationEnum::STILL_WORKING_UPDATES` | off | a chat whose agent handed work to another agent (a PM's delegated plan, a factory stage) hears "⏳ Still working on it" after three silent minutes, from the per-minute `kanvas:nervous-system:post-still-working-updates`; the update lands in the agent's transcript and is pushed to Slack or WhatsApp when the chat lives there, so turn it on only where long delegated runs are the norm |
-| `agent_task_progress_updates_enabled` | app | `AgentRunConfigurationEnum::TASK_PROGRESS_UPDATES` | off | the agent that handed a task to another hears, as its own turn in the conversation the work was asked in, when the task starts, when its run is working on the factory Mac, when it waits for the Mac (who holds it, again every 15 min) and when it could not start (`ReportTaskProgressJob`); a line, not a wake, so it costs no model turn. Turn it on with the still-working update where an orchestrator must know every step |
+| `agent_still_working_updates_enabled` | app | `AgentRunConfigurationEnum::STILL_WORKING_UPDATES` | off | a chat whose agent has work running with another agent (a PM's plan or one step of it, a factory stage, a background MCP call or its approval, which is said once) hears "⏳ Still working on it" with the steps done so far after ten silent minutes, from the per-minute `kanvas:nervous-system:post-still-working-updates`; the update lands in the agent's transcript and is pushed to Slack or WhatsApp when the chat lives there, so turn it on only where long delegated runs are the norm |
+| `agent_task_progress_updates_enabled` | app | `AgentRunConfigurationEnum::TASK_PROGRESS_UPDATES` | off | the agent that handed a task to another hears, as its own turn in the conversation the work was asked in, when the task starts, when its run is working on the factory Mac, when it waits for the Mac (who holds it, again every 15 min), when it could not start, and when a step finishes (the last one is left to the plan's own report) or gets stuck (`ReportTaskProgressJob`); a line, not a wake, so it costs no model turn. Turn it on with the still-working update where an orchestrator must know every step |
 | `agent_skill_proposals_enabled` | app | `SkillConfigurationEnum::PROPOSALS` | **on** | `0` stops the app's agents proposing skills, nightly and when a teammate asks; proposals always wait for a person (`NervousSystem/Capability/CLAUDE.md`) |
 | `agent_attachment_descriptions_enabled` | app | `AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTIONS` | **on** | `0` stops describing the files saved on messages; the history then shows a bare `[Attachment]` (`Agents/CLAUDE.md` → "Files in a conversation") |
 | `agent_attachment_description_llm_model` (+ `agent_attachment_description_llm_provider`) | app | `AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_MODEL` / `ATTACHMENT_DESCRIPTION_PROVIDER` | Flash-Lite on Gemini, the default model on Bedrock | the model that describes those files, with the app's key |
@@ -175,7 +175,9 @@ user turn on every entry point (userChat, channel responders, mentions); a retry
 A write the person must approve uses `RequiresTurnConfirmation` (needs `confirmingUserId()`): the first call
 returns a preview plus a one-use token from `ToolConfirmationTokens` (cache, 10 min, bound to thread, user,
 tool and exact arguments, plus the preview's turn id); the call that carries the token only executes on a
-LATER turn. Same turn, other thread/user/arguments, expired, reused or no turn context all refuse. Reference:
+LATER turn. Same turn, other thread/user/arguments, expired, reused or no turn context all refuse. The person's
+message of that turn rides along (`personSaid()`, empty on a turn nobody typed) and `ConfirmationReplyEnum` reads
+it: a no cancels the request, anything that is not a clear yes leaves it waiting. Reference:
 `Connectors/Movipass/Neuron/Tools/ProviderAdmin/`.
 
 ## History: `resources()` is the only seam
@@ -460,8 +462,8 @@ OOM kill) leaves it where the last step stopped and the thread refuses every ret
 `DEAD_LEASE_RECOVERY_SECONDS` (300), the wait runs on until it does. `recoverInterruptedRun()` is tried
 inside that same loop, because the engine refuses to continue a dead run by id while its lease is fresh
 with the very same exception: the resend of the killed message is then continued from its last step
-instead of restarted, and a different message supersedes the dead run. The deploy side of the same fix is `stop_grace_period: 300s` on `agent-chat-queue` and
-`nervous-system-project-queue` in all three compose files: `queue:work` finishes the running job on
+instead of restarted, and a different message supersedes the dead run. The deploy side of the same fix is `stop_grace_period: 300s` on `agent-chat-queue`,
+`agent-wakes-queue` and `nervous-system-project-queue` in all three compose files: `queue:work` finishes the running job on
 SIGTERM, but Docker's default 10 s grace killed it first. Do not shorten the lease instead; a provider
 call with retries can run past 600 s, and a lease shorter than one step revives runs that are merely slow.
 
@@ -537,6 +539,12 @@ whose request no longer matches is left out of the payload, tool calls and text 
 that one piece of reasoning. A block reloaded without a stamp (a stored row's `aws_redacted_reasoning`)
 is always left out. Cache points are excluded from the fingerprint and tools are compared as a set.
 Anything new that edits a request mid-turn is covered by the same check, with no code of its own.
+
+A reply can hold several thinking blocks, and each must come back after the same one it followed
+(KANVAS-ECOSYSTEM-7B3). `BedrockStreamState` keeps a block that streamed only a signature, which Neuron
+drops. When Claude refuses a signature anyway, `forgetRefusedReasoning()` clears the stamps and the request
+goes out once more with no reasoning in it; a `Claude refused its own reasoning` warning in the log means
+the guard missed a case.
 `KanvasBedrockReasoningBindingTest`.
 
 ## Unknown tool calls have two halves

@@ -20,7 +20,7 @@ use Kanvas\Workflow\KanvasActivity;
     name: 'VinSolution Log Customer Responded',
     description: 'Logs the customer\'s first reply on a lead as a call marked contacted on its VinSolutions '
         . 'record, with the note "Customer responded via SalesAssist." Needs the company\'s VinSolutions '
-        . 'browser session; a lead that did not come from VinSolutions is skipped (runs on '
+        . 'browser session; a lead with no VinSolutions lead id is skipped (runs on '
         . 'customer-responded; optional param note replaces the note)',
     integration: IntegrationsEnum::VIN_SOLUTION,
 )]

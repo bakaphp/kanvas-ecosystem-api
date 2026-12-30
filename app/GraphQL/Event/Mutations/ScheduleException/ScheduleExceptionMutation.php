@@ -21,7 +21,7 @@ class ScheduleExceptionMutation
         $company = $user->getCurrentCompany();
 
         $input = $req['input'];
-        $entity = $this->getResource($input['resources_type'], $input['resources_id']);
+        $entity = $this->getResource($input['resources_type'], $input['resources_id'], $company);
 
         $overlap = ScheduleException::where('resources_id', $entity->getId())
             ->where('resources_type', $entity->getMorphClass())

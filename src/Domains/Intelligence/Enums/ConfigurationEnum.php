@@ -51,6 +51,8 @@ enum ConfigurationEnum: string
     case LAST_MESSAGE = 'last_message';
     case MUTE_AI_AGENT = 'ai_control';
     case AI_AGENT_USER_ID = 'ai-agent-user-id';
+    /** App or company setting: who gets the email listing leads with no first message. */
+    case FIRST_MESSAGE_REPORT_RECIPIENTS = 'first_message_report_recipients';
     case FIRST_MESSAGE_ONLY_DURING_BUSINESS_HOURS = 'ai_agent_first_message_only_during_business_hours';
     case FIRST_MESSAGE_ONLY_DURING_OFF_BUSINESS_HOURS = 'ai_agent_first_message_only_during_off_business_hours';
     case AI_ENGAGEMENT_MESSAGE_ONLY_ONE_NOTIFICATION = 'ai_engagement_message_only_one_notification';
@@ -89,6 +91,8 @@ enum ConfigurationEnum: string
     case LEAD_FOLLOW_UP_SYNC_INTERVAL_MINUTES = 'lead_follow_up_sync_interval_minutes';
     // Company setting: leads created before this date are never followed up. Unset = all leads.
     case LEAD_FOLLOW_UP_START_DATE = 'lead_follow_up_start_date';
+    // Company setting: minutes added to the stage interval while the lead is in support mode. Unset = none.
+    case LEAD_FOLLOW_UP_SUPPORT_DELAY_MINUTES = 'lead_follow_up_support_delay_minutes';
     // Agent setting: company ids the agent may READ besides its own; writes stay on the home company.
     case AGENT_READ_ACCESS_COMPANIES = 'agent-read-access-companies';
 }

@@ -28,14 +28,14 @@ final class SessionTest extends TestCase
         $this->assertIsBool($session->end($user, app(Apps::class)));
     }
 
-    public function testUserCanBeSavedAfterStartingASession(): void
+    public function testAUserIsStillSavedAfterStartingASession(): void
     {
-        $user = auth()->user()->fresh();
+        $user = $this->createUser();
         $user->createToken('session-test');
 
-        $user->firstname = 'Saved after login';
+        $user->displayname = 'after-' . uniqid();
         $user->saveOrFail();
 
-        $this->assertSame('Saved after login', $user->fresh()->firstname);
+        $this->assertSame($user->displayname, Users::findOrFail($user->getId())->displayname);
     }
 }

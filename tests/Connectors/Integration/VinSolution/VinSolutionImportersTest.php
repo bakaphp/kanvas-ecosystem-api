@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Actions\ImportLeadAction;
+use Kanvas\Connectors\VinSolution\DataTransferObject\Lead as LeadData;
 use Kanvas\Connectors\VinSolution\Dealers\User;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
@@ -218,6 +219,40 @@ final class VinSolutionImportersTest extends TestCase
         $this->assertSame(1, $run->updated);
     }
 
+    public function testReimportClearsStaleBdAgentFieldsWithoutClearingTheManager(): void
+    {
+        $this->linkKanvasUser();
+        $vinLeadId = $this->newVinLeadId();
+        $lead = Lead::factory()->withAppAndCompany($this->kanvasApp->getId(), $this->company->getId())->create();
+        $lead->set(CustomFieldEnum::LEAD_MANAGER->value, 'Mark Manager');
+        $name = CustomFieldEnum::LEAD_BD_AGENT->value;
+        $userId = CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value;
+        $import = function (array $team) use ($lead, $vinLeadId): void {
+            $fields = LeadData::dealerTeamFields(
+                $team,
+                $this->company,
+                $this->kanvasUser,
+                $vinLeadId
+            )['custom_fields'];
+            $this->assertSame(CustomFieldEnum::LEADS->value, array_key_first($fields));
+            $lead->setCustomFields($fields);
+            $lead->saveCustomFields();
+        };
+
+        $import([['RoleName' => 'BD Agent', 'UserId' => 777, 'FullName' => 'Bea Agent']]);
+        $this->assertSame('Bea Agent', $lead->getCustomField($name)?->value);
+        $this->assertSame($this->kanvasUser->getId(), (int) $lead->getCustomField($userId)?->value);
+
+        $import([['RoleName' => 'BD Agent', 'UserId' => 778, 'FullName' => 'New Agent']]);
+        $this->assertSame('New Agent', $lead->getCustomField($name)?->value);
+        $this->assertNull($lead->getCustomField($userId)?->value);
+
+        $import([]);
+        $this->assertNull($lead->getCustomField($name)?->value);
+        $this->assertNull($lead->getCustomField($userId)?->value);
+        $this->assertSame('Mark Manager', $lead->getCustomField(CustomFieldEnum::LEAD_MANAGER->value)?->value);
+    }
+
     public function testAServiceLeadKanvasNeverImportedIsSkipped(): void
     {
         $this->linkKanvasUser();
@@ -242,6 +277,35 @@ final class VinSolutionImportersTest extends TestCase
 
         $this->assertTrue((bool) $lead->get('downloaded_from_vin_solution'));
         $this->assertNotNull($lead->get('lead_first_contacted_cli_at'));
+    }
+
+    public function testANewLeadOfAnyTypeIsMarkedAsDownloadedWhenAskedAndNobodyIsContacted(): void
+    {
+        $vinLeadId = $this->newVinLeadId();
+
+        $this->leadActionWithoutVinSolutions()->execute(
+            $this->vinLeadRow($vinLeadId, 'Phone'),
+            startConversation: false,
+            markDownloaded: true
+        );
+
+        $lead = $this->leadFor($vinLeadId);
+
+        $this->assertTrue((bool) $lead->get('downloaded_from_vin_solution'));
+        $this->assertSame('2026-12-18T10:00:00Z', $lead->get('vin_solution_date_in'));
+        $this->assertNull($lead->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
+        $this->assertNull($lead->get('lead_first_contacted_cli_at'));
+    }
+
+    public function testALeadKanvasAlreadyHadIsNotMarkedAsDownloaded(): void
+    {
+        $vinLeadId = $this->newVinLeadId();
+        $action = $this->leadActionWithoutVinSolutions();
+        $action->execute($this->vinLeadRow($vinLeadId, 'Internet'), startConversation: false);
+
+        $action->execute($this->vinLeadRow($vinLeadId, 'Internet'), startConversation: false, markDownloaded: true);
+
+        $this->assertNull($this->leadFor($vinLeadId)->get('downloaded_from_vin_solution'));
     }
 
     public function testStartConversationDoesNotStartItAgainWhenThePullAlreadyDid(): void
@@ -283,24 +347,22 @@ final class VinSolutionImportersTest extends TestCase
         );
     }
 
-    /**
-     * Pulling a lead from VinSolutions is replaced by creating it the way PullLeadAction leaves it:
-     * a Kanvas lead carrying the VinSolutions lead id.
-     */
     private function runLeads(
         array $rows,
         array $options,
         ?string $channelSetByPull = null
     ): IntegrationImport {
+        $action = $this->leadActionWithoutVinSolutions($channelSetByPull);
+
         return $this->runImport(
             'leads',
             $options,
-            new class ($this->integrationCompany, $this->kanvasUser, $rows, $channelSetByPull) extends VinSolutionLeadsImporter {
+            new class ($this->integrationCompany, $this->kanvasUser, $rows, $action) extends VinSolutionLeadsImporter {
                 public function __construct(
                     IntegrationsCompany $integrationCompany,
                     Users $user,
                     private readonly array $rows,
-                    private readonly ?string $channelSetByPull
+                    private readonly ImportLeadAction $action
                 ) {
                     parent::__construct($integrationCompany, $user);
                 }
@@ -314,34 +376,43 @@ final class VinSolutionImportersTest extends TestCase
                 #[Override]
                 protected function leadAction(Users $actingUser): ImportLeadAction
                 {
-                    $action = new class ($this->app(), $this->company(), $actingUser) extends ImportLeadAction {
-                        public ?string $channelSetByPull = null;
-
-                        #[Override]
-                        protected function pull(int $vinLeadId, bool $skipUnimportedServiceLeads): array
-                        {
-                            $lead = Lead::getByCustomFieldTransactionSafe(
-                                CustomFieldEnum::LEADS->value,
-                                $vinLeadId,
-                                $this->company
-                            ) ?? Lead::factory()
-                                    ->withAppAndCompany($this->app->getId(), $this->company->getId())
-                                    ->create();
-                            $lead->set(CustomFieldEnum::LEADS->value, $vinLeadId);
-
-                            if ($this->channelSetByPull !== null) {
-                                $lead->set(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, $this->channelSetByPull);
-                            }
-
-                            return [['id' => $lead->getId()]];
-                        }
-                    };
-                    $action->channelSetByPull = $this->channelSetByPull;
-
-                    return $action;
+                    return $this->action;
                 }
             }
         );
+    }
+
+    /**
+     * Pulling a lead from VinSolutions is replaced by creating it the way PullLeadAction leaves it:
+     * a Kanvas lead carrying the VinSolutions lead id.
+     */
+    private function leadActionWithoutVinSolutions(?string $channelSetByPull = null): ImportLeadAction
+    {
+        $action = new class ($this->kanvasApp, $this->company, $this->kanvasUser) extends ImportLeadAction {
+            public ?string $channelSetByPull = null;
+
+            #[Override]
+            protected function pull(int $vinLeadId, bool $skipUnimportedServiceLeads): array
+            {
+                $lead = Lead::getByCustomFieldTransactionSafe(
+                    CustomFieldEnum::LEADS->value,
+                    $vinLeadId,
+                    $this->company
+                ) ?? Lead::factory()
+                        ->withAppAndCompany($this->app->getId(), $this->company->getId())
+                        ->create();
+                $lead->set(CustomFieldEnum::LEADS->value, $vinLeadId);
+
+                if ($this->channelSetByPull !== null) {
+                    $lead->set(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, $this->channelSetByPull);
+                }
+
+                return [['id' => $lead->getId()]];
+            }
+        };
+        $action->channelSetByPull = $channelSetByPull;
+
+        return $action;
     }
 
     private function runImport(string $entity, array $options, IntegrationImporter $importer): IntegrationImport

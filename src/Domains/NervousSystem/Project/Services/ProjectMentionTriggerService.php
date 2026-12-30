@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Project\Services;
 
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
 use Kanvas\Social\Messages\Models\Message;
 use Throwable;
 
@@ -45,10 +46,11 @@ class ProjectMentionTriggerService
 
         $label = $handle !== null ? " ({$handle})" : '';
 
-        // Authoritative agent-vs-human check: the sender's user IS an agent iff an Agent record points
-        // at it. Tell the PM which id to assign to so a name shared by a human and an agent can't get
-        // it wrong (e.g. human "kaioken" users_id=667 vs agent "Kaioken" agent_id=2631).
-        $senderAgent = Agent::fromUser($author->getId(), $message->app, $message->company);
+        // A person can share a login with an agent, so the message's own stamp decides who wrote it. Tell
+        // the PM which id to assign to so a name shared by a human and an agent can't get it wrong (e.g. human "kaioken" users_id=667 vs agent "Kaioken" agent_id=2631).
+        $senderAgent = AgentChannelActivity::isAgentAuthored($message)
+            ? Agent::fromUser($author->getId(), $message->app, $message->company)
+            : null;
 
         if ($senderAgent !== null) {
             return sprintf(

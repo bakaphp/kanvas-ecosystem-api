@@ -7,6 +7,7 @@ namespace Kanvas\Souk\Affiliates\Models;
 use Baka\Traits\DatabaseSearchableTrait;
 use Baka\Traits\NoCompanyRelationshipTrait;
 use Baka\Traits\UuidTrait;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
@@ -63,6 +64,15 @@ class AffiliateConversion extends BaseModel
             'dispute_resolved_at' => 'datetime',
             'converted_at' => 'datetime',
         ];
+    }
+
+    /**
+     * affiliate_conversions has no companies_id, the company comes from the affiliate.
+     */
+    #[Override]
+    public function scopeFromCompany(Builder $query, mixed $company = null): Builder
+    {
+        return $query->whereHas('affiliate', fn (Builder $affiliate) => $affiliate->fromCompany($company));
     }
 
     public function affiliate(): BelongsTo
@@ -173,8 +183,18 @@ class AffiliateConversion extends BaseModel
         $this->saveOrFail();
     }
 
+    public function toSearchableArray(): array
+    {
+        return [
+            'id' => $this->id,
+            'uuid' => $this->uuid,
+        ];
+    }
+
     public static function search($query = '', $callback = null)
     {
-        return self::traitSearch($query, $callback)->where('apps_id', app(Apps::class)->getId());
+        return self::traitSearch($query, $callback)
+            ->where('apps_id', app(Apps::class)->getId())
+            ->query(fn (Builder $query) => $query->fromCompany());
     }
 }

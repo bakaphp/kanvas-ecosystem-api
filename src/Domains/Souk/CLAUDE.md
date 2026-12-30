@@ -30,6 +30,15 @@ cancelled before shipping has no invoice; a partially shipped order has more tha
   A native Kanvas sale goes `CreateInvoiceAction → IssueInvoiceAction`, which posts the JE. Never route
   an imported invoice through the native path (it double-counts revenue).
 
+## Checkout prices and open-amount variants
+
+`createOrderFromCart` sells at the catalog price and ignores the `price` a client sends. The exception is a
+variant the buyer prices (a Paso Rápido top-up, a donation): give it the variant attribute **Open Amount**
+(slug `open-amount`) with the value `1`, and checkout takes the sent price, which must be above zero. Never
+decide this from the request (`order_type`, metadata): that lets a client pick the price of any product.
+Without the attribute such a variant totals 0, and `isPaid()` is true for an order that owes 0, so its first
+payment fails with "Order already paid".
+
 ## B2B company group
 
 Under `USE_B2B_COMPANY_GROUP` an order is created on the app's global company (`B2B_GLOBAL_COMPANY`)
@@ -67,7 +76,7 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
 - **Service catalog for the rule form.** `shippingServices` (`@can view` on `FreeShippingRule`) lists the
   `provider:service_code` pairs a rule's `services` can name: `ListShippingServicesAction` asks every provider
   `ShippingProviderFactory::forCompany()` returns that implements `ShippingServiceCatalogInterface` (rate cards
-  from their rows, DHL from `DhlProductEnum`). It never quotes.
+  from their rows, DHL from `DhlProductEnum`), keeping only pairs the rule validator accepts (`ShippingService::isValidCode()`, the one format check both use). It never quotes.
 - **The rules are rows**, not a setting: `free_shipping_rules` (name, `is_active`, `mixed_cart`, `services`,
   `starts_at`/`ends_at`) and `free_shipping_rule_conditions` (`type`, `operator`, `value`, `amount`, `currency`),
   both on the `commerce` connection, models under `Shipping\FreeShipping\Models`. Admins manage them with
@@ -78,6 +87,8 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   grants nothing, so a role that already exists still has to be given them, and Owner has everything);
   every write goes through `ValidateFreeShippingRuleAction`
   and throws a `ValidationException`, nothing is silently ignored. The old `shipping_free_rule` setting is gone.
+  `starts_at`/`ends_at` are wall time in the company's timezone (`getTimezoneOrUtc()`): the DTO converts them to
+  UTC for storage and the type returns them converted back, so the admin never handles an offset.
 - **Conditions.** Types: `product`, `category`, `collection` (a tag id), `region` (a Kanvas sales `Regions` id,
   the region of the cart, not a country), `country` (ISO-2 destination), `min_subtotal`, `max_subtotal`
   and `min_item_price` (each `amount` + `currency`, one per currency per type, looked up by the region currency; they
@@ -122,6 +133,7 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   `discount` conditions, never the Shipping or tax condition (`CalculateFreeShippingSubtotalAction`; `getSubTotal()` includes
   Shipping).
 - **The coupon** is a discount whose type is `Free Shipping`, with an optional `discounts.free_shipping_rule_id`.
+  It takes no `value`: `DiscountData::forType()` stores 0, no percentage and no max for that type.
   `cartDiscountCodesUpdate` adds a `-0` marker condition (attributes `free_shipping`, `free_shipping_rule_id` and
   `free_shipping_company_id`, the issuing company) instead of an amount, keeps every coupon check, and re-quotes
   shipping itself (`RequoteCartShippingForShopperAction`, the same action the cart listener runs), since cart

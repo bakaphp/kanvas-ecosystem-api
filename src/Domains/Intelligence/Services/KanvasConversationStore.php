@@ -498,6 +498,7 @@ class KanvasConversationStore extends DatabaseConversationStore
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $this->touchConversation($conversationId, now());
 
         return $messageId;
     }
@@ -555,8 +556,11 @@ class KanvasConversationStore extends DatabaseConversationStore
      * a People participant has no user of its own, and the row keeps null until a Kanvas caller, which
      * knows the agent, records the turn.
      */
-    private function actingUserIdFor(?string $participantType, string|int|null $participantId, ?int $agentId = null): string|int|null
-    {
+    private function actingUserIdFor(
+        ?string $participantType,
+        string|int|null $participantId,
+        ?int $agentId = null
+    ): string|int|null {
         if ($participantType === Relation::getMorphAlias(People::class)) {
             return null;
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Orders;
 
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Exception;
 use Kanvas\Apps\Models\Apps;
@@ -12,8 +13,10 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Connectors\Stripe\Actions\PushUserToStripeCustomerAction;
 use Kanvas\Connectors\Stripe\Enums\ConfigurationEnum;
 use Kanvas\Enums\AppEnums;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Regions\Services\RegionResolutionService;
+use Kanvas\Souk\Cart\Services\CartService;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Taxes\Actions\FreezeCartTaxAction;
 use Stripe\EphemeralKey;
@@ -68,19 +71,9 @@ class PaymentManagementMutation
 
         //$totalAmount = $amount * 100;
         //$totalAmount = $amount === $cart->getTotal() ? $amount : $cart->getTotal();
-        $totalAmount = (int) round($cart->getTotal() * 100);
-
-        // Get currency from cart items, fallback to 'usd'
-        $currencyCode = 'usd';
-        $cartContent = $cart->getContent();
-        if ($cartContent && $cartContent->isNotEmpty()) {
-            $firstItem = $cartContent->first();
-            $attributes = $firstItem->attributes;
-            $currency = is_array($attributes) || $attributes instanceof \ArrayAccess ? ($attributes['currency'] ?? null) : null;
-            if (is_array($currency) && ! empty($currency['code'])) {
-                $currencyCode = strtolower($currency['code']);
-            }
-        }
+        $cartService = new CartService($cart);
+        $totalAmount = $cartService->totalInMinorUnits();
+        $currencyCode = $cartService->currencyCode();
 
         if ($totalAmount == 0 && $cart->getTotal() == 0) {
             return [
@@ -121,15 +114,12 @@ class PaymentManagementMutation
         $app = app(Apps::class);
         $orderId = (int) $request['orderId'];
 
-        $order = Order::fromApp($app)
-        ->where([
-            'id' => $orderId,
-        ])->first();
-
-        if (! $order) {
+        try {
+            $order = Order::getPayableById($orderId, $user, $app);
+        } catch (ModelNotFoundException $e) {
             return [
                 'status' => 'error',
-                'message' => 'Order not found',
+                'message' => $e->getMessage(),
             ];
         }
 
@@ -156,7 +146,7 @@ class PaymentManagementMutation
         $amount = $order->getTotalDueAmount();
         $currencyCode = ! empty($order->currency) ? strtolower($order->currency) : 'usd';
 
-        $totalAmount = (int) round($amount * 100);
+        $totalAmount = Money::minorUnits($amount, $currencyCode);
 
         try {
             $intent = PaymentIntent::create([

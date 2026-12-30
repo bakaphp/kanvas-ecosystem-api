@@ -207,7 +207,7 @@ final class LeadFollowUpEligibilityService
     {
         $plan = $config->plan;
         if ($plan === null) {
-            return $this->silenceMinutes($lead) < $config->timeBased->intervalMinutes ? 'too_soon' : null;
+            return $this->silenceMinutes($lead) < $this->stageWaitMinutes($lead, $config) ? 'too_soon' : null;
         }
 
         if ($plan->startAt->isFuture()) {
@@ -215,6 +215,16 @@ final class LeadFollowUpEligibilityService
         }
 
         return $plan->nextDueAt($lead->getFollowUpLastAt())->isFuture() ? 'too_soon' : null;
+    }
+
+    /**
+     * The silence a stage follow-up waits for: the stage's interval, plus the company's extra window
+     * while the lead is in support mode. A person's plan keeps its own schedule.
+     */
+    public function stageWaitMinutes(Lead $lead, FollowUpConfig $config): int
+    {
+        return $config->timeBased->intervalMinutes
+            + new LeadConfigurationService()->getFollowUpSupportDelayMinutes($lead);
     }
 
     /**
@@ -394,10 +404,13 @@ final class LeadFollowUpEligibilityService
             return null;
         }
 
-        // No verb filter — `from_me = false` on a People-keyed channel is a strong-enough signal
-        // that this is the customer's inbound, whatever channel it landed on.
+        // No verb filter: `from_me = false` on a public message is the customer, whatever channel it landed
+        // on. A private one is the result of a tool the agent ran (EntityRollupMessageStore).
         $lastMessageAt = Message::query()
-            ->when($inboundOnly, fn ($query) => $query->where('message->from_me', false))
+            ->when(
+                $inboundOnly,
+                fn ($query) => $query->whereBodyFlag('from_me', false)->where('is_public', 1)
+            )
             ->where('is_deleted', 0)
             ->whereHas(
                 'channels',

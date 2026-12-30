@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\ChatHistory;
 
 use Kanvas\Intelligence\Agents\Neuron\Middleware\KanvasSummarization;
+use Kanvas\Intelligence\Agents\Neuron\Middleware\ReadsThreadInboxMiddleware;
 use NeuronAI\Chat\History\HistoryTrimmer;
 use NeuronAI\Chat\Messages\ContentBlocks\ContentBlockInterface;
 use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
@@ -80,6 +81,25 @@ final class KanvasHistoryTrimmer extends HistoryTrimmer
         $this->totalTokens += $this->tokenCounter->count($summary);
 
         return self::fold([$summary, ...$trimmed]);
+    }
+
+    /** Cutting at a message that joined a running turn would keep the correction and drop the question. */
+    #[Override]
+    protected function isUserMessage(Message $message): bool
+    {
+        return parent::isUserMessage($message) && ! ReadsThreadInboxMiddleware::joinedRunningTurn($message);
+    }
+
+    /**
+     * A message that joined a running turn sits after a tool result, where the stock check allows only the
+     * assistant. Providers that do not take it there get it reshaped by their own mapper.
+     *
+     * @param Message[] $messages
+     */
+    #[Override]
+    protected function validateAlternation(array $messages): void
+    {
+        parent::validateAlternation(ReadsThreadInboxMiddleware::withoutJoined($messages));
     }
 
     /**

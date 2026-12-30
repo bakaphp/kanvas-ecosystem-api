@@ -416,7 +416,9 @@ class ApprovalRequest extends BaseModel
             'action' => Str::headline($this->approval_type),
             'approval_type' => $this->approval_type,
             'requested_at' => $this->created_at?->toDateTimeString(),
-            'details' => $this->detailsLine($summary['details'] ?? null),
+            // A requester may freeze its own line when the record has no party or amount to print.
+            'details' => $this->detailsLine($summary['details'] ?? null)
+                ?? Str::trimmedStringOrNull($this->payload['preview'] ?? null),
         ];
     }
 

@@ -48,9 +48,9 @@ class CancelAgentChatTest extends TestCase
         $response->assertSuccessful();
         $this->assertTrue($response->json('data.aiAgentCancelChat'));
         // userChat threads the turn by the session uuid, so that is the key the middleware reads.
-        $this->assertTrue(AgentTurnCancellationService::isRequested($sessionId));
+        $this->assertTrue(new AgentTurnCancellationService($sessionId, $this->agent->getId())->isRequested());
 
-        AgentTurnCancellationService::clear($sessionId);
+        new AgentTurnCancellationService($sessionId, $this->agent->getId())->clear();
     }
 
     public function testASessionOfAnotherAgentCannotBeCancelled(): void

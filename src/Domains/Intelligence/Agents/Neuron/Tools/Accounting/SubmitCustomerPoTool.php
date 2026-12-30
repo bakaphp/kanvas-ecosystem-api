@@ -80,6 +80,13 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 required: false,
             ),
             new ToolProperty(
+                name: 'po_number',
+                type: PropertyType::STRING,
+                description: 'With customer_organization_id, for a file whose POs are of different customers: '
+                    . 'the PO number that client is for.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'notes',
                 type: PropertyType::STRING,
                 description: 'Instructions from the email body, word for word (backorders, delivery, rep notes).',
@@ -112,6 +119,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         ?string $notes = null,
         ?string $sender_email = null,
         ?string $column_map = null,
+        ?string $po_number = null,
     ): array {
         if (! $this->hasTenantContext() || $this->contextUser() === null) {
             return $this->tenantContextMissingError('submit a customer PO');
@@ -148,7 +156,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         $results = [];
 
         foreach ($files === [] ? [null] : $files as $file) {
-            $results[] = $this->submit(new CustomerPoSubmission(
+            array_push($results, ...$this->submit(new CustomerPoSubmission(
                 app: $this->app,
                 seller: $this->company,
                 submittedBy: $this->contextUser(),
@@ -161,7 +169,8 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 sourceReference: $message_id !== null ? (string) $message_id : null,
                 columnMap: is_array($columnMap) ? $columnMap : null,
                 notify: $this->contextUser(),
-            ));
+                clientPoNumber: Str::trimToNull($po_number),
+            )));
         }
 
         return count($results) === 1 ? $results[0] : $this->together($results);
@@ -181,7 +190,12 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
             return $this->denied('None of the PO files became a sales order.', ['pos' => $results]);
         }
 
-        $names = implode(', ', array_column($unmade, 'file'));
+        $names = implode(', ', array_unique(array_map(
+            static fn (array $result): string => trim(
+                ($result['file'] ?? '') . (isset($result['po_number']) ? " PO {$result['po_number']}" : '')
+            ),
+            $unmade
+        )));
 
         return $this->ok(
             ['pos' => $results],
@@ -192,7 +206,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
     /**
      * A PO the sales order refuses is an answer for the person, and must not lose the other files of the email.
      *
-     * @return array<string, mixed>
+     * @return list<array<string, mixed>> one per PO the file holds
      */
     private function submit(CustomerPoSubmission $submission): array
     {
@@ -202,14 +216,22 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         ];
 
         try {
-            return [...$source, ...$this->describe(new ReceiveCustomerPoAction($submission)->execute())];
-        } catch (ValidationException $e) {
-            return $this->denied(
-                $e->getMessage(),
-                $source,
-                'No sales order was created. Tell the person what the PO needs.'
+            return array_map(
+                fn (CustomerPoIntakeResult $result): array => [...$source, ...$this->describe($result)],
+                new ReceiveCustomerPoAction($submission)->execute()->all()
             );
+        } catch (ValidationException $e) {
+            return [$this->refused($e->getMessage(), $source)];
         }
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function refused(string $why, array $payload): array
+    {
+        return $this->denied($why, $payload, 'No sales order was created. Tell the person what the PO needs.');
     }
 
     /**
@@ -258,6 +280,15 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
     {
         $salesOrder = $result->salesOrder;
 
+        if ($result->error !== null) {
+            $why = implode(' ', $result->problems);
+            $po = ['po_number' => $result->parsed?->poNumber];
+
+            return $result->error instanceof ValidationException
+                ? $this->refused($why, $po)
+                : $this->failed($why, $po, 'No sales order was created for this PO. Tell the person why.');
+        }
+
         if ($salesOrder === null) {
             return $this->noop(
                 [
@@ -294,7 +325,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 . ($open !== []
                     ? 'Settle each open difference before confirming: resolve_customer_po_line for a line the '
                         . 'catalog could not match or read, resolve_po_difference for a price or quantity the person '
-                        . 'clarified.'
+                        . 'clarified. If lines are short of stock, tell the person which and ask whether to go on.'
                     : 'Nothing is open: confirm it with confirm_customer_order when the person says so.')
         );
     }

@@ -12,6 +12,8 @@ use Kanvas\Connectors\ClaudeAgent\AgentTypes\ClaudeAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\KanvasGenericNeuronAgent;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\CommentOnNervousSystemPlanTool;
+use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -70,6 +72,29 @@ final class PlanBoardCommentWakeTest extends TestCase
         $this->comment($plan, 'Recording that the import finished.', $this->someoneElse());
 
         Bus::assertNotDispatched(WakeAgentForPlanJob::class);
+    }
+
+    public function testAnAgentIsToldWhenItsCommentReachedNobodyAndHowToReachThem(): void
+    {
+        Bus::fake();
+
+        [$plan, $worker] = $this->plannedBoard();
+        $worker->user_id = $this->someoneElse()->getId();
+        $worker->saveQuietly();
+        $handle = $this->giveHandle($worker->refresh()->user);
+        $comment = new CommentOnNervousSystemPlanTool()->withContext(
+            $this->app(),
+            $this->human()->getCurrentCompany(),
+            $this->human(),
+        );
+
+        $note = $comment($plan->getId(), 'Any update on the crawl?');
+        $asked = $comment($plan->getId(), '@' . $handle . ' any update on the crawl?');
+
+        $this->assertStringContainsString('NOT notified', (string) ($note['note'] ?? ''));
+        $this->assertStringContainsString('@' . $handle, (string) $note['note']);
+        $this->assertTrue($asked['posted']);
+        $this->assertArrayNotHasKey('note', $asked);
     }
 
     /** The assignee talking on its own board must not wake itself — that is an unbounded loop. */
@@ -133,6 +158,32 @@ final class PlanBoardCommentWakeTest extends TestCase
         $this->comment($plan->refresh(), '@' . $handle . ' any update?', $this->someoneElse());
 
         Bus::assertDispatched(WakeAgentForPlanJob::class);
+    }
+
+    /** This path charges the same budget as the mention path, so a job's outcome is free on both. */
+    public function testAJobsOutcomeWakesANonNeuronAgentAndCostsNothing(): void
+    {
+        Bus::fake();
+
+        [$plan, $agent] = $this->plannedBoard();
+        $agent->type->handler = ClaudeAgent::class;
+        $agent->type->saveQuietly();
+        $handle = $this->giveHandle($agent->user);
+        $board = $plan->socialChannels()->first();
+
+        foreach (range(1, AgentConversationBudget::MAX_HOPS) as $hop) {
+            AgentConversationBudget::spend($board);
+        }
+
+        $this->assertNotNull(new PostPlanActivityMessageAction(
+            $plan->refresh(),
+            '@' . $handle . ' coding job finished.',
+            author: $this->someoneElse(),
+            extraPayload: ['alert' => 'coding-job-alert'],
+        )->execute());
+
+        Bus::assertDispatched(WakeAgentForPlanJob::class);
+        $this->assertSame(AgentConversationBudget::MAX_HOPS, AgentConversationBudget::used($board));
     }
 
     /** A person reaches the assignee whoever else they tag — they should not have to know handles. */

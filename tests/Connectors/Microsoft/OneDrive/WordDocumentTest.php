@@ -6,6 +6,7 @@ namespace Tests\Connectors\Microsoft\OneDrive;
 
 use DOMDocument;
 use DOMXPath;
+use Kanvas\Connectors\Microsoft\OneDrive\Documents\Word\WordPackage;
 use Kanvas\Connectors\Microsoft\OneDrive\Documents\WordDocument;
 use Kanvas\Connectors\Microsoft\OneDrive\Enums\OneDriveErrorReasonEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Exceptions\OneDriveException;
@@ -145,7 +146,7 @@ class WordDocumentTest extends TestCase
 
         $xml = new DOMDocument();
         $this->assertTrue($xml->loadXML($this->entry($bytes, 'word/document.xml')));
-        $body = $xml->getElementsByTagNameNS(WordDocument::WORD_NAMESPACE, 'body')->item(0);
+        $body = $xml->getElementsByTagNameNS(WordPackage::WORD_NAMESPACE, 'body')->item(0);
         $this->assertSame('sectPr', $body->lastChild->localName);
     }
 
@@ -270,7 +271,7 @@ class WordDocumentTest extends TestCase
 
         $xml = $this->assertValidDocumentXml($result['bytes']);
         $xpath = new DOMXPath($xml);
-        $xpath->registerNamespace('w', WordDocument::WORD_NAMESPACE);
+        $xpath->registerNamespace('w', WordPackage::WORD_NAMESPACE);
         $texts = [];
         foreach ($xpath->query('//w:p[w:r/w:rPr/w:b]/w:r/w:t') as $node) {
             $texts[] = $node->textContent;
@@ -278,9 +279,9 @@ class WordDocumentTest extends TestCase
         $this->assertSame(['Pago a Globex en e', '', 'nero'], $texts);
     }
 
-    public function test_replace_counts_every_occurrence(): void
+    public function test_replace_changes_every_occurrence_when_that_many_were_expected(): void
     {
-        $result = WordDocument::replaceText($this->fixture(), ['Celda' => 'Cell']);
+        $result = WordDocument::replaceText($this->fixture(), ['Celda' => 'Cell'], ['Celda' => 2]);
 
         $this->assertSame(['Celda' => 2], $result['replaced']);
         $lines = explode("\n", WordDocument::readText($result['bytes']));

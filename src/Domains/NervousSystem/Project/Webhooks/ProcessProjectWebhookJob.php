@@ -71,6 +71,7 @@ class ProcessProjectWebhookJob extends ProcessWebhookJob
             ProjectIngestTypeEnum::TRANSCRIPT => ['transcript', 'content', 'text', 'summary'],
             ProjectIngestTypeEnum::EMAIL => ['body', 'text', 'content', 'stripped-text'],
             ProjectIngestTypeEnum::MENTION => ['text', 'content', 'message'],
+            ProjectIngestTypeEnum::ERROR_REPORT => ['content', 'text', 'message'],
         };
 
         foreach ($keys as $key) {

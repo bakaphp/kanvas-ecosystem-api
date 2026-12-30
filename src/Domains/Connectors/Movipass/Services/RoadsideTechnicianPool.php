@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Movipass\Services;
 
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\Movipass\Actions\GetAvailableMechanicsAction;
 use Kanvas\Connectors\Movipass\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Movipass\Enums\RoadsideServiceTypeEnum;
@@ -31,23 +30,7 @@ class RoadsideTechnicianPool
         $shortlist = array_map('intval', (array) ($assistanceCase['eligible_mechanic_ids'] ?? []));
         $service = RoadsideServiceTypeEnum::tryFrom((string) ($assistanceCase['service_type'] ?? ''));
 
-        $available = new GetAvailableMechanicsAction($excluded)->execute();
-
-        if ($available->isEmpty()) {
-            return $available;
-        }
-
-        $appMembers = DB::connection($available->first()->getConnectionName())
-            ->table('users_associated_apps')
-            ->where('apps_id', $order->apps_id)
-            ->where('is_deleted', 0)
-            ->whereIn('users_id', $available->pluck('id')->all())
-            ->pluck('users_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-
-        return $available
-            ->filter(fn (Users $mechanic) => in_array($mechanic->getId(), $appMembers, true))
+        return new GetAvailableMechanicsAction($order->app, $excluded)->execute()
             ->filter(fn (Users $mechanic) => $shortlist === [] || in_array($mechanic->getId(), $shortlist, true))
             ->filter(fn (Users $mechanic) => $this->isAuthorizedFor($mechanic, $service))
             ->values();

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\PayWay;
 
+use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\PayWay\DataTransferObject\PayWayResponse;
@@ -16,8 +17,11 @@ use Kanvas\Souk\Payments\Infrastructure\Processors\PayWay\PayWayProcessor;
 use Kanvas\Souk\Payments\Models\Payments;
 use Kanvas\Users\Models\Users;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\Connectors\PayWay\Fakes\FakePayWayClient;
 use Tests\TestCase;
+use Throwable;
 
 class PayWayProcessor3DSTest extends TestCase
 {
@@ -428,7 +432,8 @@ class PayWayProcessor3DSTest extends TestCase
         $this->assertSame('payway_pending_otp', $firstResult->status);
         $this->assertSame(PaymentStatusEnum::PENDING_AUTHORIZATION->value, $payment->status);
 
-        // Second call — FE signals OTP completed with terminal state.
+        $this->queueTrace();
+
         $secondResult = $this->processor->finalizeChallenge($payment, $order, [
             'otp_terminal_status' => 'PAID',
         ]);
@@ -438,65 +443,126 @@ class PayWayProcessor3DSTest extends TestCase
         $this->assertSame(PaymentStatusEnum::PAID->value, $payment->status);
     }
 
-    public function testFinalizeChallengeOtpTerminalPaidFallsBackToTraceWhenTrxInfoMissing(): void
+    public function testOtpResultIsReadFromPayWayAndNotFromTheBrowser(): void
     {
-        $payment = $this->buildPaymentMock(PaymentStatusEnum::PENDING_AUTHORIZATION->value);
-        $payment->metadata = ['data' => ['payway_otp_token_acceso' => 'otp-jwt']];
-        $order = $this->buildOrderMock();
+        $payment = $this->buildPaymentAwaitingOtp();
+        $this->queueTrace();
 
-        // FE listener didn't forward trxInformacion (manual fallback button), so the
-        // processor must reconcile by traceId via /payments/trace/{traceId}.
-        $this->fakeClient->queueResponse('traceTransaction', PayWayResponse::fromArray([
-            'returnCode' => '00',
-            'message' => 'TRANSACCION EXITOSA',
-            'success' => true,
-            'numeroCompra' => 'compra-from-trace',
-            'numeroAutorizacion' => 'auth-from-trace',
-            'numeroPayWay' => 'pw-from-trace',
-            'marcaTarjeta' => 'visa',
-            'terminacionTarjeta' => 'X-1841',
-        ]));
-
-        $result = $this->processor->finalizeChallenge($payment, $order, [
+        $result = $this->processor->finalizeChallenge($payment, $this->buildOrderMock(), [
             'otp_terminal_status' => 'PAID',
+            'trxInformacion' => [
+                'numeroCompra' => '9999',
+                'numeroAutorizacion' => 'FORGED',
+                'numeroUuid' => 'forged-token',
+            ],
         ]);
 
         $this->assertTrue($result->success);
         $this->assertSame('payway_terminal', $result->status);
         $this->assertSame(PaymentStatusEnum::PAID->value, $payment->status);
-
-        // Standard columns now populated from the trace response.
-        $this->assertSame('compra-from-trace', $payment->payment_intent_id);
-        $this->assertSame('auth-from-trace', $payment->authorization_code);
-        $this->assertSame('pw-from-trace', $payment->number);
+        $this->assertSame('1997', $payment->payment_intent_id);
+        $this->assertSame('32110Z', $payment->authorization_code);
+        $this->assertSame('4826758250', $payment->number);
         $this->assertSame('visa', $payment->payment_method_brand);
         $this->assertSame('1841', $payment->payment_method_last_four);
+        $this->assertNull($payment->metadata['data']['payway_numero_uuid'] ?? null);
 
-        // traceTransaction must have been called exactly once with the payment's idempotency_key.
         $traceCalls = $this->fakeClient->getCalls('traceTransaction');
         $this->assertCount(1, $traceCalls);
-        $this->assertSame('aaaabbbb-cccc-4000-8000-ddddeeeeffff', $traceCalls[0]['path'] ?? null);
+        $this->assertSame('aaaabbbb-cccc-4000-8000-ddddeeeeffff', $traceCalls[0]['path']);
     }
 
-    public function testFinalizeChallengeOtpTerminalPaidSkipsTraceWhenTrxInfoForwarded(): void
+    public function testOtpKeepsTheCardTokenOfTheConfirmedTransaction(): void
     {
-        $payment = $this->buildPaymentMock(PaymentStatusEnum::PENDING_AUTHORIZATION->value);
-        $payment->metadata = ['data' => ['payway_otp_token_acceso' => 'otp-jwt']];
-        $order = $this->buildOrderMock();
+        $payment = $this->buildPaymentAwaitingOtp();
+        $this->queueTrace();
 
-        $result = $this->processor->finalizeChallenge($payment, $order, [
+        $this->processor->finalizeChallenge($payment, $this->buildOrderMock(), [
             'otp_terminal_status' => 'PAID',
-            'trxInformacion' => [
-                'numeroCompra' => 'compra-from-fe',
-                'numeroAutorizacion' => 'auth-from-fe',
-                'numeroPayWay' => 'pw-from-fe',
-            ],
+            'trxInformacion' => ['numeroCompra' => 1997, 'numeroUuid' => 'card-token'],
         ]);
 
-        $this->assertTrue($result->success);
-        $this->assertSame('compra-from-fe', $payment->payment_intent_id);
-        $this->assertSame('auth-from-fe', $payment->authorization_code);
-        $this->assertCount(0, $this->fakeClient->getCalls('traceTransaction'));
+        $this->assertSame('card-token', $payment->metadata['data']['payway_numero_uuid'] ?? null);
+    }
+
+    public function testOtpReportedAsFailedIsPaidWhenPayWayApprovedIt(): void
+    {
+        $payment = $this->buildPaymentAwaitingOtp();
+        $this->queueTrace();
+
+        $this->processor->finalizeChallenge($payment, $this->buildOrderMock(), ['otp_terminal_status' => 'FAILED']);
+
+        $this->assertSame(PaymentStatusEnum::PAID->value, $payment->status);
+    }
+
+    public function testOtpReportedAsPaidFailsWhenPayWayDeclinedIt(): void
+    {
+        $payment = $this->buildPaymentAwaitingOtp();
+        $this->queueTrace(['returnCode' => '02', 'message' => 'TRANSACCION DENEGADA', 'numeroAutorizacion' => null]);
+
+        $result = $this->processor->finalizeChallenge(
+            $payment,
+            $this->buildOrderMock(),
+            ['otp_terminal_status' => 'PAID']
+        );
+
+        $this->assertFalse($result->success);
+        $this->assertSame('payway_terminal', $result->status);
+        $this->assertSame(PaymentStatusEnum::FAILED->value, $payment->status);
+    }
+
+    #[DataProvider('unconfirmedTraces')]
+    public function testOtpStaysPendingUntilPayWayConfirmsIt(array|Throwable $trace): void
+    {
+        $payment = $this->buildPaymentAwaitingOtp();
+        $order = $this->buildOrderMock();
+
+        if ($trace instanceof Throwable) {
+            $this->fakeClient->queueResponse('traceTransaction', $trace);
+        } else {
+            $this->queueTrace($trace);
+        }
+
+        $result = $this->processor->finalizeChallenge($payment, $order, ['otp_terminal_status' => 'PAID']);
+
+        $this->assertFalse($result->success);
+        $this->assertSame('payway_pending_confirmation', $result->status);
+        $this->assertSame(PaymentStatusEnum::PENDING_AUTHORIZATION->value, $payment->status);
+
+        $this->queueTrace();
+        $this->processor->finalizeChallenge($payment, $order, ['otp_terminal_status' => 'PAID']);
+
+        $this->assertSame(PaymentStatusEnum::PAID->value, $payment->status);
+    }
+
+    public static function unconfirmedTraces(): array
+    {
+        return [
+            'transaction not found' => [['returnCode' => '14', 'numeroAutorizacion' => null]],
+            'step still open' => [['returnCode' => '01', 'numeroAutorizacion' => null]],
+            'approved without authorization number' => [['numeroAutorizacion' => null]],
+            'payway unreachable' => [['returnCode' => '98', 'numeroAutorizacion' => null]],
+            'client error' => [new RuntimeException('Invalid traceId')],
+        ];
+    }
+
+    public function testOtpResultIsIgnoredBeforePayWayAsksForTheOtp(): void
+    {
+        $payment = $this->buildPaymentMock(PaymentStatusEnum::WAITING_DEVICE_DATA->value);
+        $this->fakeClient->queueResponse('completePayment', PayWayResponse::fromArray([
+            'returnCode' => '02',
+            'message' => 'TRANSACCION DENEGADA',
+        ]));
+
+        $result = $this->processor->finalizeChallenge(
+            $payment,
+            $this->buildOrderMock(),
+            ['otp_terminal_status' => 'PAID']
+        );
+
+        $this->assertFalse($result->success);
+        $this->assertSame(PaymentStatusEnum::FAILED->value, $payment->status);
+        $this->assertCount(1, $this->fakeClient->getCalls('completePayment'));
     }
 
     public function testFinalizeChallengeIdempotentOnAlreadyPaid(): void
@@ -520,6 +586,69 @@ class PayWayProcessor3DSTest extends TestCase
         $this->assertCount(0, $this->fakeClient->getCalls('completePayment'));
     }
 
+    public function testOtpIsNotSettledWhileAnotherCallIsSettlingIt(): void
+    {
+        $payment = $this->buildPaymentAwaitingOtp();
+        $lock = Cache::lock('payment:' . $payment->id . ':finalize', 60);
+        $this->assertTrue($lock->get());
+
+        try {
+            $result = $this->processor->finalizeChallenge(
+                $payment,
+                $this->buildOrderMock(),
+                ['otp_terminal_status' => 'PAID']
+            );
+        } finally {
+            $lock->release();
+        }
+
+        $this->assertSame('payway_pending_confirmation', $result->status);
+        $this->assertCount(0, $this->fakeClient->getCalls('traceTransaction'));
+    }
+
+    public function testOtpAlreadySettledByAnotherCallIsNotSettledAgain(): void
+    {
+        $payment = $this->buildPaymentAwaitingOtp();
+        $payment->shouldReceive('refresh')->once()->andReturnUsing(function () use ($payment) {
+            $payment->status = PaymentStatusEnum::PAID->value;
+
+            return $payment;
+        });
+        $payment->shouldNotReceive('markAsPaid');
+
+        $result = $this->processor->finalizeChallenge(
+            $payment,
+            $this->buildOrderMock(),
+            ['otp_terminal_status' => 'PAID']
+        );
+
+        $this->assertTrue($result->success);
+        $this->assertCount(0, $this->fakeClient->getCalls('traceTransaction'));
+    }
+
+    private function buildPaymentAwaitingOtp(): Payments
+    {
+        $payment = $this->buildPaymentMock(PaymentStatusEnum::PENDING_AUTHORIZATION->value);
+        $payment->metadata = ['data' => ['payway_otp_token_acceso' => 'otp-jwt']];
+
+        return $payment;
+    }
+
+    private function queueTrace(array $overrides = []): void
+    {
+        $this->fakeClient->queueResponse('traceTransaction', PayWayResponse::fromArray([
+            'returnCode' => '00',
+            'message' => 'TRANSACCION EXITOSA',
+            'success' => true,
+            'numeroCompra' => 1997,
+            'numeroAutorizacion' => '32110Z',
+            'numeroPayWay' => '4826758250',
+            'marcaTarjeta' => 'VISA',
+            'terminacionTarjeta' => 'X-1841',
+            ...$overrides,
+        ]));
+    }
+
     private function buildPaymentMock(
         string $initialStatus,
         ?PaymentMethods $paymentMethod = null,
@@ -531,6 +660,7 @@ class PayWayProcessor3DSTest extends TestCase
         $payment->idempotency_key = 'aaaabbbb-cccc-4000-8000-ddddeeeeffff';
         $payment->status = $initialStatus;
         $payment->metadata = [];
+        $payment->shouldReceive('refresh')->andReturnSelf()->byDefault();
 
         $payment->shouldReceive('getAttribute')
             ->with('user')

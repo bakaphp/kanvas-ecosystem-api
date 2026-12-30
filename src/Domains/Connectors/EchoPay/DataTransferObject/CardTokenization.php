@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\EchoPay\DataTransferObject;
 
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\EchoPay\Enums\ConfigurationEnum;
+use Kanvas\Connectors\EchoPay\Enums\DominicanProvinceEnum;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\Data;
 
@@ -38,7 +39,10 @@ class CardTokenization extends Data
                 address1: $request['address'] ?? '',
                 phone: $request['phone'] ?? '',
                 postalCode: $request['zip_code'] ?? '',
-                administrativeArea: $request['state'] ?? '',
+                administrativeArea: DominicanProvinceEnum::billingStateFor(
+                    $request['state'] ?? null,
+                    $request['country'] ?? null
+                ),
             ),
             merchant: MerchantDetail::from(
                 [

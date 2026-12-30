@@ -67,7 +67,8 @@ trait AnnouncesPlanOutcome
         Plan $plan,
         string $body,
         string $verb,
-        bool $mention = true
+        bool $mention = true,
+        string $card = ''
     ): ?Message {
         $origin = $plan->originChannel;
 
@@ -109,7 +110,12 @@ trait AnnouncesPlanOutcome
             ], static fn (mixed $value): bool => $value !== null),
         )->execute();
 
-        $this->deliverToTheConversation($plan, $content, $posted);
+        $this->deliverToTheConversation(
+            $plan,
+            $content,
+            $posted,
+            $card
+        );
 
         return $posted;
     }
@@ -126,8 +132,15 @@ trait AnnouncesPlanOutcome
      * addressed by. Best-effort throughout — a plan that finished must not be un-finished by a
      * delivery failure.
      */
-    protected function deliverToTheConversation(Plan $plan, string $content, ?Message $posted): void
-    {
+    protected function deliverToTheConversation(
+        Plan $plan,
+        string $content,
+        ?Message $posted,
+        string $card = ''
+    ): void {
+        // The card is a block only the in-app chat draws; a channel row or a connector would show its JSON.
+        $inChat = $card !== '' ? $content . "\n\n" . $card : $content;
+
         $agent = $plan->createdByAgent;
         $session = $plan->originSession;
 
@@ -141,7 +154,7 @@ trait AnnouncesPlanOutcome
                 companiesId: (int) $plan->companies_id,
                 sessionId: (string) $session->uuid,
                 agentClass: (string) ($agent->type?->handler ?? $agent::class),
-                content: $content,
+                content: $inChat,
                 agentId: $agent->getId(),
                 // A personal chat is its user's. A shared channel's transcript belongs to whoever the
                 // conversation was opened for, so it is found by session and agent, not by the asker.
@@ -156,7 +169,7 @@ trait AnnouncesPlanOutcome
                 $agent,
                 (string) $session->uuid,
                 '',
-                $content,
+                $inChat,
                 $posted,
             );
         } catch (Throwable $e) {

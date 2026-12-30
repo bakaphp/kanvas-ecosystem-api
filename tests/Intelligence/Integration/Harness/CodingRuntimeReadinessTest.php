@@ -214,12 +214,14 @@ class CodingRuntimeReadinessTest extends TestCase
      */
     private function hostProblems(array $responses): array
     {
+        $app = $this->settingsHolder(Apps::class, [ConfigurationEnum::IMAGE->value => 'kanvas/opencode:2.0.16']);
         $machine = new AgentMachine();
         $machine->name = 'box';
+        $machine->setRelation('app', $app);
 
         return new CodingRuntimeReadinessService()->hostProblems(
             $machine,
-            $this->settingsHolder(Apps::class, [ConfigurationEnum::IMAGE->value => 'kanvas/opencode:2.0.16']),
+            $app,
             new FakeCodingSshClient($responses)
         );
     }

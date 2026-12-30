@@ -7,6 +7,7 @@ use Kanvas\Connectors\Google\Enums\ConfigurationEnum as GoogleConfigurationEnum;
 use Kanvas\Connectors\Mailgun\Handlers\MailgunHandler;
 use Kanvas\Connectors\Meta\Handlers\MetaWhatsAppHandler;
 use Kanvas\Connectors\RespondIO\Handlers\RespondIOHandler;
+use Kanvas\Connectors\SalesAssist\Services\VehicleEmailBlocks;
 use Kanvas\Connectors\Telnyx\Handlers\TelnyxHandler;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
 use Kanvas\Connectors\WaSender\Handlers\WaSenderHandler;
@@ -77,6 +78,12 @@ return [
             'requires_company_setting' => GoogleConfigurationEnum::GOOGLE_CALENDAR_CONFIG->value,
         ],
     ],
+
+    /*
+     * What fills the placeholders a lead's email may hold (`LeadEmailBlocks`). Named here because it
+     * belongs to a connector, and Guild never imports one.
+     */
+    'lead_email_blocks' => VehicleEmailBlocks::class,
 
     /*
      * Minutes a delivery may sit in `sending` before it is treated as a lost outcome and looked up.

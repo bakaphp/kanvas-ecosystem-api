@@ -406,7 +406,7 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@resolveDifference"
         )
-    "keys left out: every open difference an answer can settle, or with price every open price difference. On a PO from the intake a line with no product is never settled this way."
+    "keys left out: every open difference an answer can settle, or with price every open price difference. On a PO from the intake a line with no product is never settled this way, and a stock shortage or a file_reading check only when its key is named."
     resolveScribeSalesOrderDifferences(
         id: ID!
         keys: [String!]
