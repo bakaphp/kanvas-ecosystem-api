@@ -88,6 +88,8 @@ class MapVehicleToProductAction
         protected array $vehicle,
         protected int $warehouseId,
         protected array $channelIds,
+        protected bool $allowWithoutPhotos = false,
+        protected bool $allowWithoutPrice = false,
     ) {
     }
 
@@ -105,9 +107,9 @@ class MapVehicleToProductAction
             ! Vin::isValid($this->vin()) => 'invalid VIN',
             $make === null || is_numeric($make) => 'no make',
             $this->text('model') === null => 'no model',
-            $price === null || $price <= 0 => 'no publisher price',
+            ! $this->allowWithoutPrice && ($price === null || $price <= 0) => 'no publisher price',
             $impossiblePrice => 'impossible price',
-            empty($this->vehicle['photos']) => 'no photos',
+            ! $this->allowWithoutPhotos && empty($this->vehicle['photos']) => 'no photos',
             default => null,
         };
     }

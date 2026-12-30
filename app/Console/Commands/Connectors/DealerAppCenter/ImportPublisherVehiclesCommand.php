@@ -69,6 +69,14 @@ class ImportPublisherVehiclesCommand extends Command
             mediaUrl: $mediaUrl,
             publisherId: (int) $this->option('publisher'),
             allInventory: (bool) $this->option('all-inventory'),
+            withoutPhotosRooftopIds: $this->rooftopsWithSetting(
+                $companyIdsByRooftop,
+                ConfigurationEnum::LIST_VEHICLES_WITHOUT_PHOTOS
+            ),
+            withoutPriceRooftopIds: $this->rooftopsWithSetting(
+                $companyIdsByRooftop,
+                ConfigurationEnum::LIST_VEHICLES_WITHOUT_PRICE
+            ),
         )->vehicles();
         $feed = PublisherVehicleFeedService::keepLatestPerVin($vehicles);
         $byRooftop = $feed->groupBy('rooftop_id');
@@ -148,6 +156,25 @@ class ImportPublisherVehiclesCommand extends Command
             });
 
         return $map;
+    }
+
+    /**
+     * @param array<int, list<int>> $companyIdsByRooftop
+     *
+     * @return list<int>
+     */
+    protected function rooftopsWithSetting(array $companyIdsByRooftop, ConfigurationEnum $setting): array
+    {
+        $companies = Companies::query()
+            ->whereIn('id', array_merge(...array_values($companyIdsByRooftop)))
+            ->get()
+            ->filter(fn (Companies $company) => $company->getBool($setting->value))
+            ->modelKeys();
+
+        return array_keys(array_filter(
+            $companyIdsByRooftop,
+            fn (array $companyIds) => array_intersect($companyIds, $companies) !== []
+        ));
     }
 
     /**

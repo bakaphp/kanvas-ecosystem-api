@@ -79,21 +79,40 @@ final class PublisherVehicleFeedSelectionTest extends TestCaseUnit
         $this->assertSame(['NEW-ON-FEED', 'NEW-TOO-OLD', 'USED-LOW-MILES'], $this->selected(allInventory: true));
     }
 
+    public function testARooftopCanListVehiclesWithoutARealPhotoOrWithoutAPrice(): void
+    {
+        $always = ['NEW-ON-FEED', 'NEW-TOO-OLD', 'USED-LOW-MILES'];
+
+        $this->assertSame(
+            [...$always, 'STOCK-PHOTO-ONLY', 'RETAKE-PHOTO-ONLY'],
+            $this->selected(allInventory: true, withoutPhotos: [1])
+        );
+        $this->assertSame([...$always, 'NO-PRICE'], $this->selected(allInventory: true, withoutPrice: [1]));
+        $this->assertSame(
+            $always,
+            $this->selected(
+                allInventory: true,
+                withoutPhotos: [2],
+                withoutPrice: [2]
+            )
+        );
+    }
+
     /**
+     * @param list<int> $withoutPhotos rooftop ids
+     * @param list<int> $withoutPrice rooftop ids
+     *
      * @return list<string>
      */
-    private function selected(bool $allInventory): array
+    private function selected(bool $allInventory, array $withoutPhotos = [], array $withoutPrice = []): array
     {
-        $service = new class ($this->db, $allInventory) extends PublisherVehicleFeedService {
-            public function __construct(Connection $db, bool $allInventory)
-            {
-                parent::__construct(
-                    db: $db,
-                    mediaUrl: 'https://media.example.test',
-                    allInventory: $allInventory,
-                );
-            }
-
+        $service = new class (
+            db: $this->db,
+            mediaUrl: 'https://media.example.test',
+            allInventory: $allInventory,
+            withoutPhotosRooftopIds: $withoutPhotos,
+            withoutPriceRooftopIds: $withoutPrice,
+        ) extends PublisherVehicleFeedService {
             public function stockNumbers(): array
             {
                 return $this->eligibleVehiclesQuery()->orderBy('v.id')->pluck('v.stock_number')->all();

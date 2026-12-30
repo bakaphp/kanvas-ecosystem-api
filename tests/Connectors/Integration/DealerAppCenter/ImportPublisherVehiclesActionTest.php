@@ -8,6 +8,7 @@ use Baka\Search\SearchEngineResolver;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\DealerAppCenter\Actions\ImportPublisherVehiclesAction;
+use Kanvas\Connectors\DealerAppCenter\Enums\ConfigurationEnum;
 use Kanvas\Connectors\DealerAppCenter\Support\Vin;
 use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Importer\Enums\ProductImportRunStatusEnum;
@@ -163,6 +164,42 @@ final class ImportPublisherVehiclesActionTest extends TestCase
         $this->assertSame($photos, collect($records[0]['files'])->pluck('url')->all());
         $this->assertSame(3, $records[0]['weight']);
         $this->assertSame(3, $records[1]['weight']);
+    }
+
+    public function testACompanyCanListVehiclesWithoutPhotosOrPrice(): void
+    {
+        [$channel] = $this->publishVariantsInANewChannel(0);
+        $noPhotos = [...$this->vehicle($this->vin()), 'photos' => []];
+        $noPrice = [...$this->vehicle($this->vin()), 'publisher_price' => null];
+        $company = auth()->user()->getCurrentCompany();
+        $settings = [
+            ConfigurationEnum::LIST_VEHICLES_WITHOUT_PHOTOS->value,
+            ConfigurationEnum::LIST_VEHICLES_WITHOUT_PRICE->value,
+        ];
+
+        $byDefault = $this->import($channel, [$noPhotos, $noPrice]);
+        array_walk($settings, fn (string $setting) => $company->set($setting, 1));
+
+        try {
+            $allowed = $this->import($channel, [$noPhotos, $noPrice]);
+        } finally {
+            array_walk($settings, fn (string $setting) => $company->del($setting));
+        }
+
+        $this->assertSame(0, $byDefault['imported']);
+        $this->assertSame(['no photos', 'no publisher price'], array_keys($byDefault['skipped']));
+        $this->assertSame(2, $allowed['imported']);
+        $this->assertSame([], $allowed['failed']);
+
+        $priceless = Variants::where('sku', $noPrice['vin'])->fromApp(app(Apps::class))->firstOrFail();
+        $this->assertSame(1, $this->publishedIn($channel, $priceless));
+        $this->assertSame(
+            0.0,
+            (float) $priceless->variantChannels()->where('channels_id', $channel->getId())->value('price')
+        );
+        $photoless = Variants::where('sku', $noPhotos['vin'])->fromApp(app(Apps::class))->firstOrFail();
+        $this->assertSame(1, $this->publishedIn($channel, $photoless));
+        $this->assertSame(0.0, (float) $photoless->product->weight);
     }
 
     public function testASkippedVehicleIsReportedAndNotImported(): void
