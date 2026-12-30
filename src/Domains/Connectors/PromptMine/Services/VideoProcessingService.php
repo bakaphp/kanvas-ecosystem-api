@@ -279,9 +279,17 @@ class VideoProcessingService
 
             $fileSystemRecord = $this->uploadVideo($tempFile);
             $this->finalizeProcessing($fileSystemRecord, $videoUrl, $params, $requestId);
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             report($e);
-            $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
+
+            if (! $this->isPublished()) {
+                $this->withholdVideo(
+                    status: 'FAILED',
+                    reason: 'The video could not be published',
+                    notice: 'We could not publish your video, please try again.',
+                    params: $params,
+                );
+            }
         } finally {
             if ($tempFile !== null) {
                 @unlink($tempFile);
@@ -296,44 +304,66 @@ class VideoProcessingService
         return is_string($prompt) ? $prompt : null;
     }
 
+    /**
+     * Read from the database: a step after publishing can fail, and that video is already out and paid for.
+     */
+    private function isPublished(): bool
+    {
+        return ($this->entity->fresh()?->message['video_processing_status'] ?? null) === 'COMPLETED';
+    }
+
     protected function rejectVideo(VideoReview $review, array $params): void
     {
-        $isBlocked = $review->verdict->isBlocked();
-        $reason = match (true) {
-            ! $isBlocked => 'Content moderation is unavailable, the video was not published',
-            $review->category === VideoReviewCategoryEnum::SEXUAL => 'Video flagged as NSFW by content moderation',
-            default => "Video rejected by content moderation: {$review->category->value}",
-        };
-        $moderationFields = $isBlocked
+        if (! $review->verdict->isBlocked()) {
+            $this->withholdVideo(
+                status: 'FAILED',
+                reason: 'Content moderation is unavailable, the video was not published',
+                notice: 'We could not publish your video, please try again.',
+                params: $params,
+            );
+
+            return;
+        }
+
+        $this->withholdVideo(
+            status: 'BLOCKED',
+            reason: $review->category === VideoReviewCategoryEnum::SEXUAL
+                ? 'Video flagged as NSFW by content moderation'
+                : "Video rejected by content moderation: {$review->category->value}",
+            notice: 'Your video did not pass our content review and was not published.',
+            params: $params,
+        );
+    }
+
+    private function withholdVideo(string $status, string $reason, string $notice, array $params): void
+    {
+        $isBlocked = $status === 'BLOCKED';
+        $fields = $isBlocked
             ? ['nsfw_flag' => true, 'nsfw_reason' => $reason]
             : ['error' => true, 'error_reason' => $reason];
 
         $this->entity->message = [
             ...$this->entity->message,
-            ...$moderationFields,
-            'video_processing_status' => $isBlocked ? 'BLOCKED' : 'FAILED',
+            ...$fields,
+            'video_processing_status' => $status,
             'video_error' => $reason,
         ];
         $this->entity->is_public = 0;
-
-        if (! $isBlocked) {
-            new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
-        }
-
         $this->entity->save();
 
         $chatResponse = $this->entity->children()->first();
         if ($chatResponse instanceof Message) {
-            $chatResponse->message = [...$chatResponse->message, ...$moderationFields];
+            $chatResponse->message = [...$chatResponse->message, ...$fields];
             $chatResponse->save();
         }
 
+        // Last step that can throw: the callers refund on an exception, so an earlier refund would be paid twice.
+        if (! $isBlocked) {
+            new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
+        }
+
         try {
-            $this->failedNotification([
-                'error' => $isBlocked
-                    ? 'Your video did not pass our content review and was not published.'
-                    : 'We could not publish your video, please try again.',
-            ], $params);
+            $this->failedNotification(['error' => $notice], $params);
         } catch (Throwable $e) {
             report($e);
         }
@@ -510,50 +540,28 @@ PROMPT,
         }
     }
 
-    private function generateThumbnailFromVideo(string $videoUrl): ?Filesystem
+    private function generateThumbnailFromVideo(string $videoUrl): Filesystem
     {
-        // Download the video file
-        $videoContent = SafeUrlFetcher::fetch($videoUrl);
+        $tempFile = $this->downloadVideo($videoUrl);
+        $thumbnailTempFile = tempnam(sys_get_temp_dir(), 'thumbnail_') . '.png';
 
-        // Create a temporary file
-        $tempFile = tempnam(sys_get_temp_dir(), 'video_');
-        file_put_contents($tempFile, $videoContent);
-
-        //Create thumbnail from video using FFMpeg
         try {
-            $ffmpeg = FFMpeg::create();
-            $video = $ffmpeg->open($tempFile);
-            $frame = $video->frame(TimeCode::fromSeconds(self::THUMBNAIL_FRAME_SECONDS));
-            $thumbnailFileName = 'thumbnail_' . uniqid() . '.png';
-            $thumbnailTempFile = tempnam(sys_get_temp_dir(), 'thumbnail_') . '.png';
-            $frame->save($thumbnailTempFile);
+            // ffmpeg writes an empty picture, with no error, for a second at or past the end of the video.
+            $second = min(self::THUMBNAIL_FRAME_SECONDS, VideoFrameService::duration($tempFile) / 2);
+            FFMpeg::create()->open($tempFile)->frame(TimeCode::fromSeconds($second))->save($thumbnailTempFile);
 
-            // Get the file's mime type
-            $finfo = new finfo(FILEINFO_MIME_TYPE);
-            $thumbnailMimeType = $finfo->file($thumbnailTempFile);
-
-            // Create an UploadedFile instance for the thumbnail
             $uploadedThumbnail = new UploadedFile(
                 $thumbnailTempFile,
-                $thumbnailFileName,
-                $thumbnailMimeType,
+                'thumbnail_' . uniqid() . '.png',
+                new finfo(FILEINFO_MIME_TYPE)->file($thumbnailTempFile),
                 null,
                 true
             );
 
-            $filesystem = new FilesystemServices($this->entity->app);
-            $fileSystemRecord = $filesystem->upload($uploadedThumbnail, $this->entity->user);
-
-            // Clean up temporary file
+            return new FilesystemServices($this->entity->app)->upload($uploadedThumbnail, $this->entity->user);
+        } finally {
             @unlink($tempFile);
             @unlink($thumbnailTempFile);
-
-            return $fileSystemRecord;
-        } catch (Exception $e) {
-            // Handle the exception
-            report($e->getMessage());
-
-            return null;
         }
     }
 

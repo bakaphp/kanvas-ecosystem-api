@@ -109,15 +109,7 @@ final class VideoProcessingModerationTest extends TestCase
 
     public function testAVideoTheAgentApprovesIsPublishedAndItsOwnerNotified(): void
     {
-        Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
-        VideoReviewAgent::fake([$this->agentAnswer('approve', 'none')]);
-        config(['filesystems.disks.s3' => [
-            ...config('filesystems.disks.s3'),
-            'key' => 'test', 'secret' => 'test', 'region' => 'us-east-1', 'bucket' => 'test',
-        ]]);
-        Storage::fake('s3');
-        $this->ensureMessageTypes(['memo', 'prompt']);
-        [$prompt] = $this->videoPromptWithResponse(['title' => 'A giraffe in the city']);
+        $prompt = $this->approvedVideoPrompt();
 
         $this->completeVideo($prompt);
 
@@ -128,6 +120,72 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertSame('allowed', $prompt->get(CustomFieldEnum::VIDEO_REVIEW->value)['verdict']);
         // The job carries no templates, which used to crash the "video is ready" notification.
         Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
+    }
+
+    public function testAVideoShorterThanTheThumbnailSecondIsPublishedWithAThumbnail(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        $path = $this->makeVideo(seconds: 4);
+        $video = (string) file_get_contents($path);
+        @unlink($path);
+        SafeUrlFetcher::fake(fn (string $url): string => $video);
+
+        $this->completeVideo($prompt);
+
+        $prompt->refresh();
+        $this->assertSame('COMPLETED', $prompt->message['video_processing_status'], json_encode($prompt->message));
+        $thumbnails = array_filter(Storage::disk('s3')->allFiles(), fn (string $file): bool => str_ends_with($file, '.png'));
+        $this->assertCount(1, $thumbnails);
+        $this->assertNotFalse(getimagesizefromstring(Storage::disk('s3')->get(reset($thumbnails))));
+    }
+
+    public function testAnApprovedVideoThatCannotBePublishedIsRefunded(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        $path = $this->makeVideo(seconds: 8);
+        $downloads = [(string) file_get_contents($path)];
+        @unlink($path);
+        SafeUrlFetcher::fake(function (string $url) use (&$downloads): string {
+            return array_shift($downloads) ?? throw new RuntimeException('The storage is down');
+        });
+
+        $this->completeVideo($prompt);
+
+        $prompt->refresh();
+        $this->assertSame('FAILED', $prompt->message['video_processing_status']);
+        $this->assertSame(0, (int) $prompt->is_public);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+        Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
+    }
+
+    public function testAVideoThatIsAlreadyPublishedIsNotRefundedWhenALaterStepFails(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->update(['verb' => 'prompt-renamed']);
+
+        $this->completeVideo($prompt);
+
+        $prompt->refresh();
+        $this->assertSame('COMPLETED', $prompt->message['video_processing_status']);
+        $this->assertSame(1, (int) $prompt->is_public);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 1]], auth()->user()->fresh()->get('order_credits'));
+    }
+
+    private function approvedVideoPrompt(): Message
+    {
+        Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
+        VideoReviewAgent::fake([$this->agentAnswer('approve', 'none')]);
+        config(['filesystems.disks.s3' => [
+            ...config('filesystems.disks.s3'),
+            'key' => 'test', 'secret' => 'test', 'region' => 'us-east-1', 'bucket' => 'test',
+        ]]);
+        Storage::fake('s3');
+        $this->ensureMessageTypes(['memo', 'prompt']);
+        [$prompt] = $this->videoPromptWithResponse(['title' => 'A giraffe in the city']);
+
+        return $prompt;
     }
 
     /**
