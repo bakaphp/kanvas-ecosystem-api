@@ -9,7 +9,15 @@ type Lead {
     owner: User @belongsTo(relation: "owner")
     organization: Organization @belongsTo(relation: "organization")
     receiver: LeadReceiver @belongsTo(relation: "receiver")
-    status: LeadStatus @belongsTo(relation: "status")
+    status: LeadStatus
+        @belongsTo(
+            relation: "status"
+            scopes: [
+                "fromPublicOrCurrentApp"
+                "fromCompanyAndGlobal"
+                "notDeleted"
+            ]
+        )
     type: LeadType @belongsTo(relation: "type")
     source: LeadSource @belongsTo(relation: "source")
     subSource: LeadSubSource @belongsTo(relation: "subSource")

@@ -12,7 +12,15 @@ type Deal {
     organization: Organization @belongsTo(relation: "organization")
     pipeline: LeadPipeline @belongsTo(relation: "pipeline")
     stage: LeadPipelineStage @belongsTo(relation: "pipelineStage")
-    status: LeadStatus @belongsTo(relation: "leadStatus")
+    status: LeadStatus
+        @belongsTo(
+            relation: "leadStatus"
+            scopes: [
+                "fromPublicOrCurrentApp"
+                "fromCompanyAndGlobal"
+                "notDeleted"
+            ]
+        )
     channels: [SocialChannel]! @hasMany(relation: "socialChannels")
     notes: SocialChannel @hasOne(relation: "notes")
     ai_session: [AIAgentSession!]!

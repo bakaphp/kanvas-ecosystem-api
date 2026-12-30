@@ -3,6 +3,11 @@
 namespace Tests\GraphQL\Guild;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Deals\Models\Deal;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadStatus;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 class LeadStatusTest extends TestCase
@@ -10,6 +15,97 @@ class LeadStatusTest extends TestCase
     use DatabaseTransactions;
 
     protected $connectionsToTransact = [null, 'crm'];
+
+    private function statusIds(): array
+    {
+        $companyId = auth()->user()->getCurrentCompany()->getId();
+        $own = LeadStatus::create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $companyId,
+            'name' => fake()->uuid(),
+            'is_default' => 0,
+        ]);
+        $foreign = $own->replicate();
+        $foreign->companies_id = $companyId + 1;
+        $foreign->saveQuietly();
+
+        return [$own->getId(), $foreign->getId(), LeadStatus::getDefault()->getId()];
+    }
+
+    public function testDealStatusVisibility(): void
+    {
+        [$own, $foreign, $global] = $this->statusIds();
+        $create = 'mutation ($input: DealInput!) { createDeal(input: $input) { id status { id color } } }';
+        $update = 'mutation ($id: ID!, $input: UpdateDealInput!) {
+            updateDeal(id: $id, input: $input) { status { id color } }
+        }';
+        $input = ['title' => fake()->uuid(), 'status_id' => $foreign];
+        $this->assertNotEmpty($this->graphQL($create, compact('input'))->json('errors'));
+        $input['status_id'] = $own;
+        $id = $this->graphQL($create, compact('input'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.createDeal.status.id', (string) $own)->json('data.createDeal.id');
+
+        $input['status_id'] = $foreign;
+        $this->assertNotEmpty($this->graphQL($update, compact('id', 'input'))->json('errors'));
+        $this->assertDatabaseHas('deals', ['id' => $id, 'status_id' => $own], 'crm');
+        $input['status_id'] = $global;
+        $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.updateDeal.status.id', (string) $global);
+
+        Deal::whereKey($id)->update(['status_id' => $foreign]);
+        $this->graphQL('query ($id: ID!) { deal(id: $id) { id status { name is_open color } } }', compact('id'))
+            ->assertGraphQLErrorFree()->assertJsonPath('data.deal.id', $id)->assertJsonPath('data.deal.status', null);
+    }
+
+    public function testLeadStatusVisibility(): void
+    {
+        [$own, $foreign, $global] = $this->statusIds();
+        $create = 'mutation ($input: LeadInput!) {
+            createLead(input: $input) { id people { id } status { id color } }
+        }';
+        $update = 'mutation ($id: ID!, $input: LeadUpdateInput!) {
+            updateLead(id: $id, input: $input) { status { id color } }
+        }';
+        $input = [
+            'title' => fake()->uuid(),
+            'branch_id' => auth()->user()->getCurrentBranch()->getId(),
+            'pipeline_stage_id' => 0,
+            'people' => ['firstname' => fake()->word(), 'lastname' => fake()->word(), 'contacts' => []],
+            'status_id' => $foreign,
+        ];
+        $this->assertNotEmpty($this->graphQL($create, compact('input'))->json('errors'));
+        $input['status_id'] = $own;
+        $lead = $this->graphQL($create, compact('input'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.createLead.status.id', (string) $own)->json('data.createLead');
+
+        $id = $lead['id'];
+        $input = ['people_id' => $lead['people']['id'], 'status_id' => $foreign];
+        $this->assertNotEmpty($this->graphQL($update, compact('id', 'input'))->json('errors'));
+        $this->assertDatabaseHas('leads', ['id' => $id, 'leads_status_id' => $own], 'crm');
+        $input['status_id'] = $global;
+        $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.updateLead.status.id', (string) $global);
+
+        Lead::whereKey($id)->update(['leads_status_id' => $foreign]);
+        $this->graphQL('query ($id: Mixed!) {
+            leads(where: {column: ID, operator: EQ, value: $id}) { data { id status { name is_open color } } }
+        }', compact('id'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.leads.data.0.id', $id)->assertJsonPath('data.leads.data.0.status', null);
+    }
+
+    #[Group('serial')]
+    public function testColorMigrationRecoversMissingDefaultsWithoutReplacingSavedColors(): void
+    {
+        $globals = LeadStatus::where('apps_id', 0)->where('companies_id', 0);
+        (clone $globals)->where('name', 'Active')->update(['color' => null]);
+        (clone $globals)->where('name', 'Inactive')->update(['color' => '#123456']);
+        $migration = require database_path('migrations/Guild/2026_12_22_100000_add_color_to_leads_status.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertSame('#22C55E', (clone $globals)->where('name', 'Active')->value('color'));
+        $this->assertSame('#123456', $globals->where('name', 'Inactive')->value('color'));
+    }
 
     public function testCreateLeadStatus(): void
     {

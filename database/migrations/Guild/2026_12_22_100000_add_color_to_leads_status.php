@@ -15,20 +15,24 @@ use Illuminate\Support\Facades\Schema;
 return new class () extends Migration {
     public function up(): void
     {
-        Schema::connection('crm')->table('leads_status', function (Blueprint $table) {
-            $table->string('color', 7)->nullable()->after('is_open');
-        });
+        if (! Schema::connection('crm')->hasColumn('leads_status', 'color')) {
+            Schema::connection('crm')->table('leads_status', function (Blueprint $table) {
+                $table->string('color', 7)->nullable()->after('is_open');
+            });
+        }
 
         DB::connection('crm')->table('leads_status')
             ->where('apps_id', 0)
             ->where('companies_id', 0)
             ->where(DB::raw('LOWER(name)'), 'active')
+            ->whereNull('color')
             ->update(['color' => '#22C55E']);
 
         DB::connection('crm')->table('leads_status')
             ->where('apps_id', 0)
             ->where('companies_id', 0)
             ->where(DB::raw('LOWER(name)'), 'inactive')
+            ->whereNull('color')
             ->update(['color' => '#9CA3AF']);
     }
 
