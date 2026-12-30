@@ -182,7 +182,7 @@ final readonly class RequestSignalTriageAction
             $message = new RequestAgentApprovalAction(
                 channel: $channel,
                 author: $author,
-                content: $this->prompt($review),
+                content: $this->prompt($review, $author->getAppProfile($receiver->app)->displayname),
                 kind: Handler::KIND,
                 handler: Handler::class,
                 context: $review->projection(),
@@ -221,13 +221,14 @@ final readonly class RequestSignalTriageAction
         return $message;
     }
 
-    private function prompt(SignalReview $review): string
+    private function prompt(SignalReview $review, string $handle): string
     {
-        $lines = ['Reply with a destination, creation request or dismissal reason per topic: ' . $review->signal()->title];
+        $lines = ["Reply and mention @{$handle} with a destination, creation request or dismissal reason per topic: "
+            . $review->signal()->title];
         foreach ($review->items as $item) {
             $type = $item->suggested_project_id ? 'project' : $item->record_type;
             $proposal = $type ? "{$type}: {$item->suggested_name}" : 'no match';
-            $lines[] = sprintf('Topic %d: %s → %s', $item->segment_index ?: 1, $item->title, $proposal);
+            $lines[] = sprintf("Topic %d: %s → %s\n%s", $item->segment_index ?: 1, $item->title, $proposal, $item->excerpt());
         }
 
         return implode("\n\n", $lines);
@@ -255,19 +256,30 @@ final readonly class RequestSignalTriageAction
         }
 
         $delay = self::DELAYS[$review->attempt_count] ?? null;
+        $previousAttempt = $review->getOriginal('attempt_count');
         $review->state = $delay === null ? 'escalation_failed' : 'escalation_pending';
         $review->next_retry_at = $delay === null ? null : now()->addMinutes($delay);
-        // Queued before the save: a failed push then leaves the old attempt count, so replaying this
-        // attempt queues the next one instead of returning as stale.
+        $review->saveOrFail();
         if ($delay !== null) {
-            RetrySignalTriageJob::dispatch(
+            $job = new RetrySignalTriageJob(
                 $review->apps_id,
                 $review->companies_id,
                 $review->getId(),
                 $review->attempt_count + 1,
             )->delay($review->next_retry_at);
+            $review->getConnection()->afterCommit(static function () use ($job, $review, $previousAttempt): void {
+                try {
+                    dispatch($job);
+                } catch (Throwable $e) {
+                    // Make the original attempt replayable if the queue rejected the next one.
+                    SignalReview::query()->whereKey($review->getId())->where('state', 'escalation_pending')
+                        ->where('attempt_count', $job->attempt - 1)
+                        ->update(['attempt_count' => $previousAttempt, 'next_retry_at' => null]);
+
+                    throw $e;
+                }
+            });
         }
-        $review->saveOrFail();
         $events->execute(
             $review->state,
             $review->signal(),

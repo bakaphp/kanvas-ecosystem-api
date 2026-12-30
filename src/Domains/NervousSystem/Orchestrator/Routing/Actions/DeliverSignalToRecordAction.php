@@ -43,7 +43,7 @@ use Throwable;
  * organization. So the same note is also written on the record's account, and the agent is told to
  * save its summary there too.
  *
- * Missing agents and failed writes leave the signal with the caller for review.
+ * The note is the delivery even when the company has no agent.
  */
 class DeliverSignalToRecordAction
 {
@@ -62,7 +62,7 @@ class DeliverSignalToRecordAction
         }
     }
 
-    public function execute(): SignalDeliveryResult
+    public function execute(bool $wakeAgent = true): SignalDeliveryResult
     {
         /** @var Deal|Lead|Organization|People $record */
         $record = $this->target->record;
@@ -85,13 +85,6 @@ class DeliverSignalToRecordAction
         $role = MeetingAgentEnum::forTarget($this->target->type);
 
         $agent = new MeetingAgentLocatorService()->resolve($role, $record->app, $record->company);
-        if ($agent === null || $agent->user === null) {
-            return new SignalDeliveryResult(
-                SignalDeliveryStatusEnum::NO_AGENT,
-                sprintf('No %s agent in this company; nothing was done.', $this->target->type->value)
-            );
-        }
-
         $note = $this->recordOnce($this->target);
 
         if ($note === null) {
@@ -111,6 +104,14 @@ class DeliverSignalToRecordAction
                 SignalDeliveryStatusEnum::DUPLICATE,
                 sprintf('Already delivered to %s.%s', $this->target->key(), $alsoOnAccount),
                 $agent
+            );
+        }
+
+        if (! $wakeAgent || ! $agent?->user) {
+            return new SignalDeliveryResult(
+                SignalDeliveryStatusEnum::SAVED,
+                'Saved as an internal note.',
+                messageId: $note->getId(),
             );
         }
 

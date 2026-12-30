@@ -44,6 +44,8 @@ return new class () extends Migration {
             $table->longText('content');
             $table->string('ingest_type');
             $table->unsignedBigInteger('suggested_project_id')->nullable();
+            $table->text('suggested_name')->nullable();
+            $table->text('dismissal_reason')->nullable();
             $table->string('record_type')->nullable();
             $table->unsignedBigInteger('record_id')->nullable();
             $table->string('reason_code');

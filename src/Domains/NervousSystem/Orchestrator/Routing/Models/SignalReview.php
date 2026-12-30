@@ -94,13 +94,14 @@ class SignalReview extends BaseModel
 
     public function projection(): array
     {
-        $items = $this->items()->get(['external_id', 'status', 'suggested_project_id']);
+        $items = $this->items()->get(['external_id', 'status', 'suggested_project_id', 'content']);
 
         return [
             'version' => 2,
             'parent_external_id' => $this->parent_external_id,
             'items' => $items->map(static fn (SignalReviewItem $item): array => [
                 'external_id' => $item->external_id,
+                'excerpt' => $item->excerpt(),
                 'status' => $item->status->value,
                 'suggested_project_id' => $item->suggested_project_id,
             ])->all(),

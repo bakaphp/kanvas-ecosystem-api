@@ -22,7 +22,7 @@ class SegmentSignalAction
 {
     // Below this a signal is treated as single-topic — not worth an LLM segmentation call.
     private const int MIN_SEGMENTABLE_LENGTH = 1500;
-    private const int CONTENT_CHAR_CAP = 12000;
+    public const int CONTENT_CHAR_CAP = 12000;
     private const int MAX_SEGMENTS = 6;
 
     public function __construct(
@@ -49,7 +49,10 @@ class SegmentSignalAction
         $topics = [];
         foreach (mb_str_split($this->signal->content, self::CONTENT_CHAR_CAP) as $chunk) {
             foreach ($this->split($chunk) as $part) {
-                $topics[trim($part->title)][] = $part->content;
+                $key = trim(preg_replace('/[\p{P}\s]+/u', ' ', mb_strtolower($part->title)) ?? '');
+                $key = $key !== '' ? $key : $part->title;
+                $topics[$key]['title'] ??= trim($part->title);
+                $topics[$key]['parts'][] = $part->content;
             }
         }
         if (count($topics) === 1) {
@@ -57,8 +60,8 @@ class SegmentSignalAction
         }
 
         $segments = [];
-        foreach ($topics as $title => $parts) {
-            $segments[] = $this->signal->segment((string) $title, implode("\n", $parts), count($segments) + 1);
+        foreach ($topics as $topic) {
+            $segments[] = $this->signal->segment($topic['title'], implode("\n", $topic['parts']), count($segments) + 1);
         }
 
         return $segments;

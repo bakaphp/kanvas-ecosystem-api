@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Kanvas\Connectors\Granola\GranolaSignalAdapter;
 use Kanvas\Connectors\ReadAi\ReadAiSignalAdapter;
 use Kanvas\Connectors\Sentry\SentrySignalAdapter;
-use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\EmailSignalAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\PlainTranscriptSignalAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\WebVttSignalAdapter;
 
@@ -15,7 +14,6 @@ return [
      * adapter lives in its connector; this file is where the orchestrator and the connectors are joined.
      */
     'signal_sources' => [
-        'email' => EmailSignalAdapter::class,
         'read_ai' => ReadAiSignalAdapter::class,
         'granola' => GranolaSignalAdapter::class,
         'sentry' => SentrySignalAdapter::class,

@@ -6,6 +6,8 @@ namespace Kanvas\Intelligence\Agents\Neuron\Orchestrator\Tools;
 
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Organizations\Models\Organization;
+use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CreateDealTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CreateLeadTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CreateOrganizationTool;
@@ -15,6 +17,7 @@ use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
+#[AgentTool(name: 'Create and Route Signal Review Item', category: 'nervous_system')]
 final class CreateAndRouteSignalReviewItemTool extends SignalReviewTool
 {
     protected string $name = 'create_and_route_signal_review_item';
@@ -84,7 +87,12 @@ final class CreateAndRouteSignalReviewItemTool extends SignalReviewTool
             create: function () use ($target_type, $name, $firstname, $organization_id, $agent_id, $email): int {
                 $context = [$this->app, $this->company, $this->conversationHuman];
                 if ($organization_id !== null) {
-                    Organization::getByIdFromCompanyApp($organization_id, $this->company, $this->app);
+                    Organization::query()->fromApp($this->app)->fromCompany($this->company->getId())
+                        ->notDeleted()->findOrFail($organization_id);
+                }
+                if ($target_type === 'project' && $agent_id !== null) {
+                    Agent::query()->fromApp($this->app)->fromCompany($this->company->getId())
+                        ->notDeleted()->findOrFail($agent_id);
                 }
                 $result = match ($target_type) {
                     'project' => new CreateNervousSystemProjectTool()->withContext(...$context)

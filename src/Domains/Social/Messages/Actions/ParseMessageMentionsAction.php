@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Social\Messages\Actions;
 
+use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
+use Kanvas\NervousSystem\Orchestrator\Routing\Approval\SignalReviewApprovalHandler;
 use Kanvas\Social\Messages\Events\MessageMentionsStoredEvent;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Support\MessageApproval;
 use Kanvas\Users\Models\UsersAssociatedApps;
 
 class ParseMessageMentionsAction
@@ -24,6 +27,15 @@ class ParseMessageMentionsAction
 
         $handles = $this->extractHandles($content);
         if ($handles === []) {
+            $parent = $this->message->parent_id ? $this->message->parent : null;
+            if ($parent && trim($content) !== '' && ! AgentChannelActivity::isAgentAuthored($this->message)
+                && (int) $parent->apps_id === (int) $this->message->apps_id
+                && (int) $parent->companies_id === (int) $this->message->companies_id
+                && MessageApproval::handler($parent) === SignalReviewApprovalHandler::class
+                && MessageApproval::isPending($parent) && $parent->isLocked()) {
+                MessageMentionsStoredEvent::dispatch($this->message, [(int) $parent->users_id]);
+            }
+
             return [];
         }
 

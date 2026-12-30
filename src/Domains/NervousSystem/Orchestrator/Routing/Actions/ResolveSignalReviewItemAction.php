@@ -20,6 +20,7 @@ use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingCandidat
 use Kanvas\NervousSystem\Orchestrator\Routing\Enums\SignalReviewItemStatusEnum as Status;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReviewItem;
+use Kanvas\NervousSystem\Orchestrator\Routing\Services\SignalReviewQueue;
 use Kanvas\NervousSystem\Orchestrator\Signals\Actions\StoreSignalFileAction;
 use Kanvas\NervousSystem\Project\Actions\IngestToProjectAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
@@ -111,8 +112,10 @@ final readonly class ResolveSignalReviewItemAction
                     if (in_array($item->status, Status::TERMINAL, true)) {
                         return;
                     }
-                    DB::connection('crm')->transaction(
-                        fn () => DB::connection('social')->transaction(fn () => $resolve($item)),
+                    SignalReviewQueue::defer(
+                        fn () => DB::connection('crm')->transaction(
+                            fn () => DB::connection('social')->transaction(fn () => $resolve($item)),
+                        ),
                     );
                 });
             } catch (Throwable $e) {
@@ -122,13 +125,16 @@ final readonly class ResolveSignalReviewItemAction
 
                 throw $e;
             }
-            $this->projectStatus($review);
-            if (! $review->items()->whereNotIn('status', Status::TERMINAL)->exists()) {
+            SignalReviewQueue::defer(function () use ($review, $request): void {
+                $this->projectStatus($review);
+                if ($review->items()->whereNotIn('status', Status::TERMINAL)->exists()) {
+                    return;
+                }
                 $error = new ApproveAction($request, $this->reviewer)->execute()->handlerError();
                 if ($error !== null) {
                     throw new ValidationException($error);
                 }
-            }
+            });
 
             return $message->refresh();
         });
@@ -161,7 +167,7 @@ final readonly class ResolveSignalReviewItemAction
         SignalReview $review,
         SignalReviewItem $item,
         ?string $type,
-        ?int $id
+        ?int $id,
     ): void {
         $receiver = $review->receiver();
         $signal = $review->signal($item);
@@ -169,8 +175,10 @@ final readonly class ResolveSignalReviewItemAction
         if (! $id) {
             throw new ValidationException('Select a destination.');
         }
+        $wake = ! $review->items()->where('destination_type', $type)->where('destination_id', $id)
+            ->where('status', Status::RESOLVED)->exists();
         if ($type === 'project') {
-            $project = Project::query()->fromApp($receiver->app)->fromCompany($receiver->company)->notDeleted()
+            $project = Project::query()->fromApp($review->apps_id)->fromCompany($review->companies_id)->notDeleted()
                 ->where('id', '!=', $receiver->configuration['inbox_project_id'] ?? 0)->findOrFail($id);
             $target = RoutingCandidate::forProject($project);
             $file = $archive->execute();
@@ -180,10 +188,12 @@ final readonly class ResolveSignalReviewItemAction
                 $item->content,
                 $file,
                 $file ? $signal->digest($file) : null,
+                $wake,
             )->getId();
         } else {
-            $lookup = static fn (string $model) =>
-                $model::getByIdFromCompanyApp($id, $receiver->company, $receiver->app);
+            $lookup = static fn (string $model) => $model::query()
+                ->fromApp($review->apps_id)->fromCompany($review->companies_id)
+                ->notDeleted()->findOrFail($id);
             $target = match ($type) {
                 'person' => RoutingCandidate::forPerson($lookup(People::class)),
                 'deal' => RoutingCandidate::forDeal($lookup(Deal::class)),
@@ -191,7 +201,7 @@ final readonly class ResolveSignalReviewItemAction
                 'organization' => RoutingCandidate::forOrganization($lookup(Organization::class)),
                 default => throw new ValidationException('Select a valid destination.'),
             };
-            $delivery = new DeliverSignalToRecordAction($target, $signal, $archive)->execute();
+            $delivery = new DeliverSignalToRecordAction($target, $signal, $archive)->execute($wake);
             if (! $delivery->status->reachedRecord()) {
                 throw new ValidationException('The proposed record is not available for delivery.');
             }
@@ -227,11 +237,13 @@ final readonly class ResolveSignalReviewItemAction
         string $content,
         ?Filesystem $file,
         ?string $body,
+        bool $wake = true,
     ): Message {
         return new IngestToProjectAction(
             project: $project,
             type: $type,
             content: $content,
+            wakeAgent: $wake,
             body: $file !== null ? $body : null,
             storedFiles: $file !== null ? [$file] : [],
         )->execute();

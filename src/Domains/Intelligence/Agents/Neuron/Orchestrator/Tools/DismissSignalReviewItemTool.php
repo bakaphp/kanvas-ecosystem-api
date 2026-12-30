@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Orchestrator\Tools;
 
+use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
+#[AgentTool(name: 'Dismiss Signal Review Item', category: 'nervous_system')]
 final class DismissSignalReviewItemTool extends SignalReviewTool
 {
     protected string $name = 'dismiss_signal_review_item';

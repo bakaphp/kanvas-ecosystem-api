@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Orchestrator\Tools;
 
+use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
+#[AgentTool(name: 'Route Signal Review Item', category: 'nervous_system')]
 final class RouteSignalReviewItemTool extends SignalReviewTool
 {
     protected string $name = 'route_signal_review_item';

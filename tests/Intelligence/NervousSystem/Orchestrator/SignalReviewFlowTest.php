@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Approvals\Actions\ApproveAction;
 use Kanvas\Approvals\Actions\RejectAction;
 use Kanvas\Exceptions\ValidationException;
@@ -11,6 +12,7 @@ use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveSignalReviewItemAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
+use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\Social\Messages\Approvals\AgentMessageApprovalHandler;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\Messages\Support\MessageApproval;
@@ -95,6 +97,8 @@ class SignalReviewFlowTest extends SignalReviewTestCase
 
         $this->assertSame('pending', $review->refresh()->state);
         $this->assertTrue($message->refresh()->isLocked());
+        $this->assertSame(1, $target->defaultChannel->messages()->count());
+        Queue::assertPushed(WakeAgentForProjectJob::class, 1);
     }
 
     public function testGenericApprovalRequiresResolutionButRejectionDismissesItems(): void

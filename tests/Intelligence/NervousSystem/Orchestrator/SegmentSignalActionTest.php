@@ -29,6 +29,21 @@ class SegmentSignalActionTest extends TestCase
         );
     }
 
+    public function testChunkTitlesIgnoreCasePunctuationAndWhitespace(): void
+    {
+        StructuredRead::fake([
+            ['segments' => [['title' => 'Pilot: launch', 'content' => 'Start']]],
+            ['segments' => [
+                ['title' => ' PILOT   launch!', 'content' => 'Finish'],
+                ['title' => 'Other', 'content' => 'Separate'],
+            ]],
+        ]);
+        $signal = $this->signal(str_repeat('x', 15000));
+        $items = new SegmentSignalAction($signal, app(Apps::class))->execute();
+        $this->assertCount(2, $items);
+        $this->assertSame("Start\nFinish", $items[0]->content);
+    }
+
     public function testShortSignalSkipsSegmentationAndReturnsItself(): void
     {
         $signal = $this->signal('Too short to be multi-topic.');

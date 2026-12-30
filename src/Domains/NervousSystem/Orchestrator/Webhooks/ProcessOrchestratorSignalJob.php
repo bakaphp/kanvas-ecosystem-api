@@ -179,6 +179,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         array $records,
     ): array {
         $held = [];
+        $chunked = mb_strlen($original->content) > SegmentSignalAction::CONTENT_CHAR_CAP;
         foreach ($segments as $segment) {
             try {
                 $decision = new RouteSignalAction($segment, $this->receiver->app)->execute($candidates, $records);
@@ -186,14 +187,25 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
                 report($e);
                 $decision = RoutingDecision::triage(0, 'classification_failed');
             }
-            $held[] = [$segment, $decision];
+            $key = $chunked ? $decision->target?->key() : null;
+            if ($key === null) {
+                $held[] = [$segment, $decision];
+            } elseif (isset($held[$key])) {
+                [$first, $prior] = $held[$key];
+                $held[$key] = [
+                    $first->withContent($first->content . "\n\n" . $segment->title . "\n" . $segment->content),
+                    $prior->confidence <= $decision->confidence ? $prior : $decision,
+                ];
+            } else {
+                $held[$key] = [$segment, $decision];
+            }
         }
 
-        $result = new RequestSignalTriageAction($this->receiver)->execute($original, $held, $this->archive);
+        $result = new RequestSignalTriageAction($this->receiver)->execute($original, array_values($held), $this->archive);
 
-        return count($segments) === 1 ? $result : [
+        return count($held) === 1 ? $result : [
             'status' => 'fan_out',
-            'segments' => count($segments),
+            'segments' => count($held),
             'projects' => 0,
             'results' => [$result],
         ];
@@ -213,7 +225,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
 
         return Project::query()
             ->fromApp($this->receiver->app)
-            ->fromCompany($this->receiver->company)
+            ->fromCompany($this->receiver->companies_id)
             ->notDeleted()
             ->whereIn('status', ProjectStatusEnum::openStatusValues())
             ->where(fn (Builder $query) => $query->whereNull('metadata->orchestrator_inbox')

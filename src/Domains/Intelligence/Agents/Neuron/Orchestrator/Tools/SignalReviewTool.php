@@ -26,10 +26,12 @@ abstract class SignalReviewTool extends Tool implements RequiresPersonPresent
     protected function resolver(SignalReview $review): ResolveSignalReviewItemAction
     {
         $human = $this->conversationHuman;
-        if (! $human || $human->getId() === $this->contextAgent()?->user?->getId()) {
+        if (! $human || $human->getId() === $this->contextAgent()?->user?->getId()
+            || (int) $review->companies_id !== $this->company->getId() || (int) $review->apps_id !== $this->app->getId()) {
             throw new ValidationException('A conversation approver is required.');
         }
-        $message = Message::getByIdFromCompanyApp($review->approval_message_id, $this->company, $this->app);
+        $message = Message::query()->fromApp($this->app)->fromCompany($review->companies_id)->notDeleted()
+            ->find($review->approval_message_id) ?? throw new ValidationException('Review message unavailable.');
 
         return new ResolveSignalReviewItemAction($message, $human);
     }
@@ -42,7 +44,8 @@ abstract class SignalReviewTool extends Tool implements RequiresPersonPresent
         ?Closure $create = null,
     ): array {
         try {
-            $item = SignalReviewItem::getByIdFromCompanyApp($itemId, $this->company, $this->app);
+            $item = SignalReviewItem::query()->fromApp($this->app)->fromCompany($this->company->getId())
+                ->notDeleted()->findOrFail($itemId);
             $review = SignalReview::getByIdFromCompanyApp($item->review_id, $this->company, $this->app);
             $this->resolver($review)->execute(
                 externalId: $item->external_id,
