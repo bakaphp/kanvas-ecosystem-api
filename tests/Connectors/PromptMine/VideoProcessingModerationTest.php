@@ -318,10 +318,18 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertSame([], array_diff(glob(sys_get_temp_dir() . '/video_*'), $filesBefore));
     }
 
-    public function testAVideoTheAgentApprovesIsPublishedAndItsOwnerNotified(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAVideoTheAgentApprovesIsPublishedAndItsOwnerNotified(bool $isQueueDownAfterTheCommit): void
     {
         $prompt = $this->approvedVideoPrompt();
         $messagesBefore = $this->totalMessages();
+
+        if ($isQueueDownAfterTheCommit) {
+            Message::created(function (Message $nugget): void {
+                $nugget->getConnection()->afterCommit(fn () => throw new RuntimeException('The queue is down'));
+            });
+        }
 
         $this->completeVideo($prompt);
 
@@ -683,6 +691,30 @@ final class VideoProcessingModerationTest extends TestCase
 
         Notification::assertSentToTimes($prompt->user, VideoProcessingPushNotification::class, 1);
         $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+    }
+
+    public function testTwoJobsThatCarryOutTheSameDecisionTellTheOwnerOnce(): void
+    {
+        [$prompt] = $this->videoPromptWithResponse();
+        $this->fakeProvider(['status' => 'FAILED', 'error' => 'The provider is full']);
+        $notifications = new class () extends NotificationFake {
+            public ?Closure $otherJob = null;
+
+            public function send($notifiables, $notification): void
+            {
+                $otherJob = $this->otherJob;
+                $this->otherJob = null;
+                $otherJob?->__invoke();
+                parent::send($notifiables, $notification);
+            }
+        };
+        Notification::swap($notifications);
+        $notifications->otherJob = fn () => $this->checkStatus($prompt->fresh());
+
+        $this->checkStatus($prompt);
+
+        $this->assertNull($notifications->otherJob);
+        Notification::assertSentToTimes($prompt->user, VideoProcessingPushNotification::class, 1);
     }
 
     #[TestWith([true, 1])]

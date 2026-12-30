@@ -20,6 +20,7 @@ use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
 use Kanvas\Connectors\PromptMine\Actions\DetachUncheckedFilesAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
+use Kanvas\Connectors\PromptMine\Actions\SaveTogetherAction;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Notifications\ImageProcessingPushNotification;
 use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
@@ -590,12 +591,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
         new DetachUncheckedFilesAction($entity, $this->checkedFileIds)->execute();
 
         // Both or neither: the nugget is a public copy of an image that a failed save refunds.
-        $connection = $entity->getConnection();
-        $createNuggetMessage = $connection->transaction(function () use ($connection, $entity, $title, $cdnImageUrl): Message {
-            // The first thing to run after the commit, because a job that cannot be queued then fails the transaction.
-            $connection->afterCommit(function (): void {
-                $this->isPublished = true;
-            });
+        $createNuggetMessage = new SaveTogetherAction($entity->getConnection(), function () use ($entity, $title, $cdnImageUrl): Message {
             $entity->is_public = 1;
             $entity->save();
 
@@ -608,7 +604,8 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                 ],
                 messageTypeVerb: 'chat-response',
             )->execute();
-        });
+        })->execute();
+        $this->isPublished = true;
 
         $endViaList = $params['via'] ?? ['database'];
 

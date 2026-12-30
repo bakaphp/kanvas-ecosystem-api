@@ -686,6 +686,21 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         $this->runActivity($prompt, $client);
 
         $this->assertSame(1, $prompt->children()->count());
+        $this->assertSame(1, (int) $prompt->fresh()->is_public);
+        $this->assertSame(['image' => ['fal-ai/flux' => 1]], $this->credits());
+    }
+
+    public function testAnExplicitImageInALaterTurnKeepsItsChargeWhenALaterStepFails(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false), $this->moderationResult(sexual: true)]);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        $this->attachToChannel($this->createPromptMessage($this->imagePrompt(), isPublic: 1), $prompt);
+        Event::listen(UpdateUserProfileEvent::class, fn () => throw new RuntimeException('The queue is down'));
+
+        $this->runActivity($prompt, $this->promptClient(image: [['url' => 'https://cdn.example.com/image.png']]));
+
+        $this->assertTrue($prompt->children()->sole()->message['nsfw_flag']);
         $this->assertSame(['image' => ['fal-ai/flux' => 1]], $this->credits());
     }
 

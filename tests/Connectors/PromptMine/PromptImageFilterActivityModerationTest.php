@@ -264,11 +264,13 @@ final class PromptImageFilterActivityModerationTest extends TestCase
             MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->update(['verb' => 'prompt-renamed']);
         }
 
-        $this->runWithInputImage($prompt, self::TEMPLATES);
+        $result = $this->runWithInputImage($prompt, self::TEMPLATES);
 
+        $this->assertSame($isRightAfterTheCommit, $result['result'] ?? null, json_encode($result));
         $this->assertSame(1, (int) $prompt->fresh()->is_public);
         $this->assertSame(1, $prompt->children()->count());
         $this->assertSame(['image' => ['gpt-image-1' => 1]], $this->credits());
+        Notification::assertSentTo($prompt->user, ImageProcessingPushNotification::class);
     }
 
     public function testAnImageWhoseReplyCannotBeSavedIsNotPublishedAndIsRefunded(): void

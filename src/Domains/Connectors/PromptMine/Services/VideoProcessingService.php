@@ -8,7 +8,6 @@ use Baka\Http\SafeUrlFetcher;
 use Baka\Support\Str;
 use Exception;
 use FFMpeg\Coordinate\TimeCode;
-use FFMpeg\FFMpeg;
 use finfo;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\UploadedFile;
@@ -21,6 +20,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
 use Kanvas\Connectors\PromptMine\Actions\DetachUncheckedFilesAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
+use Kanvas\Connectors\PromptMine\Actions\SaveTogetherAction;
 use Kanvas\Connectors\PromptMine\DataTransferObject\VideoReview;
 use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
 use Kanvas\Connectors\PromptMine\Enums\VideoReviewCategoryEnum;
@@ -99,7 +99,7 @@ class VideoProcessingService
                 if ($status !== $marker['status']) {
                     $this->carryOut($marker, $params);
                 } elseif (! ($marker['is_owner_told'] ?? false)) {
-                    $this->tellOwner($marker, $params);
+                    $this->tellOwner($params);
                 }
 
                 return;
@@ -560,17 +560,25 @@ class VideoProcessingService
 
         // Last, because its status tells a later run that the decision was carried out.
         $this->entity->save();
-        $this->tellOwner($decision, $params);
+        $this->tellOwner($params);
     }
 
-    /**
-     * @param array{status: string, reason: string, notice: string} $decision
-     */
-    private function tellOwner(array $decision, array $params): void
+    private function tellOwner(array $params): void
     {
+        $key = $this->decisionKey($params);
+
         try {
-            $this->failedNotification(['error' => $decision['notice']], $params);
-            $this->entity->set($this->decisionKey($params), [...$decision, 'is_owner_told' => true]);
+            // Two jobs can carry out the same decision, and only one of them tells the owner.
+            self::claimLock($this->entity, $key)->get(function () use ($key, $params): void {
+                $decision = $this->entity->get($key);
+
+                if ($decision['is_owner_told'] ?? false) {
+                    return;
+                }
+
+                $this->failedNotification(['error' => $decision['notice']], $params);
+                $this->entity->set($key, [...$decision, 'is_owner_told' => true]);
+            });
         } catch (Throwable $e) {
             report($e);
         }
@@ -695,7 +703,7 @@ class VideoProcessingService
     {
         $this->hasTriedToPublish = true;
 
-        return $this->entity->getConnection()->transaction(function () use ($nugget): Message {
+        return new SaveTogetherAction($this->entity->getConnection(), function () use ($nugget): Message {
             $this->entity->message = [
                 ...$this->entity->message,
                 'ai_video' => $nugget['video'],
@@ -708,7 +716,7 @@ class VideoProcessingService
                 parentMessage: $this->entity,
                 messageData: $nugget,
             )->execute();
-        });
+        })->execute();
     }
 
     /**
@@ -776,7 +784,7 @@ PROMPT,
         try {
             // ffmpeg writes an empty picture, with no error, for a second at or past the end of the video.
             $second = min(self::THUMBNAIL_FRAME_SECONDS, VideoFrameService::duration($tempFile) / 2);
-            FFMpeg::create()->open($tempFile)->frame(TimeCode::fromSeconds($second))->save($thumbnailTempFile);
+            VideoFrameService::ffmpeg()->open($tempFile)->frame(TimeCode::fromSeconds($second))->save($thumbnailTempFile);
 
             $uploadedThumbnail = new UploadedFile(
                 $thumbnailTempFile,

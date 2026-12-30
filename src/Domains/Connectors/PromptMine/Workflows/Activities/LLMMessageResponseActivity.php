@@ -13,6 +13,7 @@ use Illuminate\Support\Str;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
+use Kanvas\Connectors\PromptMine\Actions\SaveTogetherAction;
 use Kanvas\Connectors\PromptMine\Client as PromptClient;
 use Kanvas\Connectors\PromptMine\Enums\MessageTypeEnum;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
@@ -186,28 +187,21 @@ class LLMMessageResponseActivity extends KanvasActivity
                 ]);
                 $messageType = (new CreateMessageTypeAction($messageTypeDto))->execute();
 
-                $connection = $message->getConnection();
-                $createMessage = $connection->transaction(function () use (
-                    $connection,
-                    $messageInput,
-                    $message,
-                    $messageType,
-                    $app,
-                    $isNotSafeForWork,
-                    $error
-                ): Message {
-                    // Once the chat has its image, nothing that fails later gives the credit back. In a transaction of
-                    // its own, because these callbacks run in the order in which their transactions end.
-                    if (! $isNotSafeForWork && ! $error) {
-                        $connection->transaction(fn () => $connection->afterCommit(function (): void {
-                            $this->imageCharge = null;
-                        }));
-                    }
-
-                    return new CreateMessageAction(
+                $hasError = $isNotSafeForWork || $error;
+                $createMessage = new SaveTogetherAction(
+                    $message->getConnection(),
+                    fn (): Message => new CreateMessageAction(
                         MessageInput::fromArray($messageInput, $message->user, $messageType, $message->company, $app)
-                    )->execute();
-                });
+                    )->execute()
+                )->execute();
+
+                // Text is free and the video services settle their own charge, so only an image can be owed a credit.
+                if ($hasError && (! $isNotSafeForWork || $totalMessagesInChannel <= 1)) {
+                    $this->imageCharge?->refundDeducted();
+                }
+
+                // Settled with the reply: nothing that fails later gives the credit back.
+                $this->imageCharge = null;
 
                 if ($promptChannel && empty($promptChannel->title) && isset($message->message['title']) && ! empty($message->message['title'])) {
                     $channelName = $this->cleanChannelTitle($message->message['title']);
@@ -215,8 +209,6 @@ class LLMMessageResponseActivity extends KanvasActivity
                     $promptChannel->title = $channelName;
                     $promptChannel->update();
                 }
-
-                $hasError = $isNotSafeForWork || $error || $errorReason !== null;
 
                 // A video only goes public once VideoProcessingService has moderated the finished file.
                 $message->is_public = $hasError || $isTypeVideo ? 0 : 1;
@@ -226,11 +218,6 @@ class LLMMessageResponseActivity extends KanvasActivity
                 $message->save();
 
                 UpdateUserProfileEvent::dispatch($createMessage->user);
-
-                // Text is free and the video services settle their own charge, so only an image can be owed a credit.
-                if ($hasError && (! $isNotSafeForWork || $totalMessagesInChannel <= 1)) {
-                    $this->imageCharge?->refundDeducted();
-                }
 
                 return [
                     'result' => ! $hasError,

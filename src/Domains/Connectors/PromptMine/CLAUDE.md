@@ -53,7 +53,8 @@ Rules that must keep holding:
 - **A rejection is final.** Whatever breaks after the review, a blocked video stays `BLOCKED` and paid for.
 - **Publish all or nothing.** The nugget is a second public copy of the video, so it is created in the same
   transaction as the prompt it belongs to. An image follows the same rule, and once it is out, or its reply is in
-  the chat, nothing that fails later gives its credit back.
+  the chat, nothing that fails later gives its credit back. Save them with `SaveTogetherAction`: a job that cannot
+  be queued after the commit throws from `transaction()`, although everything is saved.
 - **Check what the user sends too.** An input picture is published with the post, so one that could not be checked
   stops the request, the same as an unchecked result. The owner can change the message at any moment, so send the
   provider only what was checked: the prompt that was read before the check, and the pictures that passed it, never
@@ -85,6 +86,8 @@ Needs a Bedrock key: the app setting `kanvas-intelligence-bedrock-key`, else `AW
 
 ## Limits
 
+- **Reach ffmpeg only through `VideoFrameService::ffmpeg()`.** ffprobe has no time limit by default, and one that
+  hung kept its process waiting until the job was killed.
 - **Sound is not reviewed.** laravel/ai cannot send video or audio to Bedrock; only frames reach the agent.
 - Claude on Bedrock takes 20 pictures in one request, which is why each one is a grid. That covers 12 frames
   per second up to about 15 seconds; the models in the app make videos of 5 to 8. A longer video gets fewer
