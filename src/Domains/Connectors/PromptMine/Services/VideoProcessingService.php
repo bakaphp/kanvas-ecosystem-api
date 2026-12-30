@@ -13,8 +13,10 @@ use finfo;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
 use Kanvas\Connectors\PromptMine\Actions\DetachUncheckedFilesAction;
@@ -23,7 +25,6 @@ use Kanvas\Connectors\PromptMine\DataTransferObject\VideoReview;
 use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
 use Kanvas\Connectors\PromptMine\Enums\VideoReviewCategoryEnum;
 use Kanvas\Connectors\PromptMine\Notifications\VideoProcessingPushNotification;
-use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
@@ -50,10 +51,16 @@ class VideoProcessingService
     private const THUMBNAIL_FRAME_SECONDS = 5;
     private const int CLAIM_LOCK_SECONDS = 30;
     private const int DECISION_WAIT_SECONDS = 5;
+    // More than a queue worker may spend on one job, so an older claim belongs to a worker that died.
+    private const int CLAIM_SECONDS = 4000;
 
     private ?VideoReview $review = null;
-    private bool $hasClaimedVideo = false;
     private bool $hasTriedToPublish = false;
+
+    /**
+     * @var array<string, true>
+     */
+    private array $claimed = [];
 
     public function __construct(
         protected Message $entity,
@@ -71,27 +78,37 @@ class VideoProcessingService
     ): void {
         $params[self::REQUEST_ID] = $requestId;
         $key = $this->decisionKey($params);
-        $decision = $this->entity->get($key);
+        // An error up to here goes to the queue, which runs the job again.
+        $this->entity->refresh();
+        $status = $this->entity->message['video_processing_status'] ?? null;
+        $marker = $this->entity->get($key);
 
-        // Check if this video has already been processed
-        if ($decision && ! is_array($decision)) {
+        // Nothing is published for a post that its owner deleted while the video was made.
+        if ($status === 'COMPLETED' || $this->entity->isDeleted()) {
+            return;
+        }
+
+        if ($marker && ! is_array($marker) && ! $this->isClaimOver($marker)) {
+            $this->scheduleCheckAfterClaim((int) $marker, $videoModel, $params);
+
             return;
         }
 
         try {
-            // Refresh entity to get latest data
-            $this->entity->refresh();
+            if (is_array($marker)) {
+                if ($status !== $marker['status']) {
+                    $this->carryOut($marker, $params);
+                }
 
-            // Check if processing was completed by another process
-            if (
-                isset($this->entity->message['video_processing_status']) &&
-                $this->entity->message['video_processing_status'] === 'COMPLETED'
-            ) {
                 return;
             }
 
-            if (is_array($decision)) {
-                $this->carryOut($decision, $params);
+            if ($marker) {
+                $this->withholdAfterError(
+                    reason: 'The video could not be finished',
+                    notice: 'We could not finish your video, please try again.',
+                    params: $params,
+                );
 
                 return;
             }
@@ -106,9 +123,8 @@ class VideoProcessingService
                     return;
                 }
 
-                $this->hasClaimedVideo = true;
                 // Process the completed video
-                $this->processCompletedVideo($result['video_url'], $requestId, $params);
+                $this->processCompletedVideo($result['video_url'], $requestId, $params, $videoModel);
             } elseif ($result['status'] === 'FAILED') {
                 $error = $result['error'] ?? 'Video processing failed';
                 $this->withholdVideo(
@@ -181,6 +197,20 @@ class VideoProcessingService
             $service = new VideoProcessingService($entity, $app);
             $service->retryVideoProcessingCheck($requestId, $videoModel, $params);
         })->delay(now()->addMinutes(self::MINUTES_BETWEEN_CHECKS));
+    }
+
+    /**
+     * The run that claimed the video can end without finishing it, so somebody has to look again.
+     */
+    private function scheduleCheckAfterClaim(int $claimedAt, string $videoModel, array $params): void
+    {
+        $entity = $this->entity;
+        $app = $this->app;
+
+        dispatch(function () use ($entity, $app, $videoModel, $params) {
+            $service = new VideoProcessingService($entity, $app);
+            $service->checkVideoProcessingStatus($params[VideoProcessingService::REQUEST_ID], $videoModel, $params);
+        })->delay(Carbon::createFromTimestamp($claimedAt + self::CLAIM_SECONDS));
     }
 
     protected function pollForVideoResult(string $requestId, string $videoModel): array
@@ -270,12 +300,10 @@ class VideoProcessingService
                 if ($attempt >= $maxAttempts) {
                     report($e);
 
-                    return [
-                        'status' => 'FAILED',
-                        'error' => 'The video could not be finished',
-                    ];
+                    // The provider is down, and the video can still finish.
+                    return ['status' => 'IN_PROGRESS'];
                 }
-                sleep(2); // Wait before retry
+                Sleep::for(2)->seconds(); // Wait before retry
             }
         }
 
@@ -303,8 +331,12 @@ class VideoProcessingService
         return $message ?? 'Video processing failed on external service';
     }
 
-    protected function processCompletedVideo(string $videoUrl, string $requestId, array $params): void
-    {
+    protected function processCompletedVideo(
+        string $videoUrl,
+        string $requestId,
+        array $params,
+        string $videoModel = ''
+    ): void {
         $tempFile = null;
 
         try {
@@ -323,8 +355,11 @@ class VideoProcessingService
             $this->finalizeProcessing($fileSystemRecord, $videoUrl, $params, $requestId);
         } catch (Throwable $e) {
             report($e);
+            $isPublished = $this->isPublished();
 
-            if (! $this->isPublished()) {
+            if ($isPublished === null) {
+                $this->scheduleCheckAfterClaim(now()->timestamp, $videoModel, $params);
+            } elseif (! $isPublished) {
                 $this->withholdAfterError(
                     reason: 'The video could not be published',
                     notice: 'We could not publish your video, please try again.',
@@ -347,16 +382,16 @@ class VideoProcessingService
 
     /**
      * Read from the database: a step after publishing can fail, and that video is already out and paid for.
-     * When that cannot be read either, a video that may be out is not refunded.
+     * Null when that cannot be read either: a video that may be out is not refunded until it can.
      */
-    private function isPublished(): bool
+    private function isPublished(): ?bool
     {
         try {
             return ($this->entity->fresh()?->message['video_processing_status'] ?? null) === 'COMPLETED';
         } catch (Throwable $e) {
             report($e);
 
-            return $this->hasTriedToPublish;
+            return $this->hasTriedToPublish ? null : false;
         }
     }
 
@@ -415,7 +450,8 @@ class VideoProcessingService
 
     /**
      * The queue can run a job again while the next check of the same video is active. Only one of them may take
-     * a step that must happen once, and the marker keeps it taken after the lock is gone.
+     * a step that must happen once, and the marker keeps it taken after the lock is gone. Remembered before it is
+     * saved, because a save that fails can leave the marker in the cache.
      */
     private function claim(string $marker): bool
     {
@@ -424,10 +460,16 @@ class VideoProcessingService
                 return false;
             }
 
-            $this->entity->set($marker, true);
+            $this->claimed[$marker] = true;
+            $this->entity->set($marker, now()->timestamp);
 
             return true;
         });
+    }
+
+    private function isClaimOver(mixed $claimedAt): bool
+    {
+        return (int) $claimedAt + self::CLAIM_SECONDS <= now()->timestamp;
     }
 
     public static function claimLock(Message $message, string $marker): Lock
@@ -474,7 +516,7 @@ class VideoProcessingService
                     return $taken;
                 }
 
-                if ($taken && ! $this->hasClaimedVideo) {
+                if ($taken && ! isset($this->claimed[$key]) && ! $this->isClaimOver($taken)) {
                     return null;
                 }
 
@@ -509,13 +551,14 @@ class VideoProcessingService
             $this->refundCredit($params);
         }
 
-        $this->entity->save();
-
         $chatResponse = $this->entity->children()->first();
         if ($chatResponse instanceof Message) {
             $chatResponse->message = [...$chatResponse->message, ...$fields];
             $chatResponse->save();
         }
+
+        // Last, because its status tells a later run that the decision was carried out.
+        $this->entity->save();
 
         try {
             $this->failedNotification(['error' => $notice], $params);
@@ -573,17 +616,15 @@ class VideoProcessingService
         }
 
         $totalDelivery = 0;
+        // A job queued by an older version does not say which files were checked, so it counts as none.
+        $checkedFiles = $params[self::CHECKED_FILES] ?? [];
         $thumbnailImageUrl = $this->entity->getFiles()
-            ->whereIn('filesystem_id', $params[self::CHECKED_FILES] ?? [])
+            ->whereIn('filesystem_id', $checkedFiles)
             ->first() ?? $this->generateThumbnailFromVideo($fileSystemRecord->url);
         $cdnThumbnailUrl = $this->entity->app->get('cloud-cdn') . '/' . $thumbnailImageUrl->path;
         $cdnVideoUrl = $this->entity->app->get('cloud-cdn') . '/' . $fileSystemRecord->path;
 
-        // A job queued by an older version does not say which files were checked.
-        if (isset($params[self::CHECKED_FILES])) {
-            new DetachUncheckedFilesAction($this->entity, $params[self::CHECKED_FILES])->execute();
-        }
-
+        new DetachUncheckedFilesAction($this->entity, $checkedFiles)->execute();
         $createNuggetMessage = $this->publish([
             'title' => trim($title),
             'type' => 'video-format',
@@ -615,7 +656,7 @@ class VideoProcessingService
             $this->entity->addTag('video');
 
             $totalDelivery = new DistributeMessagesToUsersAction($this->entity, $this->entity->app)->execute();
-        } catch (InternalServerErrorException $e) {
+        } catch (Throwable $e) {
             report($e);
         }
 

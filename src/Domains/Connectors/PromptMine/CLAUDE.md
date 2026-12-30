@@ -39,7 +39,9 @@ Rules that must keep holding:
   params (`VideoProcessingService::CHARGED_MODELS`) and `VideoProcessingService::refundCredit()` pays them back once
   per request, before the save, so a failed save cannot lose it and a job the queue runs again cannot repeat it.
 - **A step that must happen once goes through `VideoProcessingService::claim()`.** The queue can run a job again
-  while the next check of the same video is active, and both would publish or refund it.
+  while the next check of the same video is active, and both would publish or refund it. The claim is the time it
+  was made: after `CLAIM_SECONDS`, longer than any worker may run, it belongs to a worker that died, and the next
+  run refunds the video. A run that finds a younger claim leaves a job for that moment, so no video waits forever.
 - **The first decision about a video stands.** `withholdVideo()` saves its decision on the message before it carries
   it out. A later run repeats that decision instead of asking the provider again, so a video that was refunded can
   never be published, and one whose save failed still ends.
@@ -47,14 +49,17 @@ Rules that must keep holding:
   When the check of the video cannot be queued, `forgetRequest()` lets the next run send and charge it again.
 - **A rejection is final.** Whatever breaks after the review, a blocked video stays `BLOCKED` and paid for.
 - **Publish all or nothing.** The nugget is a second public copy of the video, so it is created in the same
-  transaction as the prompt it belongs to.
+  transaction as the prompt it belongs to. An image follows the same rule, and once it is out, or its reply is in
+  the chat, nothing that fails later gives its credit back.
 - **Check what the user sends too.** An input picture is published with the post, so one that could not be checked
   stops the request, the same as an unchecked result. The owner can change the message at any moment, so send the
   provider only what was checked: the prompt that was read before the check, and the pictures that passed it, never
-  the `additional_images` of the caller. The files travel in the video job as `VideoProcessingService::CHECKED_FILES`,
-  and `DetachUncheckedFilesAction` takes any other one off the post before it is published.
+  the `additional_images` of the caller, and never a blocked prompt as the `previousPrompts` of the next one. The
+  files travel in the video job as `VideoProcessingService::CHECKED_FILES`, and `DetachUncheckedFilesAction` takes any
+  other one off the post before it is published.
 - **Every way in checks the prompt.** `LLMMessageResponseActivity`, `PromptImageFilterActivity` and
-  `PromptVideoFilterActivity` are separate workflow activities, and a blocked prompt stops before the charge.
+  `PromptVideoFilterActivity` are separate workflow activities, and a blocked prompt stops before the charge. Each
+  one makes the message private first, so an error on the way cannot leave an unchecked prompt public.
 - **Every ending goes through `VideoProcessingService::withholdVideo()` or publishing.** A video sent from the
   composer has no chat reply, so the push notification is the only way its owner learns that it failed.
 - **A provider that refuses a video still says `COMPLETED`.** The refusal is only in the answer to the `result`
