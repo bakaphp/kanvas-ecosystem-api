@@ -46,7 +46,8 @@ class UpdateLeadAction
 
             $people = PeoplesRepository::getById($this->leadData->people_id, $company);
 
-            if ($this->leadData->status_id) {
+            // Forms send the current status back, and older leads can hold one that is no longer visible.
+            if ($this->leadData->status_id && $this->leadData->status_id !== (int) $this->lead->leads_status_id) {
                 $leadStatus = LeadStatus::getVisibleById($this->leadData->status_id, $this->lead->app, $company);
             }
 

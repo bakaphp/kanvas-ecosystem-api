@@ -49,7 +49,7 @@ class UpdateDealAction
             if ($this->data->pipelineStage !== null) {
                 $this->deal->pipeline_stage_id = $this->data->pipelineStage->getId();
             }
-            if ($this->data->statusId) {
+            if ($this->data->statusId && $this->data->statusId !== (int) $this->deal->status_id) {
                 $this->deal->status_id = LeadStatus::getVisibleById(
                     $this->data->statusId,
                     $this->data->app,

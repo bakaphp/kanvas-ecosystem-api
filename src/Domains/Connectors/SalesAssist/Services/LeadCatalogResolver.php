@@ -61,7 +61,7 @@ final class LeadCatalogResolver
             }
 
             $default = LeadStatus::query()
-                ->whereIn('apps_id', [0, $this->app->getId()])
+                ->visibleTo($this->app, $this->company)
                 ->first();
 
             return $default?->getId() ?? 0;
@@ -71,7 +71,7 @@ final class LeadCatalogResolver
             return $this->existingId(LeadStatus::class, $name) ?? $this->statusId(null, $currentId);
         }
 
-        $status = LeadStatus::firstOrCreate(
+        $status = LeadStatus::query()->notDeleted()->firstOrCreate(
             [
                 'apps_id' => $this->app->getId(),
                 'companies_id' => $this->company->getId(),
@@ -118,6 +118,7 @@ final class LeadCatalogResolver
         $id = $model::query()
             ->fromApp($this->app)
             ->fromCompany($this->company)
+            ->notDeleted()
             ->where('name', $name)
             ->value('id');
 

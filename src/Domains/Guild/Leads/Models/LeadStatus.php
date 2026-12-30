@@ -75,13 +75,42 @@ class LeadStatus extends BaseModel
         'attempted to contact',
     ];
 
-    public static function getVisibleById(int $id, AppInterface $app, CompanyInterface $company): self
+    /**
+     * The statuses a company may put on a lead or deal: its own rows plus the global ones.
+     */
+    public function scopeVisibleTo(Builder $query, AppInterface $app, CompanyInterface $company): Builder
     {
-        return self::query()
+        return $query
             ->fromPublicOrCurrentApp($app)
             ->fromCompanyAndGlobal($company)
-            ->notDeleted()
-            ->findOrFail($id);
+            ->notDeleted();
+    }
+
+    public static function getVisibleById(int $id, AppInterface $app, CompanyInterface $company): self
+    {
+        return self::query()->visibleTo($app, $company)->findOrFail($id);
+    }
+
+    public static function findVisibleByName(string $name, AppInterface $app, CompanyInterface $company): ?self
+    {
+        return self::query()
+            ->visibleTo($app, $company)
+            ->where('name', $name)
+            ->orderByDesc('companies_id')
+            ->orderByDesc('apps_id')
+            ->orderBy('id')
+            ->first();
+    }
+
+    public static function firstOrCreateVisible(string $name, AppInterface $app, CompanyInterface $company): self
+    {
+        return self::findVisibleByName($name, $app, $company)
+            ?? self::create([
+                'apps_id' => $app->getId(),
+                'companies_id' => $company->getId(),
+                'name' => $name,
+                'is_default' => 0,
+            ]);
     }
 
     public static function looksOpen(string $name, bool $isDefault = false): bool

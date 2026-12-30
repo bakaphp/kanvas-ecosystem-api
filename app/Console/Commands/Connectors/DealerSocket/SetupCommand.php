@@ -76,11 +76,7 @@ class SetupCommand extends Command
         ];
 
         foreach ($leadStatus as $label => $externalId) {
-            LeadStatus::firstOrCreate(
-                [
-                     'name' => $label,
-                 ],
-            );
+            LeadStatus::firstOrCreateVisible($label, $app, $company);
             $this->info("Lead Status {$label} created/updated");
         }
 
