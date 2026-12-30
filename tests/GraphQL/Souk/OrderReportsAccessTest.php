@@ -6,8 +6,7 @@ namespace Tests\GraphQL\Souk;
 
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Enums\AppSettingsEnums;
-use Kanvas\Users\Models\Users;
+use Kanvas\Souk\Enums\ConfigurationEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Silber\Bouncer\BouncerFacade as Bouncer;
@@ -22,7 +21,7 @@ final class OrderReportsAccessTest extends TestCase
     private const string REFUSED = 'Only an admin can read the order reports of this app.';
 
     private mixed $mainCompanyId;
-    private mixed $globalBranchId;
+    private mixed $reportsByPermission;
 
     protected function setUp(): void
     {
@@ -30,7 +29,9 @@ final class OrderReportsAccessTest extends TestCase
 
         $this->mainCompanyId = app(Apps::class)->get('B2B_MAIN_COMPANY_ID');
         app(Apps::class)->del('B2B_MAIN_COMPANY_ID');
-        $this->globalBranchId = app(Apps::class)->get($this->globalBranchKey());
+
+        $this->reportsByPermission = app(Apps::class)->get(ConfigurationEnum::ORDER_REPORTS_BY_PERMISSION->value);
+        app(Apps::class)->del(ConfigurationEnum::ORDER_REPORTS_BY_PERMISSION->value);
     }
 
     protected function tearDown(): void
@@ -39,10 +40,10 @@ final class OrderReportsAccessTest extends TestCase
             app(Apps::class)->set('B2B_MAIN_COMPANY_ID', $this->mainCompanyId);
         }
 
-        if ($this->globalBranchId !== null) {
-            app(Apps::class)->set($this->globalBranchKey(), $this->globalBranchId);
+        if ($this->reportsByPermission !== null) {
+            app(Apps::class)->set(ConfigurationEnum::ORDER_REPORTS_BY_PERMISSION->value, $this->reportsByPermission);
         } else {
-            app(Apps::class)->del($this->globalBranchKey());
+            app(Apps::class)->del(ConfigurationEnum::ORDER_REPORTS_BY_PERMISSION->value);
         }
 
         parent::tearDown();
@@ -76,27 +77,27 @@ final class OrderReportsAccessTest extends TestCase
     }
 
     #[DataProvider('reportProvider')]
-    public function testAReportsRoleReadsThemInTheAppsCompany(string $query): void
+    public function testTheReportsPermissionReadsThemWhenTheAppAllowsIt(string $query): void
     {
-        $member = $this->memberWith('order-reports');
-        $this->makeAppCompanyOf($member);
+        $this->allowReportsByPermission();
+        $this->actingAsMemberWith('order-reports');
 
         $this->graphQL($query)->assertGraphQLErrorFree();
     }
 
     #[DataProvider('reportProvider')]
-    public function testAReportsRoleInAnotherCompanyIsRefused(string $query): void
+    public function testTheReportsPermissionIsNotEnoughByDefault(string $query): void
     {
-        $this->makeAppCompanyOf($this->createUser());
-        $this->memberWith('order-reports');
+        $this->actingAsMemberWith('order-reports');
 
         $this->graphQL($query)->assertGraphQLErrorMessage(self::REFUSED);
     }
 
     #[DataProvider('reportProvider')]
-    public function testACustomerInTheAppsCompanyIsRefused(string $query): void
+    public function testTheSettingAloneOpensNothing(string $query): void
     {
-        $this->makeAppCompanyOf($this->memberWith());
+        $this->allowReportsByPermission();
+        $this->actingAsMemberWith();
 
         $this->graphQL($query)->assertGraphQLErrorMessage(self::REFUSED);
     }
@@ -115,7 +116,12 @@ final class OrderReportsAccessTest extends TestCase
             ->assertGraphQLErrorMessage('The timezone is not valid.');
     }
 
-    private function memberWith(?string $ability = null): Users
+    private function allowReportsByPermission(): void
+    {
+        app(Apps::class)->set(ConfigurationEnum::ORDER_REPORTS_BY_PERMISSION->value, 1);
+    }
+
+    private function actingAsMemberWith(?string $ability = null): void
     {
         $member = $this->createUser();
         Bouncer::sync($member)->roles([RolesEnums::USER->value]);
@@ -127,20 +133,5 @@ final class OrderReportsAccessTest extends TestCase
         Bouncer::refreshFor($member);
         $this->assertFalse($member->isAdmin());
         $this->actingAs($member, 'api');
-
-        return $member;
-    }
-
-    private function makeAppCompanyOf(Users $user): void
-    {
-        app(Apps::class)->set(
-            $this->globalBranchKey(),
-            $user->getCurrentCompany()->defaultBranch()->firstOrFail()->getId()
-        );
-    }
-
-    private function globalBranchKey(): string
-    {
-        return AppSettingsEnums::GLOBAL_USER_REGISTRATION_ASSIGN_GLOBAL_COMPANY->getValue();
     }
 }

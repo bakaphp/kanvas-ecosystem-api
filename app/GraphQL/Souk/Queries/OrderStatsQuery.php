@@ -9,8 +9,8 @@ use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Actions\ExportOrderPaymentsAction;
 use Kanvas\Souk\Orders\Actions\ExportPaymentsFinancialReportAction;
 use Kanvas\Souk\Orders\Actions\GetOrderCommissionStatsAction;
@@ -213,24 +213,12 @@ class OrderStatsQuery
      */
     private function assertCanReadAppOrders(Apps $app): void
     {
-        /** @var Users $user */
         $user = auth()->user();
+        $readsByPermission = $app->get(ConfigurationEnum::ORDER_REPORTS_BY_PERMISSION->value)
+            && $user->can('order-reports');
 
-        if ($app->get('B2B_MAIN_COMPANY_ID') !== null || $user->isAdmin()) {
-            return;
-        }
-
-        if (! $user->can('order-reports') || ! $this->worksForAppCompany($app, $user)) {
+        if ($app->get('B2B_MAIN_COMPANY_ID') === null && ! $user->isAdmin() && ! $readsByPermission) {
             throw new AuthorizationException('Only an admin can read the order reports of this app.');
-        }
-    }
-
-    private function worksForAppCompany(Apps $app, Users $user): bool
-    {
-        try {
-            return $user->currentCompanyId() === $app->getAppCompany()->getId();
-        } catch (ModelNotFoundException) {
-            return false;
         }
     }
 
