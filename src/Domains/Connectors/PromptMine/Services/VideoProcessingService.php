@@ -35,6 +35,9 @@ use function Laravel\Ai\agent;
 
 class VideoProcessingService
 {
+    /** Travels in the queued job, because a user can edit the fields of their own message. */
+    public const string CHARGED_MODELS = 'charged_models';
+
     private const THUMBNAIL_FRAME_SECONDS = 5;
 
     private bool $isCreditRefunded = false;
@@ -85,15 +88,15 @@ class VideoProcessingService
                 $this->processCompletedVideo($result['video_url'], $requestId, $params);
             } elseif ($result['status'] === 'FAILED') {
                 // Update status to failed
-                $this->refundCredit();
+                $this->refundCredit($params);
                 $this->updateVideoProcessingStatus('FAILED', $result['error'] ?? 'Video processing failed');
                 $this->failedNotification($result, $params);
             } else {
                 // If still processing, schedule another check in 2 minutes
                 $this->scheduleVideoProcessingRetry($requestId, $videoModel, $params);
             }
-        } catch (Exception $e) {
-            $this->refundCredit();
+        } catch (Throwable $e) {
+            $this->refundCredit($params);
             report($e);
             $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
         }
@@ -137,9 +140,11 @@ class VideoProcessingService
                     $this->processCompletedVideo($result['video_url'], $requestId, $params);
                 }
             } elseif ($result['status'] === 'FAILED') {
-                $this->updateVideoProcessingStatus('FAILED', $result['error']['message'] ?? 'Video processing failed');
+                $this->refundCredit($params);
+                $this->updateVideoProcessingStatus('FAILED', $result['error'] ?? 'Video processing failed');
             }
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
+            $this->refundCredit($params);
             report($e);
             $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
         }
@@ -234,7 +239,7 @@ class VideoProcessingService
                 } elseif ($statusData['status'] === 'FAILED') {
                     return [
                         'status' => 'FAILED',
-                        'error' => $statusData['error'] ?? 'Video processing failed on external service',
+                        'error' => $this->providerError($statusData['error'] ?? null),
                         'details' => $statusData,
                     ];
                 } else {
@@ -260,6 +265,16 @@ class VideoProcessingService
             'status' => 'FAILED',
             'error' => 'Maximum polling attempts reached',
         ];
+    }
+
+    /**
+     * The provider answers with a text or with an object that holds it.
+     */
+    private function providerError(mixed $error): string
+    {
+        $message = is_array($error) ? ($error['message'] ?? null) : $error;
+
+        return is_string($message) && $message !== '' ? $message : 'Video processing failed on external service';
     }
 
     protected function processCompletedVideo(string $videoUrl, string $requestId, array $params): void
@@ -339,18 +354,22 @@ class VideoProcessingService
     /**
      * Several failure paths can run for one video, and the credit was charged once.
      */
-    private function refundCredit(): void
+    private function refundCredit(array $params): void
     {
         if ($this->isCreditRefunded) {
             return;
         }
 
-        new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
+        new MessageOrderFulfillmentAction($this->entity)->refund('video', $params[self::CHARGED_MODELS] ?? []);
         $this->isCreditRefunded = true;
     }
 
-    private function withholdVideo(string $status, string $reason, string $notice, array $params): void
-    {
+    private function withholdVideo(
+        string $status,
+        string $reason,
+        string $notice,
+        array $params
+    ): void {
         $isBlocked = $status === 'BLOCKED';
         $fields = $isBlocked
             ? ['nsfw_flag' => true, 'nsfw_reason' => $reason]
@@ -366,7 +385,7 @@ class VideoProcessingService
 
         // Before the save, so a failed save cannot lose the refund.
         if (! $isBlocked) {
-            $this->refundCredit();
+            $this->refundCredit($params);
         }
 
         $this->entity->save();
@@ -386,8 +405,9 @@ class VideoProcessingService
 
     protected function downloadVideo(string $videoUrl): string
     {
+        $video = SafeUrlFetcher::fetch($videoUrl);
         $tempFile = tempnam(sys_get_temp_dir(), 'video_');
-        file_put_contents($tempFile, SafeUrlFetcher::fetch($videoUrl));
+        file_put_contents($tempFile, $video);
 
         return $tempFile;
     }
@@ -558,7 +578,7 @@ PROMPT,
     private function generateThumbnailFromVideo(string $videoUrl): Filesystem
     {
         $tempFile = $this->downloadVideo($videoUrl);
-        $thumbnailTempFile = tempnam(sys_get_temp_dir(), 'thumbnail_') . '.png';
+        $thumbnailTempFile = sys_get_temp_dir() . '/' . uniqid('thumbnail_', true) . '.png';
 
         try {
             // ffmpeg writes an empty picture, with no error, for a second at or past the end of the video.

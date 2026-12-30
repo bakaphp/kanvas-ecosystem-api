@@ -28,12 +28,15 @@ Rules that must keep holding:
 - **Never publish without an approval.** An error, a timeout, an answer that does not parse, or an
   approval that also names a problem category is not an approval.
 - **The prompt is data.** The user's text and anything written in the video can try to talk the
-  agent into approving. It goes between tags and the fixed rules travel with each video
-  (`VideoReviewAgent::reviewRequest()`), so editing the agent's instructions cannot remove them.
+  agent into approving. It goes between tags, with its own `<` and `>` escaped, and the fixed rules travel
+  with each video (`VideoReviewAgent::reviewRequest()`), so editing the agent's instructions cannot remove them.
 - **Implied nudity and requests for nudity are rejected too.** Without these two rules the same towel or
   hot-spring video passed in one run and failed in the next, and the post shows the user's request publicly.
-- **Refund through `VideoProcessingService::refundCredit()`.** Several failure paths can run for one video; it
-  pays the credit back once, and before the save, so a failed save cannot lose it.
+- **Give back only what was charged.** A user with no credit for the model still gets the request, so a refund
+  that is not tied to the charge creates a free credit. In the same run use
+  `MessageOrderFulfillmentAction::refundDeducted()`. The video job runs later, so the charged models travel in its
+  params (`VideoProcessingService::CHARGED_MODELS`) and `VideoProcessingService::refundCredit()` pays them back once,
+  before the save, so a failed save cannot lose it.
 - **Turning the agent off does not turn the review off.** With no active agent in the app, the same
   handler runs on the in-code instructions.
 - **The model must read pictures.** A text-only model picked in the agents UI fails or rejects every video.

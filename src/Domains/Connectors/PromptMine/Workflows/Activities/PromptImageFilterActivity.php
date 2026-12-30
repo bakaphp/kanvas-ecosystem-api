@@ -181,7 +181,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                     );
                 } catch (Exception $e) {
                     //report($e);
-                    new MessageOrderFulfillmentAction($entity)->execute('image', true);
+                    $this->charge->refundDeducted();
 
                     return $this->failWorkflow([
                         'result' => false,
@@ -667,7 +667,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
         $entity->save();
 
         if (! $isBlocked) {
-            $this->charge?->refundDeducted('image');
+            $this->charge?->refundDeducted();
         }
 
         return $this->failWorkflow([

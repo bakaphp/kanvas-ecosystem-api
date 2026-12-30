@@ -191,7 +191,7 @@ class ImageFilterService
                 $imageFilter
             );
         } catch (Exception $e) {
-            new MessageOrderFulfillmentAction($this->entity)->execute('image', true);
+            $this->charge->refundDeducted();
             report($e);
 
             return [
@@ -240,7 +240,6 @@ class ImageFilterService
                 report($e);
             }
             $message->delete();
-            new MessageOrderFulfillmentAction($this->entity)->execute('image', true);
 
             return [
                 'result' => false,
@@ -542,14 +541,13 @@ class ImageFilterService
         }
 
         if ($verdict === ModerationVerdictEnum::UNAVAILABLE) {
-            $this->charge?->refundDeducted('image');
+            $this->charge?->refundDeducted();
 
             return [
                 'result' => false,
                 'message_id' => $entity->getId(),
                 'message' => 'Content moderation is unavailable, the image was not published',
                 'moderation_unavailable' => true,
-                'credit_refunded' => true,
             ];
         }
 

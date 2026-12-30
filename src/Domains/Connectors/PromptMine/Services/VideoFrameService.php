@@ -43,8 +43,12 @@ class VideoFrameService
      *
      * @return array<int, string> raw JPEG bytes in playing order, the last frame of the clip included
      */
-    public static function contactSheets(string $path, float $framesPerSecond, int $columns, int $frameEdge): array
-    {
+    public static function contactSheets(
+        string $path,
+        float $framesPerSecond,
+        int $columns,
+        int $frameEdge
+    ): array {
         $directory = sys_get_temp_dir() . '/' . uniqid('contact_sheets_', true);
         File::makeDirectory($directory);
         $step = 1 / $framesPerSecond;

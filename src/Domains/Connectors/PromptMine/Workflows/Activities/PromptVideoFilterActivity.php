@@ -44,8 +44,9 @@ class PromptVideoFilterActivity extends KanvasActivity
             integrationOperation: function ($entity, $app, $integrationCompany, $additionalParams) use ($params) {
                 $entity->setPrivate();
 
+                $charge = new MessageOrderFulfillmentAction($entity);
+
                 try {
-                    $charge = new MessageOrderFulfillmentAction($entity);
                     $orderCredit = $charge->execute('video');
 
                     // Use the ProcessVideoRequestAction for the core logic
@@ -53,13 +54,14 @@ class PromptVideoFilterActivity extends KanvasActivity
                     $result = $processVideoAction->execute();
 
                     if (! ($result['result'] ?? false)) {
-                        $charge->refundDeducted('video');
+                        $charge->refundDeducted();
 
                         return $this->failWorkflow($result);
                     }
 
                     $params['video_url_key'] = isset($result['is_google_service']) && $result['is_google_service'] ? 'videoUri' : 'video_url';
                     $params['videoKey'] = $result['videoKey'] ?? null;
+                    $params[VideoProcessingService::CHARGED_MODELS] = $charge->deductedModelIndexes();
 
                     if ($result['result'] && isset($result['request_id'])) {
                         // Schedule delayed processing using the service
@@ -78,7 +80,7 @@ class PromptVideoFilterActivity extends KanvasActivity
                 } catch (Exception $e) {
                     //report($e);
 
-                    new MessageOrderFulfillmentAction($entity)->execute('video', true);
+                    $charge->refundDeducted();
 
                     return $this->failWorkflow([
                         'result' => false,

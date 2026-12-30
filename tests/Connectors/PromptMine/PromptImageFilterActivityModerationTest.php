@@ -32,7 +32,7 @@ final class PromptImageFilterActivityModerationTest extends TestCase
     use DatabaseTransactions;
     use HasIntegrationCompany;
 
-    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'social'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'inventory', 'social', 'workflow'];
 
     private const string MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
     private const string IMAGE_API_URL = 'https://image-proxy.test/api/image/fal-ai/image-to-image';

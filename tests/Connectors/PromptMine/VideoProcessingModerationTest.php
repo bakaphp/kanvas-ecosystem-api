@@ -93,7 +93,7 @@ final class VideoProcessingModerationTest extends TestCase
         auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
         [$prompt, $response] = $this->videoPromptWithResponse();
 
-        $this->completeVideo($prompt);
+        $this->completeVideo($prompt, chargedModels: ['fal-ai/veo3']);
 
         $prompt->refresh();
         $this->assertSame(0, (int) $prompt->is_public);
@@ -106,6 +106,52 @@ final class VideoProcessingModerationTest extends TestCase
             auth()->user()->fresh()->get('order_credits'),
             'The charge taken at submit time is returned when the video cannot be moderated'
         );
+    }
+
+    public function testAUserWhoWasNeverChargedIsNotGivenACredit(): void
+    {
+        Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: false))]);
+        VideoReviewAgent::fake(fn () => throw new RuntimeException('Bedrock is down'));
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/another-model' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+
+        $this->completeVideo($prompt, chargedModels: []);
+
+        $this->assertSame('FAILED', $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame(
+            ['video' => ['fal-ai/another-model' => 1]],
+            auth()->user()->fresh()->get('order_credits')
+        );
+    }
+
+    public function testAVideoTheProviderFailsInTheSecondCheckIsRefunded(): void
+    {
+        Http::fake(['*' => Http::response(['status' => 'FAILED', 'error' => ['message' => 'The provider is full']])]);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+
+        new VideoProcessingService($prompt, app(Apps::class))->retryVideoProcessingCheck(
+            'request-1',
+            'veo3',
+            [VideoProcessingService::CHARGED_MODELS => ['fal-ai/veo3']]
+        );
+
+        $prompt->refresh();
+        $this->assertSame('FAILED', $prompt->message['video_processing_status']);
+        $this->assertSame('The provider is full', $prompt->message['video_error']);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+    }
+
+    public function testAFailedDownloadLeavesNoFileBehind(): void
+    {
+        [$prompt] = $this->videoPromptWithResponse();
+        SafeUrlFetcher::fake(fn (string $url): string => throw new RuntimeException('The video is gone'));
+        $filesBefore = glob(sys_get_temp_dir() . '/video_*');
+
+        $this->completeVideo($prompt);
+
+        $this->assertSame('FAILED', $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame([], array_diff(glob(sys_get_temp_dir() . '/video_*'), $filesBefore));
     }
 
     public function testAVideoTheAgentApprovesIsPublishedAndItsOwnerNotified(): void
@@ -153,7 +199,7 @@ final class VideoProcessingModerationTest extends TestCase
             return array_shift($downloads) ?? throw new RuntimeException('The storage is down');
         });
 
-        $this->completeVideo($prompt);
+        $this->completeVideo($prompt, chargedModels: ['fal-ai/veo3']);
 
         $prompt->refresh();
         $this->assertSame('FAILED', $prompt->message['video_processing_status']);
@@ -173,7 +219,7 @@ final class VideoProcessingModerationTest extends TestCase
             : null);
 
         try {
-            $this->completeVideo($prompt);
+            $this->completeVideo($prompt, chargedModels: ['fal-ai/veo3']);
             $this->fail('The failed save must reach the caller');
         } catch (RuntimeException $e) {
             $this->assertSame('The database is down', $e->getMessage());
@@ -188,7 +234,7 @@ final class VideoProcessingModerationTest extends TestCase
         auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
         MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->update(['verb' => 'prompt-renamed']);
 
-        $this->completeVideo($prompt);
+        $this->completeVideo($prompt, chargedModels: ['fal-ai/veo3']);
 
         $prompt->refresh();
         $this->assertSame('COMPLETED', $prompt->message['video_processing_status']);
@@ -246,16 +292,22 @@ final class VideoProcessingModerationTest extends TestCase
         }
     }
 
-    private function completeVideo(Message $prompt): void
+    /**
+     * @param array<int, string> $chargedModels
+     */
+    private function completeVideo(Message $prompt, array $chargedModels = []): void
     {
         $service = new class ($prompt, app(Apps::class)) extends VideoProcessingService {
-            public function complete(string $videoUrl): void
+            public function complete(string $videoUrl, array $params): void
             {
-                $this->processCompletedVideo($videoUrl, 'request-1', []);
+                $this->processCompletedVideo($videoUrl, 'request-1', $params);
             }
         };
 
-        $service->complete('https://v3.fal.media/files/video.mp4');
+        $service->complete(
+            'https://v3.fal.media/files/video.mp4',
+            [VideoProcessingService::CHARGED_MODELS => $chargedModels]
+        );
     }
 
     private function agentAnswer(string $decision, string $category): array

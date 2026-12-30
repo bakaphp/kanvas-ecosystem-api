@@ -6,6 +6,7 @@ namespace Tests\Connectors\PromptMine;
 
 use Baka\Contracts\AppInterface;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\Request;
 use Illuminate\Queue\CallQueuedClosure;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -15,7 +16,10 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\PromptMine\Client as PromptClient;
 use Kanvas\Connectors\PromptMine\Enums\ConfigurationEnum;
 use Kanvas\Connectors\PromptMine\Handlers\PromptMineHandler;
+use Kanvas\Connectors\PromptMine\Services\VideoCreationService;
+use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
 use Kanvas\Connectors\PromptMine\Workflows\Activities\LLMMessageResponseActivity;
+use Kanvas\Connectors\PromptMine\Workflows\Activities\PromptVideoFilterActivity;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
@@ -24,6 +28,9 @@ use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use Laravel\Ai\AnonymousAgent;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
+use ReflectionFunction;
+use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\Connectors\Traits\HasIntegrationCompany;
 use Tests\TestCase;
@@ -35,7 +42,7 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
     use DatabaseTransactions;
     use HasIntegrationCompany;
 
-    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'social'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'inventory', 'social', 'workflow'];
 
     private const string VIDEO_API_URL = 'https://video-proxy.test';
     private const string IMAGE_API_URL = 'https://image-proxy.test/api/image/fal-ai/image-to-image';
@@ -136,7 +143,11 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
 
         $this->assertArrayHasKey('result', $result, json_encode($result));
         $this->assertTrue($result['result'], 'A video that is still rendering is not an error');
-        Queue::assertPushed(CallQueuedClosure::class);
+        Queue::assertPushed(
+            CallQueuedClosure::class,
+            fn (CallQueuedClosure $job): bool => ['fal-ai/veo3'] === new ReflectionFunction($job->closure->getClosure())
+                ->getStaticVariables()['params'][VideoProcessingService::CHARGED_MODELS]
+        );
 
         $prompt->refresh();
         $this->assertSame('video-request-1', $prompt->message['video_request_id']);
@@ -174,6 +185,66 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
             $this->credits(),
             'The charge is returned once, not once per layer that saw the failure'
         );
+    }
+
+    #[TestWith([['fal-ai/veo3' => 2]])]
+    #[TestWith([['fal-ai/another-model' => 1]])]
+    public function testAVideoWhoseCheckCannotBeScheduledGivesBackOnlyWhatWasCharged(array $videoCredits): void
+    {
+        Http::fake([self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1'])]);
+        $this->setCredits(['video' => $videoCredits]);
+        $prompt = $this->createPromptMessage($this->videoPrompt('a giraffe walking through a city'), isPublic: 1);
+        $service = new class (app(Apps::class), $prompt, []) extends VideoCreationService {
+            protected function scheduleVideoProcessingCheck(
+                Message $entity,
+                AppInterface $app,
+                string $requestId,
+                string $videoModel,
+                array $params
+            ): void {
+                throw new RuntimeException('The queue is down');
+            }
+        };
+
+        $result = $service->execute();
+
+        $this->assertFalse($result['result']);
+        $this->assertStringContainsString('The queue is down', $result['message']);
+        $this->assertSame(['video' => $videoCredits], $this->credits());
+    }
+
+    #[TestWith([['fal-ai/veo3' => 2]])]
+    #[TestWith([['fal-ai/another-model' => 1]])]
+    public function testTheVideoWorkflowGivesBackOnlyWhatWasCharged(array $videoCredits): void
+    {
+        Http::fake([self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1'])]);
+        $this->setCredits(['video' => $videoCredits]);
+        $prompt = $this->createPromptMessage($this->videoPrompt('a giraffe walking through a city'), isPublic: 1);
+        $activity = new class (0, now()->toDateTimeString(), new StoredWorkflow(), []) extends PromptVideoFilterActivity {
+            protected function scheduleVideoProcessingCheck(
+                Message $entity,
+                AppInterface $app,
+                string $requestId,
+                string $videoModel,
+                array $params
+            ): void {
+                throw new RuntimeException('The queue is down');
+            }
+        };
+        $app = app(Apps::class);
+        $this->setIntegration(
+            $app,
+            IntegrationsEnum::PROMPT_MINE,
+            PromptMineHandler::class,
+            $prompt->company,
+            auth()->user()
+        );
+
+        $result = $activity->execute($prompt, $app, []);
+
+        $this->assertFalse($result['result'] ?? null, json_encode($result));
+        $this->assertStringContainsString('The queue is down', $result['message']);
+        $this->assertSame(['video' => $videoCredits], $this->credits());
     }
 
     public function testABlockedInputImageNeverMintsAVideoCredit(): void
@@ -312,6 +383,37 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
     }
 
+    public function testAnUncheckedImageInALaterTurnOfTheChatIsRefundedToo(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false)], unavailableAfter: true);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $firstPrompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+        $this->attachToChannel($firstPrompt, $prompt);
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/unchecked.png']]);
+        $result = $this->runActivity($prompt, $client);
+
+        $this->assertFalse($result['result'] ?? null, json_encode($result));
+        $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
+    }
+
+    #[TestWith([['gpt-image-1' => 2]])]
+    #[TestWith([['fal-ai/another-model' => 1]])]
+    public function testAFilterTheProviderFailedGivesBackOnlyWhatWasCharged(array $imageCredits): void
+    {
+        $this->fakeModeration(
+            [$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)],
+            [self::IMAGE_OPENAI_API_URL => Http::response(['error' => 'blocked'], 500)]
+        );
+        $this->setCredits(['image' => $imageCredits]);
+
+        $this->runActivity($this->filterPrompt());
+
+        Http::assertSent(fn (Request $request): bool => $request->url() === self::IMAGE_OPENAI_API_URL);
+        $this->assertSame(['image' => $imageCredits], $this->credits());
+    }
+
     public function testAFilteredImageThatCouldNotBeCheckedIsPrivateAndRefundedOnce(): void
     {
         $this->fakeModeration(
@@ -320,14 +422,7 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
             unavailableAfter: true
         );
         $this->setCredits(['image' => ['gpt-image-1' => 2]]);
-        $prompt = $this->createPromptMessage([
-            'prompt' => 'make it a cartoon',
-            'type' => 'image-format',
-            'ai_model' => ['key' => 'openai', 'value' => 'gpt-image-1', 'name' => 'GPT Image'],
-            'ai_image' => ['https://cdn.example.com/original.png'],
-        ], isPublic: 1);
-        $prompt->addFileFromUrl('https://cdn.example.com/original.png', 'image');
-        $this->attachToChannel($prompt);
+        $prompt = $this->filterPrompt();
 
         $result = $this->runActivity($prompt);
 
@@ -404,6 +499,20 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         ];
     }
 
+    private function filterPrompt(): Message
+    {
+        $prompt = $this->createPromptMessage([
+            'prompt' => 'make it a cartoon',
+            'type' => 'image-format',
+            'ai_model' => ['key' => 'openai', 'value' => 'gpt-image-1', 'name' => 'GPT Image'],
+            'ai_image' => ['https://cdn.example.com/original.png'],
+        ], isPublic: 1);
+        $prompt->addFileFromUrl('https://cdn.example.com/original.png', 'image');
+        $this->attachToChannel($prompt);
+
+        return $prompt;
+    }
+
     private function setCredits(array $credits): void
     {
         auth()->user()->set('order_credits', $credits);
@@ -414,20 +523,23 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
         return auth()->user()->fresh()->get('order_credits');
     }
 
-    private function attachToChannel(Message $prompt): void
+    private function attachToChannel(Message ...$prompts): void
     {
         $user = auth()->user();
         $channel = Channel::create([
-            'apps_id' => $prompt->apps_id,
-            'companies_id' => $prompt->companies_id,
+            'apps_id' => $prompts[0]->apps_id,
+            'companies_id' => $prompts[0]->companies_id,
             'users_id' => $user->getId(),
             'name' => 'Moderation test',
-            'slug' => 'moderation-test-' . $prompt->getId(),
+            'slug' => 'moderation-test-' . $prompts[0]->getId(),
             'description' => 'test',
             'entity_namespace' => Users::class,
             'entity_id' => $user->getId(),
         ]);
-        $channel->messages()->attach($prompt->getId(), ['users_id' => $user->getId()]);
+
+        foreach ($prompts as $prompt) {
+            $channel->messages()->attach($prompt->getId(), ['users_id' => $user->getId()]);
+        }
     }
 
     /**
@@ -465,8 +577,12 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
                 return $this->chat;
             }
 
-            public function generateImage(string $provider, string $model, string $prompt, $params = []): array
-            {
+            public function generateImage(
+                string $provider,
+                string $model,
+                string $prompt,
+                $params = []
+            ): array {
                 return $this->image;
             }
         };

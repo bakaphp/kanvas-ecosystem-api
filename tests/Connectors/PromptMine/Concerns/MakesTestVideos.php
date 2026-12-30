@@ -8,7 +8,7 @@ trait MakesTestVideos
 {
     private function makeVideo(int $seconds = 3, string $size = '160x120', string $filter = 'null'): string
     {
-        $path = tempnam(sys_get_temp_dir(), 'test_video_') . '.mp4';
+        $path = sys_get_temp_dir() . '/' . uniqid('test_video_', true) . '.mp4';
         exec(
             "ffmpeg -loglevel error -y -f lavfi -i testsrc=duration={$seconds}:size={$size}:rate=10 "
             . '-vf ' . escapeshellarg($filter) . ' -pix_fmt yuv420p ' . escapeshellarg($path),

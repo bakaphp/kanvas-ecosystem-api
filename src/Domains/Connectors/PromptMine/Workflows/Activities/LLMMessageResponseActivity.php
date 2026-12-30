@@ -141,7 +141,8 @@ class LLMMessageResponseActivity extends KanvasActivity
                     $error = true;
                 }
 
-                if ($result['moderation_unavailable'] ?? false) {
+                $isModerationUnavailable = $result['moderation_unavailable'] ?? false;
+                if ($isModerationUnavailable) {
                     $error = true;
                     $errorReason = $result['message'] ?? 'Content moderation is unavailable';
                 }
@@ -205,14 +206,9 @@ class LLMMessageResponseActivity extends KanvasActivity
 
                 UpdateUserProfileEvent::dispatch($createMessage->user);
 
-                // Nothing to refund when the prompt was never charged or the video service already refunded it.
-                $isCreditSettled = $isBlockedBeforeGeneration || ($result['credit_refunded'] ?? false);
-                if ($hasError && $totalMessagesInChannel <= 1 && ! $isCreditSettled) {
-                    if ($messageTypeKey === 'image') {
-                        $this->imageCharge?->refundDeducted('image');
-                    } else {
-                        new MessageOrderFulfillmentAction($message)->execute($messageTypeKey, true);
-                    }
+                // Text is free and the video services settle their own charge, so only an image can be owed a credit.
+                if ($hasError && ($totalMessagesInChannel <= 1 || $isModerationUnavailable)) {
+                    $this->imageCharge?->refundDeducted();
                 }
 
                 return [
@@ -401,7 +397,6 @@ class LLMMessageResponseActivity extends KanvasActivity
                 'error' => ! $isNotSafeForWork,
                 'blocked_before_generation' => $imageFilterResult['blocked_before_generation'] ?? false,
                 'moderation_unavailable' => $moderationUnavailable,
-                'credit_refunded' => $imageFilterResult['credit_refunded'] ?? false,
             ];
         }
 
@@ -451,7 +446,6 @@ class LLMMessageResponseActivity extends KanvasActivity
                 'response' => '',
                 'chat_history' => [],
                 'message' => $result['message'] ?? 'Video creation failed',
-                'credit_refunded' => true,
             ];
         }
 
@@ -549,6 +543,7 @@ class LLMMessageResponseActivity extends KanvasActivity
                 'response' => '',
                 'chat_history' => $this->replaceLastAssistantContent($result['chat_history'] ?? [], ''),
                 'message' => 'Content moderation is unavailable, the image was not published',
+                'moderation_unavailable' => true,
             ],
         };
     }

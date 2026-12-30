@@ -26,8 +26,9 @@ class VideoCreationService
 
         $this->entity->setPrivate();
 
+        $charge = new MessageOrderFulfillmentAction($this->entity);
+
         try {
-            $charge = new MessageOrderFulfillmentAction($this->entity);
             $orderCredit = $charge->execute('video');
 
             // Use the ProcessVideoRequestAction for the core logic
@@ -35,7 +36,7 @@ class VideoCreationService
             $result = $processVideoAction->execute();
 
             if (! ($result['result'] ?? false)) {
-                $charge->refundDeducted('video');
+                $charge->refundDeducted();
 
                 return [
                     'result' => false,
@@ -47,6 +48,7 @@ class VideoCreationService
 
             $params['video_url_key'] = isset($result['is_google_service']) && $result['is_google_service'] ? 'videoUri' : 'video_url';
             $params['videoKey'] = $result['videoKey'] ?? null;
+            $params[VideoProcessingService::CHARGED_MODELS] = $charge->deductedModelIndexes();
 
             if ($result['result'] && isset($result['request_id'])) {
                 // Schedule delayed processing using the service
@@ -71,7 +73,7 @@ class VideoCreationService
                 'data' => $result,
             ];
         } catch (Exception $e) {
-            new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
+            $charge->refundDeducted();
 
             // report($e);
             return [
