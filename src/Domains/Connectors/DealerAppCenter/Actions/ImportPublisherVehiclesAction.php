@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\DealerAppCenter\Enums\ConfigurationEnum;
 use Kanvas\Connectors\DealerAppCenter\Support\Vin;
 use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Importer\Actions\FinishProductImportAction;
@@ -66,8 +67,17 @@ class ImportPublisherVehiclesAction
             ...array_map(fn (Channels $channel) => $channel->getId(), $this->alsoPublishIn),
         ]));
 
+        $allowWithoutPhotos = $this->company->getBool(ConfigurationEnum::LIST_VEHICLES_WITHOUT_PHOTOS->value);
+        $allowWithoutPrice = $this->company->getBool(ConfigurationEnum::LIST_VEHICLES_WITHOUT_PRICE->value);
+
         foreach ($this->vehicles as $vehicle) {
-            $mapper = new MapVehicleToProductAction($vehicle, $this->warehouse->getId(), $channelIds);
+            $mapper = new MapVehicleToProductAction(
+                vehicle: $vehicle,
+                warehouseId: $this->warehouse->getId(),
+                channelIds: $channelIds,
+                allowWithoutPhotos: $allowWithoutPhotos,
+                allowWithoutPrice: $allowWithoutPrice,
+            );
             $reason = $mapper->skipReason();
 
             if ($reason !== null) {
