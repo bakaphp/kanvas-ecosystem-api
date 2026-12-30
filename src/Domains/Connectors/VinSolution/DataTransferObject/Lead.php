@@ -93,9 +93,7 @@ class Lead extends DataTransferObjectLead
 
         $leadStatusId = $data['LeadStatusType']; //so we can look for it on the api response array
 
-        $leadStatus = LeadStatus::firstOrCreate([
-            'name' => $leadStatusId,
-        ]);
+        $leadStatus = LeadStatus::firstOrCreateVisible($leadStatusId, $app, $company);
 
         return self::from([
             'app' => $app,

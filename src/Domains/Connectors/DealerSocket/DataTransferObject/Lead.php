@@ -58,8 +58,7 @@ class Lead extends DataTransferObjectLead
             ->first();
 
         $statusEnum = SalesStatusEnum::fromId((int)($leadData['status'] ?? 220));
-        $status = LeadStatus::where('name', $statusEnum?->label())
-            ->first();
+        $status = LeadStatus::findVisibleByName((string) $statusEnum?->label(), $app, $lead['company']);
 
         $customFields = [
              CustomFieldEnum::DEALER_SOCKET_LEAD_ID->value => $leadData['eventId'],

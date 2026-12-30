@@ -331,13 +331,13 @@ class PullLeadAction
             }
 
             $default = LeadStatus::query()
-                ->whereIn('apps_id', [0, $this->app->getId()])
+                ->visibleTo($this->app, $this->company)
                 ->first();
 
             return $default?->getId() ?? 0;
         }
         $name = $name == 'Open' ? 'Active' : $name;
-        $status = LeadStatus::firstOrCreate(
+        $status = LeadStatus::query()->notDeleted()->firstOrCreate(
             [
                 'apps_id' => $this->app->getId(),
                 'companies_id' => $this->company->getId(),

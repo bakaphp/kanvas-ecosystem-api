@@ -23,6 +23,7 @@ use Kanvas\Guild\Models\BaseModel;
  * @property string $name
  * @property int $is_default
  * @property bool $is_open
+ * @property string|null $color
  * @property string $created_at
  * @property string $updated_at
  * @property int $is_deleted
@@ -73,6 +74,44 @@ class LeadStatus extends BaseModel
         '3rd attempt',
         'attempted to contact',
     ];
+
+    /**
+     * The statuses a company may put on a lead or deal: its own rows plus the global ones.
+     */
+    public function scopeVisibleTo(Builder $query, AppInterface $app, CompanyInterface $company): Builder
+    {
+        return $query
+            ->fromPublicOrCurrentApp($app)
+            ->fromCompanyAndGlobal($company)
+            ->notDeleted();
+    }
+
+    public static function getVisibleById(int $id, AppInterface $app, CompanyInterface $company): self
+    {
+        return self::query()->visibleTo($app, $company)->findOrFail($id);
+    }
+
+    public static function findVisibleByName(string $name, AppInterface $app, CompanyInterface $company): ?self
+    {
+        return self::query()
+            ->visibleTo($app, $company)
+            ->where('name', $name)
+            ->orderByDesc('companies_id')
+            ->orderByDesc('apps_id')
+            ->orderBy('id')
+            ->first();
+    }
+
+    public static function firstOrCreateVisible(string $name, AppInterface $app, CompanyInterface $company): self
+    {
+        return self::findVisibleByName($name, $app, $company)
+            ?? self::create([
+                'apps_id' => $app->getId(),
+                'companies_id' => $company->getId(),
+                'name' => $name,
+                'is_default' => 0,
+            ]);
+    }
 
     public static function looksOpen(string $name, bool $isDefault = false): bool
     {

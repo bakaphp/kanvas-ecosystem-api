@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Kanvas\Guild\Concerns\PersistsCustomFieldsAndFiles;
 use Kanvas\Guild\Deals\DataTransferObject\Deal as DealData;
 use Kanvas\Guild\Deals\Models\Deal;
+use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 
 class UpdateDealAction
@@ -48,8 +49,12 @@ class UpdateDealAction
             if ($this->data->pipelineStage !== null) {
                 $this->deal->pipeline_stage_id = $this->data->pipelineStage->getId();
             }
-            if ($this->data->statusId !== null) {
-                $this->deal->status_id = $this->data->statusId;
+            if ($this->data->statusId && $this->data->statusId !== (int) $this->deal->status_id) {
+                $this->deal->status_id = LeadStatus::getVisibleById(
+                    $this->data->statusId,
+                    $this->data->app,
+                    $this->data->company
+                )->getId();
             }
             if ($this->data->status !== null) {
                 $this->deal->status = $this->data->status;
