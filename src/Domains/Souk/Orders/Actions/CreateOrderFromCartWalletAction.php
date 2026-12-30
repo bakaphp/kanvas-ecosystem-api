@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Orders\Actions;
 
-use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Repositories\CompaniesRepository;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Wallet\Actions\PayFromWalletAction;
@@ -86,11 +86,13 @@ class CreateOrderFromCartWalletAction extends CreateBaseOrderAction
             $this->user->getCurrentCompany()
         );
 
-        $providerCompanyId = $this->request['input']['metadata']['user_company_id'] ?? null;
+        $requestedCompanies = $this->requestedCompanies();
 
-        $walletHolder = $providerCompanyId !== null
-            ? Companies::getById((int) $providerCompanyId)
-            : $this->getWalletHolder($this->app, $this->user);
+        foreach ($requestedCompanies as $requestedCompany) {
+            CompaniesRepository::userMemberOfCompany($requestedCompany, $this->user);
+        }
+
+        $walletHolder = $requestedCompanies[0] ?? $this->getWalletHolder($this->app, $this->user);
 
         $tag = ConfigurationEnum::WALLET_DEFAULT_NAME->value;
         $wallet = $walletHolder->createAppWallet($this->app, ['name' => $tag]);

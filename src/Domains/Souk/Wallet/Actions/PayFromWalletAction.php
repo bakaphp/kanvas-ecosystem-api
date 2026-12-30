@@ -8,6 +8,7 @@ use Bavix\Wallet\Exceptions\BalanceIsEmpty;
 use Bavix\Wallet\Exceptions\InsufficientFunds;
 use Bavix\Wallet\Objects\Cart;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Repositories\CompaniesRepository;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Enums\PaymentMethodTypesEnum;
@@ -127,7 +128,10 @@ class PayFromWalletAction
         }
 
         if ($providers->count() === 1) {
-            return $providers->first();
+            $provider = $providers->first();
+            CompaniesRepository::userMemberOfCompany($provider, $this->order->user);
+
+            return $provider;
         }
 
         return $this->getWalletHolder($this->order->app, $this->order->user);
