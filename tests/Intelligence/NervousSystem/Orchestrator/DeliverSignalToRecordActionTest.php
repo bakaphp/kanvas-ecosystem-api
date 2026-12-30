@@ -310,6 +310,7 @@ class DeliverSignalToRecordActionTest extends TestCase
         $first = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $signal)->execute();
         $again = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $signal)->execute();
 
+        $this->assertSame(SignalDeliveryStatusEnum::DELIVERED, $first->status);
         $this->assertSame(SignalDeliveryStatusEnum::DUPLICATE, $again->status);
         Bus::assertDispatchedTimes(WakeAgentInSessionJob::class, 1);
         $this->assertNull($again->messageId);

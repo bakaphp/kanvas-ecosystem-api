@@ -64,6 +64,7 @@ class AgentMessageApprovalHandler implements ApprovalHandlerInterface, ApprovalR
     #[Override]
     public function reject(ApprovalRequest $request, ?UserInterface $approver, ?string $reason): array
     {
+        $request->assertDecisionAllowed(false);
         $message = $this->resolveMessage($request);
 
         MessageApproval::settle($message, MessageApproval::STATUS_REJECTED);

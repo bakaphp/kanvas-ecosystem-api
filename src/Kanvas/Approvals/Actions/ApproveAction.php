@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Approvals\Actions;
 
 use Baka\Users\Contracts\UserInterface;
+use Closure;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\DataTransferObject\ApprovalResult;
 use Kanvas\Approvals\Enums\ApprovalDecisionEnum;
@@ -38,12 +39,14 @@ class ApproveAction
         protected readonly ApprovalCompletionService $completion = new ApprovalCompletionService(),
         protected readonly ApprovalWorkflowService $workflow = new ApprovalWorkflowService(),
         protected readonly ApproverSelfAssignService $selfAssign = new ApproverSelfAssignService(),
+        protected readonly ?Closure $resolveItems = null,
     ) {
     }
 
     public function execute(): ApprovalResult
     {
         $this->request->assertPending();
+        $this->request->assertDecisionAllowed(true, $this->resolveItems !== null);
 
         // No-op unless the policy opted in, and even then it writes an approver row rather than
         // waiving the check below — so authorization still comes from the rows and nowhere else.
@@ -63,6 +66,9 @@ class ApproveAction
         }
 
         $nextStep = $this->request->nextLiveStep();
+        if ($nextStep === null && $this->resolveItems !== null) {
+            ($this->resolveItems)();
+        }
 
         return $nextStep !== null
             ? $this->advanceTo($nextStep)

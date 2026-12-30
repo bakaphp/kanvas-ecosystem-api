@@ -139,6 +139,16 @@ input DistributionInput {
 }
 
 extend type Mutation @guard {
+    resolveSignalReviewItem(
+        message_id: ID!
+        item_id: ID!
+        project_id: ID
+        confirm_record: Boolean = false
+    ): Message!
+        @field(
+            resolver: "App\\GraphQL\\NervousSystem\\Mutations\\Orchestrator\\SignalReviewMutation@resolve"
+        )
+
     createMessage(input: MessageInput!): Message
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Messages\\MessageManagementMutation@create"

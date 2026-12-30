@@ -37,6 +37,7 @@ class SystemApproveAction
         }
 
         $this->request->assertPending();
+        $this->request->assertDecisionAllowed(true);
 
         // AUTO_APPROVED, not APPROVED: a report has to be able to separate "a person signed this"
         // from "a rule closed it".

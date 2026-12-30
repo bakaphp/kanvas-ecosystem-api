@@ -9,7 +9,7 @@ enum SignalDeliveryStatusEnum: string
     case DELIVERED = 'routed';
     case DUPLICATE = 'duplicate';
 
-    /** No agent to work it: nothing is written, the meeting is only logged. */
+    /** No agent to work it: the orchestrator must hold the signal for human review. */
     case NO_AGENT = 'skipped';
 
     case FAILED = 'failed';

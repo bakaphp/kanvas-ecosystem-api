@@ -69,6 +69,15 @@ final readonly class RoutingDecision
         );
     }
 
+    public function reasonCode(): string
+    {
+        return match ($this->reason) {
+            'no_candidates', 'no_selection', 'ambiguous_record', 'classification_error',
+            'no_agent', 'delivery_failed', 'ingest_failed' => $this->reason,
+            default => $this->outcome->value,
+        };
+    }
+
     public function project(): ?Project
     {
         return $this->target?->project();

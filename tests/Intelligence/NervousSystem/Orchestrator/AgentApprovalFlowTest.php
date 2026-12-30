@@ -18,6 +18,7 @@ use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
+use Kanvas\Social\Messages\Actions\RejectAgentMessageAction;
 use Kanvas\Social\Messages\Support\MessageApproval;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
@@ -76,6 +77,8 @@ class AgentApprovalFlowTest extends TestCase
         );
         $this->assertSame(ProjectRoutingApprovalHandler::class, $message->message['approval']['handler']);
         $this->assertSame('pending', $message->message['approval']['status']);
+        $this->expectException(ValidationException::class);
+        new RejectAgentMessageAction($message)->execute();
     }
 
     public function testApproveRunsTheHandlerForwardsToChosenProjectAndUnlocks(): void

@@ -41,6 +41,7 @@ class ApproveAgentMessageAction
             throw new ValidationException('Message is not pending approval');
         }
 
+        $request->assertDecisionAllowed(true);
         if ($this->editedText !== null && $this->editedText !== '') {
             $this->message->addMessage([
                 'content' => $this->editedText,

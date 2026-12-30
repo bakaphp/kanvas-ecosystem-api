@@ -42,6 +42,7 @@ class SystemRejectAction
         }
 
         $this->request->assertPending();
+        $this->request->assertDecisionAllowed(false);
 
         $claimed = $this->request->claimIfPending(ApprovalStatusEnum::REJECTED, [
             'resolved_at' => now(),

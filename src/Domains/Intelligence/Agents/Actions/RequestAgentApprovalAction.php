@@ -39,6 +39,7 @@ class RequestAgentApprovalAction
         private readonly array $context = [],
         private readonly string $verb = 'agent-approval-request',
         private readonly ?Model $entity = null,
+        private readonly ?string $correlation = null,
     ) {
     }
 
@@ -48,16 +49,29 @@ class RequestAgentApprovalAction
         // exists leaves an ungated draft on the channel that nothing can ever approve.
         MessageApproval::assertHandler($this->handler);
 
-        $message = new PostChannelMessageAction(
+        $message = $this->correlation === null ? null : Message::query()
+            ->fromApp($this->channel->app)->fromCompany($this->channel->company)->notDeleted()
+            ->where('users_id', $this->author->getId())
+            ->where('message->approval_correlation', $this->correlation)->first();
+        $message ??= new PostChannelMessageAction(
             channel: $this->channel,
             author: $this->author,
             verb: $this->verb,
             content: $this->content,
-            extraPayload: ['from_ia' => true],
+            extraPayload: array_filter(['from_ia' => true, 'approval_correlation' => $this->correlation]),
             runWorkflow: false,
             entity: $this->entity,
             messageTypeName: $this->verb,
         )->execute();
+
+        if ($this->correlation !== null) {
+            if (! $message->channels->contains($this->channel)) {
+                $this->channel->addMessage($message, $this->author);
+            }
+            if ($message->pendingApproval(MessageApproval::APPROVAL_TYPE) !== null) {
+                return $message;
+            }
+        }
 
         new RequestMessageApprovalAction(
             message: $message,

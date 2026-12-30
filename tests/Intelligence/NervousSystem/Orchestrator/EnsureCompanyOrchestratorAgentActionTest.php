@@ -68,6 +68,25 @@ class EnsureCompanyOrchestratorAgentActionTest extends TestCase
         $this->assertSame($inbox->getId(), (int) $receiver->configuration['inbox_project_id']);
     }
 
+    public function testRepairRestoresMissingChannelAndAgentLinkWithoutReplacingReceiver(): void
+    {
+        [$app, $company] = $this->context();
+        $this->syncOrchestratorType($app);
+        $action = new EnsureCompanyOrchestratorAgentAction($app, $company);
+        $agent = $action->execute();
+        $inbox = Project::query()->where('agent_id', $agent->getId())->sole();
+        $receiver = $inbox->receiverWebhook;
+        $receiver->configuration = ['destinations' => ['lead'], 'orchestrator_agent_id' => null] + $receiver->configuration;
+        $receiver->saveOrFail();
+        $inbox->default_channel_id = null;
+        $inbox->saveQuietly();
+        $action->repair($receiver);
+        $this->assertNotNull($inbox->refresh()->defaultChannel);
+        $this->assertSame($receiver->getId(), $inbox->receiver_webhook_id);
+        $this->assertSame(['lead'], $receiver->refresh()->configuration['destinations']);
+        $this->assertSame($agent->getId(), $receiver->configuration['orchestrator_agent_id']);
+    }
+
     public function testIsIdempotent(): void
     {
         [$app, $company] = $this->context();

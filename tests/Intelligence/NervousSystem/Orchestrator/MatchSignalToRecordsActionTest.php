@@ -38,6 +38,11 @@ class MatchSignalToRecordsActionTest extends TestCase
         return array_map(static fn (RoutingCandidate $candidate): string => $candidate->key(), $matches);
     }
 
+    public function testMissingEmailsSupplyNoDeterministicEvidence(): void
+    {
+        $this->assertSame([], $this->keys($this->freshCompany(), []));
+    }
+
     public function testAnOpenLeadOfTheAttendeeMatches(): void
     {
         $company = $this->freshCompany();

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Orchestrator\Routing\Actions;
 
-use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
@@ -36,6 +36,10 @@ class SegmentSignalAction
      */
     public function execute(): array
     {
+        if (mb_strlen($this->signal->content) > self::CONTENT_CHAR_CAP) {
+            throw new StructuredReadCutOffException(0, 'input_overflow');
+        }
+
         if (mb_strlen(trim($this->signal->content)) < self::MIN_SEGMENTABLE_LENGTH) {
             return [$this->signal];
         }
@@ -74,29 +78,23 @@ class SegmentSignalAction
     private function normalize(array $structured): array
     {
         $raw = $structured['segments'] ?? [];
-        if (! is_array($raw)) {
-            return [$this->signal];
+        if (! is_array($raw) || ! array_is_list($raw) || $raw === []) {
+            throw new StructuredReadCutOffException(0, 'invalid_segments');
+        }
+        if (count($raw) > self::MAX_SEGMENTS) {
+            throw new StructuredReadCutOffException(0, 'segment_overflow');
         }
 
         $segments = [];
-        foreach (array_values($raw) as $index => $segment) {
-            $content = trim((string) (is_array($segment) ? ($segment['content'] ?? '') : ''));
-            if ($content === '') {
-                continue;
+        foreach ($raw as $index => $segment) {
+            if (! is_array($segment)
+                || ! is_string($segment['title'] ?? null) || trim($segment['title']) === ''
+                || ! is_string($segment['content'] ?? null) || trim($segment['content']) === '') {
+                throw new StructuredReadCutOffException(0, 'invalid_segments');
             }
-
-            $segments[] = $this->signal->segment(
-                (string) ($segment['title'] ?? ''),
-                $content,
-                $index + 1,
-            );
-
-            if (count($segments) >= self::MAX_SEGMENTS) {
-                break;
-            }
+            $segments[] = $this->signal->segment($segment['title'], $segment['content'], $index + 1);
         }
 
-        // 0 or 1 topic → no fan-out; route the original signal whole.
         return count($segments) > 1 ? $segments : [$this->signal];
     }
 
@@ -109,6 +107,6 @@ class SegmentSignalAction
             . "different projects. NEVER fragment a single topic into pieces.\n\n"
             . "SIGNAL\n"
             . "Title: {$this->signal->title}\n"
-            . "Content:\n" . Str::limit($this->signal->content, self::CONTENT_CHAR_CAP);
+            . "Content:\n" . $this->signal->content;
     }
 }

@@ -13,13 +13,14 @@ use Kanvas\Filesystem\Services\FileTextExtractor;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
+use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveSignalReviewItemAction;
+use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectMemberRoleEnum;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Models\Project;
-use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Models\ReceiverWebhook;
@@ -37,7 +38,7 @@ class SignalTranscriptFileTest extends TestCase
     use DatabaseTransactions;
     use MakesMeetingRoutingFixtures;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'hr', 'intelligence', 'social', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'crm', 'hr', 'intelligence', 'social', 'workflow'];
 
     private FilesystemAdapter $disk;
 
@@ -104,15 +105,15 @@ class SignalTranscriptFileTest extends TestCase
         );
     }
 
-    public function testAMeetingWithNoAgentToReadItStoresNoFile(): void
+    public function testAMeetingWithNoAgentIsArchivedForRecovery(): void
     {
         [$receiver, $buyer] = $this->leadReceiver(withSalesManager: false);
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->summarizedPayload($buyer)))
             ->execute();
 
-        $this->assertSame('skipped', $result['status']);
-        $this->assertSame([], $this->disk->allFiles());
+        $this->assertSame('escalation_pending', $result['status']);
+        $this->assertCount(1, $this->disk->allFiles());
     }
 
     public function testEveryProjectOfASplitMeetingGetsTheWholeTranscript(): void
@@ -134,8 +135,8 @@ class SignalTranscriptFileTest extends TestCase
             ['candidate' => 'project:' . $beta->id, 'confidence' => 0.9, 'reason' => 'Beta topic'],
         ]);
 
-        // Past the 12k characters the segmenter reads, so the closing line reaches no segment.
-        $words = str_repeat('We covered two separate initiatives across the leadership sync today. ', 200)
+        // The closing decision is in the shared file even when neither segment mentions it.
+        $words = str_repeat('We covered two separate initiatives across the leadership sync today. ', 100)
             . 'Closing decision: hire two engineers.';
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, [
@@ -226,8 +227,9 @@ class SignalTranscriptFileTest extends TestCase
         $file = $this->soleFileOf($request);
         $this->assertSame($file->getId(), (int) $request->message['approval']['context']['filesystem_id']);
 
-        new ApproveAgentMessageAction(message: $request, context: ['project_id' => (int) $target->id])
-            ->execute();
+        $review = SignalReview::query()->findOrFail($result['review_id']);
+        new ResolveSignalReviewItemAction($review, $this->testUser())
+            ->execute($review->items()->sole()->getId(), $target->getId());
 
         $ingested = Message::query()
             ->whereHas(

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Approvals\Models;
 
 use Baka\Casts\Json;
+use Baka\Support\AllowedClass;
 use Baka\Support\Money;
 use Baka\Support\Str;
 use Baka\Traits\UuidTrait;
@@ -15,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
+use Kanvas\Approvals\Contracts\NonDiscardableApproval;
 use Kanvas\Approvals\Enums\ApprovalDecisionEnum;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Approvals\Enums\ApprovalStatusEnum;
@@ -293,6 +295,18 @@ class ApprovalRequest extends BaseModel
             ->count();
     }
 
+    public function assertDecisionAllowed(bool $approve, bool $itemResolution = false): void
+    {
+        $class = $this->payload['handler'] ?? null;
+        $handler = is_string($class) ? AllowedClass::resolve($class, NonDiscardableApproval::class) : null;
+        if ($handler === null) {
+            return;
+        }
+        if (! $approve || ($handler::requiresItemResolution() && ! $itemResolution)) {
+            throw new ValidationException('This request requires explicit assignment of its held work.');
+        }
+    }
+
     /**
      * Conditional close: flips the row only if it is still pending, so two callers racing to resolve
      * the same request cannot both win and run the policy's handler twice. Every path that ends a
@@ -302,6 +316,13 @@ class ApprovalRequest extends BaseModel
      */
     public function claimIfPending(ApprovalStatusEnum $status, array $attributes = []): bool
     {
+        if ($status !== ApprovalStatusEnum::APPROVED) {
+            try {
+                $this->assertDecisionAllowed(false);
+            } catch (ValidationException) {
+                return false;
+            }
+        }
         $claimed = static::query()
             ->where('id', $this->getId())
             ->where('status', ApprovalStatusEnum::PENDING->value)

@@ -44,6 +44,7 @@ class IngestToProjectAction
         private readonly bool $wakeAgent = true,
         private readonly ?string $body = null,
         private readonly array $storedFiles = [],
+        private readonly ?string $correlation = null,
     ) {
     }
 
@@ -69,7 +70,8 @@ class IngestToProjectAction
                 ->value('message_id');
 
         if ($priorMessageId !== null) {
-            $prior = Message::find((int) $priorMessageId);
+            $prior = Message::query()->fromApp($this->project->apps_id)->fromCompany($this->project->companies_id)
+                ->notDeleted()->find((int) $priorMessageId);
             if ($prior !== null) {
                 $this->wasDuplicate = true;
                 Cache::put($cacheKey, $prior->getId(), now()->addHours(self::DEDUP_WINDOW_HOURS));
@@ -78,17 +80,27 @@ class IngestToProjectAction
             }
         }
 
-        $message = new PostProjectMessageAction(
+        // A worker can exit after Social commits the post but before Intelligence records the ingest.
+        $message = $this->correlation === null ? null : Message::query()
+            ->fromApp($this->project->apps_id)->fromCompany($this->project->companies_id)->notDeleted()
+            ->where('slug', $this->correlation)->first();
+        if ($message !== null && ! $message->channels->contains($this->project->defaultChannel)) {
+            $this->project->defaultChannel->addMessage($message, $message->user);
+        }
+        $message ??= new PostProjectMessageAction(
             project: $this->project,
             verb: $this->type->messageVerb(),
             content: $this->body ?? $this->content,
             author: $this->author,
             files: $this->files,
             extraPayload: ['ingest_type' => $this->type->value],
+            slug: $this->correlation,
         )->execute();
 
         foreach ($this->storedFiles as $file) {
-            $message->addFile($file, $file->name);
+            if ($this->correlation === null || ! $message->files()->whereKey($file->getId())->exists()) {
+                $message->addFile($file, $file->name);
+            }
         }
 
         $this->recordIngest($hash, (int) $message->getId());

@@ -9,6 +9,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\HumanResources\Employees\Enums\EmployeeStatusEnum;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveExternalAttendeesAction;
+use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\Users\Models\Users;
 use Tests\Intelligence\NervousSystem\Orchestrator\Concerns\MakesMeetingRoutingFixtures;
 use Tests\TestCase;
@@ -30,6 +31,16 @@ class ResolveExternalAttendeesActionTest extends TestCase
     {
         return new ResolveExternalAttendeesAction(app(Apps::class), $company, $extraDomains)
             ->execute($this->meetingSignal($emails));
+    }
+
+    public function testUnknownGuestDoesNotProvideDeterministicEmailEvidence(): void
+    {
+        $payload = $this->meetingPayload(['host@staff.example.test']);
+        $payload['participants'][] = ['email' => null, 'name' => 'Guest'];
+        $signal = SignalSourceEnum::READ_AI->adapter()->parse($payload);
+        $external = new ResolveExternalAttendeesAction(app(Apps::class), $this->freshCompany(), ['staff.example.test']);
+        $this->assertSame([], $external->execute($signal));
+        $this->assertCount(2, $signal->actors);
     }
 
     public function testAnEmployeeAndTheirColleaguesOnTheSameDomainAreInternal(): void

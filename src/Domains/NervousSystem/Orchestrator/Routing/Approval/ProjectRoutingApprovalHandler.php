@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Orchestrator\Routing\Approval;
 
 use Baka\Support\Str;
+use Kanvas\Approvals\Contracts\NonDiscardableApproval;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
@@ -24,10 +25,16 @@ use Override;
  * `context.filesystem_id`, with `context.body` as its summary. Reuses the same IngestToProjectAction
  * the auto-forward path uses.
  */
-class ProjectRoutingApprovalHandler implements AgentApprovalHandler
+class ProjectRoutingApprovalHandler implements AgentApprovalHandler, NonDiscardableApproval
 {
     // Stable discriminator the frontend switches on to render the "route to project" approve UI.
     public const string KIND = 'project_routing';
+
+    #[Override]
+    public static function requiresItemResolution(): bool
+    {
+        return false;
+    }
 
     /**
      * @param array<string, mixed> $context
@@ -57,12 +64,30 @@ class ProjectRoutingApprovalHandler implements AgentApprovalHandler
         /** @var Filesystem|null $file */
         $file = $message->files()->whereKey((int) ($context['filesystem_id'] ?? 0))->first();
 
-        new IngestToProjectAction(
+        $this->ingest(
+            $project,
+            $type,
+            $content,
+            $file,
+            Str::trimToNull((string) ($context['body'] ?? '')),
+        );
+    }
+
+    public function ingest(
+        Project $project,
+        ProjectIngestTypeEnum $type,
+        string $content,
+        ?Filesystem $file,
+        ?string $body,
+        ?string $correlation = null,
+    ): Message {
+        return new IngestToProjectAction(
             project: $project,
             type: $type,
             content: $content,
-            body: $file !== null ? Str::trimToNull((string) ($context['body'] ?? '')) : null,
+            body: $file !== null ? $body : null,
             storedFiles: $file !== null ? [$file] : [],
+            correlation: $correlation,
         )->execute();
     }
 }

@@ -5,21 +5,17 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Orchestrator\Webhooks;
 
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
-use Kanvas\Intelligence\Agents\Actions\RequestAgentApprovalAction;
 use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
-use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
-use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\DeliverSignalToRecordAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\MatchSignalToRecordsAction;
+use Kanvas\NervousSystem\Orchestrator\Routing\Actions\RecordSignalEventAction;
+use Kanvas\NervousSystem\Orchestrator\Routing\Actions\RequestSignalTriageAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveExternalAttendeesAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\RouteSignalAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SegmentSignalAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SetMeetingRoutingAction;
-use Kanvas\NervousSystem\Orchestrator\Routing\Approval\ProjectRoutingApprovalHandler;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingCandidate;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingDecision;
 use Kanvas\NervousSystem\Orchestrator\Routing\Enums\RoutingOutcomeEnum;
@@ -29,7 +25,6 @@ use Kanvas\NervousSystem\Orchestrator\Signals\Actions\StoreSignalFileAction;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Project\Actions\IngestToProjectAction;
-use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectStatusEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
@@ -48,7 +43,7 @@ use Throwable;
  * `configuration.destinations` which levels it routes to (`deal`, `lead`, `organization`, `project`;
  * default projects only). A receiver the meeting-notes integration switched on routes to every level,
  * so a level added later reaches it without the integration being saved again. The routing cascade
- * (`RouteSignalAction`) decides forward / approval / triage / drop. A project forward reuses
+ * (`RouteSignalAction`) decides forward / approval / triage. A project forward reuses
  * `IngestToProjectAction` (which dedups and wakes the PM); a deal, lead or organization forward is
  * `DeliverSignalToRecordAction`. Every outcome is recorded in the ledger.
  *
@@ -59,12 +54,6 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
 {
     /** Receiver configuration key: the levels this receiver routes to. */
     public const string DESTINATIONS = 'destinations';
-
-    /**
-     * Set once outside attendees are known: a meeting where everyone is staff never waits in the
-     * Inbox for a human — with no project match it is dropped.
-     */
-    private bool $internalOnly = false;
 
     /** The whole signal's file, shared by every message it is routed to — segments included. */
     private ?StoreSignalFileAction $archive = null;
@@ -99,10 +88,17 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
 
         $signal = SignalSourceEnum::parseWithFallback($payload, $source, $this->receiver->company);
         if ($signal === null) {
-            return ['status' => 'ignored', 'reason' => 'empty content'];
+            new RecordSignalEventAction($this->receiver)->execute('ignored', $source, 'empty_or_filtered');
+
+            return ['status' => 'ignored', 'reason' => 'empty_or_filtered'];
         }
 
         $this->archive = new StoreSignalFileAction($signal, $this->receiver);
+
+        $existing = new RequestSignalTriageAction($this->receiver)->existing($signal);
+        if ($existing !== null) {
+            return $existing;
+        }
 
         $candidates = $this->candidateProjects($config);
         $records = $this->matchRecords($signal, $config);
@@ -110,31 +106,22 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         // A meeting with a customer is about that customer as a whole, and one with a single project
         // (or none) has nothing to fan out across — route the signal whole.
         if ($records !== [] || count($candidates) <= 1 || ! $signal->kind->coversSeveralTopics()) {
-            return $this->route($signal, $candidates, $records);
+            return $this->route($signal, [$signal], $candidates, $records);
         }
 
         // Split multi-topic signals so each project receives only its relevant segments.
         try {
             $segments = new SegmentSignalAction($signal, $this->receiver->app)->execute();
-        } catch (StructuredReadCutOffException $e) {
-            // A partial segment list would drop topics, so the signal goes whole; the event says its
-            // topics were not routed one by one.
-            $this->emit(
-                eventType: 'orchestrator.signal.segmentation_cut_off',
-                signal: $signal,
-                decision: null,
-                entity: null,
-                extra: ['reason' => $e->getMessage()],
+        } catch (Throwable $e) {
+            new RecordSignalEventAction($this->receiver)->execute(
+                'segmentation_cut_off',
+                $signal,
+                $e instanceof StructuredReadCutOffException ? $e->reasonCode : 'invalid_segments',
             );
-
-            return $this->route($signal, $candidates);
+            $segments = [$signal];
         }
 
-        if (count($segments) === 1) {
-            return $this->route($segments[0], $candidates);
-        }
-
-        return $this->fanOut($segments, $candidates);
+        return $this->route($signal, $segments, $candidates);
     }
 
     /**
@@ -160,8 +147,6 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         }
 
         $external = new ResolveExternalAttendeesAction($this->receiver->app, $this->receiver->company, array_values(array_map('strval', (array) ($config['internal_domains'] ?? []))))->execute($signal);
-
-        $this->internalOnly = $signal->actorEmails() !== [] && $external === [];
 
         return new MatchSignalToRecordsAction(
             $this->receiver->app,
@@ -192,85 +177,63 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     }
 
     /**
-     * Route one signal (or segment) to its outcome and act on it.
-     *
-     * @param list<Project> $candidates
-     * @param list<RoutingCandidate> $records
-     *
-     * @return array<string, mixed>
-     */
-    private function route(InboundSignal $signal, array $candidates, array $records = []): array
-    {
-        $decision = $this->decide($signal, $candidates, $records);
-
-        return match ($decision->outcome) {
-            RoutingOutcomeEnum::FORWARD => $this->forward($signal, $decision),
-            RoutingOutcomeEnum::APPROVAL,
-            RoutingOutcomeEnum::TRIAGE => $this->escalate($signal, $decision),
-            RoutingOutcomeEnum::DROP => $this->record('dropped', $signal, $decision),
-        };
-    }
-
-    /**
-     * @param list<Project> $candidates
-     * @param list<RoutingCandidate> $records
-     */
-    private function decide(InboundSignal $signal, array $candidates, array $records = []): RoutingDecision
-    {
-        $decision = new RouteSignalAction($signal, $this->receiver->app)->execute($candidates, $records);
-
-        if ($signal->kind === ProjectIngestTypeEnum::ERROR_REPORT && $decision->outcome === RoutingOutcomeEnum::DROP) {
-            return RoutingDecision::triage($decision->confidence, $decision->reason);
-        }
-
-        if ($this->internalOnly && $decision->outcome === RoutingOutcomeEnum::TRIAGE) {
-            return RoutingDecision::drop(sprintf('Internal %s, no project match.', $signal->kind->noun()));
-        }
-
-        return $decision;
-    }
-
-    /**
-     * Route each segment independently, then coalesce forwards so a project owning several segments is
-     * woken once (one merged ingest) instead of per segment. Escalations and drops stay per-segment —
-     * each is its own unit of human attention.
-     *
      * @param list<InboundSignal> $segments
      * @param list<Project> $candidates
-     *
-     * @return array<string, mixed>
+     * @param list<RoutingCandidate> $records
      */
-    private function fanOut(array $segments, array $candidates): array
-    {
-        /** @var array<int, list<array{0: InboundSignal, 1: RoutingDecision}>> $forwardsByProject */
-        $forwardsByProject = [];
-        $results = [];
-
+    private function route(
+        InboundSignal $parent,
+        array $segments,
+        array $candidates,
+        array $records = [],
+    ): array {
+        $groups = $held = $results = [];
         foreach ($segments as $segment) {
-            $decision = $this->decide($segment, $candidates);
-            $project = $decision->project();
-
-            if ($decision->outcome === RoutingOutcomeEnum::FORWARD && $project !== null) {
-                $forwardsByProject[$project->getId()][] = [$segment, $decision];
-
-                continue;
+            try {
+                $decision = new RouteSignalAction($segment, $this->receiver->app)->execute($candidates, $records);
+            } catch (Throwable) {
+                $decision = RoutingDecision::triage(0, 'classification_error');
             }
-
-            $results[] = match ($decision->outcome) {
-                RoutingOutcomeEnum::APPROVAL,
-                RoutingOutcomeEnum::TRIAGE => $this->escalate($segment, $decision),
-                default => $this->record('dropped', $segment, $decision),
-            };
+            if ($decision->outcome === RoutingOutcomeEnum::FORWARD && $decision->target !== null) {
+                $groups[$decision->target->key()][] = [$segment, $decision];
+            } else {
+                $held[] = [$segment, $decision];
+            }
         }
 
-        foreach ($forwardsByProject as $group) {
-            $results[] = $this->forwardGroup($group);
+        foreach ($groups as $group) {
+            try {
+                $result = $this->forwardGroup($group);
+            } catch (Throwable) {
+                $result = ['reason' => $group[0][1]->project() ? 'ingest_failed' : 'delivery_failed'];
+            }
+            foreach ($group as [$segment, $decision]) {
+                if (! isset($result['status'])) {
+                    $held[] = [$segment, RoutingDecision::triage($decision->confidence, $result['reason'])];
+
+                    continue;
+                }
+                new RecordSignalEventAction($this->receiver)->execute(
+                    'routed',
+                    $segment,
+                    target: $decision->target,
+                    confidence: $decision->confidence,
+                    duplicate: $result['status'] === 'duplicate',
+                    messageId: $result['message_id'],
+                );
+                $results[] = ['external_id' => $segment->externalId] + $result;
+            }
         }
 
-        return [
+        if ($held !== []) {
+            $review = new RequestSignalTriageAction($this->receiver)->execute($parent, $held, $this->archive);
+            array_push($results, ...$review['results']);
+        }
+
+        return count($segments) === 1 ? $results[0] : [
             'status' => 'fan_out',
             'segments' => count($segments),
-            'projects' => count($forwardsByProject),
+            'projects' => count($groups),
             'results' => $results,
         ];
     }
@@ -297,80 +260,6 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         }
 
         return $this->forward($firstSegment->withContent(implode("\n\n", $parts)), $decision);
-    }
-
-    /**
-     * APPROVAL / TRIAGE — the orchestrator won't touch a real board on a guess. Land the held signal in
-     * the company Inbox as a LOCKED approval request (the general agent-approval primitive) for a human
-     * to confirm/redirect; on approval, ProjectRoutingApprovalHandler forwards it. If the Inbox isn't
-     * provisioned yet, fall back to a ledger record so the signal is never silently lost.
-     *
-     * @return array<string, mixed>
-     */
-    private function escalate(InboundSignal $signal, RoutingDecision $decision): array
-    {
-        $status = $decision->outcome->value;
-        $suggested = $decision->outcome === RoutingOutcomeEnum::APPROVAL ? $decision->project()?->getId() : null;
-
-        $config = $this->config();
-        $inbox = $this->inboxProject($config);
-        $author = $this->orchestratorUser($config);
-
-        if ($inbox === null || $inbox->defaultChannel === null || $author === null) {
-            // Inbox not ready — don't drop the signal, just record it for now.
-            return $this->record(
-                $status,
-                $signal,
-                $decision,
-                ['suggested_project_id' => $suggested]
-            );
-        }
-
-        $file = $this->archive?->execute();
-
-        $request = new RequestAgentApprovalAction(
-            channel: $inbox->defaultChannel,
-            author: $author,
-            content: $this->approvalPrompt($signal, $decision),
-            kind: ProjectRoutingApprovalHandler::KIND,
-            handler: ProjectRoutingApprovalHandler::class,
-            context: [
-                'project_id' => $suggested ?? 0,
-                'suggested_project_id' => $suggested,
-                'ingest_type' => $signal->kind->value,
-                'content' => $signal->content,
-                'body' => $file !== null ? $signal->digest($file) : null,
-                'filesystem_id' => $file?->getId(),
-                'external_id' => $signal->externalId,
-                'source' => $signal->source->value,
-            ],
-            verb: 'orchestrator-approval',
-            entity: $inbox,
-        )->execute();
-
-        if ($file !== null) {
-            $request->addFile($file, $file->name);
-        }
-
-        $this->emit(
-            "orchestrator.signal.{$status}",
-            $signal,
-            $decision,
-            $inbox,
-            [
-                'approval_message_id' => $request->getId(),
-                'suggested_project_id' => $suggested,
-                'confidence' => $decision->confidence,
-            ]
-        );
-
-        return [
-            'status' => $status,
-            'outcome' => $decision->outcome->value,
-            'reason' => $decision->reason,
-            'approval_message_id' => $request->getId(),
-            'suggested_project_id' => $suggested,
-        ];
     }
 
     /**
@@ -412,32 +301,9 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         return Agent::query()
             ->fromApp($this->receiver->app)
             ->fromCompany($this->receiver->company)
+            ->notDeleted()
             ->where('id', $agentId)
             ->first()?->user;
-    }
-
-    private function approvalPrompt(InboundSignal $signal, RoutingDecision $decision): string
-    {
-        $kind = $signal->kind->value;
-        $project = $decision->project();
-
-        if ($decision->outcome === RoutingOutcomeEnum::APPROVAL && $project !== null) {
-            return sprintf(
-                'New %s "%s" — I think this belongs to **%s** (%.0f%% sure). Approve to route it '
-                . 'there, or reply with the right project.',
-                $kind,
-                $signal->title,
-                $project->title,
-                $decision->confidence * 100.0,
-            );
-        }
-
-        return sprintf(
-            "New %s \"%s\" — I couldn't confidently match this to a project. Please route it to the "
-            . 'right one.',
-            $kind,
-            $signal->title,
-        );
     }
 
     /**
@@ -457,6 +323,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
             ->fromCompany($this->receiver->company)
             ->notDeleted()
             ->whereIn('status', ProjectStatusEnum::openStatusValues())
+            ->whereNull('metadata->orchestrator_inbox')
             ->when(
                 $inboxId > 0,
                 fn (Builder $query): Builder => $query->where('id', '!=', $inboxId),
@@ -475,6 +342,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
             return $this->deliverToRecord($signal, $decision);
         }
 
+        $decision->target->assertProjectChannel();
         $file = $this->archive?->execute();
 
         $ingest = new IngestToProjectAction(
@@ -485,14 +353,6 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
             storedFiles: $file !== null ? [$file] : [],
         );
         $message = $ingest->execute();
-
-        $this->emit(
-            'orchestrator.signal.routed',
-            $signal,
-            $decision,
-            $project,
-            ['duplicate' => $ingest->wasDuplicate()],
-        );
 
         $this->feedToInbox($signal, $ingest->wasDuplicate()
             ? sprintf('already on %s (#%d) — duplicate', $project->title, $project->getId())
@@ -517,26 +377,12 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
 
         $delivery = new DeliverSignalToRecordAction($target, $signal, $this->archive)->execute();
 
-        $eventType = match ($delivery->status) {
-            SignalDeliveryStatusEnum::DELIVERED,
-            SignalDeliveryStatusEnum::DUPLICATE => 'orchestrator.signal.routed',
-            SignalDeliveryStatusEnum::NO_AGENT => 'orchestrator.signal.skipped',
-            SignalDeliveryStatusEnum::FAILED => 'orchestrator.signal.failed',
-        };
-
-        $this->emit(
-            $eventType,
-            $signal,
-            $decision,
-            $target->record,
-            [
-                'duplicate' => $delivery->status === SignalDeliveryStatusEnum::DUPLICATE,
-                'delivery' => $delivery->status->value,
-                'agent_id' => $delivery->agent?->getId(),
-                'message_id' => $delivery->messageId,
-                'delivery_reason' => $delivery->reason,
-            ],
-        );
+        if ($delivery->status === SignalDeliveryStatusEnum::NO_AGENT) {
+            return ['reason' => 'no_agent'];
+        }
+        if ($delivery->status === SignalDeliveryStatusEnum::FAILED) {
+            return ['reason' => 'delivery_failed'];
+        }
 
         $this->feedToInbox($signal, sprintf(
             '%s %s "%s" (#%d) — %s',
@@ -560,53 +406,26 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     }
 
     /**
-     * @param array<string, mixed> $extra
-     *
-     * @return array<string, mixed>
-     */
-    private function record(
-        string $status,
-        InboundSignal $signal,
-        RoutingDecision $decision,
-        array $extra = [],
-    ): array {
-        $this->emit(
-            eventType: "orchestrator.signal.{$status}",
-            signal: $signal,
-            decision: $decision,
-            entity: null,
-            extra: $extra,
-        );
-
-        $this->feedToInbox($signal, sprintf('%s: %s', $status, $decision->reason));
-
-        return [
-            'status' => $status,
-            'outcome' => $decision->outcome->value,
-            'reason' => $decision->reason,
-        ] + $extra;
-    }
-
-    /**
      * Post a one-line entry to the Inbox channel so the Inbox project reads as a human-visible feed of
-     * every processed signal (routed / dropped), mirroring the receiver logs. Approval/triage already
+     * every processed signal, mirroring the receiver logs. Approval/triage already
      * land their own message in the Inbox, so they don't get a duplicate feed line. Non-locked, from the
      * orchestrator user, workflow suppressed (it's a log line, not work). No-ops when the Inbox isn't
      * provisioned — the ledger still has the full record.
      */
     private function feedToInbox(InboundSignal $signal, string $outcome): void
     {
-        $config = $this->config();
-        $inbox = $this->inboxProject($config);
-        $author = $this->orchestratorUser($config);
-
-        if ($inbox === null || $inbox->defaultChannel === null || $author === null) {
-            return;
-        }
-
         try {
+            $config = $this->config();
+            $inbox = $this->inboxProject($config);
+            $author = $this->orchestratorUser($config);
+            $channel = $inbox?->channels()->fromApp($this->receiver->app)->fromCompany($this->receiver->company)
+                ->find($inbox->default_channel_id);
+            if ($channel === null || $author === null) {
+                return;
+            }
+
             new PostChannelMessageAction(
-                channel: $inbox->defaultChannel,
+                channel: $channel,
                 author: $author,
                 verb: 'orchestrator-signal-log',
                 content: sprintf('📥 "%s" → %s', $signal->title, $outcome),
@@ -614,46 +433,6 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
                 runWorkflow: false,
                 entity: $inbox,
                 messageTypeName: 'orchestrator-signal-log',
-            )->execute();
-        } catch (Throwable $e) {
-            report($e);
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $extra
-     */
-    private function emit(
-        string $eventType,
-        InboundSignal $signal,
-        ?RoutingDecision $decision,
-        ?Model $entity,
-        array $extra,
-    ): void {
-        $agentId = (int) ($this->config()['orchestrator_agent_id'] ?? 0);
-
-        try {
-            new AppendEventAction(
-                new EventData(
-                    app: $this->receiver->app,
-                    company: $this->receiver->company,
-                    sourceDomain: 'Orchestrator',
-                    eventType: $eventType,
-                    status: EventStatusEnum::INFO,
-                    sourceEntityType: $entity !== null ? $entity::class : null,
-                    sourceEntityId: $entity?->getKey(),
-                    actorType: 'Agent',
-                    actorId: $agentId > 0 ? $agentId : null,
-                    payload: $extra + [
-                        'source' => $signal->source->value,
-                        'kind' => $signal->kind->value,
-                        'external_id' => $signal->externalId,
-                        'title' => $signal->title,
-                        'reason' => $decision?->reason,
-                        'target' => $decision?->target?->key(),
-                        'signed' => $signal->source->adapter()->isSigned($this->receiver->company),
-                    ],
-                ),
             )->execute();
         } catch (Throwable $e) {
             report($e);

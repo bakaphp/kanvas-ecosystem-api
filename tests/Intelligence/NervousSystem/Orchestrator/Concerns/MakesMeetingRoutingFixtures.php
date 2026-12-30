@@ -206,6 +206,12 @@ trait MakesMeetingRoutingFixtures
     private function fakeFileStorage(): FilesystemAdapter
     {
         $disk = Storage::fake('signal-files');
+        config(['filesystems.disks.' . FilesystemServices::PLATFORM_DISK => [
+            'key' => 'placeholder',
+            'secret' => 'placeholder',
+            'region' => 'test',
+            'bucket' => 'signal-files',
+        ]]);
 
         $storage = Storage::partialMock();
         $storage->shouldReceive('build')->andReturn($disk)->byDefault();

@@ -7,7 +7,7 @@ namespace Kanvas\NervousSystem\Orchestrator\Routing\Actions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingCandidate;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingDecision;
-use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\SignalClassification;
+use Kanvas\NervousSystem\Orchestrator\Routing\Enums\RoutingOutcomeEnum;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\NervousSystem\Project\Models\Project;
 
@@ -17,11 +17,7 @@ use Kanvas\NervousSystem\Project\Models\Project;
  *
  * Deterministic matches are the CRM records an outside attendee belongs to (passed in, deals first)
  * plus the projects an attendee is a member of. A sole match forwards without an LLM call. Several
- * matches that include a CRM record always forward: an attendee is evidence, so the classifier only
- * picks among them, and when it can't, the first match wins (deal → lead → organization → project). With no
- * CRM record, several member matches narrow the classifier's pool, none classifies over all
- * candidates, and the confidence bands decide forward / approval / triage. The classifier's "none"
- * collapses to DROP. Handles one signal — per-segment fan-out loops this over segments.
+ * matches narrow the pool; a competing CRM destination needs explicit human confirmation.
  */
 class RouteSignalAction
 {
@@ -41,7 +37,7 @@ class RouteSignalAction
     public function execute(array $projects, array $recordMatches = []): RoutingDecision
     {
         if ($projects === [] && $recordMatches === []) {
-            return RoutingDecision::drop('No candidate projects for this company.');
+            return RoutingDecision::triage(0.0, 'no_candidates');
         }
 
         $projectMatches = array_map(
@@ -57,13 +53,18 @@ class RouteSignalAction
         $pool = $matched !== [] ? $matched : array_map(RoutingCandidate::forProject(...), $projects);
         $classification = new ClassifySignalAction($this->signal, $this->app)->execute($pool);
 
-        if ($recordMatches !== []) {
-            return $this->pickAmongMatches($matched, $classification);
+        if ($recordMatches !== [] && $classification->candidate?->project() === null) {
+            return new RoutingDecision(
+                $classification->candidate === null ? RoutingOutcomeEnum::TRIAGE : RoutingOutcomeEnum::APPROVAL,
+                $classification->candidate,
+                $classification->confidence,
+                'ambiguous_record',
+            );
         }
 
         $project = $classification->candidate?->project();
         if ($project === null) {
-            return RoutingDecision::drop($classification->reason);
+            return RoutingDecision::triage(0.0, 'no_selection');
         }
 
         return match (true) {
@@ -74,18 +75,6 @@ class RouteSignalAction
             default
             => RoutingDecision::triage($classification->confidence, $classification->reason),
         };
-    }
-
-    /**
-     * @param list<RoutingCandidate> $matched
-     */
-    private function pickAmongMatches(array $matched, SignalClassification $classification): RoutingDecision
-    {
-        if ($classification->candidate !== null) {
-            return RoutingDecision::forward($classification->candidate, $classification->confidence, $classification->reason);
-        }
-
-        return RoutingDecision::forward($matched[0], 0.0, sprintf('Several records matched an attendee and none stood out; picked %s by priority.', $matched[0]->key()));
     }
 
     private function matchReason(RoutingCandidate $match): string

@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SegmentSignalAction;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class SegmentSignalActionTest extends TestCase
@@ -35,6 +37,29 @@ class SegmentSignalActionTest extends TestCase
 
         $this->assertCount(1, $segments);
         $this->assertSame($signal, $segments[0]);
+    }
+
+    public function testLongInputCannotBePartiallyRead(): void
+    {
+        $this->expectException(StructuredReadCutOffException::class);
+        new SegmentSignalAction($this->signal(str_repeat('a', 12001)), app(Apps::class))->execute();
+    }
+
+    #[TestWith([6, false])]
+    #[TestWith([7, false])]
+    #[TestWith([3, true])]
+    public function testOnlyCompleteListsWithinTheLimitFanOut(int $count, bool $malformed): void
+    {
+        $segments = array_fill(0, $count, ['title' => 'Topic', 'content' => 'Complete segment']);
+        if ($malformed) {
+            $segments[1]['content'] = ' ';
+        }
+        StructuredRead::fake([['segments' => $segments]]);
+        if ($count > 6 || $malformed) {
+            $this->expectException(StructuredReadCutOffException::class);
+        }
+        $signal = $this->signal(str_repeat('a', 12000));
+        $this->assertCount(6, new SegmentSignalAction($signal, app(Apps::class))->execute());
     }
 
     public function testSplitsLongSignalIntoDerivedSegments(): void

@@ -23,12 +23,13 @@ class StoreSignalFileAction
     private const int REUSE_HOURS = 24;
 
     private bool $attempted = false;
-    private ?Filesystem $file = null;
 
     public function __construct(
         private readonly InboundSignal $signal,
-        private readonly ReceiverWebhook $receiver
+        private readonly ReceiverWebhook $receiver,
+        private ?Filesystem $file = null,
     ) {
+        $this->attempted = $file !== null;
     }
 
     public function execute(): ?Filesystem

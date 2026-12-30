@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject;
 
 use Illuminate\Support\Str;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -60,6 +61,16 @@ final readonly class RoutingCandidate
     public function project(): ?Project
     {
         return $this->record instanceof Project ? $this->record : null;
+    }
+
+    public function assertProjectChannel(): void
+    {
+        $project = $this->project();
+        if ($project?->default_channel_id !== null && ! $project->channels()
+            ->fromApp($project->apps_id)->fromCompany($project->companies_id)
+            ->whereKey($project->default_channel_id)->exists()) {
+            throw new ValidationException('Project channel unavailable.');
+        }
     }
 
     public function describe(): string

@@ -9,6 +9,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\ReadAi\Enums\ConfigurationEnum;
 use Kanvas\Connectors\ReadAi\Handlers\ReadAiHandler;
+use Kanvas\NervousSystem\Orchestrator\Actions\EnsureCompanyOrchestratorAgentAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SetMeetingRoutingAction;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\Regions\Models\Regions;
@@ -82,6 +83,9 @@ class MeetingRoutingIntegrationTest extends TestCase
 
         new SetMeetingRoutingAction(app(Apps::class), $company, true)->execute();
         $this->assertSame(self::ALL, $this->destinations($receiver));
+        $settings = $receiver->configuration;
+        new EnsureCompanyOrchestratorAgentAction(app(Apps::class), $company)->repair($receiver);
+        $this->assertSame($settings, $receiver->refresh()->configuration);
 
         new SetMeetingRoutingAction(app(Apps::class), $company, false)->execute();
         $this->assertNull($this->destinations($receiver));

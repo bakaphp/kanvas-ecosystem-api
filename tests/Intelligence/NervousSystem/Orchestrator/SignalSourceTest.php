@@ -56,6 +56,8 @@ class SignalSourceTest extends TestCase
         $this->assertSame('Acme onboarding sync', $signal->title);
         $this->assertSame('2026-07-25T15:00:00Z', $signal->occurredAt);
         $this->assertCount(3, $signal->actors);
+        $this->assertNull($signal->actors[2]['email']);
+        $this->assertCount(2, $signal->actorEmails());
         $this->assertStringContainsString('Max: Welcome everyone.', $signal->content);
         $this->assertStringContainsString('Greg: Thanks, excited to start.', $signal->content);
         $this->assertSame(['Kickoff scope', 'Integration timeline'], $signal->metadata['topics']);
