@@ -10,6 +10,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
 use Kanvas\Connectors\OpenCode\Services\CodingHostToolsService;
+use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -76,6 +77,22 @@ class SessionContextBuilderTest extends TestCase
         $this->assertNotNull($document);
         $this->assertStringContainsString($rules, $document);
         $this->assertStringContainsString('widgets', $document);
+    }
+
+    public function testAgentDocumentListsTheCommandsTheShellAllows(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $agent = $this->makeAgent($app, $company, $user);
+
+        $document = new SessionContextBuilder(
+            $agent,
+            shellRules: new SessionConfigBuilder($app)->shellRules()
+        )->agentDocument();
+
+        $this->assertStringContainsString('## Your shell', $document);
+        $this->assertStringContainsString('`hostname`', $document);
+        $this->assertStringContainsString('Run one command per call', $document);
+        $this->assertStringNotContainsString('## Your shell', new SessionContextBuilder($agent)->agentDocument());
     }
 
     public function testAgentDocumentNamesTheAgentAndStatesTheRulesOfEngagement(): void

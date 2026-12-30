@@ -710,7 +710,7 @@ extend type Query @guard {
     ): [AffiliateConversion!]!
         @paginate(
             model: "Kanvas\\Souk\\Affiliates\\Models\\AffiliateConversion"
-            scopes: ["fromApp", "notDeleted"]
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
             defaultCount: 25
         )
 

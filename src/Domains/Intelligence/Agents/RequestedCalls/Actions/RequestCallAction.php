@@ -428,11 +428,11 @@ class RequestCallAction
     }
 
     /**
-     * The person's first cell phone or phone that makes a valid E.164 number.
+     * The first number still open to calls that makes a valid E.164 number.
      */
     private function callableNumber(People $people): ?string
     {
-        foreach ($people->getAllPhones() as $contact) {
+        foreach ($people->getCallablePhones() as $contact) {
             $number = Str::toE164((string) $contact->value);
             if (Str::isE164($number)) {
                 return $number;

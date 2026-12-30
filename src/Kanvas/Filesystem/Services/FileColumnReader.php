@@ -8,9 +8,9 @@ use Baka\Support\Str;
 use Baka\Support\TempFile;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Support\Excel\SpreadsheetReaderFactory;
 use Kanvas\Imports\Services\MappedCsvService;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
-use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Reader\IReader;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use Throwable;
@@ -228,11 +228,7 @@ class FileColumnReader
             file_put_contents($path, $bytes);
 
             try {
-                $reader = IOFactory::createReader(match ($format) {
-                    'xls' => 'Xls',
-                    'ods' => 'Ods',
-                    default => 'Xlsx',
-                });
+                $reader = SpreadsheetReaderFactory::make($path, $format);
                 $reader->setReadDataOnly(true);
 
                 $info = $reader->listWorksheetInfo($path)[0] ?? null;

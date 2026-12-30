@@ -16,6 +16,8 @@ use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPo;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPoLine;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoParser;
@@ -23,6 +25,7 @@ use Kanvas\Users\Models\Users;
 use Laravel\Ai\AiManager;
 use Laravel\Ai\Enums\Lab;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -62,6 +65,10 @@ class CustomerPoParserTest extends TestCase
         'unit_price' => 'Price',
         'line_total' => 'Total',
     ];
+
+    private const array SHEET_MAP = ['upc' => 'UPC', 'sku' => 'SKU', 'quantity' => 'QTY'];
+
+    private const string FIRST_SHEET = "UPC,SKU,QTY\n4511338002483,WIDGET-1,3\n4511338002490,WIDGET-2,24";
 
     private const string ONE_CELL_TITLES = <<<'CSV'
 Suppl #:,,P.O. #:,,10001,,Page:,1 of 1
@@ -161,6 +168,82 @@ CSV;
         $this->assertSame($this->user->getId(), $layout->configuration['confirmed_by_users_id']);
     }
 
+    public function testALayoutSavedByOlderInstructionsIsReadAgainUnlessAPersonConfirmedIt(): void
+    {
+        $this->fakeColumnMap(self::T1015_MAP, skip: ['GRAND TOTAL']);
+        $file = $this->fixture('t1015-excerpt.csv');
+        $layout = FilesystemMapper::query()
+            ->where('id', $this->parser()->parseBytes($file)->layoutId)
+            ->firstOrFail();
+        $older = [...$layout->configuration, 'version' => null];
+        $layout->configuration = $older;
+        $layout->saveOrFail();
+
+        $asked = 0;
+        CustomerPoColumnMapAgent::fake(function () use (&$asked): array {
+            $asked++;
+
+            return ['mapping' => self::T1015_MAP, 'skip_row_patterns' => ['GRAND TOTAL']];
+        });
+
+        $this->assertSame($layout->getId(), $this->parser()->parseBytes($file)->layoutId);
+        $this->assertSame(1, $asked);
+
+        $layout->refresh();
+        $layout->configuration = [...$older, 'confirmed_by_users_id' => $this->user->getId()];
+        $layout->saveOrFail();
+        $this->parser()->parseBytes($file);
+
+        $this->assertSame(1, $asked);
+    }
+
+    public function testAPagedReportOrdersOnlyItsProducts(): void
+    {
+        $this->fakeColumnMap([
+            'upc' => 'Reorder #',
+            'description' => 'Description',
+            'quantity' => 'Quantity',
+            'unit_price' => 'Cost US',
+        ]);
+
+        $po = $this->parser()->parseBytes(<<<'CSV'
+Reorder #,Description,Quantity,Cost US
+4511338002575,MARKER 1PC,3,3.14
+,B14 LIGHT BLUE,,
+4511338002858,MARKER 1PC,3,3.14
+08/19/2026 4:55 PM,,,
+PURCHASE ORDER - OPEN,,,
+,,CHEAPEST,
+Reorder #,Description,Quantity,Cost US
+,E00 COTTON PEARL,,
+4511338002964,MARKER 1PC,,3.14
+4511338003251,MARKER 1PC,3,3.14
+MARKERSET,,,3.14
+,,9,
+CSV);
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame([3.0, 3.0, null, 3.0, null], array_column($po->lines, 'quantity'));
+        $this->assertSame('MARKER 1PC B14 LIGHT BLUE', $po->lines[0]->description);
+        $this->assertSame('MARKER 1PC E00 COTTON PEARL', $po->lines[1]->description);
+    }
+
+    public function testARowOfWordsStaysItsOwnLineWhenNoColumnHoldsCodes(): void
+    {
+        $this->fakeColumnMap(['description' => 'Description', 'quantity' => 'Quantity']);
+
+        $po = $this->parser()->parseBytes(<<<'CSV'
+Description,Quantity,Notes
+RED MARKER,3,
+BLUE MARKER,,
+Description,Quantity,Notes
+GREEN MARKER,2,
+CSV);
+
+        $this->assertContains('BLUE MARKER', array_column($po->lines, 'description'));
+        $this->assertContains('RED MARKER', array_column($po->lines, 'description'));
+    }
+
     public function testReadsAnExcelFileWithTheSameLayout(): void
     {
         $this->fakeColumnMap(self::T1015_MAP, skip: ['GRAND TOTAL']);
@@ -203,6 +286,317 @@ CSV));
         $this->assertSame('4511338002483', $po->lines[0]->upc);
         $this->assertSame(3.0, $po->lines[0]->quantity);
         $this->assertSame(1.57, $po->lines[2]->unitPrice);
+    }
+
+    public function testReadsThePoFromALaterSheetWhenTheFirstIsACover(): void
+    {
+        CustomerPoColumnMapAgent::fake([
+            ['mapping' => [], 'skip_row_patterns' => []],
+            ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []],
+        ]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom('Please ship as soon as possible', self::FIRST_SHEET));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-1', 'WIDGET-2'], array_column($po->lines, 'sku'));
+        $this->assertContains('The lines were read from sheet "Sheet2".', $po->warnings);
+    }
+
+    public function testThePoNumberOnTheCoverSheetIsKept(): void
+    {
+        $prompts = [];
+        CustomerPoColumnMapAgent::fake(function (string $prompt) use (&$prompts): array {
+            $prompts[] = $prompt;
+
+            return count($prompts) === 1
+                ? ['mapping' => [], 'skip_row_patterns' => []]
+                : ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => [], 'po_number' => '3848'];
+        });
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom("PO number 3848\nShip,To,Somewhere", self::FIRST_SHEET));
+
+        $this->assertSame('3848', $po->poNumber);
+        $this->assertStringContainsString('PO number 3848', $prompts[1]);
+    }
+
+    public function testAFormLikeCoverSheetRaisesNoDoubt(): void
+    {
+        CustomerPoColumnMapAgent::fake([
+            ['mapping' => [], 'skip_row_patterns' => []],
+            ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []],
+        ]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO Number,3848,Date,12/20/2026\nShip to,Store 12,Terms,Net 30\nBuyer,Ann\n"
+                . "Contact,Role,Email\nAnn,Buyer,ann2@example.test",
+            self::FIRST_SHEET
+        ));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertFalse($po->needsReadingCheck);
+        $this->assertSame(['WIDGET-1', 'WIDGET-2'], array_column($po->lines, 'sku'));
+    }
+
+    public function testAPoNumberFarDownTheCoverSheetIsKept(): void
+    {
+        $prompts = [];
+        CustomerPoColumnMapAgent::fake(function (string $prompt) use (&$prompts): array {
+            $prompts[] = $prompt;
+
+            return count($prompts) === 1
+                ? ['mapping' => [], 'skip_row_patterns' => []]
+                : ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []];
+        });
+
+        $this->parser()->parseBytes($this->xlsxFrom(
+            'Ship,To,Somewhere' . str_repeat("\nPlease read the terms", 30) . "\nPO number 3848",
+            self::FIRST_SHEET
+        ));
+
+        $this->assertStringContainsString('PO number 3848', $prompts[1]);
+    }
+
+    #[TestWith(["Item,Units,Note\nA-1,2,x"])]
+    #[TestWith(["Item,Units,Note\nA-1,2,"])]
+    #[TestWith(["Item,Units,Note\nA-1,#VALUE!,x"])]
+    #[TestWith(["Item,Units,Note\nWidget,TBD,"])]
+    #[TestWith(["Style,8,9,10\nPolo shirt,2,3,1"])]
+    #[TestWith(["A-1,Widget,2\nA-2,Gadget,3"])]
+    public function testATableThatCannotBeReadIsNotSkippedForALaterSheet(string $table): void
+    {
+        CustomerPoColumnMapAgent::fake([
+            ['mapping' => [], 'skip_row_patterns' => []],
+            ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []],
+        ]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom($table, self::FIRST_SHEET));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertContains('Sheet "Sheet1" also looks like a table and could not be read.', $po->warnings);
+    }
+
+    public function testAWorkbookPastTheRowBudgetWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+        $rows = implode("\n", array_map(fn (int $row): string => "4511338002506,FILLER-{$row},1", range(1, 2100)));
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::FIRST_SHEET . "\n" . $rows));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertContains('Sheet "Sheet1" could not be read completely.', $po->warnings);
+    }
+
+    public function testTheSameFooterOnTwoSheetsIsNotARepeatedProduct(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP, skip: ['SUBTOTAL']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            self::FIRST_SHEET . "\n,SUBTOTAL,",
+            "UPC,SKU,QTY\n4511338002506,WIDGET-3,6\n,SUBTOTAL,"
+        ));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-1', 'WIDGET-2', 'WIDGET-3'], array_column($po->lines, 'sku'));
+    }
+
+    public function testAnExactCopyOfASheetIsReadOnceByTheWholeReading(): void
+    {
+        CustomerPoColumnMapAgent::fake(fn (): array => ['mapping' => [], 'skip_row_patterns' => []]);
+        $prompts = [];
+        StructuredRead::fake(function (string $prompt) use (&$prompts): array {
+            $prompts[] = $prompt;
+
+            return $this->reading(total: 27.51);
+        });
+
+        $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES, self::ONE_CELL_TITLES));
+
+        $this->assertSame(1, substr_count(implode("\n", $prompts), 'WIDGET ONE'));
+    }
+
+    public function testADoubtBetweenSheetsStillMakesTheOrderForAPersonToCheck(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            self::FIRST_SHEET,
+            "UPC,SKU,QTY\n4511338002483,WIDGET-1,5"
+        ));
+
+        $this->assertTrue($po->needsReadingCheck);
+        $this->assertSame(['WIDGET-1', 'WIDGET-2'], array_column($po->lines, 'sku'));
+    }
+
+    public function testAZeroItemCodeStillCountsAsARepeat(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom("UPC,SKU,QTY\n,0,2", "UPC,SKU,QTY\n,0,5"));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status, implode(' ', $po->warnings));
+    }
+
+    public function testALaterSheetWithTheSameColumnsContinuesThePo(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            self::FIRST_SHEET,
+            "Upc,Sku,Qty\n4511338002506,WIDGET-3,6"
+        ));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-1', 'WIDGET-2', 'WIDGET-3'], array_column($po->lines, 'sku'));
+        $this->assertSame([1, 2, 3], array_column($po->lines, 'position'));
+    }
+
+    public function testACopyOfTheSheetIsNotOrderedTwice(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::FIRST_SHEET, self::FIRST_SHEET));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(2, $po->lines);
+    }
+
+    public function testASheetThatRepeatsSomeProductsWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            self::FIRST_SHEET,
+            "UPC,SKU,QTY\n4511338002483,WIDGET-1,9"
+        ));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertCount(2, $po->lines);
+        $this->assertContains(
+            'Sheet "Sheet2" repeats products of the PO, so none of its lines were read: check whether it is a copy.',
+            $po->warnings
+        );
+    }
+
+    public function testALaterSheetWithNoQuantitiesDoesNotMakeThePoUnreadable(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            self::FIRST_SHEET,
+            "UPC,SKU,QTY\n4511338002506,WIDGET-3,\n,WIDGET-4,\n,WIDGET-5,"
+        ));
+
+        $this->assertTrue($po->needsReadingCheck, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-1', 'WIDGET-2'], array_column($po->lines, 'sku'));
+        $this->assertContains(
+            'Sheet "Sheet2" has products with no quantity, so its lines were left out.',
+            $po->warnings
+        );
+    }
+
+    public function testOnlyTheFilledRowsOfAnOrderFormAreTheOrder(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes(
+            "UPC,SKU,QTY\n,WIDGET-1,\n,WIDGET-2,3\n,WIDGET-3,0\n,WIDGET-4,\n,WIDGET-5,#VALUE!\n"
+            . ",WIDGET-6,+0\n,WIDGET-7,24\n,WIDGET-8,-0"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-2', 'WIDGET-5', 'WIDGET-7'], array_column($po->lines, 'sku'));
+        $this->assertSame([1, 2, 3], array_column($po->lines, 'position'));
+        $this->assertFalse($po->lines[1]->readable, 'A broken formula is a quantity asked for, not an empty row.');
+        $this->assertContains('5 rows with no quantity were left out, as on an order form.', $po->warnings);
+    }
+
+    public function testADivisionByZeroIsNotAnEmptyRow(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+        StructuredRead::fake([['lines' => []]]);
+
+        $po = $this->parser()->parseBytes("UPC,SKU,QTY\n,WIDGET-1,3\n,WIDGET-2,#DIV/0!\n,WIDGET-3,#DIV/0!");
+
+        $this->assertSame(CustomerPoParseStatusEnum::UNREADABLE, $po->status);
+        $this->assertCount(3, $po->lines);
+    }
+
+    public function testAZeroInAccountingFormatIsAnEmptyRowOfAnOrderForm(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+        $book = new Spreadsheet();
+        $sheet = $book->getActiveSheet();
+        $sheet->fromArray(
+            [['UPC', 'SKU', 'QTY'], [null, 'WIDGET-1', 0], [null, 'WIDGET-2', 3], [null, 'WIDGET-3', 0]],
+            strictNullComparison: true
+        );
+        $sheet->getStyle('C2:C4')->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_ACCOUNTING_USD);
+
+        $po = $this->parser()->parseBytes($this->bytesOf($book));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-2'], array_column($po->lines, 'sku'));
+    }
+
+    public function testAFewEmptyQuantitiesStayOnThePoForAPerson(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes("UPC,SKU,QTY\n,WIDGET-1,3\n,WIDGET-2,24\n,WIDGET-3,");
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(3, $po->lines);
+        $this->assertFalse($po->lines[2]->readable);
+    }
+
+    public function testEachPoOfAFormIsJudgedOnItsOwnRows(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes(
+            "PO#,UPC,Qty\n100,4511338002490,4\n100,4511338002483,\n100,4511338002506,\n101,4511338008225,"
+        );
+
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertContains('2 rows of PO 100 with no quantity were left out, as on an order form.', $po->warnings);
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame(CustomerPoParseStatusEnum::UNREADABLE, $po->others[0]->status);
+    }
+
+    public function testALineAboveTheFirstPoNumberStaysOnItWhenEveryNumberedRowIsEmpty(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes(
+            "PO#,UPC,Qty\n,4511338002490,4\n100,4511338002483,\n,4511338002506,\n101,4511338008225,6"
+        );
+
+        $this->assertSame('100', $po->poNumber);
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testADoubtfulOrderFormStillSaysHowManyRowsWereLeftOut(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+        StructuredRead::fake([['lines' => []]]);
+
+        $po = $this->parser()->parseBytes("UPC,SKU,QTY\n123,WIDGET-1,3\n456,WIDGET-2,\n789,WIDGET-3,");
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertContains('2 rows with no quantity were left out, as on an order form.', $po->warnings);
+    }
+
+    public function testASheetWithOtherColumnsIsLeftOutAndSaidSo(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::FIRST_SHEET, "Store,Address\n12,Main Street"));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(2, $po->lines);
+        $this->assertContains('Sheet "Sheet2" was not read: it does not have the same columns.', $po->warnings);
     }
 
     public function testASkipPatternNeverDropsARowThatHasAnItemCodeAndAQuantity(): void
@@ -281,6 +675,286 @@ CSV));
         $this->assertFalse($po->lines[1]->readable, 'A line with no quantity is never given one.');
     }
 
+    public function testEachPoOfAPdfKeepsItsOwnLines(): void
+    {
+        $po = $this->parser()->parseExtraction([
+            'customer_name' => 'Harbor Art',
+            'po_number' => '100',
+            'ship_to' => ['city' => 'Monroe'],
+            'line_items' => [['upc' => '4511338002490', 'qty' => 4]],
+            'other_purchase_orders' => [
+                ['po_number' => '101', 'ship_to' => ['city' => 'Reno'], 'line_items' => [['upc' => '4511338002490', 'qty' => 1]]],
+                ['po_number' => '100', 'line_items' => [['upc' => '4511338002490', 'qty' => 2]]],
+            ],
+        ]);
+
+        $this->assertSame('100', $po->poNumber);
+        $this->assertSame([4.0, 2.0], array_column($po->lines, 'quantity'), 'Pages of one PO number are one PO.');
+        $this->assertCount(1, $po->others);
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame('Harbor Art', $po->others[0]->buyerName);
+        $this->assertSame('Reno', $po->others[0]->shipTo['city']);
+        $this->assertSame([1.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testAPoOfAPdfWithAnotherBuyerOrNoNumberStaysApart(): void
+    {
+        $line = [['upc' => '4511338002490', 'qty' => 1]];
+
+        $po = $this->parser()->parseExtraction([
+            'customer_name' => 'Harbor Art',
+            'po_number' => '100',
+            'line_items' => $line,
+            'other_purchase_orders' => [
+                ['po_number' => '100', 'customer_name' => 'Corner Shop', 'line_items' => $line],
+                ['po_number' => '101', 'customer_email' => 'buyer@cornershop.test', 'line_items' => $line],
+                ['po_number' => '', 'ship_to' => ['city' => 'Reno'], 'line_items' => $line],
+                ['po_number' => '', 'line_items' => []],
+            ],
+        ]);
+
+        $this->assertCount(1, $po->lines, 'The same number from another customer is another PO.');
+        $this->assertCount(3, $po->others, 'An entry with no number and no lines is nothing.');
+        $this->assertSame('Corner Shop', $po->others[0]->buyerName);
+        $this->assertSame('buyer@cornershop.test', $po->others[1]->buyerEmail);
+        $this->assertNull($po->others[1]->buyerName, 'Another buyer never gets the first one\'s name.');
+        $this->assertNull($po->others[2]->poNumber);
+        $this->assertSame('Reno', $po->others[2]->shipTo['city']);
+    }
+
+    public function testASheetRepeatingAPoWithBlankPoCellsIsNotReadAgain(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4\n,4511338008225,6",
+            "PO#,UPC,Qty\n,4511338008225,6",
+        ));
+
+        $this->assertSame([4.0, 6.0], array_column($po->lines, 'quantity'));
+        $this->assertStringContainsString('repeats products', implode(' ', $po->warnings));
+    }
+
+    public function testNumberlessPoKeysFollowTheAddressDateAndPriceAcrossRetries(): void
+    {
+        $order = static fn (string $street, string $date, float $price): ParsedCustomerPo => new ParsedCustomerPo(
+            status: CustomerPoParseStatusEnum::PARSED,
+            format: 'pdf',
+            lines: [new ParsedCustomerPoLine(
+                position: 1,
+                raw: [],
+                sku: 'ABC',
+                quantity: 2,
+                unitPrice: $price,
+            )],
+            poDate: $date,
+            buyerName: 'Buyer',
+            shipTo: ['street' => $street, 'zip' => '89501'],
+        );
+        $orders = [
+            $order('Main', '2026-01-01', 5),
+            $order('Oak', '2026-01-01', 5),
+            $order('Main', '2026-01-02', 5),
+            $order('Main', '2026-01-01', 6),
+        ];
+        $keys = ParsedCustomerPo::keysInFile($orders);
+
+        $this->assertCount(4, array_unique($keys));
+        $this->assertSame(array_reverse($keys), ParsedCustomerPo::keysInFile(array_reverse($orders)));
+    }
+
+    public function testANumberOnlySheetHeadsTheNextSheet(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            "PO#,UPC,Qty\n101,,",
+            "PO#,UPC,Qty\n,4511338002490,6",
+        ));
+
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testASeparatePoWithNoQuantitiesIsAssessedOnItsOwn(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            "PO#,UPC,Qty\n101,4511338008225,",
+        ));
+
+        $this->assertTrue($po->isParsed());
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertFalse($po->others[0]->isParsed());
+    }
+
+    public function testATableWithAPoNumberColumnIsOneOrderPerNumber(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4\n,4511338008225,6",
+            "PO#,UPC,Qty\n101,4511338002490,1",
+        ));
+
+        $this->assertSame('100', $po->poNumber);
+        $this->assertSame([4.0, 6.0], array_column($po->lines, 'quantity'), 'A blank cell belongs to the PO above.');
+        $this->assertCount(1, $po->others);
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([1], array_column($po->others[0]->lines, 'position'));
+        $this->assertSame([], $po->others[0]->warnings, 'Another PO\'s sheet is not a continuation.');
+    }
+
+    public function testAHeaderPrintedOnALaterPageOfAPoIsKept(): void
+    {
+        $line = [['upc' => '4511338002490', 'qty' => 1]];
+
+        $po = $this->parser()->parseExtraction([
+            'po_number' => '100',
+            'line_items' => $line,
+            'other_purchase_orders' => [
+                ['po_number' => '100', 'customer_name' => 'Harbor Art', 'ship_to' => ['city' => 'Reno'], 'line_items' => $line],
+            ],
+        ]);
+
+        $this->assertSame('Harbor Art', $po->buyerName);
+        $this->assertSame('Reno', $po->shipTo['city']);
+        $this->assertCount(2, $po->lines);
+        $this->assertSame([], $po->others);
+    }
+
+    public function testARowWithOnlyAPoNumberHeadsItsBlockAndATotalDoesNot(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4\n101,,\n,4511338008225,6\nTotal 10,,\n,4511338002483,2",
+        ));
+
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([6.0, 2.0], array_column($po->others[0]->lines, 'quantity'));
+        $this->assertCount(1, $po->others);
+    }
+
+    public function testAPoThatCannotBeReadDoesNotStopTheOtherPosOfTheTable(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,\n101,4511338008225,6",
+        ));
+
+        $this->assertFalse($po->isParsed());
+        $this->assertSame('100', $po->poNumber);
+        $this->assertTrue($po->others[0]->isParsed(), implode(' ', $po->others[0]->warnings));
+        $this->assertSame([6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testTheSameBlankPoRowUnderAnotherPoNumberIsNotACopy(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            "PO#,UPC,Qty\n,4511338008225,6",
+            "PO#,UPC,Qty\n101,4511338002483,1",
+            "PO#,UPC,Qty\n,4511338008225,6",
+        ));
+
+        $this->assertSame([4.0, 6.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('101', $po->others[0]->poNumber);
+        $this->assertSame([1.0, 6.0], array_column($po->others[0]->lines, 'quantity'));
+    }
+
+    public function testBlankPoRowsAtTheTopOfARepeatedSheetAreNotDroppedSilently(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $repeated = "PO#,UPC,Qty\n,4511338008225,2\n200,4511338002490,1";
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,4",
+            $repeated,
+            "PO#,UPC,Qty\n101,4511338002483,1",
+            $repeated,
+        ));
+
+        $this->assertStringContainsString('Sheet "Sheet4" repeats products', implode(' ', $po->warnings));
+    }
+
+    public function testTheFirstSheetRepeatedUnderAnotherPoIsNotDroppedSilently(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+        $first = "PO#,UPC,Qty\n,4511338008225,2\n100,4511338002490,1";
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            $first,
+            "PO#,UPC,Qty\n101,4511338002483,1",
+            $first,
+        ));
+
+        $this->assertStringContainsString('Sheet "Sheet3" repeats products', implode(' ', $po->warnings));
+    }
+
+    public function testAnUnreadablePoKeepsTheDoubtsOfTheFile(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\n100,4511338002490,\n101,4511338008225,6",
+            "PO#,UPC,Qty\n101,4511338008225,9",
+        ));
+
+        $this->assertFalse($po->isParsed());
+        $this->assertFalse($po->needsReadingCheck);
+        $this->assertStringContainsString('repeats products', implode(' ', $po->warnings));
+    }
+
+    public function testAPoNumberOfLettersOnlyStillSplitsTheOrders(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\nALPHA,4511338002490,4\nBETA,4511338008225,6",
+        ));
+
+        $this->assertSame('ALPHA', $po->poNumber);
+        $this->assertSame('BETA', $po->others[0]->poNumber);
+    }
+
+    public function testARowWithOnlyAPoNumberOfLettersHeadsItsBlockAndANoteDoesNot(): void
+    {
+        $this->fakeColumnMap(['upc' => 'UPC', 'quantity' => 'Qty']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO#,UPC,Qty\nALPHA,,\n,4511338002490,4\nThank you for your order,,\nBETA,,\n,4511338008225,6",
+        ));
+
+        $this->assertSame('ALPHA', $po->poNumber);
+        $this->assertSame([4.0], array_column($po->lines, 'quantity'));
+        $this->assertSame('BETA', $po->others[0]->poNumber);
+        $this->assertCount(1, $po->others);
+    }
+
+    public function testEachMissingPartOfTheShippingAddressComesFromALaterPage(): void
+    {
+        $line = [['upc' => '4511338002490', 'qty' => 1]];
+
+        $po = $this->parser()->parseExtraction([
+            'po_number' => '100',
+            'ship_to' => ['name' => 'Harbor Art', 'city' => ''],
+            'line_items' => $line,
+            'other_purchase_orders' => [
+                ['po_number' => '100', 'ship_to' => ['name' => 'Other', 'city' => 'Reno'], 'line_items' => $line],
+            ],
+        ]);
+
+        $this->assertSame('Harbor Art', $po->shipTo['name']);
+        $this->assertSame('Reno', $po->shipTo['city']);
+    }
+
     public function testASlideDeckNeverReachesTheDocumentReader(): void
     {
         CustomerPoDocumentAgent::fake(fn () => $this->fail('A deck is not a PO format: nothing for the model to read.'));
@@ -319,6 +993,20 @@ CSV));
         $this->assertTrue(CustomerPoParser::isValidGtin('4511338002483'));
         $this->assertFalse(CustomerPoParser::isValidGtin('4511338002484'));
         $this->assertFalse(CustomerPoParser::isValidGtin('CMSK14IP00'));
+    }
+
+    public function testTheModelIsToldWhoTheSupplierIs(): void
+    {
+        $prompts = [];
+        CustomerPoColumnMapAgent::fake(function (string $prompt) use (&$prompts): array {
+            $prompts[] = $prompt;
+
+            return ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []];
+        });
+
+        $this->parser()->parseBytes(self::FIRST_SHEET);
+
+        $this->assertStringContainsString("addressed to is {$this->seller->name}", $prompts[0]);
     }
 
     private function parser(): CustomerPoParser
@@ -843,17 +1531,26 @@ CSV));
             ->exists();
     }
 
-    private function xlsxFrom(string $csv): string
+    private function xlsxFrom(string ...$csvs): string
     {
         $book = new Spreadsheet();
-        $sheet = $book->getActiveSheet();
 
-        foreach (array_map('str_getcsv', explode("\n", trim($csv))) as $row => $cells) {
-            foreach ($cells as $column => $value) {
-                $sheet->setCellValue([$column + 1, $row + 1], is_numeric($value) ? (float) $value : $value);
+        foreach ($csvs as $index => $csv) {
+            $sheet = $index === 0 ? $book->getActiveSheet() : $book->createSheet();
+            $sheet->setTitle('Sheet' . ($index + 1));
+
+            foreach (array_map('str_getcsv', explode("\n", trim($csv))) as $row => $cells) {
+                foreach ($cells as $column => $value) {
+                    $sheet->setCellValue([$column + 1, $row + 1], is_numeric($value) ? (float) $value : $value);
+                }
             }
         }
 
+        return $this->bytesOf($book);
+    }
+
+    private function bytesOf(Spreadsheet $book): string
+    {
         $path = tempnam(sys_get_temp_dir(), 'po');
         new Xlsx($book)->save($path);
         $bytes = (string) file_get_contents($path);

@@ -7,6 +7,7 @@ namespace Tests\Connectors\Microsoft\OneDrive;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Kanvas\Connectors\Microsoft\OneDrive\Enums\OneDriveErrorReasonEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Exceptions\OneDriveException;
 use Kanvas\Connectors\Microsoft\OneDrive\OneDriveClient;
@@ -275,6 +276,178 @@ class OneDriveClientTest extends TestCase
             $this->assertSame(OneDriveErrorReasonEnum::PERMISSION_MISSING, $e->reason);
             $this->assertStringContainsString('HTTP 403: accessDenied Access denied', $e->getMessage());
         }
+    }
+
+    public function test_a_conflict_while_saving_is_sent_again_only_while_the_file_is_unchanged(): void
+    {
+        Http::fake([
+            '*/items/1/content' => Http::sequence()->push([], 409)->push(['id' => '1', 'name' => 'a.docx'], 200),
+            '*/items/1' => Http::response(['id' => '1', 'name' => 'a.docx', 'eTag' => '"e1"']),
+        ]);
+
+        $this->assertSame('a.docx', $this->client()->replace('1', 'x', '"e1"')['name']);
+        Http::assertSentCount(3);
+    }
+
+    public function test_a_conflict_while_saving_over_a_changed_file_never_retries(): void
+    {
+        Http::fake([
+            '*/items/1/content' => Http::response([], 409),
+            '*/items/1' => Http::response(['id' => '1', 'name' => 'a.docx', 'eTag' => '"e2"']),
+        ]);
+
+        $this->assertReason(
+            OneDriveErrorReasonEnum::FILE_CHANGED,
+            fn () => $this->client()->replace('1', 'x', '"e1"')
+        );
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_conflict_that_stays_is_reported_as_a_locked_file(): void
+    {
+        Http::fake([
+            '*/items/1/content' => Http::response([], 409),
+            '*/items/1' => Http::response(['id' => '1', 'name' => 'a.docx', 'eTag' => '"e1"']),
+        ]);
+
+        $this->assertReason(
+            OneDriveErrorReasonEnum::FILE_LOCKED,
+            fn () => $this->client()->replace('1', 'x', '"e1"')
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $progress
+     */
+    private function fakeCopy(array $progress): void
+    {
+        Sleep::fake();
+        Http::fake([
+            '*/items/1/copy' => Http::response('', 202, ['Location' => 'https://monitor.test/job']),
+            'https://monitor.test/job' => Http::sequence()->push(['status' => 'inProgress'], 202)->whenEmpty(
+                Http::response($progress)
+            ),
+            '*/items/F:/ICA%204.docx' => Http::response(['id' => '2', 'name' => 'ICA 4.docx']),
+            '*' => Http::response(['id' => '1', 'name' => 'ICA 3.docx', 'parentReference' => ['id' => 'F', 'driveId' => 'D']]),
+        ]);
+    }
+
+    public function test_copy_waits_for_graph_and_keeps_the_extension(): void
+    {
+        $this->fakeCopy(['status' => 'completed']);
+
+        $this->assertSame('2', $this->client()->copy('/ICA 3.docx', name: 'ICA 4')['id']);
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/items/1/copy')
+            && $r->data() === ['name' => 'ICA 4.docx', 'parentReference' => ['driveId' => 'D', 'id' => 'F']]);
+        Http::assertSent(fn (Request $r) => $r->url() === 'https://monitor.test/job' && ! $r->hasHeader('Authorization'));
+    }
+
+    public function test_copy_over_an_existing_name_is_a_conflict(): void
+    {
+        $this->fakeCopy(['status' => 'failed', 'error' => ['code' => 'nameAlreadyExists']]);
+
+        $this->assertReason(
+            OneDriveErrorReasonEnum::NAME_CONFLICT,
+            fn () => $this->client()->copy('/ICA 3.docx', name: 'ICA 4')
+        );
+    }
+
+    public function test_a_conflict_named_only_in_the_error_details_is_still_a_conflict(): void
+    {
+        $this->fakeCopy([
+            'status' => 'failed',
+            'error' => ['message' => 'Name already exists', 'details' => [['code' => 'nameAlreadyExists']]],
+        ]);
+
+        $this->assertReason(
+            OneDriveErrorReasonEnum::NAME_CONFLICT,
+            fn () => $this->client()->copy('/ICA 3.docx', name: 'ICA 4')
+        );
+    }
+
+    public function test_a_slow_monitor_is_not_waited_on_past_the_limit(): void
+    {
+        $this->freezeTime();
+        Sleep::fake();
+        $checks = 0;
+        Http::fake([
+            '*/items/1/copy' => Http::response('', 202, ['Location' => 'https://monitor.test/job']),
+            'https://monitor.test/job' => function () use (&$checks) {
+                $checks++;
+                $this->travel(5)->seconds();
+
+                return Http::response(['status' => 'inProgress'], 202);
+            },
+            '*' => Http::response(['id' => '1', 'name' => 'ICA 3.docx', 'parentReference' => ['id' => 'F']]),
+        ]);
+
+        $this->assertNull($this->client()->copy('/ICA 3.docx', name: 'ICA 4'));
+        $this->assertSame(4, $checks);
+    }
+
+    public function test_a_copy_still_running_after_the_wait_is_not_reported_as_done(): void
+    {
+        $this->fakeCopy(['status' => 'inProgress']);
+
+        $this->assertNull($this->client()->copy('/ICA 3.docx', name: 'ICA 4'));
+    }
+
+    public function test_a_monitor_that_stops_answering_does_not_report_the_copy_as_failed(): void
+    {
+        Http::fake([
+            '*/items/1/copy' => Http::response('', 202, ['Location' => 'https://monitor.test/job']),
+            'https://monitor.test/job' => Http::response(['error' => ['code' => 'unauthenticated']], 401),
+            '*' => Http::response(['id' => '1', 'name' => 'ICA 3.docx', 'parentReference' => ['id' => 'F']]),
+        ]);
+
+        $this->assertNull($this->client()->copy('/ICA 3.docx', name: 'ICA 4'));
+    }
+
+    public function test_move_renames_and_changes_folder_in_one_request(): void
+    {
+        Http::fake(fn (Request $r) => match (true) {
+            $r->method() === 'PATCH' => Http::response(['id' => '1', 'name' => 'b.docx']),
+            str_contains($r->url(), 'Archivo') => Http::response(['id' => 'F', 'name' => 'Archivo', 'folder' => []]),
+            default => Http::response(['id' => '1', 'name' => 'a.docx']),
+        });
+
+        $this->client()->move('/a.docx', '/Archivo', 'b');
+
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
+            && $r->data() === ['name' => 'b.docx', 'parentReference' => ['id' => 'F']]);
+    }
+
+    public function test_the_root_is_never_moved_or_copied(): void
+    {
+        Http::fake();
+
+        $this->assertReason(OneDriveErrorReasonEnum::REQUEST_FAILED, fn () => $this->client()->move('/', '/a'));
+        $this->assertReason(OneDriveErrorReasonEnum::REQUEST_FAILED, fn () => $this->client()->copy('/', '/a'));
+        Http::assertNothingSent();
+    }
+
+    public function test_versions_are_listed_and_restored(): void
+    {
+        Http::fake([
+            '*/versions/2.0/restoreVersion' => Http::response('', 204),
+            '*/versions' => Http::response(['value' => [[
+                'id' => '2.0',
+                'size' => 5,
+                'lastModifiedDateTime' => '2026-12-27T04:44:00Z',
+                'lastModifiedBy' => ['user' => ['displayName' => 'Ana']],
+            ]]]),
+            '*' => Http::response(['id' => '1', 'name' => 'a.docx']),
+        ]);
+
+        $this->assertSame([[
+            'id' => '2.0',
+            'modified_at' => '2026-12-27T04:44:00Z',
+            'modified_by' => 'Ana',
+            'size' => 5,
+        ]], $this->client()->listVersions('/a.docx'));
+        $this->assertSame('a.docx', $this->client()->restoreVersion('/a.docx', '2.0')['name']);
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST'
+            && str_ends_with($r->url(), '/items/1/versions/2.0/restoreVersion'));
     }
 
     public function test_locked_maps_to_file_locked(): void

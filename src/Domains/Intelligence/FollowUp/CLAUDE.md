@@ -325,6 +325,17 @@ runs included, and the fan-out query never queues it. Unset, empty or unparseabl
 a typo in the setting never silences every lead. Read through
 `LeadConfigurationService::getFollowUpStartDate()` in both places.
 
+The company setting `lead_follow_up_support_delay_minutes`
+(`IntelligenceConfigurationEnum::LEAD_FOLLOW_UP_SUPPORT_DELAY_MINUTES`) is an extra window on top of the
+stage's `interval_minutes`, only while the lead is in support mode (`Lead::isAiSupport()`): a stage of
+1440 with a delay of 120 follows up after 1560 minutes of silence. Unset, zero or not a number means no
+extra wait. It is read through `LeadConfigurationService::getFollowUpSupportDelayMinutes()` and added in
+`LeadFollowUpEligibilityService::stageWaitMinutes()`, which `tooSoonReason()` (fan-out and action) and
+the supervisor's overdue audit share. A person's plan keeps its own schedule, and a forced run skips
+the wait as it skips `too_soon`. Support mode is the mode at the moment of the check: a lead type in support only during
+open hours waits the window only then. A mode a person picked by hand already pauses the lead
+(`ai_mode_manual`), so the window only reaches leads in support by their type's or company's default.
+
 **A person turning follow-up on pins it** (`ai_follow_up_manual`, `LeadConfigurationEnum::AI_FOLLOW_UP_IS_MANUAL`),
 the way `lead_ai_mode_is_manual` pins a hand-picked AI mode. The `FOLLOW_UP_ON` and `MANUAL_FON`
 triggers and the `set_lead_follow_up_enabled` tool set it through

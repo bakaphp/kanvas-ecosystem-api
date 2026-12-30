@@ -8,28 +8,57 @@ use Illuminate\Support\Facades\Redis;
 
 /**
  * A stop request for a thread, kept in Redis because the request lands on a web worker and the turn
- * runs on a queue worker. The flag is checked by CancelsOnRequestMiddleware before every inference
- * and every tool call, and cleared by RunNeuronChatAction when the turn ends, cancelled or not, so a
- * stop that arrives after the reply cannot cancel the next turn. The TTL bounds a stop nobody consumed.
+ * runs on a queue worker. It names the turn that held the thread when the person pressed Stop, so a stop
+ * that arrives as a reply goes out cannot cancel the message after it. With no holder (a turn still
+ * queued, a wake, the sync chat) it is for whichever turn checks next, until the person writes again.
  */
-final class AgentTurnCancellationService
+final readonly class AgentTurnCancellationService
 {
     private const string PREFIX = 'kanvas:agent-turn:cancel:';
 
+    /** Bounds a stop nobody consumed. */
     private const int TTL_SECONDS = 300;
 
-    public static function request(string $threadId): void
+    private const string NEXT_TURN = 'next';
+
+    private AgentThreadInboxService $thread;
+
+    private string $prefix;
+
+    public function __construct(string $threadId, int $agentId)
     {
-        Redis::connection()->setex(self::PREFIX . $threadId, self::TTL_SECONDS, (string) time());
+        $this->thread = new AgentThreadInboxService($threadId, $agentId);
+        $this->prefix = self::PREFIX . $agentId . ':' . $threadId . ':';
     }
 
-    public static function isRequested(string $threadId): bool
+    public function request(): void
     {
-        return (bool) Redis::connection()->exists(self::PREFIX . $threadId);
+        Redis::connection()->setex($this->runningTurnKey(), self::TTL_SECONDS, '1');
     }
 
-    public static function clear(string $threadId): void
+    public function isRequested(): bool
     {
-        Redis::connection()->del(self::PREFIX . $threadId);
+        return (int) Redis::connection()->exists($this->nextTurnKey(), $this->runningTurnKey()) > 0;
+    }
+
+    public function clear(): void
+    {
+        Redis::connection()->del($this->nextTurnKey(), $this->runningTurnKey());
+    }
+
+    /** A new message is never what an earlier stop was for. A stop that names a running turn stays. */
+    public function clearForNewMessage(): void
+    {
+        Redis::connection()->del($this->nextTurnKey());
+    }
+
+    private function nextTurnKey(): string
+    {
+        return $this->prefix . self::NEXT_TURN;
+    }
+
+    private function runningTurnKey(): string
+    {
+        return $this->prefix . ($this->thread->holder() ?? self::NEXT_TURN);
     }
 }

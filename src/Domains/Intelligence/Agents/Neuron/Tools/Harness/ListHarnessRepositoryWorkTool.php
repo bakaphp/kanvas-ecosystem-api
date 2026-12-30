@@ -75,7 +75,8 @@ class ListHarnessRepositoryWorkTool extends Tool implements RequiresSystemAgent
             ['repository' => $repo->slug, 'open_pull_requests' => $open],
             guidance: $open === []
                 ? 'Nothing open — the repository is clear.'
-                : 'If any of these covers what you were about to start, say so and ask before duplicating it.'
+                : 'If one of these covers what you were about to start, say so and ask before duplicating it. To work '
+                    . 'on one, pass its url as pull_request when you dispatch the job.'
         );
     }
 }

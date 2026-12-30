@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Shipping\DataTransferObject;
 
 use Baka\Support\Str;
+use Kanvas\Guild\Customers\DataTransferObject\Address;
+use Kanvas\Locations\Models\Countries;
 use Spatie\LaravelData\Data;
 
 class ShippingDestination extends Data
@@ -25,6 +27,21 @@ class ShippingDestination extends Data
             postalCode: Str::trimToNull($input['postal_code'] ?? null),
             state: Str::trimToNull($input['state'] ?? null),
         );
+    }
+
+    public static function forAddress(Address $address, string $fallbackCountryCode): self
+    {
+        $country = Str::trimToNull($address->country);
+        $countryCode = $country === null
+            ? $fallbackCountryCode
+            : (Countries::findByCodeOrName($country)?->code ?? $country);
+
+        return self::forInput([
+            'country' => strtoupper($countryCode),
+            'city' => $address->city,
+            'postal_code' => $address->zip,
+            'state' => $address->state,
+        ]);
     }
 
     public function toInput(): array

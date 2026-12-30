@@ -7,6 +7,7 @@ namespace App\GraphQL\Inventory\Mutations\Categories;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Traits\HasMutationUploadFiles;
 use Kanvas\Inventory\Categories\Models\Categories;
+use Kanvas\Inventory\Categories\Repositories\CategoriesRepository;
 
 class CategoryMediaMutation
 {
@@ -15,7 +16,7 @@ class CategoryMediaMutation
     public function attachFileToCategory(mixed $root, array $request): Categories
     {
         $app = app(Apps::class);
-        $category = Categories::getById((int) $request['id'], $app);
+        $category = CategoriesRepository::getById((int) $request['id'], auth()->user()->getCurrentCompany(), $app);
 
         return $this->uploadFileToEntity(
             model: $category,

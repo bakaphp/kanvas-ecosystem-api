@@ -70,7 +70,7 @@ abstract class AbstractCustomerOrderTool extends Tool
         $order = $this->salesOrderByNumber($orderNumber);
 
         if ($order === null) {
-            return $this->notFound($orderNumber, $doneKey);
+            return $this->orderNotFound($orderNumber, $doneKey);
         }
 
         try {
@@ -103,7 +103,7 @@ abstract class AbstractCustomerOrderTool extends Tool
     /**
      * @return array<string, mixed>
      */
-    protected function notFound(string $orderNumber, string $doneKey = 'found'): array
+    protected function orderNotFound(string $orderNumber, string $doneKey = 'found'): array
     {
         return [
             $doneKey => false,

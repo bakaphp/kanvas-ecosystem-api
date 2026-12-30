@@ -7,8 +7,6 @@ namespace Kanvas\Social\Messages\Observers;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Summary\LeadSummaryInvalidator;
 use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
-use Kanvas\Social\Channels\Events\ChannelMessageChangedEvent;
-use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Events\ChannelMessageRemovedEvent;
 use Kanvas\Social\Channels\Events\ChannelMessageUpdatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
@@ -92,19 +90,14 @@ class MessageObserver
         // Notes only: servers rewrite `message` on conversation messages constantly (delivery
         // statuses, OFAC, CRM pushes) and each event makes every open client re-read.
         if ($message->wasChanged('message') && $this->isBroadcastableNote($message)) {
-            $this->broadcastChange($message, ChannelMessageUpdatedEvent::class);
+            ChannelMessageUpdatedEvent::dispatchOnChannelsOf($message);
         }
     }
 
     public function restored(Message $message): void
     {
-        if (! $this->isBroadcastableNote($message)) {
-            return;
-        }
-
-        /** @var Channel $channel */
-        foreach ($message->channels as $channel) {
-            ChannelMessageCreatedEvent::dispatch($channel, $message);
+        if ($this->isBroadcastableNote($message)) {
+            $message->announceOnChannels();
         }
     }
 
@@ -113,7 +106,7 @@ class MessageObserver
         LeadSummaryInvalidator::messageDeleted($message);
 
         if ($this->isBroadcastableNote($message)) {
-            $this->broadcastChange($message, ChannelMessageRemovedEvent::class);
+            ChannelMessageRemovedEvent::dispatchOnChannelsOf($message);
         }
 
         /** @var Channel $channel */
@@ -135,24 +128,5 @@ class MessageObserver
     {
         return $message->isBroadcastable()
             && $message->messageType?->verb === LeadMessageTypeEnum::NOTES->value;
-    }
-
-    /**
-     * @param class-string<ChannelMessageChangedEvent> $event
-     */
-    private function broadcastChange(Message $message, string $event): void
-    {
-        /** @var Channel $channel */
-        foreach ($message->channels as $channel) {
-            $event::dispatch(
-                $message->id,
-                $message->slug,
-                $channel->id,
-                $channel->slug,
-                $channel->apps_id,
-                $channel->entity_namespace,
-                $channel->entity_id,
-            );
-        }
     }
 }

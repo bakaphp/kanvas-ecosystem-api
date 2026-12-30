@@ -85,19 +85,57 @@ class CustomerPoIntakeNotifier
             default => CustomerPoIntakeResult::CREATED,
         };
 
-        $this->intake(
-            new CustomerPoIntakeResult(
-                outcome: $outcome,
-                salesOrder: $salesOrder,
-                problems: array_values(array_filter([
-                    $log->rejected_reason,
-                    "The file is attached to the inbox log #{$log->id}.",
-                ])),
-            ),
-            Companies::getById((int) $log->companies_id),
-            $recipient,
-            $log->from_email,
-        );
+        $seller = Companies::getById((int) $log->companies_id);
+        $attachment = "The file is attached to the inbox log #{$log->id}.";
+        $others = (array) ($log->inbound_metadata[RouteCustomerPoAction::OTHER_ORDERS] ?? []);
+        $hasIndividualProblems = array_any($others, static fn (array $entry): bool => isset($entry['problems']));
+        if ($salesOrder !== null || ! $hasIndividualProblems) {
+            $this->intake(
+                new CustomerPoIntakeResult(
+                    outcome: $outcome,
+                    salesOrder: $salesOrder,
+                    problems: array_values(array_filter([$log->rejected_reason, $attachment])),
+                ),
+                $seller,
+                $recipient,
+                $log->from_email,
+            );
+        }
+
+        foreach ($others as $other) {
+            if (isset($other['problems'])) {
+                $number = $other['po_number'] ?? null;
+                $this->intake(
+                    new CustomerPoIntakeResult(
+                        outcome: $other['outcome'],
+                        problems: array_values(array_filter([
+                            $number === null ? null : "PO {$number}",
+                            ...$other['problems'],
+                            $attachment,
+                        ])),
+                    ),
+                    $seller,
+                    $recipient,
+                    $log->from_email,
+                );
+
+                continue;
+            }
+
+            $order = SalesOrder::query()
+                ->whereKey($other['sales_order_id'])
+                ->where('companies_id', $log->companies_id)
+                ->first();
+
+            if ($order !== null) {
+                $this->intake(
+                    new CustomerPoIntakeResult(outcome: $other['outcome'], salesOrder: $order),
+                    $seller,
+                    $recipient,
+                    $log->from_email,
+                );
+            }
+        }
     }
 
     public function quoteFailed(SalesOrder $salesOrder, string $error): void

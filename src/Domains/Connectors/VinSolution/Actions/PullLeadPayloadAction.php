@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\VinSolution\Actions;
 
+use Baka\Support\Str;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
@@ -15,8 +16,9 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadAttempt;
 
 /**
- * Keeps the lead as its provider sent it (the ADF XML and VinSolutions' parsed JSON) as one attempt on
- * the lead, fetched once: a lead that already has its ADF attempt makes no call.
+ * Keeps the lead as its provider sent it as one attempt on the lead: the ADF XML with VinSolutions'
+ * parsed JSON, or the JSON alone for a provider that sends no XML. Fetched once: a lead that already
+ * has its original makes no call.
  */
 class PullLeadPayloadAction
 {
@@ -39,7 +41,7 @@ class PullLeadPayloadAction
             return null;
         }
 
-        if ($this->lead->attempts()->where('format', LeadAttemptFormatEnum::ADF->value)->exists()) {
+        if ($this->lead->attempts()->whereNotNull('format')->exists()) {
             return null;
         }
 
@@ -62,10 +64,15 @@ class PullLeadPayloadAction
         }
 
         $xml = $payload['primary']['xml'] ?? null;
+        $isAdf = is_string($xml) && stripos($xml, '<adf') !== false;
+        $raw = $isAdf ? $xml : $this->jsonOf($payload['primary'] ?? null);
+        $parsed = $this->jsonOf($payload['additional'] ?? null);
 
-        if (! is_string($xml) || stripos($xml, '<adf') === false) {
+        if ($raw === null && $parsed === null) {
             return null;
         }
+
+        $format = $isAdf ? LeadAttemptFormatEnum::ADF : LeadAttemptFormatEnum::JSON;
 
         try {
             return LeadAttempt::create([
@@ -73,17 +80,17 @@ class PullLeadPayloadAction
                 'apps_id' => $this->lead->apps_id,
                 'leads_id' => $this->lead->getId(),
                 'source' => self::SOURCE,
-                'format' => LeadAttemptFormatEnum::ADF,
+                'format' => $format,
                 'processed' => 1,
                 'request' => [
                     'provider' => self::SOURCE,
-                    'format' => LeadAttemptFormatEnum::ADF->value,
+                    'format' => $format->value,
                     'external_id' => $vinLeadId,
                     'message_id' => $payload['autoLeadMessageId'] ?? null,
                     'kind' => $payload['kind'] ?? null,
                     'received_at' => $payload['createdUtc'] ?? null,
-                    'raw' => $xml,
-                    'parsed' => $payload['additional']['json'] ?? null,
+                    'raw' => $raw,
+                    'parsed' => $parsed,
                 ],
                 'header' => [
                     'source_metadata' => $payload['primary']['sourceMetaData'] ?? null,
@@ -93,5 +100,15 @@ class PullLeadPayloadAction
             // Another pull of the same lead stored it first.
             return null;
         }
+    }
+
+    /**
+     * @return array<mixed>|null
+     */
+    private function jsonOf(mixed $part): ?array
+    {
+        $json = is_array($part) ? Str::jsonToArray($part['json'] ?? null) : null;
+
+        return is_array($json) && $json !== [] ? $json : null;
     }
 }

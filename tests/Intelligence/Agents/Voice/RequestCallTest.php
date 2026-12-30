@@ -284,6 +284,18 @@ class RequestCallTest extends TestCase
         $this->assertArrayNotHasKey('call_brief', $otherAgent);
     }
 
+    public function testANumberTheyStoppedIsNotCalled(): void
+    {
+        $maria = $this->person('María', '8095550137');
+        $maria->setPhoneOptOut('8095550137');
+
+        $result = $this->request($maria);
+
+        $this->assertSame('refused', $result['status']);
+        $this->assertSame('no_number', $result['reason']);
+        Http::assertNothingSent();
+    }
+
     public function testAPersonIsCalledOnRequestOnceADay(): void
     {
         $maria = $this->person('María', '8095550103');

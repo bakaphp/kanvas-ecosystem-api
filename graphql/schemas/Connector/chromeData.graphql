@@ -1,0 +1,12 @@
+type VehicleOptionGroup {
+    name: String!
+    items: [String!]!
+}
+
+extend type Query @guardByAppKey {
+    "What a vehicle published in the channel came with, by heading. Each vehicle read costs its dealer a ChromeData credit, so only our own servers may ask."
+    vehicleOptions(channel_id: ID!, vin: String!): [VehicleOptionGroup!]!
+        @field(
+            resolver: "App\\GraphQL\\Connector\\ChromeData\\Queries\\VehicleOptionsQuery"
+        )
+}

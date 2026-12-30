@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Services;
 
+use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Models\Message;
@@ -41,6 +42,15 @@ class SmsOptOutNoticeService
         }
 
         return self::appendTo($body);
+    }
+
+    public static function forOutreach(Channel $channel, string $body, bool $firstTouch): string
+    {
+        if (LeadEmailPlaceholders::isAllThereIs($body)) {
+            return $body;
+        }
+
+        return $firstTouch ? self::appendTo($body) : self::appendIfFirstOutbound($channel, $body);
     }
 
     public static function appendTo(string $body): string

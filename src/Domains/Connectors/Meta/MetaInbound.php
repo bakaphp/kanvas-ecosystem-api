@@ -62,6 +62,16 @@ class MetaInbound implements InboundSource
     ];
 
     /**
+     * What a teammate typed on the number's own WhatsApp Business app reaches us as an echo. A
+     * change to one already sent is not a message of its own.
+     */
+    private const string ECHOES_FIELD = 'smb_message_echoes';
+    private const array IGNORED_ECHO_TYPES = [
+        'revoke',
+        'edit',
+    ];
+
+    /**
      * What Meta is told to echo back when it verifies a callback URL. Not a secret anyone hands us —
      * we pick it, so it is generated the first time a number is subscribed.
      */
@@ -174,9 +184,45 @@ class MetaInbound implements InboundSource
                     $this->contactFor($message, $value['contacts'] ?? [])
                 );
             }
+
+            foreach ($value['message_echoes'] ?? [] as $echo) {
+                $to = WhatsAppTransport::counterpartOf($echo);
+                $type = $echo['type'] ?? null;
+
+                if (in_array($type, [...self::IGNORED_TYPES, ...self::IGNORED_ECHO_TYPES], true)
+                    || $to === null
+                    || $this->sentThroughKanvas($echo, $receiver)
+                ) {
+                    continue;
+                }
+
+                $messages[] = $this->parse(
+                    $echo,
+                    $value['metadata'] ?? [],
+                    $ourNumber,
+                    $to,
+                    $this->contactFor(
+                        ['from' => $echo['to'] ?? null, 'from_user_id' => $echo['to_user_id'] ?? null],
+                        $value['contacts'] ?? []
+                    ),
+                    fromUs: true
+                );
+            }
         }
 
         return $messages;
+    }
+
+    /**
+     * Meta echoes what was typed on the app, not what left through the API. Were it ever to echo
+     * one of our own sends, the ledger filed that message already.
+     */
+    private function sentThroughKanvas(array $echo, ReceiverWebhook $receiver): bool
+    {
+        return ! empty($echo['id']) && Delivery::query()
+            ->fromApp($receiver->app)
+            ->reportedBy(MetaWhatsAppHandler::slug(), (string) $echo['id'])
+            ->exists();
     }
 
     /**
@@ -263,7 +309,8 @@ class MetaInbound implements InboundSource
     }
 
     /**
-     * @return list<array<string, mixed>> each change's `value` that carries messages or statuses
+     * @return list<array<string, mixed>> each change's `value` that carries messages, echoes of the
+     *                                    ones typed on the number's own app, or statuses
      */
     private function changes(array $payload): array
     {
@@ -275,7 +322,9 @@ class MetaInbound implements InboundSource
 
         foreach ($payload['entry'] ?? [] as $entry) {
             foreach ($entry['changes'] ?? [] as $change) {
-                if (($change['field'] ?? null) === 'messages' && is_array($change['value'] ?? null)) {
+                $carriesMessages = in_array($change['field'] ?? null, ['messages', self::ECHOES_FIELD], true);
+
+                if ($carriesMessages && is_array($change['value'] ?? null)) {
                     $values[] = $change['value'];
                 }
             }
@@ -314,10 +363,11 @@ class MetaInbound implements InboundSource
         array $metadata,
         string $ourNumber,
         string $from,
-        array $contact
+        array $contact,
+        bool $fromUs = false
     ): InboundMessage {
         $type = (string) ($message['type'] ?? 'text');
-        $userId = Str::trimToNull($contact['user_id'] ?? $message['from_user_id'] ?? null);
+        $userId = Str::trimToNull($contact['user_id'] ?? $message['from_user_id'] ?? $message['to_user_id'] ?? null);
         $username = Str::trimToNull($contact['profile']['username'] ?? null);
         $attachments = [];
 
@@ -335,6 +385,7 @@ class MetaInbound implements InboundSource
             messageVerb: WhatsAppTransport::MESSAGE_VERB,
             messageSlug: 'meta-' . Str::slug((string) $message['id']),
             text: $this->text($type, $message),
+            fromUs: $fromUs,
             // The number it reached, kept on the message so a reply can find its way back.
             raw: $message + ['metadata' => $metadata],
             fromName: Str::trimToNull($contact['profile']['name'] ?? null) ?? $username,

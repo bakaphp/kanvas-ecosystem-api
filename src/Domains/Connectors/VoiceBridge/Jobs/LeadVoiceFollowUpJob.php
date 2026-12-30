@@ -44,8 +44,7 @@ class LeadVoiceFollowUpJob implements ShouldQueue
             return;
         }
 
-        $phone = $this->lead->people->getCellPhones()->first()?->value
-            ?? $this->lead->people->getAllPhones()->first()?->value;
+        $phone = $this->lead->people->phoneToCall();
 
         if (empty($phone)) {
             return;

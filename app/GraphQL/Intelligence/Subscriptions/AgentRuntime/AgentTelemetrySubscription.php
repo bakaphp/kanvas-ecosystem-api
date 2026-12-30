@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Intelligence\Subscriptions\AgentRuntime;
 
+use App\GraphQL\Concerns\ChecksSubscriberCompany;
 use Illuminate\Http\Request;
+use Kanvas\Intelligence\Agents\Models\AgentDeployment;
 use Nuwave\Lighthouse\Execution\ResolveInfo;
 use Nuwave\Lighthouse\Schema\Types\GraphQLSubscription;
 use Nuwave\Lighthouse\Subscriptions\Subscriber;
@@ -12,6 +14,8 @@ use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class AgentTelemetrySubscription extends GraphQLSubscription
 {
+    use ChecksSubscriberCompany;
+
     public function authorize(Subscriber $subscriber, Request $request): bool
     {
         return true;
@@ -21,11 +25,13 @@ class AgentTelemetrySubscription extends GraphQLSubscription
     {
         $deploymentId = $subscriber->args['deployment_id'] ?? null;
 
-        if ($deploymentId === null) {
-            return true;
+        if ($deploymentId === null || (string) ($root['deployment_id'] ?? '') !== (string) $deploymentId) {
+            return false;
         }
 
-        return (string) ($root['deployment_id'] ?? '') === (string) $deploymentId;
+        $deployment = AgentDeployment::find($deploymentId);
+
+        return $this->subscriberSeesCompany($subscriber, $deployment?->app, $deployment?->company);
     }
 
     public function resolve(

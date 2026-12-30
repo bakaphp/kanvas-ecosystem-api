@@ -167,7 +167,7 @@ final class SupervisorFollowUpAuditService
 
     /**
      * The same due time tooSoonReason() gates on: a plan is due from its own schedule, a stage after
-     * its interval of silence.
+     * its interval of silence (longer while the lead is in support mode, where the company says so).
      */
     private function minutesPastDue(Lead $lead, FollowUpConfig $config): int
     {
@@ -175,7 +175,7 @@ final class SupervisorFollowUpAuditService
             return (int) $config->plan->nextDueAt($lead->getFollowUpLastAt())->diffInMinutes(Carbon::now(), false);
         }
 
-        return $this->eligibility->silenceMinutes($lead) - $config->timeBased->intervalMinutes;
+        return $this->eligibility->silenceMinutes($lead) - $this->eligibility->stageWaitMinutes($lead, $config);
     }
 
     /**

@@ -7,6 +7,7 @@ namespace Kanvas\Workflow\Actions;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Workflow\DataTransferObject\ReceiverWebhook as ReceiverWebhookData;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Kanvas\Workflow\Support\ReceiverSharedSecret;
 
 class CreateReceiverWebhookAction
 {
@@ -25,7 +26,7 @@ class CreateReceiverWebhookAction
             $receiver->action_id = $this->data->action->getId();
             $receiver->name = $this->data->name;
             $receiver->description = $this->data->description;
-            $receiver->configuration = $this->data->configuration;
+            $receiver->configuration = ReceiverSharedSecret::addTo($this->data->configuration, $this->data->action);
             $receiver->is_active = $this->data->is_active;
             $receiver->run_async = $this->data->run_async;
             $receiver->saveOrFail();

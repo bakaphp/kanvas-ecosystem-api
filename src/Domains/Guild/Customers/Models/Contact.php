@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
+use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactValidationStatusEnum;
@@ -243,6 +244,28 @@ class Contact extends BaseModel
     public static function isEmailType(int $contactsTypesId): bool
     {
         return in_array($contactsTypesId, self::EMAIL_TYPES, true);
+    }
+
+    /**
+     * @return list<int> the types whose address a message on the channel can come from
+     */
+    public static function typesForChannel(string $channel): array
+    {
+        return $channel === ChannelTypeEnum::EMAIL->value ? self::EMAIL_TYPES : self::PHONE_TYPES;
+    }
+
+    /**
+     * @return list<int> the types that hold the same kind of address as this contact
+     */
+    public function typesOfSameKind(): array
+    {
+        $typeId = (int) $this->contacts_types_id;
+
+        return match (true) {
+            self::isPhoneType($typeId) => self::PHONE_TYPES,
+            self::isEmailType($typeId) => self::EMAIL_TYPES,
+            default => [$typeId],
+        };
     }
 
     /**

@@ -25,7 +25,6 @@ use Kanvas\ActionEngine\Tasks\Models\TaskList;
 use Kanvas\AdminLinks\Enums\AdminLinkSectionEnum;
 use Kanvas\AdminLinks\Traits\HasAdminLink;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Filesystem\Traits\HasFilesystemTrait;
@@ -80,6 +79,7 @@ use Override;
  * @property string|null $deployment_status
  * @property int|null $agent_model_id
  * @property int|null $agent_llm_config_id
+ * @property int|null $own_machine_id set only by kanvas:coding:machine-owner; it opens a shell on that machine
  * @property bool $is_active
  * @property bool $is_deleted
  */
@@ -185,6 +185,7 @@ class Agent extends BaseModel
             'reach_out_config' => Json::class,
             'is_active' => 'boolean',
             'is_sub_agent' => 'boolean',
+            'own_machine_id' => 'integer',
             'last_state_changed_at' => 'datetime',
         ];
     }
@@ -581,23 +582,12 @@ class Agent extends BaseModel
         string $name
     ): Builder {
         return $query
-            ->fromApp($app)
-            ->fromCompany($company)
+            ->fromApp($app->getId())
+            // By id: given the model, an app key widens this to every company's agents.
+            ->fromCompany($company->getId())
             ->where('name', $name)
             ->notDeleted()
             ->orderBy('id');
-    }
-
-    /**
-     * The agent a company's lead and person channels are opened under: the one its
-     * `sales_assist_agent_name` setting names, "Sally" when it names none.
-     */
-    public function scopeConversationDefaultOf(Builder $query, AppInterface $app, CompanyInterface $company): Builder
-    {
-        $name = $company->get(ConversationAgentEnum::NAME_SETTING->value)
-            ?? ConversationAgentEnum::DEFAULT_NAME->value;
-
-        return $query->namedIn($app, $company, $name);
     }
 
     public function isContainerRuntime(): bool
@@ -639,6 +629,19 @@ class Agent extends BaseModel
         }
 
         return ! $this->isContainerRuntime()
+            && is_a($handler, BehavesAsKanvasAgent::class, true);
+    }
+
+    /**
+     * Whether `RespondToMentionJob` answers for this agent. It only runs a Neuron-shaped handler and drops
+     * a hosted or container agent without a trace, so the plan listener wakes those itself.
+     */
+    public function answersMentions(): bool
+    {
+        $handler = $this->type?->handler;
+
+        return is_string($handler)
+            && class_exists($handler)
             && is_a($handler, BehavesAsKanvasAgent::class, true);
     }
 
@@ -791,6 +794,32 @@ class Agent extends BaseModel
             ->fromApp($app)
             ->fromCompany($company)
             ->notDeleted()
+            ->where('user_id', $userId)
+            ->first();
+
+        return $agent;
+    }
+
+    /**
+     * The agent a mention of this user wakes. Active agents only, and never through the company owner's
+     * login: an agent given it would take that person's mentions and answer in their name. For who WROTE
+     * a message, use `fromUser()`.
+     */
+    public static function reachedByMention(
+        int $userId,
+        AppInterface $app,
+        CompanyInterface $company
+    ): ?self {
+        if ((int) $company->users_id === $userId && $company->getAiAgentUser()?->getId() !== $userId) {
+            return null;
+        }
+
+        /** @var self|null $agent */
+        $agent = self::query()
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->notDeleted()
+            ->where('is_active', 1)
             ->where('user_id', $userId)
             ->first();
 

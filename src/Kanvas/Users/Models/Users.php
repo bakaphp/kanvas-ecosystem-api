@@ -37,6 +37,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\Actions\RegisterUsersAppAction;
 use Kanvas\Auth\Contracts\Authenticatable as ContractsAuthenticatable;
 use Kanvas\Auth\Exceptions\AuthenticationException;
+use Kanvas\Auth\Support\PasswordResetToken;
 use Kanvas\Auth\Traits\HasApiTokens;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
@@ -696,15 +697,16 @@ class Users extends Authenticatable implements UserInterface, ContractsAuthentic
     }
 
     /**
-     * Generate new forgot password hash.
+     * Returns the token for the email; only its hash is stored.
      */
     public function generateForgotHash(AppInterface $app): string
     {
+        $token = PasswordResetToken::issue();
         $user = $this->getAppProfile($app);
-        $user->user_activation_forgot = Str::random(50);
+        $user->user_activation_forgot = PasswordResetToken::hash($token);
         $user->updateOrFail();
 
-        return $user->user_activation_forgot;
+        return $token;
     }
 
     public function changePassword(string $currentPassword, string $newPassword, AppInterface $app): bool

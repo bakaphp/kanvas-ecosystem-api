@@ -77,8 +77,12 @@ class PullPeopleAction
                     continue;
                 }
 
+                $consent = Customer::consent((string) $customer['id'], $this->company);
                 $customFields = [
                     CustomFieldEnum::CUSTOMER_ID->value => $customer['id'],
+                    CustomFieldEnum::CONSENT_LAST_READ->value => $consent->withLastRead(
+                        Customer::consentMarks($customer['emails'] ?? [], $customer['phones'] ?? [])
+                    ),
                     //CustomFieldEnum::PERSON_ID->value => $personId,
                 ];
 
@@ -101,7 +105,11 @@ class PullPeopleAction
                                     'value' => $email['address'],
                                     'contacts_types_id' => ContactTypeEnum::EMAIL->value,
                                     'weight' => 0,
-                                    'is_opt_out' => (int) ($email['doNotEmail'] ?? 0),
+                                    'is_opt_out' => $consent->optOutToPull(
+                                        $email['address'],
+                                        true,
+                                        $email['doNotEmail'] ?? null
+                                    ),
                                 ],
                                 $customer['emails'] ?? []
                             ),
@@ -114,7 +122,11 @@ class PullPeopleAction
                                     'weight' => isset($phone['phoneType']) && ((int)$phone['phoneType'] === 1 || strtolower($phone['phoneType']) === 'cellular')
                                         ? 100
                                         : 0,
-                                    'is_opt_out' => (int) ($phone['doNotText'] ?? 0),
+                                    'is_opt_out' => $consent->optOutToPull(
+                                        $phone['number'] ?? '',
+                                        false,
+                                        $phone['doNotText'] ?? null
+                                    ),
                                 ],
                                 $customer['phones'] ?? []
                             )

@@ -39,6 +39,7 @@ final readonly class McpServerConfig
      * @param array<string, McpAsyncJobConfig> $asyncJobs remote tool name => how to follow the job it starts
      * @param class-string<CollectsMcpJobArtifacts>|null $artifactsHandler collects the files a finished job left
      * @param array<string, array<string, mixed>> $toolArguments remote tool name => arguments Kanvas fills in
+     * @param list<string> $approvalRequired remote tools a person approves before each call
      */
     public function __construct(
         public ?string $url,
@@ -54,6 +55,7 @@ final readonly class McpServerConfig
         public array $asyncJobs = [],
         public ?string $artifactsHandler = null,
         public array $toolArguments = [],
+        public array $approvalRequired = [],
     ) {
     }
 
@@ -87,6 +89,7 @@ final readonly class McpServerConfig
             asyncJobs: self::asyncJobsFrom($metadata['async_jobs'] ?? null),
             artifactsHandler: Str::trimmedStringOrNull($metadata['artifacts_handler'] ?? null),
             toolArguments: self::toolArgumentsFrom($metadata['tool_arguments'] ?? null),
+            approvalRequired: array_values(array_map('strval', (array) ($metadata['approval_required'] ?? []))),
         );
     }
 

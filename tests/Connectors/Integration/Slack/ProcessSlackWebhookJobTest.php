@@ -8,9 +8,11 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Slack\Actions\AnswerSlackMessagesAction;
 use Kanvas\Connectors\Slack\Actions\CreateMessageFromSlackEventAction;
 use Kanvas\Connectors\Slack\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Slack\Enums\CustomFieldEnum;
@@ -18,9 +20,12 @@ use Kanvas\Connectors\Slack\Jobs\BackfillSlackChannelHistoryJob;
 use Kanvas\Connectors\Slack\Services\SlackThreadContextService;
 use Kanvas\Connectors\Slack\Webhooks\ProcessSlackWebhookJob;
 use Kanvas\Intelligence\AgentRuntime\Enums\AgentChannelTokenEnum;
+use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\Jobs\AnswerThreadInboxJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendSlackDirectMessageTool;
+use Kanvas\Intelligence\Agents\Services\AgentThreadInboxService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
@@ -29,9 +34,11 @@ use Kanvas\Workflow\Actions\ProcessWebhookAttemptAction;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Kanvas\Workflow\Models\WorkflowAction;
+use Tests\Stubs\Intelligence\BusyThreadNeuronAgentStub;
 use Tests\Stubs\Intelligence\EmptyReplyNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
+use Tests\Stubs\Intelligence\WorkingNeuronAgentStub;
 use Tests\TestCase;
 use Tests\Traits\MakesEmployees;
 
@@ -55,6 +62,7 @@ final class ProcessSlackWebhookJobTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Sleep::fake();
 
         $this->teamId = 'T' . strtoupper(Str::random(6));
         $this->kanvasApp = app(Apps::class);
@@ -175,6 +183,88 @@ final class ProcessSlackWebhookJobTest extends TestCase
         $this->assertStringContainsString('Torbel quote', $shown);
         $this->assertStringContainsString('follow up on Gaslink', $shown);
         $this->assertSame(1, substr_count($shown, 'You wrote this to them here earlier'));
+    }
+
+    public function testMessagesSentWhileTheAgentWorksGetOneReplyThatCoversThemAll(): void
+    {
+        $this->fakeSlackApi();
+        $inbox = new AgentThreadInboxService(
+            AgentChatKernel::entityThreadId($this->user),
+            $this->agent->getId()
+        );
+        $hold = $inbox->hold();
+        $dm = ['channel' => self::DM_CHANNEL, 'channel_type' => 'im'];
+
+        $first = $this->dispatch($this->messageEvent([...$dm, 'text' => 'Find my leads', 'ts' => '1700000001.000100']));
+        $this->dispatch($this->messageEvent([...$dm, 'text' => 'Only from May', 'ts' => '1700000002.000100']));
+
+        $this->assertSame('Waiting for the running turn', $first['message']);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'chat.postMessage'));
+
+        $hold?->release();
+        new AnswerThreadInboxJob(
+            $this->kanvasApp,
+            $inbox->threadId,
+            $inbox->agentId,
+            AnswerSlackMessagesAction::class
+        )->handle();
+
+        $asked = array_last(FakeNeuronProvider::$lastMessages)->getContent();
+        $this->assertStringContainsString("Find my leads\n\nOnly from May", $asked);
+        $this->assertSame(1, substr_count(json_encode(FakeNeuronProvider::$lastMessages), 'Only from May'));
+        $this->assertCount(3, $this->messagesOn(self::DM_CHANNEL));
+        $this->assertSlackReplyWasPosted();
+    }
+
+    public function testAMessageSentWhileTheToolsRunJoinsTheRunningTurn(): void
+    {
+        $this->fakeSlackApi();
+        $this->agent->type->update(['handler' => WorkingNeuronAgentStub::class]);
+        $dm = ['channel' => self::DM_CHANNEL, 'channel_type' => 'im'];
+        WorkingNeuronAgentStub::reset(fn () => $this->dispatch(
+            $this->messageEvent([...$dm, 'text' => 'Only from May', 'ts' => '1700000002.000100'])
+        ));
+
+        $result = $this->dispatch($this->messageEvent([...$dm, 'text' => 'Find my leads', 'ts' => '1700000001.000100']));
+
+        $this->assertSame('Review done', $result['response']);
+        $this->assertSame(1, WorkingNeuronAgentStub::$toolRuns);
+        $this->assertStringContainsString(
+            'Only from May',
+            array_last(WorkingNeuronAgentStub::$scripted->secondCallMessages)->getContent()
+        );
+        $this->assertTrue(
+            new AgentThreadInboxService(
+                AgentChatKernel::entityThreadId($this->user),
+                $this->agent->getId()
+            )->isEmpty()
+        );
+        WorkingNeuronAgentStub::reset();
+    }
+
+    /** A wake holds the thread: the person must not read that something went wrong, only wait. */
+    public function testAThreadBusyWithAnotherRunKeepsTheMessageWaitingWithoutAnError(): void
+    {
+        // Slack refusing to delete the placeholder must not cost the person their message.
+        Http::fake(['slack.com/api/chat.delete' => Http::response(['ok' => false, 'error' => 'cant_delete_message'])]);
+        $this->fakeSlackApi();
+        $this->agent->type->update(['handler' => BusyThreadNeuronAgentStub::class]);
+
+        $result = $this->dispatch($this->messageEvent([
+            'channel' => self::DM_CHANNEL,
+            'channel_type' => 'im',
+            'text' => 'how is it going',
+        ]));
+
+        $this->assertSame('Waiting for the running turn', $result['message']);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'chat.delete'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'chat.update'));
+        $this->assertFalse(
+            new AgentThreadInboxService(
+                AgentChatKernel::entityThreadId($this->user),
+                $this->agent->getId()
+            )->isEmpty()
+        );
     }
 
     public function testAnOrdinaryDirectMessageCarriesNoSuchContext(): void
@@ -565,8 +655,8 @@ final class ProcessSlackWebhookJobTest extends TestCase
         $dm = $this->webhookCall($this->messageEvent(['channel' => self::DM_CHANNEL, 'channel_type' => 'im']));
 
         $this->assertSame('slack-ingest', new ProcessSlackWebhookJob($chatter)->queue);
-        $this->assertNull(new ProcessSlackWebhookJob($tag)->queue);
-        $this->assertNull(new ProcessSlackWebhookJob($dm)->queue);
+        $this->assertSame('agent-chat', new ProcessSlackWebhookJob($tag)->queue);
+        $this->assertSame('agent-chat', new ProcessSlackWebhookJob($dm)->queue);
     }
 
     public function testAnEditIsStoredAsItsOwnTaggedRowWithoutAReply(): void

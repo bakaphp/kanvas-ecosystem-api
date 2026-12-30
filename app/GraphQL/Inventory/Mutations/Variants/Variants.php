@@ -116,7 +116,7 @@ class Variants
             $req['input']['status_id'] = StatusRepository::getById((int) $req['input']['status']['id'], $company)->getId();
         }
 
-        $variant = VariantsRepository::getById((int) $req['id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['id'], $company, auth()->user());
         $req['input']['products_id'] = $variant->product->getId();
         $variantDto = VariantDto::viaRequest($req['input'], auth()->user());
         $variantModel = new UpdateVariantsAction($variant, $variantDto, auth()->user())->execute();
@@ -145,7 +145,11 @@ class Variants
      */
     public function delete(mixed $root, array $req): bool
     {
-        $variant = VariantsRepository::getById((int) $req['id'], auth()->user()->getCurrentCompany());
+        $variant = VariantsRepository::getByIdForWrite(
+            id: (int) $req['id'],
+            company: auth()->user()->getCurrentCompany(),
+            user: auth()->user()
+        );
 
         CompaniesRepository::userAssociatedToCompany(
             $variant->company,
@@ -161,7 +165,7 @@ class Variants
     public function addToWarehouse(mixed $root, array $req): VariantModel
     {
         $company = auth()->user()->getCurrentCompany();
-        $variant = VariantsRepository::getById((int) $req['id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['id'], $company, auth()->user());
 
         $warehouse = WarehouseRepository::getById((int) $req['input']['id']);
         if (isset($req['input']['status'])) {
@@ -185,7 +189,7 @@ class Variants
     {
         $company = auth()->user()->getCurrentCompany();
 
-        $variant = VariantsRepository::getById((int) $req['id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['id'], $company, auth()->user());
         $warehouse = WarehouseRepository::getById((int) $req['input']['id'], $company);
 
         return VariantService::updateWarehouseVariant($variant, $warehouse, $req['input']);
@@ -198,7 +202,7 @@ class Variants
     {
         $company = auth()->user()->getCurrentCompany();
 
-        $variant = VariantsRepository::getById((int) $req['id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['id'], $company, auth()->user());
         $warehouse = WarehouseRepository::getById($req['warehouse_id'], $company);
 
         WarehouseService::removeVariantWarehouses($variant, $warehouse, auth()->user());
@@ -211,7 +215,11 @@ class Variants
      */
     public function addAttribute(mixed $root, array $req): VariantModel
     {
-        $variant = VariantsRepository::getById((int) $req['id'], auth()->user()->getCurrentCompany());
+        $variant = VariantsRepository::getByIdForWrite(
+            id: (int) $req['id'],
+            company: auth()->user()->getCurrentCompany(),
+            user: auth()->user()
+        );
 
         $attribute = AttributesRepository::getById((int) $req['attributes_id']);
         new AddAttributeAction($variant, $attribute, $req['input']['value'])->execute();
@@ -221,7 +229,11 @@ class Variants
 
     public function removeAttribute(mixed $root, array $req): VariantModel
     {
-        $variant = VariantsRepository::getById((int) $req['id'], auth()->user()->getCurrentCompany());
+        $variant = VariantsRepository::getByIdForWrite(
+            id: (int) $req['id'],
+            company: auth()->user()->getCurrentCompany(),
+            user: auth()->user()
+        );
         $attribute = AttributesRepository::getById((int) $req['attributes_id']);
 
         return new RemoveAttributeAction($variant, $attribute)->execute();
@@ -233,7 +245,7 @@ class Variants
     public function addToChannel(mixed $root, array $req): VariantModel
     {
         $company = auth()->user()->getCurrentCompany();
-        $variant = VariantsRepository::getById((int) $req['variants_id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['variants_id'], $company, auth()->user());
         $warehouse = WarehouseRepository::getById((int) $req['warehouses_id']);
         $channel = ChannelRepository::getByIdOrGlobal((int) $req['channels_id'], $company);
         $variantChannelDto = VariantChannel::from($req['input']);
@@ -254,7 +266,7 @@ class Variants
     public function updateVariantInChannel(mixed $root, array $req)
     {
         $company = auth()->user()->getCurrentCompany();
-        $variant = VariantsRepository::getById((int) $req['variants_id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['variants_id'], $company, auth()->user());
         $warehouse = WarehouseRepository::getById((int) $req['warehouses_id'], $company);
         $channel = ChannelRepository::getByIdOrGlobal((int) $req['channels_id'], $company);
 
@@ -279,7 +291,7 @@ class Variants
     public function removeChannel(mixed $root, array $req): VariantModel
     {
         $company = auth()->user()->getCurrentCompany();
-        $variant = VariantsRepository::getById((int) $req['variants_id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['variants_id'], $company, auth()->user());
         $warehouse = WarehouseRepository::getById((int) $req['warehouses_id']);
         $variantWarehouses = ModelsVariantsWarehouses::where('products_variants_id', $variant->getId())
             ->where('warehouses_id', $warehouse->getId())
@@ -298,7 +310,7 @@ class Variants
         $company = auth()->user()->getCurrentCompany();
         $language = Languages::getByCode($req['code']);
 
-        $variant = VariantsRepository::getById((int) $req['id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['id'], $company, auth()->user());
         $variantTranslateDto = VariantTranslateDto::fromMultiple($req['input'], $variant->company);
 
         foreach ($variantTranslateDto->toArray() as $key => $value) {
@@ -314,7 +326,7 @@ class Variants
         $company = auth()->user()->getCurrentCompany();
         $language = Languages::getByCode($req['code']);
         $attribute = AttributesRepository::getById((int) $req['attribute_id'], $company);
-        $variant = VariantsRepository::getById((int) $req['variant_id'], $company);
+        $variant = VariantsRepository::getByIdForWrite((int) $req['variant_id'], $company, auth()->user());
 
         $variantAttribute = $variant->attributeValues('attribute_id', $attribute->getId())->firstOrFail();
         $value = $req['value'];

@@ -10,7 +10,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Scribe\PdfIngest\Actions\RouteCustomerPoAction;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
-use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoIntakeResult;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -24,7 +24,7 @@ use Kanvas\Users\Models\Users;
 class SettleWaitingCustomerPoAction
 {
     public function __construct(
-        private readonly SalesOrder $salesOrder,
+        private readonly CustomerPoIntakeResult $result,
         private readonly ?string $contentHash,
         private readonly ?Filesystem $file,
         private readonly Users $settledBy,
@@ -35,13 +35,14 @@ class SettleWaitingCustomerPoAction
     {
         $fileId = $this->file?->getKey();
 
-        if ($this->contentHash === null && $fileId === null) {
+        $primary = $this->result->salesOrder;
+        if ($primary === null || ($this->contentHash === null && $fileId === null)) {
             return 0;
         }
 
         $waiting = PdfIngestLog::query()
-            ->fromApp($this->salesOrder->apps_id)
-            ->fromCompany($this->salesOrder->companies_id)
+            ->fromApp($primary->apps_id)
+            ->fromCompany($primary->companies_id)
             ->waitingCustomerPo()
             ->where(
                 fn (Builder $sameFile) => $sameFile
@@ -53,9 +54,18 @@ class SettleWaitingCustomerPoAction
             )
             ->get();
 
+        $others = [];
+        foreach ($this->result->others as $other) {
+            $id = $other->salesOrder?->getId();
+            if ($id !== null && $id !== $primary->getId()) {
+                $others[$id] = ['sales_order_id' => $id, 'outcome' => $other->outcome];
+            }
+        }
+
         foreach ($waiting as $log) {
             $log->inbound_metadata = [
                 ...(array) $log->inbound_metadata,
+                RouteCustomerPoAction::OTHER_ORDERS => array_values($others),
                 'settled' => [
                     'at' => Carbon::now()->toIso8601String(),
                     'users_id' => $this->settledBy->getId(),
@@ -63,7 +73,7 @@ class SettleWaitingCustomerPoAction
                 ],
             ];
             $log->linked_entity_type = RouteCustomerPoAction::LINKED_ENTITY_TYPE;
-            $log->linked_entity_id = $this->salesOrder->getId();
+            $log->linked_entity_id = $primary->getId();
             $log->status = PdfIngestStatusEnum::ENTITY_CREATED;
             $log->rejected_reason = null;
             $log->saveOrFail();

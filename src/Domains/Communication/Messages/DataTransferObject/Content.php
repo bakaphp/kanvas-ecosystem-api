@@ -30,6 +30,17 @@ final readonly class Content
         return new self($text);
     }
 
+    public function withText(string $text): self
+    {
+        return new self(
+            $text,
+            $this->subject,
+            $this->attachments,
+            $this->attachmentsRequired,
+            $this->email
+        );
+    }
+
     /**
      * @param iterable<Attachment|string> $attachments attachments, or bare URLs
      */

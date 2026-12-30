@@ -53,6 +53,9 @@ class OrderTypes extends BaseModel implements ReadableAtLocation
 
     public const string PROCESSOR_USE_HOLD = 'processor_use_hold';
 
+    // Paid up front and worked afterwards: its progress is written to the order once it is paid.
+    public const string UPDATABLE_AFTER_PAYMENT = 'updatable_after_payment';
+
     protected $table = 'order_types';
     protected $guarded = [];
 
@@ -64,6 +67,11 @@ class OrderTypes extends BaseModel implements ReadableAtLocation
     public function isExpirable(): bool
     {
         return (bool) ($this->config['expirable'] ?? false);
+    }
+
+    public function isUpdatableAfterPayment(): bool
+    {
+        return (bool) ($this->config[self::UPDATABLE_AFTER_PAYMENT] ?? false);
     }
 
     public function capturesOnStatus(string $slug): bool

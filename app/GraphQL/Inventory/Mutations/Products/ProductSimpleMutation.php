@@ -29,8 +29,12 @@ class ProductSimpleMutation
      * Create a product with variants and quantities.
      * Automatically adds variants to default warehouse with specified quantities.
      */
-    public function create(mixed $root, array $args, GraphQLContext $context, ResolveInfo $resolveInfo): ProductsModel
-    {
+    public function create(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $resolveInfo
+    ): ProductsModel {
         $input = $args['input'];
         $user = auth()->user();
         $app = app(Apps::class);
@@ -86,15 +90,19 @@ class ProductSimpleMutation
      * Update a product with variants and quantities.
      * Updates existing variants or creates new ones in default warehouse.
      */
-    public function update(mixed $root, array $args, GraphQLContext $context, ResolveInfo $resolveInfo): ProductsModel
-    {
+    public function update(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $resolveInfo
+    ): ProductsModel {
         $input = $args['input'];
         $user = auth()->user();
         $company = $user->getCurrentCompany();
         $app = app(Apps::class);
 
         // Get the existing product
-        $product = ProductsRepository::getById((int) $args['id'], $company);
+        $product = ProductsRepository::getByIdForWrite((int) $args['id'], $company, $user);
         $input['name'] ??= $product->name;
 
         $this->resolveProductType(
@@ -163,8 +171,12 @@ class ProductSimpleMutation
     /**
      * Process channels array: findOrCreate channels by name and format for VariantService.
      */
-    private function processChannels(array $channels, Companies $company, Apps $app, $user): array
-    {
+    private function processChannels(
+        array $channels,
+        Companies $company,
+        Apps $app,
+        $user
+    ): array {
         $processedChannels = [];
 
         foreach ($channels as $channelData) {

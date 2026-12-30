@@ -11,12 +11,10 @@ use Kanvas\Connectors\Granola\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Granola\GranolaSignalAdapter;
 use Kanvas\Connectors\Granola\Services\GranolaService;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\NervousSystem\Orchestrator\Actions\EnsureCompanyOrchestratorAgentAction;
+use Kanvas\NervousSystem\Orchestrator\Actions\ResolveOrchestratorReceiverAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Concerns\SwitchesMeetingRouting;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
-use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
-use Kanvas\Workflow\Models\ReceiverWebhook;
 use Override;
 use Throwable;
 
@@ -91,7 +89,11 @@ class GranolaHandler extends BaseIntegration
     {
         try {
             $endpoint = $service->createWebhookEndpoint(
-                url: $this->orchestratorReceiver()->getUrl(),
+                url: new ResolveOrchestratorReceiverAction(
+                    $this->app,
+                    $this->company,
+                    SignalSourceEnum::GRANOLA
+                )->execute()->getUrl(),
                 events: GranolaSignalAdapter::ROUTED_EVENTS,
             );
         } catch (RequestException $e) {
@@ -107,29 +109,6 @@ class GranolaHandler extends BaseIntegration
         }
 
         return $endpoint;
-    }
-
-    private function orchestratorReceiver(): ReceiverWebhook
-    {
-        $receiver = $this->findOrchestratorReceiver();
-
-        if ($receiver === null) {
-            new EnsureCompanyOrchestratorAgentAction($this->app, $this->company, SignalSourceEnum::GRANOLA)->execute();
-            $receiver = $this->findOrchestratorReceiver();
-        }
-
-        return $receiver
-            ?? throw new ValidationException('The company orchestrator has no receiver to point Granola at.');
-    }
-
-    private function findOrchestratorReceiver(): ?ReceiverWebhook
-    {
-        return ReceiverWebhook::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->notDeleted()
-            ->forJob(ProcessOrchestratorSignalJob::class)
-            ->first();
     }
 
     /**

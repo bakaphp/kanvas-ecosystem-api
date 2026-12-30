@@ -30,6 +30,15 @@ cancelled before shipping has no invoice; a partially shipped order has more tha
   A native Kanvas sale goes `CreateInvoiceAction → IssueInvoiceAction`, which posts the JE. Never route
   an imported invoice through the native path (it double-counts revenue).
 
+## Checkout prices and open-amount variants
+
+`createOrderFromCart` sells at the catalog price and ignores the `price` a client sends. The exception is a
+variant the buyer prices (a Paso Rápido top-up, a donation): give it the variant attribute **Open Amount**
+(slug `open-amount`) with the value `1`, and checkout takes the sent price, which must be above zero. Never
+decide this from the request (`order_type`, metadata): that lets a client pick the price of any product.
+Without the attribute such a variant totals 0, and `isPaid()` is true for an order that owes 0, so its first
+payment fails with "Order already paid".
+
 ## B2B company group
 
 Under `USE_B2B_COMPANY_GROUP` an order is created on the app's global company (`B2B_GLOBAL_COMPANY`)
@@ -67,7 +76,7 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
 - **Service catalog for the rule form.** `shippingServices` (`@can view` on `FreeShippingRule`) lists the
   `provider:service_code` pairs a rule's `services` can name: `ListShippingServicesAction` asks every provider
   `ShippingProviderFactory::forCompany()` returns that implements `ShippingServiceCatalogInterface` (rate cards
-  from their rows, DHL from `DhlProductEnum`). It never quotes.
+  from their rows, DHL from `DhlProductEnum`), keeping only pairs the rule validator accepts (`ShippingService::isValidCode()`, the one format check both use). It never quotes.
 - **The rules are rows**, not a setting: `free_shipping_rules` (name, `is_active`, `mixed_cart`, `services`,
   `starts_at`/`ends_at`) and `free_shipping_rule_conditions` (`type`, `operator`, `value`, `amount`, `currency`),
   both on the `commerce` connection, models under `Shipping\FreeShipping\Models`. Admins manage them with
@@ -78,6 +87,8 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   grants nothing, so a role that already exists still has to be given them, and Owner has everything);
   every write goes through `ValidateFreeShippingRuleAction`
   and throws a `ValidationException`, nothing is silently ignored. The old `shipping_free_rule` setting is gone.
+  `starts_at`/`ends_at` are wall time in the company's timezone (`getTimezoneOrUtc()`): the DTO converts them to
+  UTC for storage and the type returns them converted back, so the admin never handles an offset.
 - **Conditions.** Types: `product`, `category`, `collection` (a tag id), `region` (a Kanvas sales `Regions` id,
   the region of the cart, not a country), `country` (ISO-2 destination), `min_subtotal`, `max_subtotal`
   and `min_item_price` (each `amount` + `currency`, one per currency per type, looked up by the region currency; they
@@ -122,6 +133,7 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   `discount` conditions, never the Shipping or tax condition (`CalculateFreeShippingSubtotalAction`; `getSubTotal()` includes
   Shipping).
 - **The coupon** is a discount whose type is `Free Shipping`, with an optional `discounts.free_shipping_rule_id`.
+  It takes no `value`: `DiscountData::forType()` stores 0, no percentage and no max for that type.
   `cartDiscountCodesUpdate` adds a `-0` marker condition (attributes `free_shipping`, `free_shipping_rule_id` and
   `free_shipping_company_id`, the issuing company) instead of an amount, keeps every coupon check, and re-quotes
   shipping itself (`RequoteCartShippingForShopperAction`, the same action the cart listener runs), since cart
@@ -145,6 +157,9 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   `min_order_value`; at checkout the one-per-customer limit is checked too. A marker that fails any of these
   frees nothing. Under `USE_B2B_COMPANY_GROUP` quotes and orders are evaluated for the global company, so a
   coupon issued by the buyer's company is not honoured there.
+- **Checkout destination.** The re-quote uses the shipping address sent with the checkout call
+  (`ShippingDestination::forAddress`, the quoted country when the address names none), and the quoted
+  destination only when no address is sent. A paid payment intent is not re-quoted.
 - **Checkout.** `CreateBaseOrderAction` drops a marker that no longer resolves and re-quotes, so an expired,
   disabled, exhausted, reassigned or foreign coupon yields the carrier price on the order (the same outcome an
   invalid amount coupon gets: no effect, order still created). The redemption (`applyDiscountCode`, usage
@@ -164,6 +179,24 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   re-evaluate it too. Quote a cart through that action, never `GetShippingQuotesAction` directly. A shipment
   request that is `null` (empty cart, unknown destination country) is never evaluated: the action returns `[]`
   and callers keep the pre-feature `[]` or "service not available".
+
+## Shipping tiers
+
+Standard / Express as the storefront sees them, under `Shipping\Tiers\`. A tier is a company row (`shipping_tiers`); an offer (`shipping_tier_offers`) says which `provider:service` keys back it for a destination (`country` ISO-2 or `region` id rows in `shipping_tier_offer_destinations`, or the one default offer) and how the shopper price is set (`carrier`, `carrier_plus` percent and/or amount, `fixed` per currency in `shipping_tier_offer_prices`).
+- **Quoting.** `GetShippingTierQuotesAction` resolves one offer per tier (country > region > default, `ResolveShippingTierOffersAction`), quotes the providers those offers name once through `GetShippingQuotesAction(onlyProviders:)`, and per tier takes the cheapest carrier quote that yields a price. A tier with no answering quote is hidden. Free shipping is applied after, per cart, by `GetCartShippingTierQuotesAction` through `ApplyFreeShippingToTierQuotesAction`.
+- **A company with tiers ships only by tier.** Once it has an active tier with an offer (`ShippingTier::companyShipsByTier()`), `GetCartShippingQuotesAction` refuses, so `shippingQuotes`, `applyShippingQuote` and the checkout re-quote of a carrier selection all fail with `TIERS_ONLY_MESSAGE`: the merchant's tier price can never be skipped by picking the carrier directly. A company without tier offers keeps the carrier quotes. Its storefront must move to `shippingTierQuotes` / `applyShippingTier` before its tiers are seeded.
+- **Cart.** `applyShippingTier` writes the Shipping condition with `shipping_tier`, the chosen `provider`/`service` (booking keeps working), `carrier_amount` and `quoted_amount` = carrier cost; the value is the shopper price. `CartService::getCart()` drops those two keys from a tier cart it returns, so `cart.shipping` never shows the carrier cost (a cart without a tier keeps them: there the carrier price is the shopper's own price, crossed out when shipping is free). `RequoteCartShippingAction` re-applies the tier when the condition carries one.
+- **Preview.** `shippingTierOfferPreview` quotes a `reference_weight` parcel for unsaved input and returns carrier cost per service, the chosen one, the shopper price and the margin (it never blocks a loss).
+- **Service keys** are normalized only by `Shipping\Support\ShippingServiceKey`, shared with free shipping.
+- **Free shipping speaks tiers.** A rule's `services` accepts `tier:{code}` (`ShippingServiceKey::forTier()`), validated against the company's non-deleted tiers by `ValidateFreeShippingRuleAction` when the rule starts naming them (a rule whose tier was deleted can still be edited); renaming a tier code renames it in the company's rules. The tier quotes go through the same `ApplyFreeShippingRuleAction` as priced quotes (amount = shopper price, `meta.shipping_tier` = the code), so `cheapest`, `provider:service`, coupons, conditions and `mixed_cart` all work; `FreeShippingRuleEvaluator::coversService()` takes the tier as a third argument. A freed tier shows 0 to the shopper, keeps its transit window, and the cart condition keeps `carrier_amount` and the free shipping keys. `shippingServices` lists the active tiers as `tier:{code}` so the rule picker needs no second query.
+
+## Order shipping details
+
+`order_shipping_details` (`Shipping\Details\Models\OrderShippingDetail`, `Order::shippingDetails()`) is one row per shipment (one per order today): tier, `shipping_service` (`provider:service`), `customer_amount` (what the shopper paid), `carrier_amount` (the quoted carrier price), `currency`, free shipping rule and reason, plus tracking number, URL, common `status` and `carrier_charge` (what the carrier billed at booking). `orders` is untouched and margin is computed (customer minus carrier), never stored.
+- **Written at checkout** by `RecordOrderShippingDetailsAction` from the cart Shipping condition, for tier and non-tier carts alike; a failure is reported and never blocks the order. `metadata.shipping` stays, but for a tier order it carries neither `carrier_amount` nor `quoted_amount`: `Order.metadata` is readable by the shopper, so the tier cost lives only in this table. If that row is lost, one rebuilt from metadata has `carrier_amount` null (cost unknown) and is left out of the margin report. The row is idempotent per (order, service). `kanvas:souk-backfill-order-shipping-details {app_id?}` builds rows from `metadata.shipping` for older orders (only when it has the `quoted_at` checkout writes; checkout drops a `shipping` key the shopper sends without a quote) and keeps the order's creation date, so the report buckets them in the right month.
+- **Report.** `shippingMarginReport(from, to)` (`@guardByAdmin`, company scoped) groups by month, carrier, tier, free shipping rule and currency, computing the margin in SQL. Currencies are never summed together. A cancelled order is left out unless its shipment has a `carrier_charge` (the carrier already billed it).
+- **One tracking model for every carrier.** `RecordShippingBookingAction` stores the tracking and charge and moves `pending` to `booked`; `RecordShippingEventAction` appends to `order_shipping_events` (append-only) and moves the status only when the carrier code maps to a `ShippingStatusEnum` case. An unmapped code keeps `raw_code` and the current status; a duplicate (same raw code and time) is skipped, so a poller can replay the whole history; an event older than the last mapped one (`order_shipping_events.is_mapped`) is kept with its own status without moving the detail back, and once delivered or returned only another final status moves it. Detail and event writes lock the order or detail row, so overlapping callers cannot duplicate them. If the last DHL event fails to save after the order was closed, the next poll replays it from the stored tracking. An order moved to `delivered` or `returned` by any path closes its shipments (`CloseOrderShipmentsAction`, called by `TransitionOrderStateAction`): that event has `is_mapped` false, so the carrier's own final scan can still correct the date, and it is skipped when the carrier already set that status. The DHL poll therefore records the scans before it moves the order. `ResolveOrderShippingDetailAction` finds the row of a provider or creates it: from `metadata.shipping` when the order was quoted with that provider (so the carrier amount is kept), else a `{provider}:default` row with carrier amount 0. When another carrier was quoted at checkout, its row is written first and the extra row has customer amount 0, so the report counts the shopper's price once. Tookan callbacks with a `job_type` other than delivery (`1`) are ignored: an order has a pickup and a delivery task; an event is dated when its webhook arrived, not when the job ran, so a retried or reordered job never moves the status back. Connectors map their own codes: `DhlTrackingEventEnum::shippingStatus()`, `TookanJobStatusEnum::shippingStatus()`. The DHL custom fields stay until the emails read the row.
+- **GraphQL.** `Order.shipping_details { carrier service tracking_number tracking_url status events }` for admin and storefront; `carrier_amount`, `carrier_charge` and `free_shipping_rule` are `@adminOnlyField`, the cost is never shown to a shopper. `ShippingTier.offers` carries the same `@can` view check as `shippingTierOffers`.
 
 ## Cart storage (`wearepixel/laravel-cart` v3)
 

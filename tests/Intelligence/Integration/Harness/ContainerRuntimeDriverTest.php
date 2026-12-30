@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Runtime\ContainerRuntimeDriver;
 use Kanvas\Exceptions\ValidationException;
@@ -170,6 +171,7 @@ class ContainerRuntimeDriverTest extends TestCase
         $machine = new AgentMachine();
         $machine->name = 'box';
         $machine->max_agents = 2;
+        $machine->setRelation('app', app(Apps::class));
 
         return new ImpatientContainerRuntimeDriver($machine);
     }

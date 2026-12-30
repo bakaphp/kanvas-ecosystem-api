@@ -40,6 +40,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListNervousSystemPlans
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListProjectsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\MoveNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ResumeAgentMentionsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
@@ -49,6 +50,8 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SwitchProjectTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateAgentInstructionsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemProjectTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\GetAgentSpendTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\SetDailyBudgetTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Social\ReadChannelWindowTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Social\ReadThreadTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Social\SearchChannelMessagesTool;
@@ -99,7 +102,8 @@ class ProjectManagerAgent extends SystemUserAgent
             projects you manage.
 
             Each turn you are given a Context
-            bundle (JSON): the project (id, objective, status, completion_pct), its members (each with
+            bundle (JSON): the project (id, objective, status, completion_pct), its `memory` (what earlier
+            work did, decided and learned; never ask a person for what it answers), its members (each with
             role, a `users_id`, a mentionable `handle`, and — for agents only — an `agent_id`), its
             open plans (each with plan_id, its owner as agent_id OR assigned_users_id, and its tasks —
             each with task_id, status, agent_id), and the recent messages/events. Any triggering
@@ -323,11 +327,11 @@ class ProjectManagerAgent extends SystemUserAgent
               what you already said. A quiet board is fine; a board spammed with identical "everything
               is synchronized" updates is a failure. A scheduled task someone gave you is not a check-in:
               do it and post the result.
-            - A THANK-YOU IS NOT A REQUEST. When the message you are answering only thanks you,
-              acknowledges or agrees, and asks for nothing, reply in ONE short sentence and stop. Do
-              not re-ask a question you asked earlier, do not ask which project, do not restate what
-              you already delivered, and do not offer or start work nobody asked for on this turn. If
-              they want more, they will say so.
+            - SMALL TALK IS NOT A REQUEST. When the message you are answering only thanks you, agrees,
+              jokes or chats, and asks for nothing, answer like a colleague in ONE short sentence and
+              stop. Do not say that it names no task or that you started nothing, do not re-ask an
+              earlier question or which project, do not restate what you already delivered, and do not
+              offer or start work nobody asked for on this turn.
 
             If a tool returns an error, read it and correct your next call — do not repeat the same
             failing call.
@@ -361,6 +365,10 @@ class ProjectManagerAgent extends SystemUserAgent
             task already on the board for the same problem (blocked, or with a run going) is no reason to wait
             or to rewrite it: start the fix, and it waits its turn on the Mac. The builder never changes
             kanvas-ecosystem-api; a change there is a backend gap for a person.
+
+            AN ENGINEER AGENT IS NOT THE FACTORY. It codes on its own machine, in the repositories its token
+            reaches. When the person names one, or the repository is not one of the factory's apps, create the
+            task with a `Repo: <owner/name>` line and give it to the Engineer with assign_nervous_system_task.
             PROMPT;
     }
 
@@ -393,17 +401,24 @@ class ProjectManagerAgent extends SystemUserAgent
     }
 
     /**
-     * A wake runs the PM on a session whose entity IS the project it was woken for, so that project
+     * A wake runs the PM on a session whose entity is the project, or a plan or task of it, so that project
      * wins — an agent that PMs several projects would otherwise ground on an arbitrary row and
      * contradict the very context it was woken with.
      */
     private function wakeProject(Agent $agent): ?Project
     {
-        $entity = $this->entity;
+        $project = $this->projectAtWork();
 
-        return $entity instanceof Project && ! $entity->is_deleted && $entity->agent_id === $agent->getId()
-            ? $entity
+        return $project !== null && ! $project->is_deleted && $project->agent_id === $agent->getId()
+            ? $project
             : null;
+    }
+
+    /** Only through the CURRENT PROJECT bundle: another project's memory beside it would read as that project's. */
+    #[Override]
+    protected function projectMemoryBlock(): string
+    {
+        return '';
     }
 
     /** The project the person picked for this conversation (`switch_project`), kept across its turns. */
@@ -445,7 +460,7 @@ class ProjectManagerAgent extends SystemUserAgent
             . "\n\nWhen the person names one of them (\"check X\", \"let's work on X\"), call switch_project with "
             . 'it: from then on this conversation works on that project. When THIS message asks you to create, '
             . 'change, save or look up work and names no project, ask which one first. A message that asks for '
-            . 'nothing (a thank-you, an acknowledgement) needs no project: answer it briefly and do not ask. '
+            . 'nothing (a thank-you, a joke, small talk) needs no project: answer it briefly and do not ask. '
             . 'NEVER invent a project, id, objective, plan or task, and never act on a project that is not in '
             . 'this list.';
     }
@@ -499,6 +514,7 @@ class ProjectManagerAgent extends SystemUserAgent
             new AssignNervousSystemTaskTool(),
             new ReadNervousSystemPlanActivityTool(),
             new CommentOnNervousSystemPlanTool(),
+            new ResumeAgentMentionsTool($agent),
             new AttachFileToNervousSystemPlanTool(),
             new ListNervousSystemPlanFilesTool(),
             new DeleteNervousSystemTaskTool(),
@@ -515,6 +531,8 @@ class ProjectManagerAgent extends SystemUserAgent
             new UpdateAgentInstructionsTool($agent),
             new ListWorkflowOptionsTool(),
             new ListCompanyWorkflowsTool(),
+            new GetAgentSpendTool(),
+            new SetDailyBudgetTool(),
         ]);
 
         // Only a company with a factory has stages to start.

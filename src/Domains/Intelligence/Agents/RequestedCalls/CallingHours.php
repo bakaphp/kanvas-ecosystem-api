@@ -64,7 +64,7 @@ final class CallingHours
                     return null;
                 }
                 $schedule = new BusinessHours($this->company, (string) AppEnums::DEFAULT_TIMEZONE->getValue());
-                $opensAt = $schedule->local($schedule->nextOpenAfter($now, honourHolidays: false));
+                $opensAt = Carbon::instance($schedule->nextOpenAfter($now, honourHolidays: false));
 
                 return $this->closedUntil(
                     "It's outside the company's business hours ({$this->timezone()}), so calls can't be placed now.",

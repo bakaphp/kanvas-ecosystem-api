@@ -22,7 +22,7 @@ class ResourceScheduleMutation
         $company = $user->getCurrentCompany();
 
         $input = $req['input'];
-        $resource = $this->getResource($input['resources_type'], $input['resources_id']);
+        $resource = $this->getResource($input['resources_type'], $input['resources_id'], $company);
 
         $days = collect($input['days'])->keyBy('day')->map(fn (array $d) => [
             'active' => $d['active'],

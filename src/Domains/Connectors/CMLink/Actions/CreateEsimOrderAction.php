@@ -16,6 +16,7 @@ use Kanvas\Connectors\CMLink\Services\OrderService;
 use Kanvas\Connectors\ESim\DataTransferObject\ESim;
 use Kanvas\Connectors\ESim\DataTransferObject\ESimStatus;
 use Kanvas\Connectors\ESim\Enums\CustomFieldEnum;
+use Kanvas\Connectors\ESim\Exceptions\ESimProviderException;
 use Kanvas\Connectors\ESim\Support\FileSizeConverter;
 use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Exceptions\ValidationException;
@@ -69,8 +70,12 @@ class CreateEsimOrderAction
         $this->esimData = $this->customerService->getEsimInfo($this->availableVariant->sku);
 
         if (empty($this->esimData['data']['downloadUrl'])) {
-            throw new ValidationException(
-                'CMLink returned no eSim info for ICCID ' . $this->availableVariant->sku . ': ' . ($this->esimData['description'] ?? json_encode($this->esimData))
+            throw new ESimProviderException(
+                message: 'CMLink returned no eSim info for ICCID ' . $this->availableVariant->sku . ': ' . ($this->esimData['description'] ?? json_encode($this->esimData)),
+                endpoint: CustomerService::ESIM_INFO_ENDPOINT,
+                request: ['iccid' => $this->availableVariant->sku],
+                response: $this->esimData,
+                reason: $this->esimData['code'] ?? null
             );
         }
 
@@ -118,17 +123,7 @@ class CreateEsimOrderAction
             $targetIccid = $parentProductIccid->product_sku;
         }
 
-        $this->cmLinkOrder = $this->orderService->createOrder(
-            thirdOrderId: (string) $parentOrder->order_number,
-            iccid: $targetIccid,
-            quantity: 1,
-            activeDate: $parentOrder->created_at->format('Y-m-d'),
-            dataBundleId: $this->variantSkuIsBundleId
-        );
-
-        if ($this->cmLinkOrder['code'] !== '0000000') {
-            throw new ValidationException($this->cmLinkOrder['description']);
-        }
+        $this->placeCmLinkOrder($parentOrder, $targetIccid);
 
         $this->order->addTag('reFuel');
         $this->order->set('cmlink_response', $this->cmLinkOrder);
@@ -144,21 +139,48 @@ class CreateEsimOrderAction
         // Add this variant to the order so we have a history of the iccid
         $this->addVariantToOrder($this->availableVariant);
 
-        $this->cmLinkOrder = $this->orderService->createOrder(
-            thirdOrderId: (string) $this->order->order_number,
-            iccid: $this->availableVariant->sku,
-            quantity: 1,
-            dataBundleId: $this->variantSkuIsBundleId,
-            activeDate: $this->order->created_at->format('Y-m-d')
-        );
-
-        if ($this->cmLinkOrder['code'] !== '0000000') {
-            throw new ValidationException($this->cmLinkOrder['description']);
-        }
+        $this->placeCmLinkOrder($this->order, $this->availableVariant->sku);
 
         $this->order->set('cmlink_response', $this->cmLinkOrder);
 
         $this->orderMetaData = $this->order->metadata ?? [];
+    }
+
+    /**
+     * @param Order $referenceOrder the order CMLink knows the card by: the parent one on a refuel
+     */
+    protected function placeCmLinkOrder(Order $referenceOrder, string $iccid): void
+    {
+        $this->cmLinkOrder = $this->orderService->createOrder(
+            thirdOrderId: (string) $referenceOrder->order_number,
+            iccid: $iccid,
+            quantity: 1,
+            dataBundleId: $this->variantSkuIsBundleId,
+            activeDate: $referenceOrder->created_at->format('Y-m-d')
+        );
+
+        $code = $this->cmLinkOrder['code'] ?? null;
+
+        if ($code === '0000000') {
+            return;
+        }
+
+        throw new ESimProviderException(
+            message: sprintf(
+                'CMLink rejected the order for ICCID %s (code %s): %s',
+                $iccid,
+                $code ?? 'none',
+                $this->cmLinkOrder['description'] ?? 'no description'
+            ),
+            endpoint: OrderService::CREATE_ORDER_ENDPOINT,
+            request: [
+                'thirdOrderId' => (string) $referenceOrder->order_number,
+                'ICCID' => $iccid,
+                'dataBundleId' => $this->variantSkuIsBundleId,
+            ],
+            response: $this->cmLinkOrder,
+            reason: $code
+        );
     }
 
     protected function getAvailableVariant(): Variants

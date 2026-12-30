@@ -26,10 +26,15 @@ use Kanvas\Guild\LeadSources\DataTransferObject\LeadSource as DataTransferObject
 use Kanvas\Guild\LeadSources\Models\LeadSource;
 use Kanvas\Locations\Models\Countries;
 use Kanvas\Users\Models\UserConfig;
+use Kanvas\Users\Models\Users;
 use Throwable;
 
 class Lead extends DataTransferObjectLead
 {
+    // RoleName is assumed from the VinSolutions UI label; confirm it against a real contact response.
+    private const BD_AGENT_ROLE = 'BD Agent';
+    private const EMPTY_MEMBER = ['UserId' => null, 'FullName' => null, 'RoleName' => null];
+
     public static function fromVinLeadArray(
         array $data,
         Dealer $dealer,
@@ -69,19 +74,6 @@ class Lead extends DataTransferObjectLead
                 $status = LeadStatus::where('name', $lead->status)
                     ->first(); */
 
-        $leadOwner = self::getSalesRep($customer->dealerTeam);
-
-        if ($leadOwner['UserId']) {
-            $userConfig = UserConfig::where('name', 'LIKE', CustomFieldEnum::USER->value . '_' . $company->getId() . '%')
-                ->where('value', $leadOwner['UserId'])
-                ->orderBy('users_id', 'DESC')
-                ->first();
-
-            if ($userConfig) {
-                $leadOwnerId = $userConfig->users_id;
-            }
-        }
-
         $localLeadSource = self::getLeadSource(
             $dealer,
             $dealerUser,
@@ -115,12 +107,51 @@ class Lead extends DataTransferObjectLead
             'type_id' => $localLeadType?->id ?? 0,
             'source_id' => $localLeadSource?->id ?? 0,
             'status_id' => $leadStatus->id,
-            'leads_owner_id' => $leadOwnerId ?? $user->getId(),
-            'custom_fields' => array_filter([
-                CustomFieldEnum::LEADS->value => $data['LeadId'],
-                CustomFieldEnum::LEAD_MANAGER->value => self::getManagerName($customer->dealerTeam),
-            ]),
+            ...self::dealerTeamFields(
+                $customer->dealerTeam,
+                $company,
+                $user,
+                $data['LeadId']
+            ),
         ]);
+    }
+
+    public static function dealerTeamFields(
+        array $dealerTeam,
+        Companies $company,
+        UserInterface $user,
+        int|string $leadId
+    ): array {
+        $ownerId = self::resolveDealerTeamUserId($company, self::getSalesRep($dealerTeam)['UserId'] ?? null)
+            ?? $user->getId();
+        $agentId = self::resolveDealerTeamUserId($company, self::getBdAgent($dealerTeam)['UserId'] ?? null);
+        $agent = $agentId ? Users::query()->notDeleted()->find($agentId) : null;
+
+        return [
+            'leads_owner_id' => $ownerId,
+            'followers' => $agent && $agent->getId() !== $ownerId ? [$agent] : [],
+            'custom_fields' => [
+                CustomFieldEnum::LEADS->value => $leadId,
+                ...array_filter([CustomFieldEnum::LEAD_MANAGER->value => self::getManagerName($dealerTeam)]),
+                // Sync only upserts supplied fields, so keep nulls to clear the previous agent.
+                CustomFieldEnum::LEAD_BD_AGENT->value => self::getBdAgentName($dealerTeam),
+                CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value => $agent?->getId(),
+            ],
+        ];
+    }
+
+    public static function resolveDealerTeamUserId(Companies $company, int|string|null $vinUserId): ?int
+    {
+        if (! $vinUserId) {
+            return null;
+        }
+
+        $prefix = CustomFieldEnum::USER->value . '_' . $company->getId() . '_';
+
+        return UserConfig::where('name', 'LIKE', Str::escapeLike($prefix) . '%')
+            ->where('value', $vinUserId)
+            ->orderBy('users_id', 'DESC')
+            ->value('users_id');
     }
 
     public static function getLeadSource(
@@ -164,22 +195,38 @@ class Lead extends DataTransferObjectLead
 
     public static function getSalesRep(array $dealerTeam): array
     {
-        return self::teamMember($dealerTeam, 'Sales Rep') ?? [
-            'UserId' => null,
-            'FullName' => null,
-            'RoleName' => null,
-        ];
+        return self::teamMember($dealerTeam, 'Sales Rep') ?? self::EMPTY_MEMBER;
+    }
+
+    public static function getBdAgent(array $dealerTeam): array
+    {
+        return self::teamMember($dealerTeam, self::BD_AGENT_ROLE) ?? self::EMPTY_MEMBER;
     }
 
     public static function getManagerName(array $dealerTeam): ?string
     {
-        return Str::trimToNull((string) (self::teamMember($dealerTeam, 'Manager')['FullName'] ?? ''));
+        return self::teamMemberName($dealerTeam, 'Manager');
+    }
+
+    public static function getBdAgentName(array $dealerTeam): ?string
+    {
+        return self::teamMemberName($dealerTeam, self::BD_AGENT_ROLE);
+    }
+
+    private static function teamMemberName(array $dealerTeam, string $role): ?string
+    {
+        return Str::trimToNull((string) (self::teamMember($dealerTeam, $role)['FullName'] ?? ''));
     }
 
     private static function teamMember(array $dealerTeam, string $role): ?array
     {
         foreach ($dealerTeam as $teamMember) {
-            if (trim((string) ($teamMember['RoleName'] ?? '')) === $role) {
+            $roleName = trim((string) ($teamMember['RoleName'] ?? ''));
+            $matches = $role === self::BD_AGENT_ROLE
+                ? strcasecmp(Str::squish($roleName), $role) === 0
+                : $roleName === $role;
+
+            if ($matches) {
                 return $teamMember;
             }
         }

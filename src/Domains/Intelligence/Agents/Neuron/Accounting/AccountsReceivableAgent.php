@@ -258,11 +258,11 @@ class AccountsReceivableAgent extends SystemUserAgent
             new ReplyToEmailTool(),
         ]));
 
-        $tools = [...$tools, ...$this->accountingApprovalTools(), ...$this->customerPoIntakeTools()];
+        $person = $this->personAsking();
+        $tools = [...$tools, ...$this->accountingApprovalTools(), ...$this->customerPoIntakeTools($person)];
 
         // Books sales and journal entries from a file, and this agent reads inbound email: a forged export must not
         // land on its own, so it loads only when a real person is asking.
-        $person = $this->personAsking();
         if ($person !== null && $this->app !== null && $this->company !== null) {
             $tools[] = new ImportIssuedEcfExportTool()->withContext($this->app, $this->company, $person);
             $tools[] = new SendPersonEmailTool()->withContext($this->app, $this->company, $person, $this->agent);

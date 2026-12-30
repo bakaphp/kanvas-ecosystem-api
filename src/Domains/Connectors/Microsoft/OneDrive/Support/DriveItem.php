@@ -12,6 +12,21 @@ class DriveItem
      */
     private const string ROOT_PREFIX = '#^/drives?(/[^/]+)?/root:#';
 
+    private const array IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
+
+    /**
+     * @param array{name: string} $item
+     */
+    public static function isImage(array $item): bool
+    {
+        return in_array(self::extension($item['name']), self::IMAGE_EXTENSIONS, true);
+    }
+
+    public static function extension(string $name): string
+    {
+        return strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    }
+
     /**
      * @return array{id: string, name: string, type: string, size: int, path: ?string, web_url: ?string, modified_at: ?string, etag: ?string}
      */

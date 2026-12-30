@@ -6,6 +6,7 @@ namespace App\GraphQL\Intelligence\Mutations;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\AppSettingsEnums;
@@ -180,6 +181,9 @@ class AgentChatMutation
             && $agent->streamsReplies()
             && AgentChatBroadcastChannel::streamFor($agent, $session->uuid) !== null;
 
+        $requestId = (string) Str::ulid();
+        new AgentTurnCancellationService($session->uuid, $agent->getId())->clearForNewMessage();
+
         if ($streaming || $this->shouldRunAsync($input, $app)) {
             ProcessAgentChatTurnJob::dispatch(
                 app: $app,
@@ -192,6 +196,7 @@ class AgentChatMutation
                 attachmentIds: array_map(static fn (Filesystem $file): int => $file->getId(), $attachments),
                 currentLeadId: $currentLead?->getId(),
                 streams: $streaming,
+                requestId: $requestId,
             );
 
             return [
@@ -202,6 +207,7 @@ class AgentChatMutation
                 'status' => AgentChatStatusEnum::PENDING->value,
                 'broadcast_channel' => AgentChatBroadcastChannel::nameFor($agent, $session->uuid),
                 'streaming' => $streaming,
+                'request_id' => $requestId,
             ];
         }
 
@@ -215,6 +221,7 @@ class AgentChatMutation
             currentLead: $currentLead,
             documents: $mergedFiles,
             rendersArtifacts: true,
+            requestIds: [$requestId],
         );
 
         try {
@@ -236,6 +243,7 @@ class AgentChatMutation
             'status' => AgentChatStatusEnum::COMPLETED->value,
             'broadcast_channel' => AgentChatBroadcastChannel::nameFor($agent, $session->uuid),
             'streaming' => false,
+            'request_id' => $requestId,
         ];
     }
 
@@ -265,7 +273,7 @@ class AgentChatMutation
             throw new ValidationException('Session not found.');
         }
 
-        AgentTurnCancellationService::request($session->uuid);
+        new AgentTurnCancellationService($session->uuid, $agent->getId())->request();
 
         return true;
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Integration\Harness\Concerns;
 
+use Closure;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Override;
 
@@ -15,8 +16,9 @@ trait FakesHarnessTransport
 {
     /**
      * @param array<string, array<string, mixed>> $payloads path suffix => response
+     * @param (Closure(string): void)|null $onRequest given the last path segment, before it is answered
      */
-    protected function transport(array $payloads = []): HarnessTransport
+    protected function transport(array $payloads = [], ?Closure $onRequest = null): HarnessTransport
     {
         $payloads += [
             'message' => ['data' => [['type' => 'assistant', 'time' => ['created' => 1000], 'content' => []]]],
@@ -24,7 +26,7 @@ trait FakesHarnessTransport
             'form' => ['data' => []],
         ];
 
-        return new class ($payloads) implements HarnessTransport {
+        return new class ($payloads, $onRequest) implements HarnessTransport {
             /** @var list<array{0: string, 1: string, 2: array<string, mixed>|null}> */
             public array $requests = [];
 
@@ -33,6 +35,7 @@ trait FakesHarnessTransport
              */
             public function __construct(
                 private readonly array $payloads,
+                private readonly ?Closure $onRequest,
             ) {
             }
 
@@ -45,6 +48,7 @@ trait FakesHarnessTransport
             ): array {
                 $this->requests[] = [$method, $path, $body];
                 $route = basename((string) parse_url($path, PHP_URL_PATH));
+                ($this->onRequest ?? static fn (): null => null)($route);
 
                 return $this->payloads[$route] ?? [];
             }

@@ -76,7 +76,7 @@ extend type Query @guard {
     ): [Template!]!
         @paginate(
             model: "Kanvas\\Templates\\Models\\Templates"
-            scopes: ["fromApp", "notDeleted"]
+            scopes: ["fromApp", "notDeleted", "readableByCurrentUser"]
             defaultCount: 25
         )
 }

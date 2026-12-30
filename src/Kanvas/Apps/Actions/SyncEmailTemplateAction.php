@@ -95,6 +95,9 @@ class SyncEmailTemplateAction
             ], [
                 'name' => LeadsEnumsEmailTemplateEnum::DAILY_LEADS_DIGEST->value,
                 'template' => File::get(resource_path('views/emails/dailyLeadsDigest.twig')),
+            ], [
+                'name' => IntelligenceNotificationTemplateEnum::FIRST_MESSAGE_REPORT->value,
+                'template' => File::get(resource_path('views/emails/firstMessageReport.twig')),
             ],[
                 'name' => NotificationTemplateEnum::PUSH_NEW_FOLLOWER->value,
                 'template' => File::get(resource_path('views/emails/newPushNotification.twig')),
@@ -153,7 +156,7 @@ class SyncEmailTemplateAction
         ]);
 
         $action = new CreateTemplateAction($dto);
-        $parent = $action->execute();
+        $parent = $action->execute(overwrite: $overWrite);
 
         //remove first
         array_shift($templates);

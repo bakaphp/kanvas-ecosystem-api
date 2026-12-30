@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Cart\Services;
 
+use Baka\Support\Money;
 use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Taxes\Enums\TaxConditionEnum;
 use Wearepixel\Cart\Cart;
 
@@ -13,6 +15,18 @@ class CartService
     public function __construct(
         protected Cart $cart
     ) {
+    }
+
+    public function totalInMinorUnits(): int
+    {
+        return Money::minorUnits($this->cart->getTotal(), $this->currencyCode());
+    }
+
+    public function currencyCode(): string
+    {
+        $code = $this->cart->getContent()->first()?->attributes['currency']['code'] ?? null;
+
+        return strtolower((string) ($code ?: 'usd'));
     }
 
     public function getCart(): array
@@ -79,7 +93,7 @@ class CartService
             $response['shipping'] = [
                 'name' => $shipping->getName(),
                 'value' => $shipping->getValue(),
-                'attributes' => $shipping->getAttributes(),
+                'attributes' => ShippingConditionEnum::withoutTierCost($shipping->getAttributes()),
             ];
         }
 

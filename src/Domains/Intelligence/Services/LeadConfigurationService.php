@@ -8,6 +8,7 @@ use Baka\Contracts\CompanyInterface;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
+use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadType;
@@ -73,10 +74,10 @@ class LeadConfigurationService
     /**
      * A schedule that cannot be read (a bad timezone) counts as open.
      */
-    public function isWithinWorkingHours(Lead $lead): bool
+    public function isWithinWorkingHours(Lead $lead, ?Carbon $at = null): bool
     {
         try {
-            return $lead->company->isWithinWorkingHours(now());
+            return $lead->company->isWithinWorkingHours($at ?? now());
         } catch (InvalidArgumentException) {
             return true;
         }
@@ -110,6 +111,15 @@ class LeadConfigurationService
             $typeConfig[$this->getFollowUpActiveDefaultKey($lead)]
                 ?? $lead->company->get($this->getFollowUpModeKey($lead)),
         ];
+    }
+
+    /**
+     * A company staffed at night keeps the support-mode wait outside its work hours, for the first
+     * message and for replies alike. One place reads the switch so the two cannot disagree.
+     */
+    public function holdsSupportModeAfterHours(Lead $lead): bool
+    {
+        return $lead->company->getBool(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value);
     }
 
     public function getFirstMessageDefaultKey(Lead $lead): string
@@ -188,6 +198,21 @@ class LeadConfigurationService
         $startDate = $this->getFollowUpStartDate($lead->company);
 
         return $startDate !== null && $startDate->greaterThan($lead->created_at);
+    }
+
+    /**
+     * The minutes a company adds to the stage's follow-up interval while the lead is in support
+     * mode, where a person is expected to answer first. Zero for any other mode, and for a value
+     * that is not a positive number, so a typo in the setting never holds every lead back.
+     */
+    public function getFollowUpSupportDelayMinutes(Lead $lead): int
+    {
+        $value = $lead->company->get(ConfigurationEnum::LEAD_FOLLOW_UP_SUPPORT_DELAY_MINUTES->value);
+        if (! is_numeric($value) || (int) $value <= 0) {
+            return 0;
+        }
+
+        return $lead->isAiSupport() ? (int) $value : 0;
     }
 
     /**

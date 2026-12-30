@@ -180,6 +180,94 @@ trait CallsOneDrive
     }
 
     /**
+     * A key nobody declared is refused, not ignored: the model would report an option it passed as applied.
+     *
+     * @param array<string, string> $required key => type, see assertType()
+     * @param array<string, string> $optional
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function decodeObjects(
+        ?string $json,
+        string $param,
+        array $required,
+        array $optional = []
+    ): array {
+        $objects = $this->decodeJson($json, $param);
+        $types = $required + $optional;
+
+        if (! array_is_list($objects)) {
+            throw new InvalidToolInputException($param . ' must be a JSON list of objects.');
+        }
+
+        foreach ($objects as $index => $object) {
+            if (! is_array($object)) {
+                throw new InvalidToolInputException($param . ' must be a JSON list of objects.');
+            }
+
+            $object = array_filter($object, fn (mixed $value) => $value !== null);
+            $unknown = array_diff_key($object, $types);
+            $missing = array_diff_key($required, $object);
+
+            if ($unknown !== [] || $missing !== []) {
+                throw new InvalidToolInputException(
+                    $param . ': each object needs ' . implode(', ', array_keys($required))
+                    . ($optional === [] ? '' : ' and may have ' . implode(', ', array_keys($optional)))
+                    . '. Got ' . implode(', ', array_keys($object)) . '.'
+                );
+            }
+
+            foreach ($object as $key => $value) {
+                $this->assertType($param . ': ' . $key, $types[$key], $value);
+            }
+
+            $objects[$index] = $object;
+        }
+
+        return $objects;
+    }
+
+    private function assertType(string $name, string $type, mixed $value): void
+    {
+        [$isValid, $expected] = match ($type) {
+            'list' => [
+                is_array($value)
+                    && array_is_list($value)
+                    && $value !== []
+                    && array_all($value, fn (mixed $text) => is_string($text)),
+                'a list of text',
+            ],
+            'double' => [is_int($value) || is_float($value), 'a number'],
+            'integer' => [is_int($value) && $value > 0, 'a whole number from 1'],
+            'boolean' => [is_bool($value), 'true or false'],
+            'string' => [is_string($value), 'text'],
+        };
+
+        if (! $isValid) {
+            throw new InvalidToolInputException($name . ' must be ' . $expected . '.');
+        }
+    }
+
+    /**
+     * @return array{?string, ?string} folder and name, at least one of them given
+     */
+    protected function destination(?string $folder, ?string $name): array
+    {
+        $folder = Str::trimToNull($folder);
+        $name = Str::trimToNull($name);
+
+        if ($name === null && $folder === null) {
+            throw new InvalidToolInputException('Pass a new name, another folder, or both.');
+        }
+
+        if ($name !== null && (in_array($name, ['.', '..'], true) || strpbrk($name, '"*:<>?/\\|') !== false)) {
+            throw new InvalidToolInputException('A name cannot contain any of " * : < > ? / \\ |');
+        }
+
+        return [$folder, $name];
+    }
+
+    /**
      * @return array<int, array<int, mixed>>
      */
     protected function decodeRows(?string $json, string $param): array

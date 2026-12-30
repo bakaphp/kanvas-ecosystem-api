@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Customers\Services;
 
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
-use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -40,8 +39,8 @@ final class ConsentGuard
     }
 
     /**
-     * Per-address opt-out, for the ones a stop request never produced: a DMS sync pushing
-     * `doNotEmail`, or a hard bounce.
+     * Per-address opt-out: a STOP or an unsubscribe from that address, a rep's switch, or a DMS sync
+     * pushing `doNotEmail`.
      */
     public static function isDestinationOptedOut(?People $people, string $destination, bool $isEmail): bool
     {
@@ -49,22 +48,8 @@ final class ConsentGuard
             return false;
         }
 
-        // Normalize the destination once, against the type we are actually sending to — not against
-        // each row's own type. Phone normalization strips a value to its last 10 digits, so an email
-        // address compared under it collapses to whatever digits it contains and can match a real
-        // number. Filtering the rows by channel also stops us comparing an address to a phone at all.
-        $normalizedDestination = Contact::normalizeValue(
-            $destination,
-            $isEmail ? ContactTypeEnum::EMAIL->value : ContactTypeEnum::CELLPHONE->value,
-        );
-
-        return $people->contacts()
-            ->where('is_opt_out', 1)
-            ->whereIn('contacts_types_id', $isEmail ? Contact::EMAIL_TYPES : Contact::PHONE_TYPES)
-            ->get()
-            ->contains(fn (Contact $contact): bool => Contact::normalizeValue(
-                (string) $contact->value,
-                (int) $contact->contacts_types_id,
-            ) === $normalizedDestination);
+        return $people
+            ->contactsMatching($destination, $isEmail ? Contact::EMAIL_TYPES : Contact::PHONE_TYPES)
+            ->contains(fn (Contact $contact): bool => $contact->isOptedOut());
     }
 }

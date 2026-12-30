@@ -12,11 +12,16 @@ trait HasPermissions
 {
     public function canEdit(UserInterface $user): bool
     {
-        return $this->users_id == $user->getId() || $user->isAdmin();
+        return $this->users_id == $user->getId() || $this->isManagedBy($user);
     }
 
     public function canDelete(UserInterface $user): bool
     {
-        return $this->users_id == $user->getId() || $user->isAdmin();
+        return $this->users_id == $user->getId() || $this->isManagedBy($user);
+    }
+
+    protected function isManagedBy(UserInterface $user): bool
+    {
+        return $user->isAdmin();
     }
 }

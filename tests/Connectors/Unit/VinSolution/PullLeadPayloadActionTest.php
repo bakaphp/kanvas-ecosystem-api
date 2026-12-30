@@ -91,17 +91,64 @@ final class PullLeadPayloadActionTest extends TestCase
         $this->assertSame(1, $this->adfAttempts($lead));
     }
 
-    public function testAPayloadWithoutAdfStoresNothing(): void
+    public function testALeadSentAsJsonIsStoredAsJson(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $session = $this->vinSolutionSessionReturning();
+        $payload = $this->jsonPayload(['LeadProvider' => ['Name' => 'Example Json Leads']]);
+
+        $attempt = new PullLeadPayloadAction($lead, $this->clientReturning($payload), $session)->execute();
+
+        $stored = $attempt?->fresh();
+        $this->assertSame(LeadAttemptFormatEnum::JSON, $stored?->format);
+        $this->assertSame('Json', $stored->request['kind']);
+        $this->assertSame('Example Json Leads', $stored->request['raw']['LeadProvider']['Name']);
+        $this->assertNull($stored->request['parsed']);
+
+        $this->assertNull($lead->originalAdf(), 'the lead intent agent reads the ADF only');
+        $this->assertMakesNoCall($lead);
+    }
+
+    public function testJsonSentAsTextIsStoredDecoded(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $payload = $this->jsonPayload('{"LeadProvider":{"Name":"Example Json Leads"}}');
+
+        $attempt = new PullLeadPayloadAction(
+            $lead,
+            $this->clientReturning($payload),
+            $this->vinSolutionSessionReturning()
+        )->execute();
+
+        $this->assertSame('Example Json Leads', $attempt?->request['raw']['LeadProvider']['Name']);
+    }
+
+    public function testALeadWithOnlyTheParsedJsonIsStoredAsJson(): void
     {
         $lead = $this->makeVinSolutionMappedLead();
         $payload = $this->payload();
         $payload['primary']['xml'] = null;
+        $session = $this->vinSolutionSessionReturning();
+
+        $attempt = new PullLeadPayloadAction($lead, $this->clientReturning($payload), $session)->execute();
+
+        $this->assertSame(LeadAttemptFormatEnum::JSON, $attempt?->format);
+        $this->assertNull($attempt->request['raw']);
+        $this->assertSame('Example Leads', $attempt->request['parsed']['LeadProvider']['Name']);
+    }
+
+    public function testAPayloadWithNeitherAdfNorJsonStoresNothing(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $payload = $this->payload();
+        $payload['primary']['xml'] = null;
+        $payload['additional']['json'] = null;
 
         $session = $this->vinSolutionSessionReturning();
 
         $this->assertNull(new PullLeadPayloadAction($lead, $this->clientReturning($payload), $session)->execute());
         $this->assertNull(new PullLeadPayloadAction($lead, $this->clientReturning(null), $session)->execute());
-        $this->assertSame(0, $this->adfAttempts($lead));
+        $this->assertSame(0, $lead->attempts()->count());
     }
 
     public function testACompanyWithNoSessionMakesNoCall(): void
@@ -146,6 +193,23 @@ final class PullLeadPayloadActionTest extends TestCase
     private function adfAttempts(Lead $lead): int
     {
         return $lead->attempts()->where('format', LeadAttemptFormatEnum::ADF->value)->count();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function jsonPayload(array|string $json): array
+    {
+        return [
+            ...$this->payload(),
+            'kind' => 'Json',
+            'primary' => [
+                'contentType' => 'application/json',
+                'xml' => null,
+                'json' => $json,
+            ],
+            'additional' => null,
+        ];
     }
 
     /**

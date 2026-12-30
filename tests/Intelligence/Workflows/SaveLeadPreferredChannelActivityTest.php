@@ -8,20 +8,24 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Actions\FindOrCreateConversationChannelAction;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Intelligence\Workflows\SaveLeadPreferredChannelActivity;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use Tests\Connectors\Traits\RegistersInternalIntegration;
+use Tests\Guild\Customers\Concerns\AssertsContactUsed;
 use Tests\TestCase;
 
 final class SaveLeadPreferredChannelActivityTest extends TestCase
 {
+    use AssertsContactUsed;
     use DatabaseTransactions;
     use RegistersInternalIntegration;
 
@@ -62,7 +66,7 @@ final class SaveLeadPreferredChannelActivityTest extends TestCase
         );
 
         foreach ([$lead, $person] as $entity) {
-            $this->assertSame($channel->uuid, $entity->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertContactUsed($entity, $this->phoneOf($person));
         }
     }
 
@@ -82,16 +86,28 @@ final class SaveLeadPreferredChannelActivityTest extends TestCase
         $this->assertNull($result['lead_id']);
         $this->assertSame($person->getId(), $result['people_id']);
         $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-        $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertContactUsed($person, $this->phoneOf($person));
     }
 
     private function person(): People
     {
-        return People::factory()
+        $person = People::factory()
             ->withAppId(app(Apps::class)->getId())
             ->withCompanyId(auth()->user()->getCurrentCompany()->getId())
             ->withUserId(auth()->user()->getId())
             ->create();
+        $person->contacts()->create([
+            'contacts_types_id' => ContactTypeEnum::CELLPHONE->value,
+            'value' => $this->phoneOf($person),
+            'weight' => 0,
+        ]);
+
+        return $person;
+    }
+
+    private function phoneOf(People $person): string
+    {
+        return '+1' . str_pad((string) $person->getId(), 10, '8095550000', STR_PAD_LEFT);
     }
 
     /**
@@ -102,9 +118,9 @@ final class SaveLeadPreferredChannelActivityTest extends TestCase
         return new FindOrCreateConversationChannelAction(
             app(Apps::class),
             $person->company,
-            'twilio-1809555' . $person->getId()
+            SessionChannelService::createChannelSlug('sms', $this->phoneOf($person))
         )->forOutbound(
-            '+1809555' . $person->getId(),
+            $this->phoneOf($person),
             auth()->user(),
             (int) $person->getId(),
             null
@@ -122,7 +138,7 @@ final class SaveLeadPreferredChannelActivityTest extends TestCase
         $this->assertTrue($result['skipped'] ?? false, json_encode($result));
         $this->assertSame('Channel is not a customer conversation', $result['message']);
         $this->assertNull($person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-        $this->assertNull($person->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertNull($person->get(ConfigurationEnum::LAST_CONTACT_USED->value));
     }
 
     private function save(Channel $channel, Message $message): array
