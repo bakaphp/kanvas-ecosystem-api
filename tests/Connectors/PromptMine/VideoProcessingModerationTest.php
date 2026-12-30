@@ -14,6 +14,7 @@ use Kanvas\Connectors\PromptMine\Agents\VideoReviewAgent;
 use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
 use Kanvas\Connectors\PromptMine\Notifications\VideoProcessingPushNotification;
 use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use PHPUnit\Framework\Attributes\Group;
@@ -125,6 +126,7 @@ final class VideoProcessingModerationTest extends TestCase
     public function testAVideoShorterThanTheThumbnailSecondIsPublishedWithAThumbnail(): void
     {
         $prompt = $this->approvedVideoPrompt();
+        $lastFileId = (int) Filesystem::max('id');
         $path = $this->makeVideo(seconds: 4);
         $video = (string) file_get_contents($path);
         @unlink($path);
@@ -134,9 +136,10 @@ final class VideoProcessingModerationTest extends TestCase
 
         $prompt->refresh();
         $this->assertSame('COMPLETED', $prompt->message['video_processing_status'], json_encode($prompt->message));
-        $thumbnails = array_filter(Storage::disk('s3')->allFiles(), fn (string $file): bool => str_ends_with($file, '.png'));
-        $this->assertCount(1, $thumbnails);
-        $this->assertNotFalse(getimagesizefromstring(Storage::disk('s3')->get(reset($thumbnails))));
+        // Read from the record: an app with its own storage settings does not use the faked disk.
+        $thumbnail = Filesystem::where('id', '>', $lastFileId)->where('name', 'like', 'thumbnail_%')->first();
+        $this->assertNotNull($thumbnail);
+        $this->assertGreaterThan(0, (int) $thumbnail->size);
     }
 
     public function testAnApprovedVideoThatCannotBePublishedIsRefunded(): void
