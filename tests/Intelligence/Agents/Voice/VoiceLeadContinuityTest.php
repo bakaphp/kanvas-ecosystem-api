@@ -7,7 +7,6 @@ namespace Tests\Intelligence\Agents\Voice;
 use App\GraphQL\Intelligence\Mutations\VoiceAgentCallerMutation;
 use Bouncer;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Str;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
@@ -24,8 +23,6 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
-use Kanvas\Intelligence\Sessions\Models\Session;
-use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
@@ -264,10 +261,9 @@ final class VoiceLeadContinuityTest extends TestCase
 
         $result = new CaptureVoiceCallerAction(agent: $agent, phone: $phone, direction: 'inbound')->execute();
         $people = People::find($result['people_id']);
-        $smsThread = $this->smsThread($agent, $people);
 
         for ($i = 1; $i <= 8; $i++) {
-            $this->attachTextMessage($people, "Text {$i}", fromAgent: $i % 2 === 0, channel: $smsThread);
+            $this->attachTextMessage($people, "Text {$i}", fromAgent: $i % 2 === 0);
         }
 
         $context = new BuildVoiceAgentLeadContextAction(agent: $agent, phone: $phone)->execute();
@@ -371,115 +367,35 @@ final class VoiceLeadContinuityTest extends TestCase
         $this->assertStringNotContainsStringIgnoringCase('lead', $context['summary']);
     }
 
-    public function testAnotherAgentsCallsAreNotInTheContext(): void
+    public function testAnotherAgentsCallAndTextsAreRememberedAndNamed(): void
     {
         $sales = $this->createAgent();
-        $pm = $this->createAgent();
+        $sales->update(['public_name' => 'Maya']);
+        $manager = $this->createAgent();
         $phone = $this->uniquePhone();
-        $this->captureSummary($sales, $phone, 'Wants the Nano Pro demo.');
-
-        $context = new BuildVoiceAgentLeadContextAction(agent: $pm, phone: $phone)->execute();
-
-        $this->assertNotNull($context);
-        $this->assertNull($context['context_info']);
-        $this->assertStringNotContainsString('Nano Pro', $context['summary']);
-    }
-
-    public function testASharedAgentsCallsAreInTheContext(): void
-    {
-        $sales = $this->createAgent();
-        $followUp = $this->createAgent();
-        $followUp->update(['config' => [Agent::SHARED_THREADS_CONFIG_KEY => [$sales->getId()]]]);
-        $phone = $this->uniquePhone();
-        $this->captureSummary($sales, $phone, 'Wants the Nano Pro demo.');
-
-        $context = new BuildVoiceAgentLeadContextAction(agent: $followUp->refresh(), phone: $phone)->execute();
-
-        $this->assertStringContainsString('Wants the Nano Pro demo.', $context['context_info']);
-    }
-
-    public function testHistoryWrittenBeforeAgentsWereRecordedIsLeftOut(): void
-    {
-        $agent = $this->createAgent();
-        $phone = $this->uniquePhone();
-        $result = new CaptureVoiceCallerAction(agent: $agent, phone: $phone, direction: 'inbound')->execute();
-        new ContactHistoryService()->record(
-            entity: People::find($result['people_id']),
-            channel: 'voice',
-            direction: 'inbound',
-            summary: 'An old call that names no agent.',
-        );
-
-        $context = new BuildVoiceAgentLeadContextAction(agent: $agent, phone: $phone)->execute();
-
-        $this->assertStringNotContainsString('An old call', $context['summary']);
-    }
-
-    public function testAnotherAgentsTextsAreLeftOut(): void
-    {
-        $agent = $this->createAgent();
-        $other = $this->createAgent();
-        $phone = $this->uniquePhone();
-        $result = new CaptureVoiceCallerAction(agent: $agent, phone: $phone, direction: 'inbound')->execute();
-        $people = People::find($result['people_id']);
-        $otherThread = $this->smsThread($other, $people);
-        $this->attachTextMessage($people, 'Customer text to the other agent', fromAgent: false, channel: $otherThread);
-        $this->attachTextMessage($people, 'Other agent reply', fromAgent: true, channel: $otherThread, agentId: $other->getId());
-        $this->attachTextMessage($people, 'My own reply', fromAgent: true, agentId: $agent->getId());
-
-        $context = new BuildVoiceAgentLeadContextAction(agent: $agent, phone: $phone)->execute();
-
-        $this->assertStringContainsString('My own reply', (string) $context['recent_messages']);
-        $this->assertStringNotContainsString('other agent', (string) $context['recent_messages']);
-        $this->assertStringNotContainsString('Other agent reply', (string) $context['recent_messages']);
-    }
-
-    private function captureSummary(Agent $agent, string $phone, string $text): void
-    {
-        new CaptureVoiceCallerAction(
-            agent: $agent,
+        $result = new CaptureVoiceCallerAction(
+            agent: $sales,
             phone: $phone,
             direction: 'outbound',
-            summary: "[voice outbound 2026-12-30 14:00 UTC, conversation] {$text}",
+            summary: '[voice outbound 2026-12-30 14:00 UTC, conversation] Wants the demo.',
         )->execute();
-    }
+        $people = People::find($result['people_id']);
+        $this->attachTextMessage($people, 'When is the demo?', fromAgent: false);
+        $this->attachTextMessage($people, 'Tomorrow at 3.', fromAgent: true, agent: $sales);
 
-    /**
-     * An SMS conversation of $agent with the person: a channel with the agent's session on it, as the
-     * SMS connector opens one.
-     */
-    private function smsThread(Agent $agent, People $people): Channel
-    {
-        $channel = Channel::firstOrCreate(
-            [
-                'apps_id' => $agent->app->getId(),
-                'companies_id' => $agent->company->getId(),
-                'slug' => 'sms-' . $agent->getId() . '-' . $people->getId(),
-            ],
-            ['name' => 'Sms ' . $people->getId(), 'description' => 'Test SMS thread', 'users_id' => auth()->user()->getId()]
-        );
-        Session::create([
-            'apps_id' => $agent->app->getId(),
-            'companies_id' => $agent->company->getId(),
-            'agents_id' => $agent->getId(),
-            'channel_id' => $channel->getId(),
-            'entity_namespace' => People::class,
-            'entity_id' => $people->getId(),
-            'uuid' => (string) Str::uuid(),
-            'user' => [],
-            'content' => [],
-            'is_deleted' => 0,
-        ]);
+        $context = new BuildVoiceAgentLeadContextAction(agent: $manager, phone: $phone)->execute();
 
-        return $channel;
+        $this->assertStringContainsString('- Maya: [voice outbound', $context['context_info']);
+        $this->assertStringContainsString('Wants the demo.', $context['context_info']);
+        $this->assertStringContainsString('When is the demo?', $context['recent_messages']);
+        $this->assertStringContainsString('[Maya] Tomorrow at 3.', $context['recent_messages']);
     }
 
     private function attachTextMessage(
         People $people,
         string $text,
         bool $fromAgent,
-        ?Channel $channel = null,
-        ?int $agentId = null,
+        ?Agent $agent = null
     ): void {
         $app = app(Apps::class);
 
@@ -489,15 +405,16 @@ final class VoiceLeadContinuityTest extends TestCase
                 company: $people->company,
                 user: auth()->user(),
                 type: MessageTypeService::getOrCreate($app, 'twilio-sms'),
-                message: array_filter(
-                    ['content' => $text, 'from_ia' => $fromAgent, 'from_me' => $fromAgent, 'agent_id' => $agentId],
-                    fn (mixed $value): bool => $value !== null
-                ),
+                message: [
+                    'content' => $text,
+                    'from_ia' => $fromAgent,
+                    'from_me' => $fromAgent,
+                    'agent_id' => $agent?->getId(),
+                ],
                 is_public: 1,
             )
         )->execute();
         $message->addEntity($people);
-        $channel?->addMessage($message);
     }
 
     private function captureName(Agent $agent, string $phone, ?string $name): People

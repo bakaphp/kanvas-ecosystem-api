@@ -726,27 +726,6 @@ class Agent extends BaseModel
         return $public !== '' ? $public : trim((string) $this->name);
     }
 
-    /**
-     * `config` key: the agents whose threads with a contact this agent also reads. Set through the
-     * agent mutations' `shared_thread_agent_ids`, never by hand.
-     */
-    public const string SHARED_THREADS_CONFIG_KEY = 'shared_thread_agent_ids';
-
-    /**
-     * The other agents whose threads this agent reads, as stored (ids only, may include deleted
-     * agents; AgentThreadService::readableAgentIds() keeps the ones that still count).
-     *
-     * @return list<int>
-     */
-    public function sharedThreadAgentIds(): array
-    {
-        $ids = is_array($this->config) ? ($this->config[self::SHARED_THREADS_CONFIG_KEY] ?? []) : [];
-
-        return is_array($ids)
-            ? array_values(array_unique(array_filter(array_map('intval', $ids), fn (int $id): bool => $id > 0)))
-            : [];
-    }
-
     public function personaPrompt(): string
     {
         $type = $this->type;

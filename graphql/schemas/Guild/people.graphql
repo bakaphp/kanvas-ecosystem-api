@@ -25,11 +25,6 @@ type People {
     uuid: String!
     aiState: PeopleAiState
         @field(resolver: "App\\GraphQL\\Guild\\Queries\\PeopleAiStateQuery@get")
-    "One thread per AI agent this person has talked to (calls, texts, emails), most recent first."
-    agentThreads: [PeopleAgentThread!]!
-        @field(
-            resolver: "App\\GraphQL\\Guild\\Queries\\PeopleAgentThreadsQuery@get"
-        )
     company: Company! @belongsTo
     user: User! @belongsTo
     name: String! @method(name: "getName")
@@ -448,24 +443,4 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMergeMutation@detectDuplicates"
         )
-}
-
-"Everything one AI agent and this person have said to each other."
-type PeopleAgentThread {
-    agent_id: ID!
-    agent_name: String!
-    "Channels used in this thread: voice, sms, email, whatsapp, chat."
-    channels: [String!]!
-    "Contacts with a summary (calls, mostly)."
-    contacts_count: Int!
-    last_contact_at: DateTime
-    "Newest first."
-    entries: [PeopleAgentThreadEntry!]!
-}
-
-type PeopleAgentThreadEntry {
-    channel: String!
-    direction: String
-    summary: String!
-    at: DateTime!
 }

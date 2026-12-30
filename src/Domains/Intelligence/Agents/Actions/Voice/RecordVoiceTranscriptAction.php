@@ -15,7 +15,6 @@ use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RecordCallOutcomeAction;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
-use Kanvas\Intelligence\Agents\Services\AgentThreadService;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Support\SummarySections;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -154,8 +153,6 @@ class RecordVoiceTranscriptAction
         }
 
         $people = $resolved ?? new CreateVoiceCallerPeopleAction($this->agent, $this->phone, $user)->execute();
-        // The call joins this agent's thread with the person (a voice session per agent and person).
-        AgentThreadService::touchVoiceThread($this->agent, $people);
 
         $lead = LeadsRepository::getPeopleActiveLead($people);
         $saved = Message::query()

@@ -14,8 +14,6 @@ type AgentAi {
     name: String!
     "The name customers and users hear (calls, messages). Empty means `name`."
     public_name: String
-    "The other agents whose threads with a contact this agent also reads."
-    shared_thread_agent_ids: [ID!]! @method(name: "sharedThreadAgentIds")
     description: String
     config: Mixed
     role: Mixed
@@ -124,8 +122,6 @@ input AgentAiInput {
     name: String!
     "The name customers and users hear. Empty or blank clears it (falls back to `name`); left out on update keeps it."
     public_name: String
-    "Other agents of the company whose threads with a contact this agent also reads. Empty clears it; left out on update keeps it."
-    shared_thread_agent_ids: [ID!]
     user_id: ID
     agent_model_id: Int
     agent_llm_config_id: ID

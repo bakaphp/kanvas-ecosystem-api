@@ -12,7 +12,6 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadConversationTranscriptService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
-use Kanvas\Intelligence\Agents\Services\AgentThreadService;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Agents\Support\CompanyTeam;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
@@ -46,9 +45,6 @@ class BuildVoiceAgentLeadContextAction
     private const int RECENT_MESSAGES = 6;
     private const int RECENT_MESSAGES_MAX = 600;
     private const int MESSAGE_MAX = 160;
-
-    /** @var list<int>|null */
-    private ?array $threadAgentIds = null;
 
     public function __construct(
         private readonly Agent $agent,
@@ -218,7 +214,8 @@ class BuildVoiceAgentLeadContextAction
 
         $vehicle = trim((string) $lead->get(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value));
         $contextInfo = $this->historyText(
-            new ContactHistoryService()->forLead($lead, agentIds: $this->threadAgentIds()),
+            new ContactHistoryService()->forLead($lead),
+            $lead->getAiContextInfo()['voice_context'] ?? null,
         );
 
         $context = [
@@ -249,9 +246,7 @@ class BuildVoiceAgentLeadContextAction
     private function contactContext(People $person): array
     {
         $name = VoiceCallerLookupService::knownName($person);
-        $history = $this->historyText(
-            new ContactHistoryService()->forPeople($person, agentIds: $this->threadAgentIds())
-        );
+        $history = $this->historyText(new ContactHistoryService()->forPeople($person));
         $messages = $this->recentMessages($person);
         $summary = $name !== null
             ? "We already know this contact: {$name}."
@@ -283,7 +278,7 @@ class BuildVoiceAgentLeadContextAction
     private function recentMessages(Lead|People $entity): ?string
     {
         try {
-            $lines = LeadConversationTranscriptService::lines($entity, $this->threadAgentIds());
+            $lines = LeadConversationTranscriptService::lines($entity);
         } catch (Throwable $e) {
             captureException($e);
 
@@ -302,25 +297,17 @@ class BuildVoiceAgentLeadContextAction
     }
 
     /**
-     * The agents whose threads with this contact the calling agent reads: itself and the agents it
-     * shares threads with. Another agent's calls and texts are a different conversation.
-     *
-     * @return list<int>
-     */
-    private function threadAgentIds(): array
-    {
-        return $this->threadAgentIds ??= AgentThreadService::readableAgentIds($this->agent);
-    }
-
-    /**
-     * Recent contacts of this agent's thread, newest first. Bounded to fit a Twilio <Stream>
-     * parameter. The legacy voice summary in LEAD_CONTEXT_INFO names no agent, so no thread reads it.
+     * Recent contacts newest first. A legacy voice summary in LEAD_CONTEXT_INFO stands in
+     * only while the lead has no history yet. Bounded to fit a Twilio <Stream> parameter.
      *
      * @param array<int, array<string, mixed>> $entries
      */
-    private function historyText(array $entries): ?string
+    private function historyText(array $entries, ?string $legacy = null): ?string
     {
-        $text = trim(new ContactHistoryService()->toPromptLines($entries));
+        $text = trim(implode("\n", array_filter([
+            new ContactHistoryService()->toPromptLines($entries),
+            $entries === [] ? $legacy : null,
+        ])));
 
         return $text !== '' ? mb_substr($text, 0, self::CONTEXT_INFO_MAX) : null;
     }

@@ -374,28 +374,22 @@ Connectors set two protected props on their class:
 - `$messageTypeVerb` — e.g. `'whatsapp'`, `'mailgun-email'`, `'respondio-text'`, `'twilio-sms'` (used by `createMessage()` for the outbound's `MessageType`)
 - `$communicationChannel` — e.g. `'whatsapp'`, `'email'`, `'sms'`, `'respondio'` (written to the outbound message's custom field)
 
-## A contact's history is one thread per agent
+## One conversation per person, and every entry says which agent spoke
 
-Agents reach the same person for different reasons (a sales follow-up, a project manager's
-check-in), so what one agent said is not another agent's conversation. A **thread** is everything
-one agent and one person said to each other: the agent's `sessions` rows for the person (one per
-channel: SMS, email, WhatsApp, and `canal_id = 'voice'` for calls, opened by
-`AgentThreadService::touchVoiceThread()` when a call is recorded) plus the contact history entries
-it wrote.
+A person has one history, whatever the channel and whichever agent they reached: someone who talks to
+an agent on the phone and then texts is remembered. Never filter it by agent. What keeps agents from
+taking each other's words for their own is the name on each entry:
 
-- Every `ContactHistoryService::record()` passes `agentId`. Reads that give `agentIds` return only
-  those agents' entries; entries written before agents were recorded name none and no thread reads
-  them (nor the legacy `voice_context` in LEAD_CONTEXT_INFO).
-- Who reads what: `AgentThreadService::readableAgentIds($agent)`, the agent itself plus the live
-  agents of its company listed in `config.shared_thread_agent_ids` (set through the agent
-  mutations' `shared_thread_agent_ids`, never by hand). Use it for every prompt that carries
-  history: the voice lead context (`BuildVoiceAgentLeadContextAction`) and the SMS session state
-  (`CreateContentSessionAction`).
-- Recent texts (`LeadConversationTranscriptService::lines($entity, $agentIds)`): a message an agent
-  wrote counts when its `agent_id` is one of them; one that names no agent (the customer's) counts
-  when it is on a channel where one of them has a session.
-- Facts about the person (name, lead status, stage, owner) belong to no thread and stay shared.
-- The admin reads the threads through `People.agentThreads` (`PeopleAgentThreadsQuery`).
+- `ContactHistoryService::record()` stores `agent_id`; reads add the agent's spoken name and
+  `toPromptLines()` puts it first (`- Maya: [voice outbound …] Wants the demo`). Entries older than the
+  field name nobody and read as before.
+- `LeadConversationTranscriptService::lines()` names the agent on each of its turns (`[Maya] …`, or
+  `[Agent]` when the message names none).
+- In a live turn, `EntityRollupMessageStore` hands another agent's message over as
+  `[Another agent - Maya · date]`, a user turn like a salesperson's, never as a labelled assistant turn:
+  a model copies the shape of its past replies, and the history folds neighbouring assistant turns into
+  one. Only an agent with its own `public_name` counts as another one. Follow-up and outreach agents
+  have none and write as the persona the contact already knows.
 
 ## Voice notes: a model that cannot listen gets words
 

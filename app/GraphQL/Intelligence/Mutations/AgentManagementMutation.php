@@ -71,13 +71,7 @@ class AgentManagementMutation
             role: $input['role'],
             is_active: $input['is_active'],
             description: $input['description'] ?? null,
-            config: $this->withSharedThreads(
-                config: $input['config'],
-                input: $input,
-                agent: null,
-                company: $company,
-                app: $app,
-            ),
+            config: $input['config'],
             task: $task,
             communicationChannel: $input['communication_channels'] ?? [],
             soul: $input['soul'] ?? null,
@@ -190,13 +184,7 @@ class AgentManagementMutation
             role: $input['role'],
             is_active: $input['is_active'],
             description: $input['description'] ?? null,
-            config: $this->withSharedThreads(
-                config: $input['config'],
-                input: $input,
-                agent: $agent,
-                company: $company,
-                app: $app,
-            ),
+            config: $input['config'],
             task: $task,
             communicationChannel: $input['communication_channels'] ?? [],
             soul: $input['soul'] ?? null,
@@ -436,44 +424,6 @@ class AgentManagementMutation
 
             $agent->swarms()->attach((int) $swarmId);
         }
-    }
-
-    /**
-     * The agent's config with Agent::SHARED_THREADS_CONFIG_KEY set from `shared_thread_agent_ids`:
-     * other live agents of this company only, never the agent itself, and the key dropped when the
-     * list is empty. An update that doesn't send the field keeps the stored list, even when the
-     * config it sends was read before the list was set.
-     *
-     * @param array<string, mixed> $input
-     */
-    private function withSharedThreads(
-        mixed $config,
-        array $input,
-        ?Agent $agent,
-        CompanyInterface $company,
-        AppInterface $app,
-    ): mixed {
-        $decoded = $config === null ? [] : Str::jsonToArray($config);
-        if (! is_array($decoded)) {
-            return $config;
-        }
-
-        if (array_key_exists('shared_thread_agent_ids', $input)) {
-            $ids = array_values(array_unique(array_map('intval', $input['shared_thread_agent_ids'] ?? [])));
-            $ids = array_values(array_filter($ids, fn (int $id): bool => $id !== $agent?->getId()));
-            foreach ($ids as $id) {
-                Agent::getByIdFromCompanyApp($id, $company, $app);
-            }
-        } else {
-            $ids = $agent?->sharedThreadAgentIds() ?? [];
-        }
-
-        unset($decoded[Agent::SHARED_THREADS_CONFIG_KEY]);
-        if ($ids !== []) {
-            $decoded[Agent::SHARED_THREADS_CONFIG_KEY] = $ids;
-        }
-
-        return $decoded;
     }
 
     /**

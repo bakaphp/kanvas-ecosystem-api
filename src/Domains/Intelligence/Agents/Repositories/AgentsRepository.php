@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Repositories;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
@@ -40,6 +41,30 @@ class AgentsRepository
             ->filter(fn (Agent $agent): bool => $agent->conversesWithCustomer())
             ->values()
             ->modelKeys();
+    }
+
+    /**
+     * The agents behind entries of a contact's history, keyed by id, with only what names them. Deleted
+     * ones included: they still said it.
+     *
+     * @param array<int, mixed> $ids
+     * @return Collection<int, Agent>
+     */
+    public static function getSpeakers(AppInterface $app, CompanyInterface $company, array $ids): Collection
+    {
+        $ids = array_values(array_unique(array_filter(array_map(intval(...), $ids))));
+
+        if ($ids === []) {
+            return new Collection();
+        }
+
+        return Agent::withTrashed()
+            ->select(['id', 'name', 'public_name'])
+            ->fromApp($app->getId())
+            ->whereIn('companies_id', [$company->getId(), 0])
+            ->whereIn('id', $ids)
+            ->get()
+            ->keyBy('id');
     }
 
     /**
@@ -114,8 +139,11 @@ class AgentsRepository
      * The agent holding a number on any app, voice or SMS. A Twilio number belongs to one account, so
      * a match anywhere means it is taken. Null $channel checks both.
      */
-    public static function getAgentHoldingPhoneNumber(string $number, ?AgentPhoneChannelEnum $channel = null, ?int $exceptAgentId = null): ?Agent
-    {
+    public static function getAgentHoldingPhoneNumber(
+        string $number,
+        ?AgentPhoneChannelEnum $channel = null,
+        ?int $exceptAgentId = null
+    ): ?Agent {
         $normalized = self::normalizePhoneNumber($number);
         if ($normalized === '') {
             return null;
