@@ -224,6 +224,9 @@ class ReceiveCustomerPoAction
                 : 'this PO';
             $similar = $resolver->similarNames($parsed);
             $suggestion = $similar === [] ? '' : ' Similar customers: ' . implode(', ', $similar) . '.';
+            $sender = $this->submission->senderEmail === null
+                ? ''
+                : " No single customer matches the sender's email {$this->submission->senderEmail}.";
 
             $oneByOne = $this->submission->client === null
                 ? ''
@@ -231,7 +234,7 @@ class ReceiveCustomerPoAction
                     . 'number are registered by hand.';
 
             return CustomerPoIntakeResult::needsAttention(
-                ["Could not tell which client {$which} is from ({$printed}).{$suggestion} "
+                ["Could not tell which client {$which} is from ({$printed}).{$sender}{$suggestion} "
                     . "Which client is it?{$oneByOne}"],
                 $parsed,
             );
