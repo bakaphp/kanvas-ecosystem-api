@@ -25,6 +25,7 @@ class ValidateFreeShippingRuleAction
 
     public function __construct(
         protected FreeShippingRuleData $data,
+        protected array $currentServices = [],
     ) {
     }
 
@@ -70,6 +71,8 @@ class ValidateFreeShippingRuleAction
             throw new ValidationException('services needs at least one entry: "cheapest" or "provider:service"');
         }
 
+        $currentServices = array_map(strtolower(...), $this->currentServices);
+
         foreach ($this->data->services as $service) {
             $name = is_string($service) ? strtolower(trim($service)) : '';
 
@@ -82,7 +85,7 @@ class ValidateFreeShippingRuleAction
                 );
             }
 
-            if ($isProviderService) {
+            if ($isProviderService && ! in_array($name, $currentServices, true)) {
                 $this->assertTierExists($name);
             }
         }

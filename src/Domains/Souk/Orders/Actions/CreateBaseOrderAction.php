@@ -23,6 +23,7 @@ use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
 use Kanvas\Guild\Customers\Models\AddressType;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Locations\Models\Countries;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Discounts\Services\DiscountService;
 use Kanvas\Souk\Orders\DataTransferObject\Order;
@@ -90,7 +91,7 @@ class CreateBaseOrderAction
                 address_2: $this->shippingAddress->address_2,
                 city: $this->shippingAddress->city,
                 state: $this->shippingAddress->state,
-                country: $this->shippingAddress->country,
+                country: Str::trimToNull($this->shippingAddress->country) ?? $this->countryById()?->name,
                 zip: $this->shippingAddress->zip,
                 address_type_id: AddressType::getByName(AddressTypeEnum::SHIPPING->value, $this->app)->getId()
             ));
@@ -515,13 +516,17 @@ class CreateBaseOrderAction
         $selection = RequoteCartShippingAction::providerSelection($this->cart);
         $quoted = $selection[ShippingConditionEnum::DESTINATION->value] ?? [];
 
-        $countryId = $this->request['input']['shipping_address']['country_id'] ?? null;
-
         return ShippingDestination::forAddress(
             $this->shippingAddress,
-            (string) ($quoted['country'] ?? ''),
-            empty($countryId) ? null : (int) $countryId
+            (string) ($this->countryById()?->code ?? $quoted['country'] ?? '')
         );
+    }
+
+    private function countryById(): ?Countries
+    {
+        $countryId = (int) ($this->request['input']['shipping_address']['country_id'] ?? 0);
+
+        return $countryId === 0 ? null : Countries::find($countryId);
     }
 
     private function couponFreedShipping(string $discountCode): bool

@@ -16,11 +16,15 @@ use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingService;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\ApplyFreeShippingRuleAction;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\UpdateFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\ValidateFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRule as FreeShippingRuleData;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRuleEvaluator;
 use Kanvas\Souk\Shipping\Tiers\Actions\ApplyShippingTierToCartAction;
 use Kanvas\Souk\Shipping\Tiers\Actions\GetCartShippingTierQuotesAction;
+use Kanvas\Souk\Shipping\Tiers\Actions\UpdateShippingTierAction;
+use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTier as ShippingTierData;
+use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 use Tests\Souk\Concerns\BuildsShippingCart;
 use Tests\Souk\Concerns\CreatesFreeShippingRules;
@@ -194,6 +198,47 @@ final class ShippingTierFreeShippingTest extends TestCase
         $this->expectException(ValidationException::class);
 
         $this->validate($company, ['tier:standard']);
+    }
+
+    public function testARuleKeepsWorkingWhenItsTierCodeChanges(): void
+    {
+        $company = $this->companyWithTwoTiers();
+        $rule = $this->createFreeShippingRule($company, ['services' => ['tier:standard', 'fake-b:fast']]);
+        $tier = ShippingTier::findByCode(app(Apps::class)->getId(), $company->getId(), 'standard');
+
+        new UpdateShippingTierAction(
+            $tier,
+            ShippingTierData::forUpdate(
+                $tier,
+                app(Apps::class),
+                $company,
+                auth()->user(),
+                ['code' => 'economy']
+            )
+        )->execute();
+
+        $this->assertSame(['tier:economy', 'fake-b:fast'], $rule->refresh()->services);
+    }
+
+    public function testARuleNamingADeletedTierCanStillBeTurnedOff(): void
+    {
+        $company = $this->companyWithTwoTiers();
+        $rule = $this->createFreeShippingRule($company, ['services' => ['tier:standard']]);
+        ShippingTier::findByCode(app(Apps::class)->getId(), $company->getId(), 'standard')->delete();
+
+        $updated = new UpdateFreeShippingRuleAction(
+            $rule,
+            FreeShippingRuleData::forUpdate(
+                $rule,
+                app(Apps::class),
+                $company,
+                auth()->user(),
+                ['is_active' => false]
+            )
+        )->execute();
+
+        $this->assertFalse($updated->is_active);
+        $this->assertSame(['tier:standard'], $updated->services);
     }
 
     public function testTheRulePickerListsTheActiveTiersNextToTheServices(): void

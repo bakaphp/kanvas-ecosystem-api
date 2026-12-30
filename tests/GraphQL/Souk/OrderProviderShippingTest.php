@@ -108,6 +108,7 @@ class OrderProviderShippingTest extends ShippingOrderBase
         $order = $this->orderFromResponse($this->placeOrderFromCart(address: ['country_id' => $spain->getKey()]));
 
         $this->assertEquals($checkoutAmount, (float) $order->shipping_price_net_amount);
+        $this->assertSame((int) $spain->getKey(), (int) $order->shippingAddress->countries_id);
     }
 
     public function testShippingSentByTheShopperIsDroppedFromAnOrderWithoutAQuote(): void
