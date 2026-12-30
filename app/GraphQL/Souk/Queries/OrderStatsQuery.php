@@ -12,6 +12,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Actions\ExportOrderPaymentsAction;
 use Kanvas\Souk\Orders\Actions\ExportPaymentsFinancialReportAction;
 use Kanvas\Souk\Orders\Actions\GetOrderCommissionStatsAction;
@@ -215,14 +216,19 @@ class OrderStatsQuery
 
     /**
      * Without the provider model nothing narrows these reports, so a non-admin only reads their own company.
+     * An admin reads the whole app unless ORDER_REPORTS_COMPANY_SCOPE is on.
      */
     private function resolveReportCompany(Apps $app): ?CompanyInterface
     {
         /** @var Users $user */
         $user = auth()->user();
 
-        if ($app->get('B2B_MAIN_COMPANY_ID') !== null || $user->isAdmin()) {
+        if ($app->get('B2B_MAIN_COMPANY_ID') !== null) {
             return null;
+        }
+
+        if ($user->isAdmin()) {
+            return $app->get(ConfigurationEnum::ORDER_REPORTS_COMPANY_SCOPE->value) ? $user->getCurrentCompany() : null;
         }
 
         if (! $user->can('order-reports') || ! $this->worksForAppCompany($app, $user)) {

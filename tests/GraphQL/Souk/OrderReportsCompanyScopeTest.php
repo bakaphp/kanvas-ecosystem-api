@@ -7,6 +7,7 @@ namespace Tests\GraphQL\Souk;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppSettingsEnums;
+use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Actions\ExportOrderPaymentsAction;
 use Kanvas\Souk\Orders\DataTransferObject\PaymentsFinancialReport;
 use Kanvas\Souk\Orders\Models\Order;
@@ -68,6 +69,8 @@ final class OrderReportsCompanyScopeTest extends OrderBase
 
     protected function tearDown(): void
     {
+        $this->apps->del(ConfigurationEnum::ORDER_REPORTS_COMPANY_SCOPE->value);
+
         foreach (['B2B_MAIN_COMPANY_ID' => $this->mainCompanyId, $this->globalBranchKey() => $this->globalBranchId] as $key => $value) {
             $value !== null ? $this->apps->set($key, $value) : $this->apps->del($key);
         }
@@ -79,6 +82,23 @@ final class OrderReportsCompanyScopeTest extends OrderBase
     {
         $this->assertReportedOrders(2);
 
+        $this->actingAs($this->member, 'api');
+
+        $this->assertReportedOrders(1);
+    }
+
+    public function testTheSettingLimitsAnAdminToTheirCompany(): void
+    {
+        $this->apps->set(ConfigurationEnum::ORDER_REPORTS_COMPANY_SCOPE->value, 1);
+        $this->assertReportedOrders(1);
+
+        $this->apps->set(ConfigurationEnum::ORDER_REPORTS_COMPANY_SCOPE->value, 0);
+        $this->assertReportedOrders(2);
+    }
+
+    public function testTheSettingNeverWidensAReportsRole(): void
+    {
+        $this->apps->set(ConfigurationEnum::ORDER_REPORTS_COMPANY_SCOPE->value, 0);
         $this->actingAs($this->member, 'api');
 
         $this->assertReportedOrders(1);
