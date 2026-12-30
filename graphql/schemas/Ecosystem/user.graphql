@@ -132,6 +132,31 @@ input ForgotPasswordInput {
     email: String! @rules(apply: ["required"])
 }
 
+enum PasswordResetChannel {
+    SMS
+    EMAIL
+}
+
+type PasswordResetOption {
+    "What requestPasswordResetCode takes as option_id. Only works for the same user."
+    id: ID!
+    channel: PasswordResetChannel!
+    "The masked phone or email the code would go to."
+    hint: String!
+}
+
+input RequestPasswordResetCodeInput {
+    "The email or, where the app allows it, the username."
+    email: String! @rules(apply: ["required"])
+    "An id from passwordResetOptions."
+    option_id: ID! @rules(apply: ["required"])
+}
+
+input VerifyPasswordResetCodeInput {
+    email: String! @rules(apply: ["required"])
+    code: String! @rules(apply: ["required"])
+}
+
 input ResetPasswordInput {
     new_password: String! @rules(apply: ["required", "min:8"])
     verify_password: String! @rules(apply: ["required", "same:new_password"])
@@ -242,6 +267,16 @@ extend type Mutation {
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Auth\\AuthManagementMutation@reset"
         )
+    "Sends a 6-digit code to the picked contact. True for an unknown account or option too."
+    requestPasswordResetCode(data: RequestPasswordResetCodeInput!): Boolean!
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Auth\\AuthManagementMutation@requestResetCode"
+        )
+    "Returns the hash_key resetPassword takes."
+    verifyPasswordResetCode(data: VerifyPasswordResetCodeInput!): String!
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Auth\\AuthManagementMutation@verifyResetCode"
+        )
     verifyEmail(token: String!): Boolean!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Auth\\AuthManagementMutation@verifyEmail"
@@ -343,6 +378,17 @@ type Query @guard {
     userByDisplayName(displayname: String!): User!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Queries\\Users\\UsersListQuery@getByDisplayNameFromApp"
+        )
+}
+
+extend type Query {
+    "Every contact a signed-out user can get a reset code on. Empty for an unknown username."
+    passwordResetOptions(
+        "The username or the email."
+        username: String! @rules(apply: ["required"])
+    ): [PasswordResetOption!]!
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Queries\\Auth\\PasswordResetOptionsQuery@options"
         )
 }
 

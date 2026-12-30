@@ -91,6 +91,17 @@ final class StrPhoneTest extends TestCaseUnit
         $this->assertSame('+14047907130', Str::toE164('+4047907130'));
     }
 
+    public function testToNanpE164RepairsNorthAmericanNumbersAndRefusesTheRest(): void
+    {
+        foreach (['3055550100', '13055550100', '+13055550100', '+3055550100', '(305) 555-0100'] as $phone) {
+            $this->assertSame('+13055550100', Str::toNanpE164($phone), $phone);
+        }
+
+        foreach ([null, '', 'n/a', '5550100', '34612345678', '+34612345678', '305-555-0100 x12', '1055550100', '3051550100'] as $phone) {
+            $this->assertNull(Str::toNanpE164($phone), (string) $phone);
+        }
+    }
+
     public function testPhoneSearchTermsIndexesNanpNumberInBothForms(): void
     {
         $this->assertSame(['18095551234', '8095551234'], Str::phoneSearchTerms('+1 (809) 555-1234'));

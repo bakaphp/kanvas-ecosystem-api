@@ -24,11 +24,10 @@ class ForgotPassword
     }
 
     /**
-     * Send email forgot password.
+     * The user behind an email or, when the app allows it, a displayname.
      */
-    public function forgot(string $email): Users
+    public function findUser(string $email): Users
     {
-        //$recoverUser = Users::getByEmail($email);
         $allowResetPasswordWithDisplayname = $this->app->get(
             (string) AppSettingsEnums::ALLOW_RESET_PASSWORD_WITH_DISPLAYNAME->getValue(),
         );
@@ -62,6 +61,15 @@ class ForgotPassword
             throw new ExceptionsModelNotFoundException('No user found with the given email.');
         }
 
+        return $recoverUser;
+    }
+
+    /**
+     * Send email forgot password.
+     */
+    public function forgot(string $email): Users
+    {
+        $recoverUser = $this->findUser($email);
         $resetToken = $recoverUser->generateForgotHash($this->app);
 
         try {
