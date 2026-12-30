@@ -60,6 +60,7 @@ use Override;
  * @property int $user_id
  * @property int|null $created_by_users_id
  * @property string $name
+ * @property string|null $public_name the name customers and users hear; empty means `name`
  * @property string $slug
  * @property string|null $description
  * @property array|null $config
@@ -129,6 +130,7 @@ class Agent extends BaseModel
         'user_id',
         'created_by_users_id',
         'name',
+        'public_name',
         'slug',
         'description',
         'config',
@@ -712,6 +714,16 @@ class Agent extends BaseModel
     public function summary(): string
     {
         return $this->soul ?? $this->description ?? $this->name;
+    }
+
+    /**
+     * The name customers and users hear: the public name when one is set, else the agent's name.
+     */
+    public function spokenName(): string
+    {
+        $public = trim((string) $this->public_name);
+
+        return $public !== '' ? $public : trim((string) $this->name);
     }
 
     public function personaPrompt(): string

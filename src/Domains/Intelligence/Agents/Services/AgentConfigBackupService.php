@@ -39,6 +39,7 @@ class AgentConfigBackupService
             'agent' => [
                 'uuid' => $agent->uuid,
                 'name' => $agent->name,
+                'public_name' => $agent->public_name,
                 'description' => $agent->description,
                 'soul' => $agent->soul,
                 'instructions' => $agent->instructions,

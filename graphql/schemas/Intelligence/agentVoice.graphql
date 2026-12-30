@@ -1,6 +1,8 @@
 type VoiceAgentSpec {
     agent_id: String!
     version: String!
+    "What the agent calls itself on the call: its public name, else its name."
+    name: String!
     language: String
     prompts: VoiceAgentPrompts!
     models: VoiceAgentModels!
