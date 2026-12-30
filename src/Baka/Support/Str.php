@@ -164,6 +164,17 @@ class Str extends IlluminateStr
     }
 
     /**
+     * E.164 for a US, Canadian or Caribbean `+1` number, null for anything else. Unlike toE164(), eleven
+     * digits that do not open with a 1 are refused instead of becoming a number in another country.
+     */
+    public static function toNanpE164(?string $phone): ?string
+    {
+        return preg_match('/^1?([2-9]\d{2}[2-9]\d{6})$/', self::digitsOnly($phone), $match) === 1
+            ? '+1' . $match[1]
+            : null;
+    }
+
+    /**
      * Whether `$phone` is already strict E.164: a '+', a non-zero country code, 7 to 15 digits in all.
      * toE164() formats; this checks, for a number a carrier will be asked to dial as is.
      */
@@ -190,6 +201,20 @@ class Str extends IlluminateStr
         $value = trim((string) $value);
 
         return $value === '' ? null : $value;
+    }
+
+    /**
+     * For showing people their own address: `ab•••yz@domain.com`, or `a•••@domain.com` when the part
+     * before the @ is under six characters. The dots are always three, so the length does not show.
+     */
+    public static function maskEmailKeepingEnds(string $email): string
+    {
+        $name = self::beforeLast($email, '@');
+        $masked = mb_strlen($name) < 6
+            ? mb_substr($name, 0, 1) . '•••'
+            : mb_substr($name, 0, 2) . '•••' . mb_substr($name, -2);
+
+        return $masked . '@' . self::afterLast($email, '@');
     }
 
     /**

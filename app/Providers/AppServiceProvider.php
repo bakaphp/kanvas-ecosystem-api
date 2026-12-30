@@ -13,6 +13,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Kanvas\Approvals\Services\ApproverResolverRegistryService;
+use Kanvas\Auth\Contracts\PhoneVerificationProvider;
+use Kanvas\Connectors\Twilio\Services\TwilioPhoneVerificationProvider;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Social\Messages\Approvals\ChannelMemberApproverResolver;
@@ -37,6 +39,7 @@ class AppServiceProvider extends ServiceProvider
         WalletConfigure::ignoreMigrations();
 
         $this->app->singleton(ConversationStore::class, KanvasConversationStore::class);
+        $this->app->bind(PhoneVerificationProvider::class, TwilioPhoneVerificationProvider::class);
 
         $this->app->extend(
             WalletPurchase::class,
