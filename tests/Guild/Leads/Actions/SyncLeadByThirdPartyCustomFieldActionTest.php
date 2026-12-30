@@ -16,6 +16,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\SyncLeadByThirdPartyCustomFieldAction;
 use Kanvas\Guild\Leads\DataTransferObject\Lead as LeadData;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadStatus;
 use Mockery;
 use Spatie\LaravelData\DataCollection;
 use Tests\TestCase;
@@ -77,6 +78,36 @@ final class SyncLeadByThirdPartyCustomFieldActionTest extends TestCase
         )->execute();
     }
 
+    public function testASyncWithoutAMatchingStatusKeepsTheLeadsStatus(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+        $reference = 'vin-' . fake()->unique()->uuid();
+        $status = LeadStatus::firstOrCreateVisible('Kept By Sync', $app, $company);
+
+        $people = People::factory()
+            ->withUserId($user->getId())
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create();
+
+        $lead = Lead::factory()
+            ->withUserId($user->getId())
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->withPeopleId($people->getId())
+            ->create(['leads_status_id' => $status->getId()]);
+        $lead->set(self::THIRD_PARTY_KEY, $reference);
+
+        $synced = new SyncLeadByThirdPartyCustomFieldAction(
+            $this->leadDto($app, $user, $company, $reference),
+        )->execute();
+
+        $this->assertSame($lead->getId(), $synced->getId());
+        $this->assertSame($status->getId(), (int) $synced->leads_status_id);
+    }
+
     private function forceLockTimeout(): void
     {
         $lock = Mockery::mock(Lock::class);
@@ -85,8 +116,12 @@ final class SyncLeadByThirdPartyCustomFieldActionTest extends TestCase
         Cache::shouldReceive('lock')->andReturn($lock);
     }
 
-    private function leadDto(Apps $app, $user, $company, string $reference): LeadData
-    {
+    private function leadDto(
+        Apps $app,
+        $user,
+        $company,
+        string $reference
+    ): LeadData {
         $branch = $company->branch;
 
         return new LeadData(

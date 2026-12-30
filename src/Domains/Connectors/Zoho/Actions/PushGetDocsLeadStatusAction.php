@@ -78,11 +78,9 @@ class PushGetDocsLeadStatusAction
         $company = $this->lead->company;
 
         $status = LeadStatus::query()
-            ->fromPublicOrCurrentApp($app)
-            ->fromCompanyAndGlobal($company)
+            ->visibleTo($app, $company)
             ->whereRaw('LOWER(name) = ?', [strtolower($label)])
             ->where('is_open', true)
-            ->notDeleted()
             ->orderByDesc('companies_id')
             ->orderByDesc('apps_id')
             ->first();

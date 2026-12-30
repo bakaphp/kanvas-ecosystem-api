@@ -274,13 +274,8 @@ class ConvertInsuranceLeadToOrderAction
 
     private function wonStatus(): LeadStatus
     {
-        return LeadStatus::query()
-            ->where('name', self::WON_STATUS_NAME)
-            ->whereIn('apps_id', [0, $this->contract->app->getId()])
-            ->whereIn('companies_id', [0, $this->contract->company->getId()])
-            ->orderByDesc('companies_id')
-            ->orderByDesc('apps_id')
-            ->first() ?? throw new ValidationException('The quote cannot be closed right now');
+        return LeadStatus::findVisibleByName(self::WON_STATUS_NAME, $this->contract->app, $this->contract->company)
+            ?? throw new ValidationException('The quote cannot be closed right now');
     }
 
     private function region(): Regions

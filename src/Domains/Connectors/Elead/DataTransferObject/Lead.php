@@ -41,8 +41,7 @@ class Lead extends DataTransferObjectLead
             ->fromApp($lead->app)
             ->first();
 
-        $status = LeadStatus::where('name', $lead->status)
-            ->first();
+        $status = LeadStatus::findVisibleByName((string) $lead->status, $lead->app, $lead->company);
 
         $customFields = [
             CustomFieldEnum::OPPORTUNITY_ID->value => $lead->id,
