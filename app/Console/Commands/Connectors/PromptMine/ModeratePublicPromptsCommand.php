@@ -7,6 +7,7 @@ namespace App\Console\Commands\Connectors\PromptMine;
 use Baka\Http\SafeUrlFetcher;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
@@ -59,12 +60,13 @@ class ModeratePublicPromptsCommand extends Command
                 ->where('created_at', '>=', Carbon::parse($since)->startOfDay());
 
         $query->orderBy('id')->chunkById(100, function ($messages) use ($moderation, $apply, &$flagged, &$unavailable) {
-            foreach ($messages as $message) {
-                $verdict = $this->moderateMessage($message, $moderation);
+            foreach ($messages->flatMap($this->postsIn(...)) as $post) {
+                $ids = $post->implode('id', ', ');
+                $verdict = $this->moderatePost($post, $moderation);
 
                 if ($verdict === ModerationVerdictEnum::UNAVAILABLE) {
                     $unavailable++;
-                    $this->warn("{$message->getId()}: moderation unavailable, left as is");
+                    $this->warn("{$ids}: moderation unavailable, left as is");
 
                     continue;
                 }
@@ -74,9 +76,12 @@ class ModeratePublicPromptsCommand extends Command
                 }
 
                 $flagged++;
-                $childIds = $apply ? $this->takeDown($message) : [];
-                $childSummary = $childIds === [] ? '' : ' (children: ' . implode(', ', $childIds) . ')';
-                $this->line("{$message->getId()}: flagged" . ($apply ? ', made private' . $childSummary : ''));
+
+                if ($apply) {
+                    $this->takeDown($post);
+                }
+
+                $this->line("{$ids}: flagged" . ($apply ? ', made private' : ''));
             }
         });
 
@@ -85,18 +90,44 @@ class ModeratePublicPromptsCommand extends Command
         return self::SUCCESS;
     }
 
-    private function moderateMessage(
-        Message $message,
+    /**
+     * A remix sits under the prompt it copies, whoever made it. Each author's messages are one post, so a
+     * bad remix never hides the original. Walked by parent, because an old message can have no tree path.
+     *
+     * @return Collection<int, Collection<int, Message>>
+     */
+    private function postsIn(Message $root): Collection
+    {
+        $level = new Collection([$root]);
+        $messages = new Collection();
+
+        while ($level->isNotEmpty()) {
+            $messages = $messages->concat($level);
+            $level = Message::where('apps_id', $root->apps_id)
+                ->whereIn('parent_id', $level->modelKeys())
+                ->whereNotIn('id', $messages->modelKeys())
+                ->get();
+        }
+
+        return $messages->groupBy('users_id')
+            ->filter(fn (Collection $post): bool => $post->contains('is_public', 1))
+            ->values();
+    }
+
+    /**
+     * @param Collection<int, Message> $post
+     */
+    private function moderatePost(
+        Collection $post,
         GeneratedContentModerationService $moderation
     ): ModerationVerdictEnum {
-        $data = $this->messageData($message);
-        $texts = $this->collectTexts($data, ['prompt', 'nugget', 'title']);
-        $mediaUrls = $this->collectMediaUrls($data);
+        $texts = [];
+        $mediaUrls = [];
 
-        foreach ($message->children()->get() as $child) {
-            $childData = $this->messageData($child);
-            $texts = [...$texts, ...$this->collectTexts($childData, ['nugget', 'title'])];
-            $mediaUrls = [...$mediaUrls, ...$this->collectMediaUrls($childData)];
+        foreach ($post as $message) {
+            $data = $this->messageData($message);
+            $texts = [...$texts, ...$this->collectTexts($data)];
+            $mediaUrls = [...$mediaUrls, ...$this->collectMediaUrls($data)];
         }
 
         return $moderation->firstBlockingVerdict([
@@ -106,19 +137,13 @@ class ModeratePublicPromptsCommand extends Command
     }
 
     /**
-     * @return array<int>
+     * All or nothing: a later scan skips a private root, so a child left public would never be found again.
+     *
+     * @param Collection<int, Message> $post
      */
-    private function takeDown(Message $message): array
+    private function takeDown(Collection $post): void
     {
-        $this->makePrivate($message);
-        $childIds = [];
-
-        foreach ($message->children()->get() as $child) {
-            $this->makePrivate($child);
-            $childIds[] = $child->getId();
-        }
-
-        return $childIds;
+        $post->first()->getConnection()->transaction(fn () => $post->each($this->makePrivate(...)));
     }
 
     private function makePrivate(Message $message): void
@@ -150,12 +175,11 @@ class ModeratePublicPromptsCommand extends Command
     }
 
     /**
-     * @param array<string> $fields
      * @return array<string>
      */
-    private function collectTexts(array $data, array $fields): array
+    private function collectTexts(array $data): array
     {
-        $texts = array_map(fn (string $field): mixed => $data[$field] ?? null, $fields);
+        $texts = [$data['prompt'] ?? null, $data['nugget'] ?? null, $data['title'] ?? null];
         $chatHistory = is_array($data['chat_history'] ?? null) ? $data['chat_history'] : [];
 
         foreach ($chatHistory as $entry) {

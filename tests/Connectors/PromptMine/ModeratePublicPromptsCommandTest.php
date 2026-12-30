@@ -9,6 +9,8 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Users\Models\Users;
+use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\TestCase;
 
@@ -104,6 +106,56 @@ final class ModeratePublicPromptsCommandTest extends TestCase
         $this->runCommand($root, apply: true);
 
         $this->assertSame(0, (int) $root->fresh()->is_public);
+    }
+
+    public function testAnExplicitReplyDeepInTheThreadTakesTheWholePostDown(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => 'tell me a story']);
+        $remix = $this->createPromptMessage(['prompt' => 'tell it again'], parentId: $root->getId());
+        $reply = $this->createPromptMessage(['nugget' => self::EXPLICIT_TEXT], parentId: $remix->getId());
+
+        $this->runCommand($root, apply: true);
+
+        foreach ([$root, $remix, $reply] as $message) {
+            $this->assertSame(0, (int) $message->fresh()->is_public);
+        }
+    }
+
+    public function testAnotherUsersExplicitRemixNeverHidesTheOriginal(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => 'tell me a story']);
+        $remix = $this->createPromptMessage(['prompt' => 'tell it again'], parentId: $root->getId());
+        $reply = $this->createPromptMessage(['nugget' => self::EXPLICIT_TEXT], parentId: $remix->getId());
+        Message::whereIn('id', [$remix->getId(), $reply->getId()])
+            ->update(['users_id' => Users::factory()->create()->getId()]);
+
+        $this->runCommand($root, apply: true);
+
+        $this->assertSame(1, (int) $root->fresh()->is_public);
+        $this->assertSame(0, (int) $remix->fresh()->is_public);
+        $this->assertSame(0, (int) $reply->fresh()->is_public);
+    }
+
+    public function testAFailedTakedownLeavesTheRootPublicSoTheNextScanFindsIt(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => self::EXPLICIT_TEXT]);
+        $child = $this->createPromptMessage(['nugget' => 'a reply'], parentId: $root->getId());
+        Message::saving(fn (Message $message) => $message->getId() === $child->getId()
+            ? throw new RuntimeException('The database is down')
+            : null);
+
+        try {
+            $this->runCommand($root, apply: true);
+            $this->fail('The failed save must reach the caller');
+        } catch (RuntimeException $e) {
+            $this->assertSame('The database is down', $e->getMessage());
+        }
+
+        $this->assertSame(1, (int) $root->fresh()->is_public);
+        $this->assertSame(1, (int) $child->fresh()->is_public);
     }
 
     public function testAMessageThatCouldNotBeCheckedStaysPublic(): void
