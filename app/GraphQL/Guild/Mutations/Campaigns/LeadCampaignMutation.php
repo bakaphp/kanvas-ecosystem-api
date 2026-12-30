@@ -12,6 +12,7 @@ use Kanvas\Guild\Campaigns\Actions\CancelCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\LaunchCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\RetryCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\SendCampaignTestAction;
+use Kanvas\Guild\Campaigns\DataTransferObject\CampaignAudience;
 use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
@@ -59,10 +60,7 @@ class LeadCampaignMutation
             $ctx->user,
         )->execute();
         if ($test['person'] === null) {
-            throw new ValidationException(
-                'Nobody in this audience can be emailed, so there is nothing to test. Nothing was sent. '
-                . 'Check leadCampaignAudience for who was left out and why.'
-            );
+            throw new ValidationException(CampaignAudience::NOBODY_TO_EMAIL);
         }
 
         return [

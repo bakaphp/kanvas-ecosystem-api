@@ -1,0 +1,101 @@
+input UserCampaignFiltersInput {
+    verified_email: Boolean
+    registered_from: Date
+    "That day included."
+    registered_to: Date
+    active_since: Date
+    "Role names. Users with any of them."
+    roles: [String!]
+}
+
+input UserCampaignInput {
+    "A templates row name. The template, or its layout, must carry the unsubscribe link."
+    template_name: String!
+    subject: String!
+    "Which users of the app. Omit for every active user."
+    filters: UserCampaignFiltersInput
+    "When to send once approved; omit to send as soon as it is approved."
+    scheduled_at: DateTime
+    cta_url: String
+    cta_label: String
+    "The preview text next to the subject in the inbox."
+    preheader: String
+}
+
+"Only what is given changes."
+input UpdateUserCampaignInput {
+    template_name: String
+    subject: String
+    "Replaces all the filters. An empty object is every active user."
+    filters: UserCampaignFiltersInput
+    "null sends as soon as it is approved."
+    scheduled_at: DateTime
+    cta_url: String
+    cta_label: String
+    preheader: String
+}
+
+type UserCampaignSample {
+    first_name: String
+    "Masked."
+    email: String!
+}
+
+type UserCampaignExcluded {
+    reason: String!
+    count: Int!
+}
+
+type UserCampaignAudience {
+    eligible_count: Int!
+    samples: [UserCampaignSample!]!
+    excluded_count: Int!
+    excluded: [UserCampaignExcluded!]!
+    "The most users one campaign may reach. Above it the campaign is cancelled when its list is built."
+    size_cap: Int!
+}
+
+type UserCampaignPreview {
+    subject: String!
+    html: String!
+    "False means the campaign cannot be created with this template."
+    has_unsubscribe_link: Boolean!
+}
+
+type UserCampaignTest {
+    sent_to: String!
+    has_unsubscribe_link: Boolean!
+}
+
+extend type Query @guardByAdmin {
+    "How many users of the app a campaign would reach, and who is left out and why. Reads every user, so it can take a while on a large app."
+    userCampaignAudience(
+        filters: UserCampaignFiltersInput
+    ): UserCampaignAudience!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\UserCampaignQuery@audience"
+        )
+    "The email with the values of the person asking. Creates and sends nothing."
+    userCampaignPreview(input: UserCampaignInput!): UserCampaignPreview!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\UserCampaignQuery@preview"
+        )
+}
+
+extend type Mutation @guardByAdmin {
+    "Emails the person asking twice: with a first name and without one. Creates nothing."
+    sendUserCampaignTest(input: UserCampaignInput!): UserCampaignTest!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\UserCampaignMutation@test"
+        )
+    "Creates a campaign to the app users. It builds its list, then waits for approval; nothing is sent before that."
+    createUserCampaign(input: UserCampaignInput!): LeadCampaign!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\UserCampaignMutation@create"
+        )
+    "Edits a campaign to the app users that waits for approval. The open approval is closed and a new one asked for; new filters build the list again."
+    updateUserCampaign(id: ID!, input: UpdateUserCampaignInput!): LeadCampaign!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\UserCampaignMutation@update"
+        )
+}

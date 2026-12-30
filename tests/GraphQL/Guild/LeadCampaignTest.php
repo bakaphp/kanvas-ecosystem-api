@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Tests\TestCase;
@@ -83,6 +84,52 @@ class LeadCampaignTest extends TestCase
         $this->assertNotNull($data[0]['recipients']['data'][0]['opened_at']);
     }
 
+    public function testLegacyLeadAndTemplateOnlyUserCampaignsListTogetherWithTheirMessage(): void
+    {
+        $company = auth()->user()->getCurrentCompany();
+        $legacy = $this->campaign($company, 'Legacy ' . uniqid());
+
+        $userCampaign = $this->campaign($company, 'Users ' . uniqid());
+        $userCampaign->message = '';
+        $userCampaign->recipient_type = RecipientTypeEnum::USER;
+        $userCampaign->saveOrFail();
+
+        $recipient = CampaignRecipient::pending($userCampaign, leadId: null, peopleId: null);
+        $recipient->recipient_type = RecipientTypeEnum::USER;
+        $recipient->recipient_id = auth()->user()->getId();
+        $recipient->destination = 'user@example.com';
+        $recipient->status = CampaignRecipientStatusEnum::DELIVERED->value;
+        $recipient->delivered_at = Carbon::now();
+        $recipient->saveOrFail();
+
+        $response = $this->graphQL('
+            query($ids: Mixed) {
+                leadCampaigns(where: { column: ID, operator: IN, value: $ids }, orderBy: [{ column: ID, order: ASC }]) {
+                    data {
+                        id
+                        message
+                        recipient_type
+                        recipients {
+                            data { delivered_at user { id } }
+                        }
+                    }
+                }
+            }
+        ', ['ids' => [$legacy->getId(), $userCampaign->getId()]])->assertSuccessful();
+
+        $data = $response->json('data.leadCampaigns.data');
+        $this->assertCount(2, $data, json_encode($response->json()));
+        $this->assertSame('Batch body', $data[0]['message']);
+        $this->assertSame('lead', $data[0]['recipient_type']);
+        $this->assertSame('', $data[1]['message']);
+        $this->assertSame('user', $data[1]['recipient_type']);
+        $this->assertNotNull($data[1]['recipients']['data'][0]['delivered_at']);
+        $this->assertSame(
+            (string) auth()->user()->getId(),
+            (string) $data[1]['recipients']['data'][0]['user']['id']
+        );
+    }
+
     public function testAnotherCompanysCampaignIsNotListed(): void
     {
         $other = $this->campaign(Companies::factory()->create(), 'Theirs ' . uniqid());
@@ -96,5 +143,21 @@ class LeadCampaignTest extends TestCase
         ', ['id' => $other->getId()])->assertSuccessful();
 
         $this->assertSame([], $response->json('data.leadCampaigns.data'), json_encode($response->json()));
+    }
+
+    public function testARecipientUserExposesOnlyItsNameAndEmail(): void
+    {
+        $response = $this->graphQL('
+            query {
+                leadCampaigns {
+                    data { recipients { data { user { id firstname lastname email dob roles { name } } } } }
+                }
+            }
+        ');
+
+        $messages = implode(' ', array_column((array) $response->json('errors'), 'message'));
+        $this->assertStringContainsString('dob', $messages);
+        $this->assertStringContainsString('roles', $messages);
+        $this->assertStringContainsString('LeadCampaignRecipientUser', $messages);
     }
 }

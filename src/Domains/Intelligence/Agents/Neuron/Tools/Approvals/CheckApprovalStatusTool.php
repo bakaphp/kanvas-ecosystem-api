@@ -49,7 +49,8 @@ class CheckApprovalStatusTool extends Tool
             new ToolProperty(
                 name: 'target_type',
                 type: PropertyType::STRING,
-                description: 'The kind of record, e.g. "bill", "invoice" or "expense".',
+                description: 'The kind of record, e.g. "bill", "invoice" or "expense". For an email campaign to the '
+                    . 'app\'s registered users it is "user_campaign", with the campaign id as target_id.',
                 required: true,
             ),
             new ToolProperty(
@@ -68,7 +69,8 @@ class CheckApprovalStatusTool extends Tool
     {
         $type = trim($target_type);
 
-        $request = $this->latestApprovalRequest($type, $target_id);
+        $request = $this->latestApprovalRequest($type, $target_id)
+            ?? $this->latestApprovalRequestOfType($type, $target_id);
 
         if ($request !== null) {
             return $this->describe($request, $type, $target_id);

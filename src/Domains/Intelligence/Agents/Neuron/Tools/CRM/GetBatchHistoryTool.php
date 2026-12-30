@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
+use Kanvas\Guild\Campaigns\Support\UserCampaignReport;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -30,7 +32,9 @@ class GetBatchHistoryTool extends Tool
     protected ?string $description = 'Review batch outreach campaigns. With no arguments, lists recent campaigns with their '
         . 'channel, status, sent/failed/skipped/opened counts and email open rate. Pass campaign_id to get that '
         . 'campaign\'s detail plus a sample of recipients that failed or were skipped, with reasons, and a sample '
-        . 'of who opened the email. Opens are only tracked for emails sent from an agent mailbox.';
+        . 'of who opened the email. Opens are only tracked for emails sent from an agent mailbox. A campaign to the '
+        . 'app\'s registered users reports its audience type, how many rows are in each state, why users were skipped '
+        . 'or failed, which rows are still unconfirmed, and the Mailgun tag to look up opens and clicks.';
 
     /**
      * @return array<int, ToolProperty>
@@ -99,6 +103,14 @@ class GetBatchHistoryTool extends Tool
             ];
         }
 
+        if ($campaign->recipient_type === RecipientTypeEnum::USER) {
+            return [
+                'status' => 'success',
+                'campaign' => $this->summary($campaign),
+                ...new UserCampaignReport($campaign)->toArray(),
+            ];
+        }
+
         $problems = $campaign->recipients()
             ->whereIn('status', ['failed', 'skipped'])
             ->where('is_deleted', 0)
@@ -152,6 +164,7 @@ class GetBatchHistoryTool extends Tool
         return [
             'campaign_id' => $campaign->getId(),
             'channel' => $campaign->channel,
+            'recipient_type' => $campaign->recipientTypeValue(),
             'status' => $campaign->status,
             'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
             'total_recipients' => $campaign->total_recipients,

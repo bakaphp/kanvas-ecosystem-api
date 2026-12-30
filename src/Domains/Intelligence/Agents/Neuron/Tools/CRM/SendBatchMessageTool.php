@@ -35,7 +35,8 @@ class SendBatchMessageTool extends Tool
 
     protected string $name = 'send_batch_message';
 
-    protected ?string $description = 'Send or schedule a batch SMS or email to specific leads by id — the confirmed send step. '
+    protected ?string $description = 'CRM records only; people who registered in the app are not reached by this. '
+        . 'Send or schedule a batch SMS or email to specific leads by id — the confirmed send step. '
         . 'Pass the eligible lead_ids from find_leads_by_traits (comma-separated) after the manager approved '
         . 'the list and the message. Provide schedule_at (a future date-time) to schedule instead of sending '
         . 'now. The tool re-verifies eligibility, so opted-out / do-not-contact / undeliverable / duplicate '
@@ -52,7 +53,12 @@ class SendBatchMessageTool extends Tool
         return [
             new ToolProperty(name: 'lead_ids', type: PropertyType::STRING, description: 'Comma-separated lead ids to message, e.g. "12,45,88".', required: true),
             new ToolProperty(name: 'channel', type: PropertyType::STRING, description: 'sms or email.', required: true),
-            new ToolProperty(name: 'message', type: PropertyType::STRING, description: 'The message body to send to every recipient.', required: true),
+            new ToolProperty(
+                name: 'message',
+                type: PropertyType::STRING,
+                description: 'The message body. Tags such as {{ people.firstname }} are filled in for each recipient.',
+                required: true,
+            ),
             new ToolProperty(name: 'subject', type: PropertyType::STRING, description: 'Email subject line (email channel only).', required: false),
             new ToolProperty(name: 'schedule_at', type: PropertyType::STRING, description: 'Optional future date-time (e.g. "2026-08-10 09:00") to schedule the send. Omit to send now.', required: false),
         ];

@@ -6,6 +6,7 @@ namespace Kanvas\Notifications\Repositories;
 
 use Baka\Contracts\AppInterface;
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Support\Collection;
 use Kanvas\Notifications\Models\NotificationTypes;
 use Kanvas\Notifications\Models\UsersNotificationsSettings;
 
@@ -33,5 +34,17 @@ class NotificationSettingsRepository
             ->where('apps_id', $app->getId())
             ->where('notifications_types_id', $notificationType->getId())
             ->first();
+    }
+
+    public static function getNotificationSettingsByTypeForUsers(
+        AppInterface $app,
+        NotificationTypes $notificationType,
+        array $userIds
+    ): Collection {
+        return UsersNotificationsSettings::where('apps_id', $app->getId())
+            ->where('notifications_types_id', $notificationType->getId())
+            ->whereIn('users_id', $userIds)
+            ->get()
+            ->keyBy('users_id');
     }
 }

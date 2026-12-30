@@ -12,6 +12,7 @@ use Kanvas\Communication\Messages\DataTransferObject\InboundMessage;
 use Kanvas\Communication\Messages\DataTransferObject\InboundSenderPolicy;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Mailgun\Actions\RecordMailgunCampaignEventAction;
 use Kanvas\Connectors\Mailgun\Actions\RecordMailgunDeliveryEventAction;
 use Kanvas\Connectors\Mailgun\Actions\RecordMailgunOpenAction;
 use Kanvas\Connectors\Mailgun\Actions\VerifyMailgunWebhookSignatureAction;
@@ -86,6 +87,11 @@ class MailgunInbound implements InboundSource
         }
 
         $event = new MailgunEngagementPayloadService($payload);
+        $campaignEvent = new RecordMailgunCampaignEventAction($receiver->app, $event);
+
+        if ($campaignEvent->applies()) {
+            return $campaignEvent->execute();
+        }
 
         return $event->event() === 'opened'
             ? new RecordMailgunOpenAction($receiver->app, $receiver->company, $event)->execute()

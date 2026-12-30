@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Campaigns\Actions;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
@@ -30,6 +31,11 @@ class ResolveCampaignAudienceAction
 {
     public const int MAX_RECIPIENTS = 5000;
 
+    private const int FIRST_RECIPIENT_CHUNK = 50;
+
+    /** @var Collection<int, Filesystem>|null */
+    private ?Collection $files = null;
+
     public function __construct(
         private readonly CampaignDraft $draft,
         private readonly BatchRecipientResolverService $resolver = new BatchRecipientResolverService(),
@@ -40,7 +46,37 @@ class ResolveCampaignAudienceAction
     {
         $this->validate();
 
-        return $this->draft->isForLeads() ? $this->leads() : $this->people();
+        return $this->draft->isForLeads()
+            ? $this->leads($this->draft->leadIds)
+            : $this->people(array_keys($this->draft->people));
+    }
+
+    /**
+     * Only as much of the audience as it takes to find its first eligible recipient, who is the one
+     * execute() puts first. Null when nobody can be reached.
+     */
+    public function first(): ?CampaignAudience
+    {
+        $this->validate();
+
+        $isForLeads = $this->draft->isForLeads();
+        $ids = $isForLeads ? $this->draft->leadIds : array_keys($this->draft->people);
+        sort($ids);
+        $checkedPeople = [];
+
+        foreach (array_chunk($ids, self::FIRST_RECIPIENT_CHUNK) as $chunk) {
+            $audience = $isForLeads ? $this->leads($chunk, $checkedPeople) : $this->people($chunk);
+            if (! $audience->isEmpty()) {
+                return $audience;
+            }
+
+            $checkedPeople = [
+                ...$checkedPeople,
+                ...array_filter(array_map(intval(...), array_column($audience->excluded, 'people_id'))),
+            ];
+        }
+
+        return null;
     }
 
     private function validate(): void
@@ -90,13 +126,19 @@ class ResolveCampaignAudienceAction
         }
     }
 
-    private function leads(): CampaignAudience
+    /**
+     * @param list<int> $leadIds
+     * @param list<int> $checkedPeople  people an earlier lead already ruled out; their later leads are duplicates
+     */
+    private function leads(array $leadIds, array $checkedPeople = []): CampaignAudience
     {
         $leads = Lead::query()
             ->fromApp($this->draft->app)
             ->fromCompany($this->draft->company->getId())
             ->notDeleted()
-            ->whereIn('id', $this->draft->leadIds)
+            ->whereIn('id', $leadIds)
+            ->when($checkedPeople !== [], fn (Builder $query) => $query->whereNotIn('people_id', $checkedPeople))
+            ->orderBy('id')
             ->with(['people', 'owner', 'stage'])
             ->get()
             ->keyBy('id');
@@ -107,21 +149,24 @@ class ResolveCampaignAudienceAction
             eligible: $resolved['eligible'],
             excluded: [
                 ...$resolved['excluded'],
-                ...$this->notFound($this->draft->leadIds, $leads->keys()->all(), 'lead_id'),
+                ...$this->notFound($leadIds, $leads->keys()->all(), 'lead_id'),
             ],
             unmatchedFiles: [],
             candidates: $leads,
         );
     }
 
-    private function people(): CampaignAudience
+    /**
+     * @param list<int> $peopleIds
+     */
+    private function people(array $peopleIds): CampaignAudience
     {
-        $peopleIds = array_keys($this->draft->people);
         $people = People::query()
             ->fromApp($this->draft->app)
             ->fromCompany($this->draft->company->getId())
             ->notDeleted()
             ->whereIn('id', $peopleIds)
+            ->orderBy('id')
             ->get()
             ->keyBy('id');
 
@@ -207,7 +252,7 @@ class ResolveCampaignAudienceAction
      */
     private function files(): Collection
     {
-        return Filesystem::query()
+        return $this->files ??= Filesystem::query()
             ->fromApp($this->draft->app)
             ->fromCompany($this->draft->company->getId())
             ->notDeleted()

@@ -37,7 +37,8 @@ class CreatePeopleCampaignTool extends Tool
 
     protected string $name = 'create_people_campaign';
 
-    protected ?string $description = 'Send or schedule an email campaign to a list of people where each person gets something of '
+    protected ?string $description = 'CRM records only; people who registered in the app are not reached by this. '
+        . 'Send or schedule an email campaign to a list of people where each person gets something of '
         . 'their own: their own attachment(s), their own template variables, or files paired to them by name '
         . '(certificates, personalised greetings, ids). If every recipient gets the identical email and the same '
         . 'attachments, use create_lead_campaign instead. Pass recipients as '
@@ -67,7 +68,7 @@ class CreatePeopleCampaignTool extends Tool
             new ToolProperty(
                 name: 'message',
                 type: PropertyType::STRING,
-                description: 'The message body, available to the template as `content`.',
+                description: 'The message body, available to the template as `content`. Tags such as {{ people.firstname }} are filled in for each recipient.',
                 required: true,
             ),
             new ToolProperty(

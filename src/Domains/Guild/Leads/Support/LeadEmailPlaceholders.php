@@ -26,6 +26,21 @@ final class LeadEmailPlaceholders
     }
 
     /**
+     * The blocks as the email carries them; their items stay on the message.
+     *
+     * @param array<string, array{html: string, text: string, items: list<array{title: string, photo: string|null, photos: list<string>}>}> $blocks
+     *
+     * @return array<string, array{html: string, text: string}>
+     */
+    public static function contentOf(array $blocks): array
+    {
+        return array_map(
+            fn (array $block): array => ['html' => $block['html'], 'text' => $block['text']],
+            $blocks
+        );
+    }
+
+    /**
      * What each placeholder of the text became; one that was left out has no items.
      *
      * @param array<string, list<array{title: string, photo: string|null, photos: list<string>}>> $items
@@ -97,7 +112,7 @@ final class LeadEmailPlaceholders
      *
      * @param list<string> $filled
      */
-    private static function remove(string $text, array $filled): string
+    public static function remove(string $text, array $filled): string
     {
         $unfilled = array_diff(self::provider()?->placeholders() ?? [], $filled);
         $any = implode('|', array_map(fn (string $placeholder): string => preg_quote($placeholder, '/'), $unfilled));

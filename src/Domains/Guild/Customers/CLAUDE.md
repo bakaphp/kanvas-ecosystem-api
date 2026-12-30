@@ -35,6 +35,7 @@ opting out at one dealer does not opt out at another.
 |---|---|
 | Is this message a consent signal? | `Services/ConsentKeywordService` |
 | Opt out one address | `Actions/Communication/OptOutContactAction` |
+| Opt out an email on every person of the company who has it (Mailgun and campaign events) | `Actions/Communication/OptOutEmailAddressAction` |
 | Do-not-contact for the whole person | `Actions/Communication/ApplyDoNotContactAction` |
 | Apply a START / re-subscribe | `Actions/Communication/RevokeDoNotContactAction` |
 | Detect + dispatch, for an inbound webhook | `Actions/Communication/ProcessInboundConsentAction` |
@@ -117,7 +118,7 @@ call. A person-wide one also records it in `do_not_contact_match`.
 ## Foot-guns
 
 **Don't rename `do_not_contact`.** Leads flagged before this system existed wrote that exact key, and
-`SendEmailTool`, `SendSmsTool`, `BatchRecipientResolverService` and `ProcessLeadCampaignJob` all read
+`SendEmailTool`, `SendSmsTool`, `BatchRecipientResolverService` and `ProcessCampaignJob` all read
 it. A rename silently un-flags every existing opt-out. The enum exists to stop the string drifting,
 not to change it.
 

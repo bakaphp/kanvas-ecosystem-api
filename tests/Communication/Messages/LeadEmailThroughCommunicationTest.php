@@ -272,7 +272,9 @@ final class LeadEmailThroughCommunicationTest extends TestCase
             signatureUserId: 7,
             leadId: 9,
             campaignRecipientId: 11,
-            trackOpens: true
+            trackOpens: true,
+            html: '<p>Hello &amp; welcome</p>',
+            blocks: ['[CAR]' => ['html' => '<b>car</b>', 'text' => 'car']]
         );
 
         $restored = Content::fromArray(Content::text('Hello')->withEmail($options)->toArray());

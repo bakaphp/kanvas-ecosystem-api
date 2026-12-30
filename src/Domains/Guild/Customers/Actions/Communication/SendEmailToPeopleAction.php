@@ -13,7 +13,6 @@ use Kanvas\Communication\Messages\DataTransferObject\EmailOptions;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
 use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
-use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Notifications\Support\CompanyEmailSignature;
@@ -38,7 +37,6 @@ class SendEmailToPeopleAction
      * @param  list<string>  $cc  already filtered by the caller; this action sends to whatever it is given
      * @param  array<string, mixed>  $variables  Extra template context laid over `content` and `people`;
      *     the company and the signature keys stay the sender's own.
-     * @param  bool  $trackOpens  Off for a test send to a teammate, so their open never lands on the person.
      * @param  bool  $agentSignature  The email is written as the company's agent, so its built signature
      *     closes it. A company that builds none sends these unsigned.
      */
@@ -52,9 +50,7 @@ class SendEmailToPeopleAction
         ?Agent $fromAgent = null,
         ?Users $signatureOwner = null,
         array $cc = [],
-        ?CampaignRecipient $campaignRecipient = null,
         array $variables = [],
-        bool $trackOpens = true,
         bool $agentSignature = false,
         ?Tracking $tracking = null,
     ): array {
@@ -68,14 +64,34 @@ class SendEmailToPeopleAction
                 templateData: $variables,
                 companySignature: $agentSignature
                     && CompanyEmailSignature::signsAgentsOf($this->people->company, $this->people->app),
-                campaignRecipientId: $campaignRecipient?->getId(),
-                trackOpens: $trackOpens,
+                trackOpens: true,
                 important: $important
             ),
             fromAgent: $fromAgent,
             signatureOwner: $signatureOwner
         );
 
+        return $this->sendComposed(
+            to: $to,
+            content: $content,
+            fromAgent: $fromAgent,
+            signatureOwner: $signatureOwner,
+            tracking: $tracking
+        );
+    }
+
+    /**
+     * Sends what compose() returned, for a caller that needs the email before it leaves.
+     *
+     * @return array<string, mixed>
+     */
+    public function sendComposed(
+        string $to,
+        Content $content,
+        ?Agent $fromAgent = null,
+        ?Users $signatureOwner = null,
+        ?Tracking $tracking = null
+    ): array {
         $sent = new SendMessageToPeopleAction($this->people)->send(
             channel: ChannelTypeEnum::EMAIL,
             to: $to,
@@ -135,6 +151,7 @@ class SendEmailToPeopleAction
                 campaignRecipientId: $options->campaignRecipientId,
                 trackOpens: $options->trackOpens,
                 important: $options->important,
+                html: $options->html,
                 blocks: $options->blocks
             ));
     }

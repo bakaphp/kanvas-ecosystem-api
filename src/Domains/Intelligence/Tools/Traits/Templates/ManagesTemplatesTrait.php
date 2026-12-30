@@ -78,7 +78,8 @@ trait ManagesTemplatesTrait
         return $this->ok([
             'template_id' => $template->getId(),
             'name' => $template->name,
-            'message' => 'Template created. Use generate_template_pdf with this name to render it to a PDF.',
+            'message' => 'Template created. Use this name to send it as an email, or with generate_template_pdf '
+                . 'to render it to a PDF.',
         ]);
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Approvals\Types;
 
 use App\GraphQL\Types\MappedUnionTypeResolver;
+use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -33,5 +34,6 @@ class ApprovableEntityTypeResolver extends MappedUnionTypeResolver
         Task::class => 'NervousSystemTask',
         Skill::class => 'NervousSystemSkill',
         Organization::class => 'Organization',
+        Campaign::class => 'LeadCampaign',
     ];
 }
