@@ -1,6 +1,6 @@
 services:
   php:
-    image: ${COMPOSE_PROJECT_NAME}-php:local
+    image: ${KANVAS_PHP_IMAGE:?Run .kanvas-setup/setup.sh to select the shared PHP image}
     mem_limit: 3g
     environment:
       COMPOSER_ALLOW_SUPERUSER: '1'
