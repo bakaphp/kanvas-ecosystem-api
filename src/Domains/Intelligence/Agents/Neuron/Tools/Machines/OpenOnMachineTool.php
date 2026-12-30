@@ -101,9 +101,26 @@ class OpenOnMachineTool extends Tool implements RequiresSystemAgent
             );
         }
 
-        return $this->ok([
-            'machine' => $machine->name,
-            'opened' => array_filter(['app' => Str::trimToNull($app), 'target' => Str::trimToNull($target)]),
-        ]);
+        return $this->ok(
+            [
+                'machine' => $machine->name,
+                'opened' => array_filter(['app' => Str::trimToNull($app), 'target' => Str::trimToNull($target)]),
+                'front_app' => $result['front_app'],
+            ],
+            guidance: $this->frontAppGuidance(Str::trimToNull($app), $result['front_app'])
+        );
+    }
+
+    /**
+     * Names that differ can still be the same app ("Visual Studio Code" runs as "Code"), so the agent judges.
+     */
+    private function frontAppGuidance(?string $app, ?string $front): ?string
+    {
+        if ($app === null || $front === null || strcasecmp($app, $front) === 0) {
+            return null;
+        }
+
+        return 'The app in front is called ' . $front . '. If that is not ' . $app . ', find its window with '
+            . 'computer_screenshot, on every monitor, and click it before you type or press keys.';
     }
 }

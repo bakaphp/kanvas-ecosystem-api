@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Dhl\Actions;
 
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -18,6 +19,8 @@ use Kanvas\Connectors\Dhl\Providers\DhlShippingProvider;
 use Kanvas\Souk\Orders\Activities\NotifyDeliveryOrderStatusActivity;
 use Kanvas\Souk\Orders\Enums\DeliveryOrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Shipping\Details\Actions\RecordShippingBookingAction;
+use Kanvas\Souk\Shipping\Details\Actions\ResolveOrderShippingDetailAction;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Throwable;
 
@@ -33,6 +36,11 @@ class CreateDhlShipmentAction
     public const string LOCK_PREFIX = 'dhl-booking:';
     public const int LOCK_SECONDS = 300;
 
+    public static function bookingLock(Order $order): Lock
+    {
+        return Cache::lock(self::LOCK_PREFIX . $order->uuid, self::LOCK_SECONDS);
+    }
+
     public function __construct(protected Order $order)
     {
     }
@@ -45,7 +53,7 @@ class CreateDhlShipmentAction
             return $this->skipped('The order was not quoted with DHL');
         }
 
-        $lock = Cache::lock(self::LOCK_PREFIX . $this->order->uuid, self::LOCK_SECONDS);
+        $lock = self::bookingLock($this->order);
 
         if (! $lock->get()) {
             return $this->skipped('Another booking of this order is running');
@@ -86,6 +94,7 @@ class CreateDhlShipmentAction
         $response = $this->book($consignee, $meta);
 
         $this->persistBooking($response);
+        $this->recordShippingBooking($response);
         $this->attachDocuments($response);
         $this->storeTrackingUrl($response);
         $this->moveToDispatched();
@@ -157,6 +166,33 @@ class CreateDhlShipmentAction
 
         $this->order->set(CustomFieldEnum::DISPATCH_CONFIRMATION_NUMBER->value, $response['dispatchConfirmationNumber'] ?? null);
         $this->order->set(CustomFieldEnum::BOOKING_STATE->value, BookingStateEnum::BOOKED->value);
+    }
+
+    private function recordShippingBooking(array $response): void
+    {
+        try {
+            $detail = new ResolveOrderShippingDetailAction(
+                $this->order,
+                DhlShippingProvider::NAME,
+                $this->order->metadata['shipping'][ShippingConditionEnum::SERVICE->value] ?? null
+            )->execute();
+
+            new RecordShippingBookingAction(
+                detail: $detail,
+                trackingNumber: (string) $response['shipmentTrackingNumber'],
+                trackingUrl: $response['trackingUrl'] ?? null,
+                carrierCharge: $this->billedCharge($response),
+            )->execute();
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    private function billedCharge(array $response): ?float
+    {
+        $billed = collect($response['shipmentCharges'] ?? [])->firstWhere('currencyType', 'BILLC');
+
+        return isset($billed['price']) ? (float) $billed['price'] : null;
     }
 
     private function assertCustomsData(Consignee $consignee): void

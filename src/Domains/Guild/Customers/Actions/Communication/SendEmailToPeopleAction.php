@@ -151,7 +151,8 @@ class SendEmailToPeopleAction
                 campaignRecipientId: $options->campaignRecipientId,
                 trackOpens: $options->trackOpens,
                 important: $options->important,
-                html: $options->html
+                html: $options->html,
+                blocks: $options->blocks
             ));
     }
 }

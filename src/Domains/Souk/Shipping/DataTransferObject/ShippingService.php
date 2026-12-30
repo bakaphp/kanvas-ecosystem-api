@@ -19,4 +19,9 @@ class ShippingService extends Data
     {
         return "{$this->provider}:{$this->serviceCode}";
     }
+
+    public static function isValidCode(string $code): bool
+    {
+        return preg_match('/^[^:\s\x00]+:[^:\s\x00]+\z/', $code) === 1;
+    }
 }

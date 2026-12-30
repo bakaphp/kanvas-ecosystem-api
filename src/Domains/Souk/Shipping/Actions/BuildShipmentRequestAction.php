@@ -46,7 +46,7 @@ class BuildShipmentRequestAction
 
         return new ShipmentRequest(
             destinationCountry: $country,
-            parcels: new DataCollection(Parcel::class, [$this->buildParcel($weight)]),
+            parcels: new DataCollection(Parcel::class, [self::parcelFor($this->app, $weight)]),
             destinationCity: $destination->city,
             destinationPostalCode: $destination->postalCode,
             variants: $this->variants,
@@ -129,9 +129,9 @@ class BuildShipmentRequestAction
         return $country === null ? null : [$destination, $country];
     }
 
-    private function buildParcel(float $weight): Parcel
+    public static function parcelFor(Apps $app, float $weight): Parcel
     {
-        $box = $this->app->get(ConfigurationEnum::DEFAULT_BOX_CM->value);
+        $box = $app->get(ConfigurationEnum::DEFAULT_BOX_CM->value);
 
         if (! is_array($box)) {
             return new Parcel(weight: $weight);

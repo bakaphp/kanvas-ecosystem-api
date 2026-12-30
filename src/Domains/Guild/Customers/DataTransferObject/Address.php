@@ -80,9 +80,7 @@ class Address extends Data
 
         // Resolve country_id from country name/code if not set from state
         if (! $countryId && ! empty($data['country'])) {
-            $country = Countries::where('code', strtolower($data['country']))
-                ->orWhere('name', $data['country'])
-                ->first();
+            $country = Countries::findByCodeOrName($data['country']);
             $countryId = $country?->id;
         }
 

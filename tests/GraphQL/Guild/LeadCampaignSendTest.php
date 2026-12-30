@@ -29,6 +29,7 @@ use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Templates\Support\PlainData;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Communication\Fixtures\FakeLeadEmailBlocks;
 use Tests\TestCase;
 
 class LeadCampaignSendTest extends TestCase
@@ -573,6 +574,44 @@ class LeadCampaignSendTest extends TestCase
             $this->assertSame($preview['html'], $this->htmlOf($test), $name . ' test');
             $this->assertSame($preview['html'], $this->htmlOf($real), $name . ' real');
             $this->assertSame($real->getData()['signature'], $test->getData()['signature'], $name . ' sign-off');
+        }
+    }
+
+    public function testPlaceholdersAreFilledForALeadAndNeverReachACustomerUnfilled(): void
+    {
+        config(['communication.lead_email_blocks' => FakeLeadEmailBlocks::class]);
+        $company = $this->company();
+        $lead = $this->lead($company, '+1305555' . random_int(1000, 9999));
+        $lead->people->contacts()->whereNotIn('contacts_types_id', Contact::PHONE_TYPES)->delete();
+        $lead->people->addEmail('blocks-lead-' . uniqid() . '@example.com');
+        $person = $this->person($company, 'blocks-person-' . uniqid() . '@example.com');
+        $template = $this->template($company);
+        $block = '<b>' . $lead->getId() . '</b>';
+
+        foreach ([
+            [['lead_ids' => [$lead->getId()]], $lead->people, true],
+            [['people_ids' => [$person->getId()]], $person, false],
+        ] as [$audience, $recipient, $isFilled]) {
+            $this->named($recipient, 'Ana');
+            $input = [
+                ...$audience,
+                'subject' => 'For {{ people.firstname }} [UNFILLED]',
+                'message' => "Hi {{ people.firstname }}\n\n[FILLED]\n\n[UNFILLED]\n\nBye",
+                'template_name' => $template,
+            ];
+
+            $preview = $this->data($this->graphQL(self::PREVIEW, ['input' => $input]), 'leadCampaignPreview');
+
+            Notification::fake();
+            $this->data($this->graphQL(self::CREATE, ['input' => $input]), 'createLeadCampaign');
+            $sent = $this->sentEmails()[$recipient->getEmails()->first()->value];
+
+            $this->assertSame('For Ana', $preview['subject']);
+            $this->assertSame($preview['html'], $this->htmlOf($sent));
+            $this->assertStringContainsString('Hi Ana', $preview['html']);
+            $this->assertStringContainsString('Bye', $preview['html']);
+            $this->assertStringNotContainsString('FILLED]', $preview['html']);
+            $this->assertSame($isFilled, str_contains($preview['html'], $block));
         }
     }
 

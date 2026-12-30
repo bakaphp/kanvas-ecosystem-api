@@ -31,6 +31,8 @@ use Kanvas\Scribe\PdfIngest\Notifications\InboxUnreadDocumentNotification;
 use Kanvas\Scribe\PdfIngest\Services\InboxAgentHandOffService;
 use Kanvas\Scribe\PdfIngest\Services\RemotePdfContentHasherService;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoIntakeResult;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoIntakeNotifier;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\Setup\Services\AccountingSetupStateService;
@@ -90,17 +92,38 @@ class ProcessAccountingPdfAction
         public readonly ?UserInterface $user = null,
         protected readonly ?PdfClassifierServiceInterface $classifier = null,
         protected readonly ?PdfContentHasherInterface $hasher = null,
+        protected readonly bool $isRetry = false,
     ) {
     }
 
     public function execute(): PdfIngestLog
     {
-        $existing = $this->findExistingByMessageId();
+        // Only a retry of the same queued job takes over a pending row: the run that left it is gone, while
+        // a second delivery may find the first one still reading.
+        $interrupted = $this->isRetry ? $this->pendingRow() : null;
+        $existing = $interrupted === null ? $this->findExistingByMessageId() : null;
+
         if ($existing !== null) {
             return $existing;
         }
 
-        $log = $this->process();
+        return $this->announce($this->process($interrupted));
+    }
+
+    /**
+     * The queue gave up on the document, and a row left pending shows as being read for good.
+     */
+    public function giveUp(Throwable $e): void
+    {
+        $log = $this->pendingRow();
+
+        if ($log !== null) {
+            $this->announce($this->unread($log, $e));
+        }
+    }
+
+    private function announce(PdfIngestLog $log): PdfIngestLog
+    {
         $this->recordOutcome($log);
 
         if ($this->input->customerPoInbox) {
@@ -115,15 +138,18 @@ class ProcessAccountingPdfAction
         return $log;
     }
 
-    private function process(): PdfIngestLog
+    private function process(?PdfIngestLog $interrupted): PdfIngestLog
     {
         // Path 2 — content hash dedup. Compute once, check against prior ingests; if we've already
         // processed this exact PDF (regardless of how it arrived), short-circuit and link the new
         // log row to the pre-existing entity.
         $contentHash = $this->resolveHasher()->hash($this->input->pdf);
-        $priorWithSameHash = $this->findPriorWithSameHash($contentHash);
+        $priorWithSameHash = $this->input->customerPoInbox
+            && ReceiveCustomerPoAction::lacksOrders($this->input->company, $contentHash)
+                ? null
+                : $this->findPriorWithSameHash($contentHash);
 
-        $log = $this->createPendingLog();
+        $log = $interrupted ?? $this->createPendingLog();
         $log->content_sha256 = $contentHash;
 
         if ($priorWithSameHash !== null) {
@@ -135,6 +161,11 @@ class ProcessAccountingPdfAction
             $log->linked_entity_id = $priorWithSameHash->linked_entity_id;
             $log->rejected_reason = $this->duplicateReason($priorWithSameHash);
             $log->processed_at = Carbon::now();
+
+            if ($this->input->customerPoInbox) {
+                $this->keepOtherOrders($log, $contentHash);
+            }
+
             $log->save();
 
             return $log->refresh();
@@ -238,12 +269,48 @@ class ProcessAccountingPdfAction
             return null;
         }
 
+        return $this->rowsOfThisDelivery()->first();
+    }
+
+    private function pendingRow(): ?PdfIngestLog
+    {
+        return $this->rowsOfThisDelivery()
+            ->where('status', PdfIngestStatusEnum::PENDING->value)
+            ->first();
+    }
+
+    /**
+     * @return Builder<PdfIngestLog>
+     */
+    private function rowsOfThisDelivery(): Builder
+    {
         return PdfIngestLog::query()
             ->where('apps_id', $this->input->app->getId())
             ->where('companies_id', $this->input->company->getId())
             ->where('message_id', $this->input->messageId)
-            ->where('filesystem_id', (int) $this->input->pdf->getKey())
-            ->first();
+            ->where('filesystem_id', (int) $this->input->pdf->getKey());
+    }
+
+    /**
+     * The further orders of a file of several POs, so the owner hears of each one again.
+     */
+    private function keepOtherOrders(PdfIngestLog $log, string $hash): void
+    {
+        $others = ReceiveCustomerPoAction::standingWithHash($this->input->company, $hash)
+            ->reject(static fn (SalesOrder $order): bool => $order->getId() === (int) $log->linked_entity_id)
+            ->map(static fn (SalesOrder $order): array => [
+                'sales_order_id' => $order->getId(),
+                'outcome' => CustomerPoIntakeResult::DUPLICATE,
+            ])
+            ->values()
+            ->all();
+
+        if ($others !== []) {
+            $log->inbound_metadata = [
+                ...(array) $log->inbound_metadata,
+                RouteCustomerPoAction::OTHER_ORDERS => $others,
+            ];
+        }
     }
 
     /**

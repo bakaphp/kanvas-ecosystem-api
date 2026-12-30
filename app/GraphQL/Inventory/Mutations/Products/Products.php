@@ -77,10 +77,7 @@ class Products
             )->getId();
         }
 
-        $product = ProductsRepository::getById(
-            (int) $req['id'],
-            $company
-        );
+        $product = ProductsRepository::getByIdForWrite((int) $req['id'], $company, auth()->user());
 
         $req['input']['name'] ??= $product->name;
 
@@ -105,9 +102,10 @@ class Products
      */
     public function delete(mixed $root, array $req): bool
     {
-        $product = ProductsRepository::getById(
+        $product = ProductsRepository::getByIdForWrite(
             (int) $req['id'],
-            auth()->user()->getCurrentCompany()
+            auth()->user()->getCurrentCompany(),
+            auth()->user()
         );
 
         Variants::withoutEvents(function () use ($product) {
@@ -124,9 +122,10 @@ class Products
      */
     public function addAttribute(mixed $root, array $req): ProductsModel
     {
-        $product = ProductsRepository::getById(
+        $product = ProductsRepository::getByIdForWrite(
             (int) $req['id'],
-            auth()->user()->getCurrentCompany()
+            auth()->user()->getCurrentCompany(),
+            auth()->user()
         );
         $attribute = AttributesRepository::getById(
             (int) $req['attribute_id'],
@@ -148,7 +147,7 @@ class Products
         $app = app(Apps::class);
         $input = $req['input'];
 
-        $product = ProductsRepository::getById((int) $req['id'], $company);
+        $product = ProductsRepository::getByIdForWrite((int) $req['id'], $company, auth()->user());
 
         $attribute = Attributes::firstOrCreate(
             [
@@ -175,10 +174,11 @@ class Products
     public function removeAttribute(mixed $root, array $req): ProductsModel
     {
         $app = app(Apps::class);
-        $product = ProductsRepository::getById(
-            (int) $req['id'],
-            auth()->user()->getCurrentCompany(),
-            $app
+        $product = ProductsRepository::getByIdForWrite(
+            id: (int) $req['id'],
+            company: auth()->user()->getCurrentCompany(),
+            user: auth()->user(),
+            app: $app
         );
         $attribute = AttributesRepository::getById(
             (int) $req['attribute_id'],
@@ -198,10 +198,11 @@ class Products
     public function addWarehouse(mixed $root, array $req): ProductsModel
     {
         $app = app(Apps::class);
-        $product = ProductsRepository::getById(
-            (int) $req['id'],
-            auth()->user()->getCurrentCompany(),
-            $app
+        $product = ProductsRepository::getByIdForWrite(
+            id: (int) $req['id'],
+            company: auth()->user()->getCurrentCompany(),
+            user: auth()->user(),
+            app: $app
         );
 
         $productWarehouse = ProductsWarehouses::where('products_id', $product->getId())
@@ -220,9 +221,10 @@ class Products
      */
     public function removeWarehouse(mixed $root, array $req): ProductsModel
     {
-        $product = ProductsRepository::getById(
+        $product = ProductsRepository::getByIdForWrite(
             (int) $req['id'],
-            auth()->user()->getCurrentCompany()
+            auth()->user()->getCurrentCompany(),
+            auth()->user()
         );
         $product->warehouses()->detach($req['warehouse_id']);
 
@@ -234,9 +236,10 @@ class Products
      */
     public function addCategory(mixed $root, array $req): ProductsModel
     {
-        $product = ProductsRepository::getById(
+        $product = ProductsRepository::getByIdForWrite(
             (int) $req['id'],
-            auth()->user()->getCurrentCompany()
+            auth()->user()->getCurrentCompany(),
+            auth()->user()
         );
         $product->categories()->attach($req['category_id']);
 
@@ -248,9 +251,10 @@ class Products
      */
     public function removeCategory(mixed $root, array $req): ProductsModel
     {
-        $product = ProductsRepository::getById(
+        $product = ProductsRepository::getByIdForWrite(
             (int) $req['id'],
-            auth()->user()->getCurrentCompany()
+            auth()->user()->getCurrentCompany(),
+            auth()->user()
         );
         $product->categories()->detach($req['category_id']);
 
@@ -265,10 +269,7 @@ class Products
         $company = auth()->user()->getCurrentCompany();
         $language = Languages::getByCode($req['code']);
 
-        $product = ProductsRepository::getById(
-            (int) $req['id'],
-            $company
-        );
+        $product = ProductsRepository::getByIdForWrite((int) $req['id'], $company, auth()->user());
         $productTranslateDto = ProductTranslateDto::fromMultiple(
             $req['input'],
             $product->company
@@ -290,10 +291,7 @@ class Products
             (int) $req['attribute_id'],
             $company
         );
-        $product = ProductsRepository::getById(
-            (int) $req['product_id'],
-            $company
-        );
+        $product = ProductsRepository::getByIdForWrite((int) $req['product_id'], $company, auth()->user());
 
         $productAttribute = $product->attributeValues(
             'attribute_id',

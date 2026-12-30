@@ -6,6 +6,7 @@ namespace Kanvas\Souk\Cart\Services;
 
 use Baka\Support\Money;
 use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Taxes\Enums\TaxConditionEnum;
 use Wearepixel\Cart\Cart;
 
@@ -92,7 +93,7 @@ class CartService
             $response['shipping'] = [
                 'name' => $shipping->getName(),
                 'value' => $shipping->getValue(),
-                'attributes' => $shipping->getAttributes(),
+                'attributes' => ShippingConditionEnum::withoutTierCost($shipping->getAttributes()),
             ];
         }
 

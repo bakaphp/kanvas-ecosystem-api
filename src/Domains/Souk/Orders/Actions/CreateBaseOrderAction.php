@@ -23,6 +23,7 @@ use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
 use Kanvas\Guild\Customers\Models\AddressType;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Locations\Models\Countries;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Discounts\Services\DiscountService;
 use Kanvas\Souk\Orders\DataTransferObject\Order;
@@ -33,6 +34,8 @@ use Kanvas\Souk\Orders\Models\Order as ModelsOrder;
 use Kanvas\Souk\Orders\Models\OrderItem as OrderItemModel;
 use Kanvas\Souk\Payments\DataTransferObject\CreditCardBilling;
 use Kanvas\Souk\Shipping\Actions\RequoteCartShippingAction;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
+use Kanvas\Souk\Shipping\Details\Actions\RecordOrderShippingDetailsAction;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\ApplyFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\ResolveFreeShippingCouponAction;
@@ -88,7 +91,7 @@ class CreateBaseOrderAction
                 address_2: $this->shippingAddress->address_2,
                 city: $this->shippingAddress->city,
                 state: $this->shippingAddress->state,
-                country: $this->shippingAddress->country,
+                country: Str::trimToNull($this->shippingAddress->country) ?? $this->countryById()?->name,
                 zip: $this->shippingAddress->zip,
                 address_type_id: AddressType::getByName(AddressTypeEnum::SHIPPING->value, $this->app)->getId()
             ));
@@ -170,6 +173,8 @@ class CreateBaseOrderAction
         );
 
         $order = new CreateOrderAction($order)->disableWorkflow()->execute();
+
+        $this->recordShippingDetails($order, $providerShipping, $totalShipping);
 
         $this->saveOrderDiscountsFromCart($order);
 
@@ -369,20 +374,22 @@ class CreateBaseOrderAction
     {
         $metadata = $this->request['input']['metadata'] ?? [];
 
+        $parsed = Str::jsonToArray($metadata);
+
         if ($providerShipping === []) {
-            return $metadata;
+            return is_array($parsed) && isset($parsed['shipping']) ? Arr::except($parsed, 'shipping') : $metadata;
         }
 
-        $metadata = Str::jsonToArray($metadata);
-        $metadata = is_array($metadata) ? $metadata : [];
-        $metadata['shipping'] = [
+        $metadata = is_array($parsed) ? $parsed : [];
+        $metadata['shipping'] = ShippingConditionEnum::withoutTierCost([
             ShippingConditionEnum::PROVIDER->value => $providerShipping[ShippingConditionEnum::PROVIDER->value],
             ShippingConditionEnum::SERVICE->value => $providerShipping[ShippingConditionEnum::SERVICE->value] ?? null,
             ShippingConditionEnum::QUOTED_AMOUNT->value => $providerShipping[ShippingConditionEnum::QUOTED_AMOUNT->value] ?? null,
             ShippingConditionEnum::CURRENCY->value => $providerShipping[ShippingConditionEnum::CURRENCY->value] ?? null,
             ShippingConditionEnum::QUOTED_AT->value => $providerShipping[ShippingConditionEnum::QUOTED_AT->value] ?? null,
             ...ShippingConditionEnum::freeShippingValues($providerShipping),
-        ];
+            ...ShippingConditionEnum::tierValues($providerShipping),
+        ]);
 
         if (! empty($providerShipping[ShippingConditionEnum::BOOKING_META->value])) {
             $metadata['shipping'][ShippingConditionEnum::BOOKING_META->value] = $providerShipping[ShippingConditionEnum::BOOKING_META->value];
@@ -452,6 +459,7 @@ class CreateBaseOrderAction
             company: $this->company,
             region: $this->region,
             cart: $this->cart,
+            destination: $this->checkoutDestination(),
         )->execute();
     }
 
@@ -464,6 +472,19 @@ class CreateBaseOrderAction
     {
         return $order->payments()->exists()
             || $this->cart->getConditions()->contains(fn ($condition) => $condition->getType() === 'wallet');
+    }
+
+    private function recordShippingDetails(ModelsOrder $order, array $providerShipping, float $totalShipping): void
+    {
+        try {
+            new RecordOrderShippingDetailsAction(
+                order: $order,
+                shipping: $providerShipping,
+                customerAmount: $totalShipping,
+            )->execute();
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     private function dropFreeShippingCouponThatNoLongerApplies(): void
@@ -484,6 +505,28 @@ class CreateBaseOrderAction
         if ($coupon === null) {
             $this->cart->removeCartCondition($marker->getName());
         }
+    }
+
+    private function checkoutDestination(): ?ShippingDestination
+    {
+        if ($this->shippingAddress === null) {
+            return null;
+        }
+
+        $selection = RequoteCartShippingAction::providerSelection($this->cart);
+        $quoted = $selection[ShippingConditionEnum::DESTINATION->value] ?? [];
+
+        return ShippingDestination::forAddress(
+            $this->shippingAddress,
+            (string) ($this->countryById()?->code ?? $quoted['country'] ?? '')
+        );
+    }
+
+    private function countryById(): ?Countries
+    {
+        $countryId = (int) ($this->request['input']['shipping_address']['country_id'] ?? 0);
+
+        return $countryId === 0 ? null : Countries::find($countryId);
     }
 
     private function couponFreedShipping(string $discountCode): bool

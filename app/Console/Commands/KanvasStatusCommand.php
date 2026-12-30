@@ -40,6 +40,7 @@ class KanvasStatusCommand extends Command
         'workflow',
         'broadcasts',
         'ledger',
+        'ledger-agent-wakes',
         'agent-runtime',
         'coding',
         'coding-stream',

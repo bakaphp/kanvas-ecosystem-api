@@ -41,8 +41,8 @@ class TakeMachineScreenshotTool extends Tool implements RequiresSystemAgent
 
     protected string $name = 'take_machine_screenshot';
 
-    protected ?string $description = 'Show the PERSON the screen of a computer from list_machines: saves a picture of its '
-        . 'main display and returns a link to it. Use it when they ask to see the screen, or once at the end to '
+    protected ?string $description = 'Show the PERSON the screen of a computer from list_machines: saves a picture of '
+        . 'one monitor and returns a link to it. Use it when they ask to see the screen, or once at the end to '
         . 'show a result. While you are working on the screen step by step, use computer_screenshot instead: it '
         . 'is the one made for looking after each action. macOS machines only. Describe only what you can see.';
 
@@ -64,13 +64,14 @@ class TakeMachineScreenshotTool extends Tool implements RequiresSystemAgent
     {
         return [
             $this->machineProperty(),
+            $this->displayProperty('the main one'),
         ];
     }
 
     /**
      * @return array<string, mixed>|ToolOutput
      */
-    public function __invoke(?int $machine_id = null): array|ToolOutput
+    public function __invoke(?int $machine_id = null, ?int $display = null): array|ToolOutput
     {
         $machine = $this->machineOrError($machine_id);
 
@@ -79,7 +80,7 @@ class TakeMachineScreenshotTool extends Tool implements RequiresSystemAgent
         }
 
         try {
-            $image = new MachineDesktopService($machine, $this->commands)->screenshot();
+            $image = new MachineDesktopService($machine, $this->commands)->screenshot(max(1, $display ?? 1));
         } catch (ValidationException $e) {
             return $this->failed(
                 $e->getMessage(),

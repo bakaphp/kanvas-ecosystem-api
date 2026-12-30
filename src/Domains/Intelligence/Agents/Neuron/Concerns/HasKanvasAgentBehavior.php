@@ -1078,7 +1078,7 @@ trait HasKanvasAgentBehavior
         $tasks = Task::query()
             ->fromApp($this->agent->app)
             ->fromCompany($this->agent->company)
-            ->waitingOnPerson($human, $this->session?->channel_id)
+            ->waitingOnPerson($human, $this->session?->channel_id, $this->agent)
             ->orderBy('wake_at')
             ->limit(self::WAITING_ON_PERSON_LIMIT)
             ->get();

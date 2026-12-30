@@ -249,6 +249,16 @@ class BaseAgentChannelReplyAction
     }
 
     /**
+     * What a channel adds to the payload of the reply it files.
+     *
+     * @return array<string, mixed>
+     */
+    protected function replyPayload(): array
+    {
+        return [];
+    }
+
+    /**
      * @param string|null $rawResponse the agent's untouched reply, before ChatHelper picked the
      *                                 outbound text out of it. An agent that answers with a whole
      *                                 record — a post, a quote, an enrichment — loses every field
@@ -285,6 +295,7 @@ class BaseAgentChannelReplyAction
                     'chat_jid' => $to,
                 ])->toArray(),
                 ...($structuredResponse !== null ? ['response_json' => $structuredResponse] : []),
+                ...$this->replyPayload(),
             ],
             is_public: 1,
             tags: [$to],

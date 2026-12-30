@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\CRM;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
+use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Neuron\BaseRagAgent;
+use Kanvas\Intelligence\Agents\Traits\MergesRegisteredTools;
+use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\Templates\Support\TemplateSandbox;
 use NeuronAI\Agent\SystemPrompt;
 use NeuronAI\Chat\History\MessageStoreInterface;
@@ -24,8 +27,10 @@ use Override;
     description: 'Re-engages idle leads after a silence window — decides whether to send a nudge, advance the pipeline stage, or stand down. Returns a strict JSON decision.',
     provider: 'neuron',
 )]
-class FollowUpAgent extends BaseRagAgent
+class FollowUpAgent extends BaseRagAgent implements ConversesWithCustomer
 {
+    use MergesRegisteredTools;
+
     private const LOCAL_BACKGROUND = 'You are the follow-up engager. You re-engage idle leads after a silence window and decide whether to send a nudge, advance the pipeline stage, or stand down.';
 
     private const LOCAL_STEPS = 'Read the conversation history for the lead. Weigh tone, prior touches, explicit objections. Decide should_respond + advance_stage. Compose a concise message when sending.';
@@ -35,7 +40,7 @@ class FollowUpAgent extends BaseRagAgent
     private const JSON_CONTRACT = <<<'CONTRACT'
         RESPONSE FORMAT — STRICT JSON ONLY. No prose. No markdown fences. No leading or trailing text.
 
-        Return a JSON object with exactly these keys:
+        Return a JSON object with these keys, plus any the turn itself asks for (such as "pending"):
 
           {
             "should_respond": boolean,   // true to send the message body now, false to skip this turn
@@ -58,6 +63,16 @@ class FollowUpAgent extends BaseRagAgent
     protected function messageStore(): MessageStoreInterface
     {
         return $this->entityRollupStore($this->sessionThreadId());
+    }
+
+    /**
+     * No tools of its own: it only gets what an operator selects for it in the registry, such as the
+     * note tool and the classifier that ranks a note before it is saved.
+     */
+    #[Override]
+    protected function tools(): array
+    {
+        return $this->resolveRegisteredTools($this->agent, CapabilityFrameworkEnum::NEURON);
     }
 
     #[Override]

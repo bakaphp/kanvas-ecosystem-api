@@ -37,7 +37,10 @@ class CustomerPoColumnMapAgent extends KanvasLaravelAgent implements HasProvider
         - sku: the SUPPLIER's item code, when the customer prints it.
         - customer_code: the customer's OWN code for the item (their MFR ID, item no., SKU of their system).
           When a table has both, the one that looks like the supplier's catalog code is `sku`.
-        - description, quantity, quantity_unit (a column such as "box - 3 items"), unit_price, line_total.
+        - quantity: how many units the customer is ordering. On an order form it is the column the customer fills
+          in, whatever its title says ("amount to order" included); never stock on hand, a minimum or a pack size.
+        - line_total: money, the quantity times the unit price. Never the column used for quantity.
+        - description, quantity_unit (a column such as "box - 3 items"), unit_price.
         Return `skip_row_patterns`: text that marks rows that are not items (totals, subtotals, notes).
 
         {$this->headerInstructions()}

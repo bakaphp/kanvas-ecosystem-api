@@ -16,4 +16,8 @@ enum HandOffTemplateEnum: string
     case COMPLIANCE_EMAIL = 'lead_handoff_compliance_handoff';
     case COMPLIANCE_PUSH = 'lead_handoff_compliance_push_notification';
     case COMPLIANCE_SMS = 'lead_handoff_compliance_sms_notification';
+    case OVERDUE_EMAIL = 'lead_handoff_overdue';
+    case OVERDUE_PUSH = 'lead_handoff_overdue_push_notification';
+    case OVERDUE_SMS = 'lead_handoff_overdue_sms_notification';
+    case OVERDUE_DATABASE = 'lead_handoff_overdue_db';
 }

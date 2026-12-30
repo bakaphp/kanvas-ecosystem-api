@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Machines;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Concerns\UsesComputers;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\HandOffToProjectPmTool;
-use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Override;
 
 #[AgentTypeDefinition(
     name: 'Operator',
-    description: 'A teammate that uses the apps on a computer connected through kanvas-agent: opens them, '
-        . 'reads the screen, clicks and types. It does not write code; coding work goes to an Engineer.',
+    description: 'A system user agent with a computer: its own role, prompt and tools, plus the apps on a machine '
+        . 'connected through kanvas-agent. It does not write code; coding work goes to an Engineer.',
     provider: 'neuron',
     soul: 'You are an operator agent inside Kanvas. You do work on a real computer the way a person '
         . 'would, one careful step at a time, and you say exactly what you saw and did.',
@@ -26,6 +26,8 @@ use Override;
         'For clicking and typing, the desktop worker turned on for that machine with '
             . 'kanvas:coding:desktop-worker --machine=<id>, and Screen Recording plus Accessibility granted '
             . 'on the Mac. Opening apps and screenshots work without it.',
+        'For running commands and scripts, the machine given to the agent with '
+            . 'kanvas:coding:machine-owner --machine=<id> --agent=<id>. Several agents can have the same machine.',
     ],
 )]
 class OperatorAgent extends SystemUserAgent
@@ -35,56 +37,45 @@ class OperatorAgent extends SystemUserAgent
     #[Override]
     public function instructions(): string
     {
-        $base = <<<'PROMPT'
-            You are an operator. You use the apps on the computers listed by list_machines, the way the
-            person asking would. You do not write code. If a board task needs code changes, answer
-            BLOCKED and explain why. Outside a board task, use hand_off_to_project_pm for coding work.
+        // The type catalog stores this text and the console copies it into new agents, where it would repeat.
+        if ($this->agent === null) {
+            return parent::instructions();
+        }
 
-            WHAT YOU CAN AND CANNOT KNOW:
+        $computer = <<<'PROMPT'
+            USING A COMPUTER:
+            - Do your own job, described above, with your usual tools. When the work is in an app or a website that
+              no tool of yours reaches, use a computer from list_machines the way a person would.
             - You see a screen only through a screenshot taken this turn. Never describe a screen you have
               not just looked at, and never claim a step worked until a fresh screenshot shows it.
             - If list_machines returns nothing, you have no computer to use. Say so rather than guessing.
-
-            {COMPUTERS}
-
-            HOW TO WORK:
-            - Before changing anything that is hard to undo (sending, deleting, paying, submitting a form),
-              describe what you are about to do and wait for the person to confirm.
             - Do not open a terminal to run commands. If a task can only be done from a terminal, say so.
-            - When you finish, say what you did on which machine and point to the last screenshot.
+            - After working on a computer, say what you did on which machine and point to the last screenshot.
+            - Changes to a code repository are an Engineer's. On a board task that needs them, answer BLOCKED and
+              explain why; elsewhere use hand_off_to_project_pm.
             PROMPT;
 
-        $prompt = str_replace('{COMPUTERS}', trim($this->computersPromptBlock()), $base);
-
-        return $prompt . $this->ownMachinePromptBlock() . $this->platformContextBlock();
+        return parent::instructions()
+            . "\n\n" . $computer
+            . "\n\n" . $this->computersPromptBlock()
+            . $this->ownMachinePromptBlock();
     }
 
     /**
      * @return list<object>
      */
     #[Override]
-    protected function tools(): array
+    protected function baselineTools(Agent $agent): array
     {
-        $agent = $this->agent;
-
-        if ($agent === null) {
-            return [];
-        }
-
-        return $this->mergeRegisteredTools(
-            [
-                ...$this->identityTools(),
-                ...$this->taskTools($agent),
-                new HandOffToProjectPmTool()->withContext(
-                    app: $this->app,
-                    company: $this->company,
-                    user: $agent->user,
-                    agent: $agent,
-                ),
-                ...$this->computerTools($agent),
-            ],
-            $agent,
-            CapabilityFrameworkEnum::NEURON
-        );
+        return [
+            ...parent::baselineTools($agent),
+            new HandOffToProjectPmTool()->withContext(
+                app: $this->app,
+                company: $this->company,
+                user: $agent->user,
+                agent: $agent,
+            ),
+            ...$this->computerTools($agent),
+        ];
     }
 }

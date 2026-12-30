@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Kanvas\Connectors\Granola\GranolaSignalAdapter;
 use Kanvas\Connectors\ReadAi\ReadAiSignalAdapter;
+use Kanvas\Connectors\Sentry\SentrySignalAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\PlainTranscriptSignalAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\WebVttSignalAdapter;
 
@@ -15,6 +16,7 @@ return [
     'signal_sources' => [
         'read_ai' => ReadAiSignalAdapter::class,
         'granola' => GranolaSignalAdapter::class,
+        'sentry' => SentrySignalAdapter::class,
         'webvtt' => WebVttSignalAdapter::class,
         'plain_transcript' => PlainTranscriptSignalAdapter::class,
         'transcript' => PlainTranscriptSignalAdapter::class,
@@ -91,6 +93,16 @@ return [
                 // A person's lead and AI-setting history, read long after the fact (PeopleAiStateService).
                 'people.lead.changed',
                 'people.ai.state.changed',
+                // A handoff's history (Handoff::history()), read and measured long after it closed.
+                'lead.handoff.created',
+                'lead.handoff.reminded',
+                'lead.handoff.asked',
+                'lead.handoff.responded',
+                'lead.handoff.acknowledged',
+                'lead.handoff.action_taken',
+                'lead.handoff.resolved',
+                'lead.handoff.cancelled',
+                'lead.handoff.overdue',
             ],
         )))),
     ],

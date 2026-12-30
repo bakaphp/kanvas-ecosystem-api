@@ -188,7 +188,15 @@ final class LeadFollowUpEligibilityService
         }
 
         // IDLE/OFF silences the agent on every outbound path (reach-out, channel responders).
-        return $lead->isAiMuted() ? 'ai_mode_off' : null;
+        if ($lead->isAiMuted()) {
+            return 'ai_mode_off';
+        }
+
+        // The customer asked for time. Once they write again the wait is over.
+        $waitingSince = $lead->getFollowUpSuppressedSince();
+        $repliedSince = $waitingSince !== null && $this->getLastInboundAt($lead)?->greaterThan($waitingSince);
+
+        return $waitingSince !== null && ! $repliedSince ? 'waiting_on_customer' : null;
     }
 
     /**
@@ -199,7 +207,7 @@ final class LeadFollowUpEligibilityService
     {
         $plan = $config->plan;
         if ($plan === null) {
-            return $this->silenceMinutes($lead) < $config->timeBased->intervalMinutes ? 'too_soon' : null;
+            return $this->silenceMinutes($lead) < $this->stageWaitMinutes($lead, $config) ? 'too_soon' : null;
         }
 
         if ($plan->startAt->isFuture()) {
@@ -207,6 +215,16 @@ final class LeadFollowUpEligibilityService
         }
 
         return $plan->nextDueAt($lead->getFollowUpLastAt())->isFuture() ? 'too_soon' : null;
+    }
+
+    /**
+     * The silence a stage follow-up waits for: the stage's interval, plus the company's extra window
+     * while the lead is in support mode. A person's plan keeps its own schedule.
+     */
+    public function stageWaitMinutes(Lead $lead, FollowUpConfig $config): int
+    {
+        return $config->timeBased->intervalMinutes
+            + new LeadConfigurationService()->getFollowUpSupportDelayMinutes($lead);
     }
 
     /**

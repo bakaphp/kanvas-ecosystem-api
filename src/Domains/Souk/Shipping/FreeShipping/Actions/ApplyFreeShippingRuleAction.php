@@ -269,7 +269,11 @@ class ApplyFreeShippingRuleAction
         }
 
         return ($rule->wantsCheapestOnly() && $quote === $cheapest)
-            || $rule->coversService($quote->provider, $quote->serviceCode);
+            || $rule->coversService(
+                $quote->provider,
+                $quote->serviceCode,
+                $quote->meta[ShippingConditionEnum::TIER->value] ?? null
+            );
     }
 
     private function cheapestCarrierQuote(): ?ShippingQuote

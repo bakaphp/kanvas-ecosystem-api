@@ -25,6 +25,17 @@ trait ResolvesMachineForTool
         );
     }
 
+    protected function displayProperty(string $whenOmitted): ToolProperty
+    {
+        return new ToolProperty(
+            name: 'display',
+            type: PropertyType::INTEGER,
+            description: 'Which monitor, on a computer with more than one: 1 is the main one. Omitted, '
+                . $whenOmitted . '.',
+            required: false,
+        );
+    }
+
     /**
      * @return AgentMachine|array<string, mixed>
      */

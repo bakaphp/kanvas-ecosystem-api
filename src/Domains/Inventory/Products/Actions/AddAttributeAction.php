@@ -31,7 +31,7 @@ class AddAttributeAction
         ProductsAttributes::upsert(
             [$this->attributesToPersist()],
             ['products_id', 'attributes_id'],
-            ['value']
+            ['value', 'is_deleted']
         );
 
         //upsert() bypasses model events, so ProductsAttributesObserver never runs
@@ -50,6 +50,7 @@ class AddAttributeAction
         $productAttribute->products_id = $this->product->getId();
         $productAttribute->attributes_id = $this->attribute->getId();
         $productAttribute->value = $this->value;
+        $productAttribute->is_deleted = 0;
 
         return $productAttribute->getAttributes();
     }

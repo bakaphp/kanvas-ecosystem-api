@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./project.sh
-root=$(cd .. && pwd -P)
 mount_format='{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination "/var/www/html")}}{{.Source}}{{end}}{{end}}'
 if ! container=$("${compose[@]}" ps -q php) || [[ -z $container ]] ||
     ! mount_source=$(docker container inspect --format "$mount_format" "$container") ||

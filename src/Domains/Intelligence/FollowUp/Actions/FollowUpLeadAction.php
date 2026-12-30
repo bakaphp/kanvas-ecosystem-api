@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\FollowUp\Actions;
 
+use Baka\Support\DateHelper;
 use Carbon\CarbonInterface;
 use Carbon\CarbonInterval;
 use Illuminate\Support\Carbon;
@@ -17,10 +18,13 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
+use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
+use Kanvas\Guild\Leads\Handoffs\Services\HandoffSettingService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
+use Kanvas\Intelligence\Actions\HandOffAction;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Actions\Outreach\BootstrapChannelForLeadAction;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
@@ -69,6 +73,17 @@ final class FollowUpLeadAction
 {
     private const int PLAN_STAGE_SLACK_MINUTES = 60;
 
+    /** The company lets a follow-up that finds something pending hand off or wait instead of sending. Off unless set. */
+    public const string PENDING_CHECK_SETTING = 'follow_up_pending_check';
+
+    /** However far ahead the agent reads the customer's "later", the lead is looked at again by then. */
+    private const int MAX_SUPPRESSED_DAYS = 30;
+
+    /** After these the lead is exhausted as handed off, like one never reminded: the overdue alert has it. */
+    private const int MAX_HANDOFF_REMINDERS = 3;
+
+    private const string AGENT_TURN_FAILED = 'The AI could not finish this turn. It is tried again on the next run.';
+
     public function __construct(
         protected readonly Apps $app,
         protected readonly Companies $company,
@@ -112,6 +127,11 @@ final class FollowUpLeadAction
         // Handoff is terminal — operator must reset follow_up_state to bring
         // the lead back into the automated flow even if the handoff clears.
         if ($eligibility->isHandedOff($this->lead)) {
+            $waiting = $plan === null && $this->checksPending() ? Handoff::openFor($this->lead) : null;
+            if ($waiting !== null && $waiting->reminders_count < self::MAX_HANDOFF_REMINDERS) {
+                return $this->remindOfOpenHandoff($waiting, $config);
+            }
+
             if ($plan !== null) {
                 new EndLeadFollowUpPlanAction($this->lead, ManualFollowUpPlan::REASON_HANDED_OFF)->execute();
             }
@@ -228,6 +248,10 @@ final class FollowUpLeadAction
             $silenceMin
         );
 
+        // What the agent decides is about the conversation as it was when it was asked.
+        $askedAt = Carbon::now();
+        $raw = null;
+
         try {
             $raw = new AgentChatKernel(
                 agent: $this->agent,
@@ -243,6 +267,8 @@ final class FollowUpLeadAction
                 // The prompt is the follow-up template, not the lead's words. Kept out of memory so a
                 // later turn cannot recall it as a request; the sent follow-up is stored on the lead.
                 privateUserTurn: true,
+                // Nobody reads this reply: a failed turn is a skip, never prose to parse as a decision.
+                fallbackOnFailure: false,
             )->execute();
             $result = AgentSendDecision::parse($raw);
         } catch (AgentReplySkippedException $e) {
@@ -270,7 +296,11 @@ final class FollowUpLeadAction
                 $e,
             ));
 
-            return $this->skip(FollowUpFailureReasonEnum::AGENT_CALL_FAILED->value . ': ' . $e->getMessage());
+            // The team reads the reason: an answer we could not use is shown, a provider's raw error is not.
+            return $this->skip(
+                FollowUpFailureReasonEnum::AGENT_CALL_FAILED->value . ': '
+                . ($raw === null ? self::AGENT_TURN_FAILED : $e->getMessage())
+            );
         }
 
         // A plan moves the stage on its own schedule, so for one an advance without a message is a decline.
@@ -278,13 +308,16 @@ final class FollowUpLeadAction
             ? ! $result->send || $result->message === null
             : ! $result->send && ! $result->advanceStage;
 
-        if ($declined) {
+        // Before the stage moves: a lead waiting on someone is not one that reached its goal.
+        $pending = $plan === null && ! $result->send ? $this->settlePending($result, $askedAt) : null;
+
+        if ($pending !== null || $declined) {
             // Agent's "no this turn" is timing feedback, NOT terminal.
             // Skip and let the next cron tick re-evaluate. Terminal exhaustion
             // is operator territory (max_retries hit, handed_off flag, or
             // explicit resetLeadFollowUp). The agent never permanently kills
             // a lead. See FollowUp CLAUDE.md.
-            return $this->skip('agent: ' . ($result->reason ?? 'declined'));
+            return $this->skip($pending ?? 'agent: ' . ($result->reason ?? 'declined'));
         }
 
         $sent = null;
@@ -405,7 +438,7 @@ final class FollowUpLeadAction
      * as it actually shipped (the SMS opt-out clause may have been added).
      *
      * @param ResolvedChannel[] $targets
-     * @return array{body: string, message: Message, channels: string[], all_succeeded: bool}
+     * @return array{body: string, message: Message, channels: string[], all_succeeded: bool, any_succeeded: bool}
      */
     private function dispatchToTargets(Session $session, array $targets, string $resolvedBody): array
     {
@@ -413,6 +446,7 @@ final class FollowUpLeadAction
         $primaryMessage = null;
         $channels = [];
         $allSucceeded = true;
+        $anySucceeded = false;
 
         foreach ($targets as $target) {
             $body = $this->withSmsOptOutNotice($target, $resolvedBody);
@@ -424,12 +458,19 @@ final class FollowUpLeadAction
                 $message
             );
             $allSucceeded = $allSucceeded && $succeeded;
+            $anySucceeded = $anySucceeded || $succeeded;
             $channels[] = $target->channelType;
             $sentBody ??= $body;
             $primaryMessage ??= $message;
         }
 
-        return ['body' => (string) $sentBody, 'message' => $primaryMessage, 'channels' => $channels, 'all_succeeded' => $allSucceeded];
+        return [
+            'body' => (string) $sentBody,
+            'message' => $primaryMessage,
+            'channels' => $channels,
+            'all_succeeded' => $allSucceeded,
+            'any_succeeded' => $anySucceeded,
+        ];
     }
 
     /**
@@ -557,13 +598,136 @@ final class FollowUpLeadAction
 
         if (is_string($override) && $override !== '') {
             try {
-                return $this->withPlanPrompt(TemplateSandbox::render($override, $context), $config);
+                $rendered = TemplateSandbox::render($override, $context);
+
+                return $this->withPendingCheck($this->withPlanPrompt($rendered, $config), $config);
             } catch (Throwable $e) {
                 report($e);
             }
         }
 
-        return $this->withPlanPrompt($this->defaultAgentPrompt($context), $config);
+        return $this->withPendingCheck($this->withPlanPrompt($this->defaultAgentPrompt($context), $config), $config);
+    }
+
+    private function checksPending(): bool
+    {
+        return HandoffSettingService::isOn($this->lead, self::PENDING_CHECK_SETTING, default: false);
+    }
+
+    /**
+     * Appended after the company's prompt like a plan's: the company prompt keeps its rules and its
+     * output contract, and this only adds what to answer when the message should wait on someone.
+     */
+    private function withPendingCheck(string $prompt, FollowUpConfig $config): string
+    {
+        // A person's own plan is their instruction: the agent does not pause it or hand it off.
+        if ($config->plan !== null || ! $this->checksPending()) {
+            return $prompt;
+        }
+
+        return implode("\n", [
+            $prompt,
+            '',
+            'Before deciding, check the conversation and the notes for something still pending:',
+            '- A person of the team owes the customer something only they can give (a price, a trade-in value, '
+                . 'an approval, a call back): do not send. Answer {"send": false, "pending": "'
+                . AgentSendDecision::PENDING_SALESPERSON . '", "need": "<what is owed, named as your '
+                . 'instructions name it>", "reason": "<what the customer is waiting for>"} and the team is told.',
+            '- The customer asked for time or said when they will be back: do not send. Answer {"send": false, '
+                . '"pending": "' . AgentSendDecision::PENDING_CUSTOMER . '", "resume_at": "<when to follow up '
+                . 'again, ISO 8601 with its UTC offset>", "reason": "<what they said>"} and follow-ups wait until then.',
+            'When nothing is pending, decide as usual.',
+        ]);
+    }
+
+    /**
+     * What a declined follow-up was waiting on, acted on: a person of the team is handed the lead,
+     * or the follow-ups wait for the customer. Null when the agent named neither, so the decline
+     * stays what it always was: try again on the next tick.
+     */
+    private function settlePending(AgentSendDecision $decision, Carbon $askedAt): ?string
+    {
+        if (! $this->checksPending()) {
+            return null;
+        }
+
+        if ($decision->pending === AgentSendDecision::PENDING_SALESPERSON) {
+            return $this->handOff(['need' => $decision->need, 'conversation_summary' => $decision->reason])
+                ? 'pending_salesperson: ' . $decision->reason
+                : null;
+        }
+
+        $resumeAt = $decision->pending === AgentSendDecision::PENDING_CUSTOMER
+            ? DateHelper::tryParseCarbon($decision->resumeAt)
+            : null;
+
+        if ($resumeAt === null || $resumeAt->isPast()) {
+            return null;
+        }
+
+        $this->lead->suppressFollowUpUntil(
+            until: $resumeAt->min(Carbon::now()->addDays(self::MAX_SUPPRESSED_DAYS)),
+            since: $askedAt,
+        );
+
+        return 'pending_customer: ' . $decision->reason;
+    }
+
+    /**
+     * A lead still waiting on a person is not followed up and not given a second handoff: the people
+     * on the open one are reminded, once per follow-up interval, until it is resolved or cancelled.
+     */
+    private function remindOfOpenHandoff(Handoff $handoff, FollowUpConfig $config): FollowUpOutcome
+    {
+        $lastTold = $handoff->last_reminded_at ?? $handoff->created_at;
+        $pausedReason = new LeadFollowUpEligibilityService()->pausedReason($this->lead);
+
+        if ($pausedReason !== null) {
+            return $this->skip($pausedReason);
+        }
+
+        if ($lastTold->copy()->addMinutes($config->timeBased->intervalMinutes)->isFuture()) {
+            return $this->skip('handoff_open');
+        }
+
+        $reminded = $this->handOff(
+            [
+                'handoff_type' => $handoff->handoff_type,
+                // Its own urgency and time: a reminder with neither would count as a new normal
+                // request and could bring an agreed time forward.
+                'urgency' => $handoff->urgency->value,
+                'due_at' => $handoff->due_at?->toIso8601String(),
+                'conversation_summary' => 'The follow-up due now was not sent: this handoff is still waiting on a person.',
+            ],
+            resend: true,
+        );
+
+        return $this->skip($reminded ? 'handoff_reminded' : 'handoff_open');
+    }
+
+    /**
+     * A handoff that could not go out is reported and the tick ends as a skip, so the next one tries
+     * again: it must not fail the follow-up job.
+     *
+     * @param array<string, string|null> $params
+     */
+    private function handOff(array $params, bool $resend = false): bool
+    {
+        try {
+            $result = new HandOffAction(
+                lead: $this->lead,
+                app: $this->app,
+                params: array_filter($params),
+                resend: $resend,
+            )->execute();
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+
+        // A handoff the company has turned off, or a duplicate, comes back without it: nobody was told.
+        return ($result['success'] ?? false) === true;
     }
 
     /**
@@ -984,6 +1148,9 @@ final class FollowUpLeadAction
             $this->lead->emitLedgerEvent('lead.follow_up.send_failed', EventStatusEnum::ERROR, [
                 'stage_id' => $this->lead->pipeline_stage_id,
                 'channel' => $channelType,
+                'message_id' => $message->getId(),
+                'follow_up_count' => $this->lead->getFollowUpStateCount(),
+                'by_agent_id' => $this->agent->getId(),
                 'reason' => FollowUpFailureReasonEnum::SEND_FAILED->value,
                 'error' => mb_substr((string) ($providerResponse['error'] ?? ''), 0, 500),
             ]);
@@ -1052,7 +1219,7 @@ final class FollowUpLeadAction
     }
 
     /**
-     * @param array{body: string, message: Message, channels: string[], all_succeeded: bool}|null $sent
+     * @param array{body: string, message: Message, channels: string[], all_succeeded: bool, any_succeeded: bool}|null $sent
      */
     private function completeTouch(
         ?array $sent,
@@ -1066,6 +1233,11 @@ final class FollowUpLeadAction
         $this->lead->emitLedgerEvent('lead.follow_up.sent', payload: [
             'stage_id' => $this->lead->pipeline_stage_id,
             'channels' => $sent['channels'] ?? [$primary->channelType],
+            // A touch that only moved the stage, or whose send was refused, is recorded as sent too:
+            // these say which it was.
+            'message_sent' => $sent['any_succeeded'] ?? false,
+            'message_id' => $sent !== null ? $sent['message']->getId() : null,
+            'all_channels_succeeded' => $sent['all_succeeded'] ?? null,
             'template' => $templateName,
             'meta_template' => $metaTemplate,
             'follow_up_count' => $this->lead->getFollowUpStateCount(),

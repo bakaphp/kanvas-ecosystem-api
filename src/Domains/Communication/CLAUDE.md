@@ -71,6 +71,9 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   `SalesAgent`. AI Assist: `ai_assist_agent`, the company's `SalesManagerAgent`, then the customer's
   agent. The type comes last for customers because many companies have Sally on an older one, next to
   helpers of the new one. The two are independent: AI Assist opens with no sales agent.
+- **Communication setup** honours the company's chosen sales agent (`sales_assist_agent_name`,
+  then `sales_agent_id`). If neither resolves, setup looks for "Sally" and copies the app's
+  template if needed. Setup never selects an agent by type.
 - **A message on a second channel is attached, not posted.** `Channel::attachMessage()` is the one
   way: no rule, no announcement, the last message stays. `Channel::addMessage()`, the lead and
   person conversation services and the AI Assist copy all go through it.
@@ -143,6 +146,14 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   template: ..., leadId: ..., trackOpens: true))`. Ids and scalars only — it is stored on the request.
   Without a `template` the text goes out as written (an agent's own mailbox); with one it is placed
   in the company's email template.
+- `EmailOptions(blocks: ['[PLACEHOLDER]' => ['html' => ..., 'text' => ...]])` puts a built part (vehicle
+  cards) where the text has the placeholder. `EmailComposer` swaps it after the Markdown step; the
+  HTML must hold no line break, because company templates run `nl2br` over it. A lead's come from the
+  `LeadEmailBlocks` named in `config/communication.php`, and `SendMessageToPeopleAction::deliver()`
+  takes out every placeholder nothing filled, on any channel. An agent's reply and
+  `communicationSend` go straight to the facade, so neither fills nor removes one.
+  What each placeholder became is kept on the message as `email_blocks` (`[{placeholder, items:
+  [{title, photo, photos}]}]`, no items when it was left out), for a client to draw in the conversation.
 - `file: false` (sync only) is for a caller that files the message itself and links the delivery to
   it afterwards with `LinkDeliveryMessageAction` — the lead send does. Everyone else lets the
   ledger file it.
@@ -200,7 +211,8 @@ when the company has no default connection for email — a connected provider al
 - `EmailComposer` turns a delivery into the email (subject, template, signature, copies) for every
   email transport. A transport only decides how it leaves; never compose in one.
 - The signature is built by `CompanyEmailSignature` from the company's own name, address, phone and
-  website, for the person named in `signatureUserId`; when the email asks for `companySignature`, the
+  website, for the person named in `signatureUserId` (their own `phone_number` is the phone shown, the
+  company's only when they have none); when the email asks for `companySignature`, the
   company's agent user (`ai-agent-user-id`, a member of the company) signs for the agents and the
   template gets `signature = false`, so a template must gate its own sign-off on `signature`. A company with several
   lots keeps the `email_signature` setting (a map of lots keyed by tag slug, plus `default`): the lot
@@ -328,6 +340,14 @@ provisioner point the vendor at the company's communication receiver, whose job 
 `ReceiveMessageAction` files the person, lead, consent and conversation the same way for all of them.
 It files under a cache lock on the vendor's message id (`filingLockKey()`), so a message handed over
 twice at once is filed once and the second delivery reads as a redelivery.
+
+**Our own side, typed outside Kanvas.** A vendor can report a message a teammate wrote on its side
+(`InboundMessage::fromUs`, with `from` still the customer): Respond.io's inbox, and Meta's
+`smb_message_echoes` for a number that is also on the WhatsApp Business app (the Meta app must be
+subscribed to that webhook field; `revoke` and `edit` echoes are dropped). It is filed in the
+customer's conversation and linked to the person on file and their current lead, so both histories
+and the agent have it. Nobody is created, no lead is opened, no consent is read, and nothing answers
+it. It carries no `from_human`: that flag is what delivers a person's reply, and this one already left.
 
 ## A removed address hides its channel
 

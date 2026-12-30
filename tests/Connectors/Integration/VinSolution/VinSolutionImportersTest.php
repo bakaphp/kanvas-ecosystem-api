@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Actions\ImportLeadAction;
+use Kanvas\Connectors\VinSolution\DataTransferObject\Lead as LeadData;
 use Kanvas\Connectors\VinSolution\Dealers\User;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
@@ -216,6 +217,40 @@ final class VinSolutionImportersTest extends TestCase
 
         $this->assertSame(0, $run->created);
         $this->assertSame(1, $run->updated);
+    }
+
+    public function testReimportClearsStaleBdAgentFieldsWithoutClearingTheManager(): void
+    {
+        $this->linkKanvasUser();
+        $vinLeadId = $this->newVinLeadId();
+        $lead = Lead::factory()->withAppAndCompany($this->kanvasApp->getId(), $this->company->getId())->create();
+        $lead->set(CustomFieldEnum::LEAD_MANAGER->value, 'Mark Manager');
+        $name = CustomFieldEnum::LEAD_BD_AGENT->value;
+        $userId = CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value;
+        $import = function (array $team) use ($lead, $vinLeadId): void {
+            $fields = LeadData::dealerTeamFields(
+                $team,
+                $this->company,
+                $this->kanvasUser,
+                $vinLeadId
+            )['custom_fields'];
+            $this->assertSame(CustomFieldEnum::LEADS->value, array_key_first($fields));
+            $lead->setCustomFields($fields);
+            $lead->saveCustomFields();
+        };
+
+        $import([['RoleName' => 'BD Agent', 'UserId' => 777, 'FullName' => 'Bea Agent']]);
+        $this->assertSame('Bea Agent', $lead->getCustomField($name)?->value);
+        $this->assertSame($this->kanvasUser->getId(), (int) $lead->getCustomField($userId)?->value);
+
+        $import([['RoleName' => 'BD Agent', 'UserId' => 778, 'FullName' => 'New Agent']]);
+        $this->assertSame('New Agent', $lead->getCustomField($name)?->value);
+        $this->assertNull($lead->getCustomField($userId)?->value);
+
+        $import([]);
+        $this->assertNull($lead->getCustomField($name)?->value);
+        $this->assertNull($lead->getCustomField($userId)?->value);
+        $this->assertSame('Mark Manager', $lead->getCustomField(CustomFieldEnum::LEAD_MANAGER->value)?->value);
     }
 
     public function testAServiceLeadKanvasNeverImportedIsSkipped(): void

@@ -205,7 +205,7 @@ final class AgentOwnedMachineTest extends TestCase
         $new = $this->machine();
         new AssignMachineOwnerAction($new, $agent, commands: $this->fakeCommands($new, $probe))->execute();
 
-        $this->assertNull($old->refresh()->owner_agent_id);
+        $this->assertFalse($old->isOwnedBy($agent));
         $this->assertTrue($new->isOwnedBy($agent));
     }
 
@@ -236,16 +236,44 @@ final class AgentOwnedMachineTest extends TestCase
         $this->assertStringContainsString('echo done', $recorded);
     }
 
-    public function testAMachineHasOneOwner(): void
+    public function testTwoAgentsShareAMachineAndItIsTakenBackFromOne(): void
     {
-        $machine = $this->machine($this->agentOf(new OperatorAgent()));
-
-        $this->expectException(ValidationException::class);
+        $engineer = $this->agentOf(new SelfHostedProgrammingAgent());
+        $operator = $this->agentOf(new OperatorAgent());
+        $machine = $this->machine($engineer);
 
         new AssignMachineOwnerAction(
             $machine,
-            $this->agentOf(new OperatorAgent()),
+            $operator,
             commands: $this->fakeCommands($machine, "account:agent\ngroups:staff\nsudo:no\n")
+        )->execute();
+
+        $this->assertTrue($machine->isOwnedBy($engineer));
+        $this->assertTrue($machine->isOwnedBy($operator));
+
+        $this->artisan('kanvas:coding:machine-owner', [
+            '--machine' => $machine->getId(),
+            '--agent' => $operator->getId(),
+            '--off' => true,
+        ])->assertSuccessful();
+
+        $this->assertTrue($machine->isOwnedBy($engineer));
+        $this->assertFalse($machine->isOwnedBy($operator));
+    }
+
+    public function testAnAgentHasOneMachine(): void
+    {
+        $agent = $this->agentOf(new OperatorAgent());
+        $this->machine($agent);
+        $second = $this->machine();
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('already owns');
+
+        new AssignMachineOwnerAction(
+            $second,
+            $agent,
+            commands: $this->fakeCommands($second, "account:agent\ngroups:staff\nsudo:no\n")
         )->execute();
     }
 
@@ -396,7 +424,6 @@ final class AgentOwnedMachineTest extends TestCase
         $machine->apps_id = $app->getId();
         $machine->companies_id = $company->getId();
         $machine->users_id = $user->getId();
-        $machine->owner_agent_id = $owner?->getId();
         $machine->scope = $scope->value;
         $machine->name = 'studio-mac';
         $machine->slug = 'studio-mac-' . uniqid();
@@ -409,6 +436,11 @@ final class AgentOwnedMachineTest extends TestCase
         $machine->is_connected = true;
         $machine->last_ping_at = now()->toDateTimeString();
         $machine->saveOrFail();
+
+        if ($owner !== null) {
+            $owner->own_machine_id = $machine->getId();
+            $owner->saveOrFail();
+        }
 
         return $machine;
     }

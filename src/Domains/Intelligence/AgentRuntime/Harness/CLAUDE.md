@@ -119,8 +119,12 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   Allow once / Allow for this job / Deny buttons (an `actions` block, added to the transcript and broadcast only,
   never to a channel row or a connector). Each button names its permission ids, and an id no longer open is refused
   with the ones that are, so a yes never covers a request the person did not see.
-- **A machine can belong to an agent** (`agent_machines.owner_agent_id`, set only by `kanvas:coding:machine-owner`,
-  never by GraphQL or a custom field). There its coding jobs run `SessionConfigBuilder::OWN_MACHINE_BASH_RULES` (everything
+- **A machine can belong to agents** (`agents.own_machine_id`, set only by `kanvas:coding:machine-owner`,
+  never by GraphQL or a custom field). One agent has one machine, several agents can share one, and they share its
+  account and disk too; the screen is one conversation's at a time (`MachineComputerService::takeTheScreen()`).
+  A Mac can have several monitors: `display` 1 is the main one, and `computer_screenshot` stays on the last one the
+  conversation looked at. `open_on_machine` reports `front_app`, because macOS may open an app behind the one in use.
+  There its coding jobs run `SessionConfigBuilder::OWN_MACHINE_BASH_RULES` (everything
   but pushing and merging), and the Engineer and the Operator get `run_on_machine`
   (`MachineShellService`): their own scripts through kanvas-agent, kept in `~/.kanvas/agents/<id>/tools`, outside every
   checkout, each run written to the ledger as `machine.script_run`, best-effort and with credentials masked. `attach_machine_file`
@@ -146,7 +150,9 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   brief has the agent get the project running under the compose project `kanvas-agent-<agent>-<repo>` with no
   fixed host ports, run one suite green, and commit `setup.sh`, `test.sh`, `NOTES.md`, `allow.txt` as its
   change. The recipe is read from the MIRROR's base branch at provisioning, never from the checkout, so a job's
-  own edits never change its allow-list: the list changes only through a merged pull request. **The
+  own edits never change its allow-list: the list changes only through a merged pull request. One recipe serves
+  every agent: it reads the agent id from the checkout's path and never holds one, and `set_up_coding_repository`
+  refuses a repository that has a recipe unless told what is broken in it. **The
   allow-list is a guardrail for an honest agent, not a sandbox**: `test.sh`, `setup.sh` and allowed
   interpreters (php, node, npm) run code the job itself wrote. The boundary is the machine and the
   agent's git token. A setup job,
@@ -173,6 +179,13 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   at once. `DispatchHarnessTaskAction::claim()` checks and records under one lock and refuses a second live job for
   the same task and repository or the same branch; a setup job runs alone on its repository. The tools answer
   `noop` with the running job's id, never a failure, or the agent blocks a task that is being worked.
+- **A job can work on anyone's open pull request** (`pull_request` on the dispatch tool). The session starts with
+  that branch and URL, so checkout and push need nothing special and no second pull request is opened. A fork, a
+  closed one, or a branch the agent may not push to is refused before the work, not after it. The plan input is
+  marked `adopted_pull_request`, which is what keeps the agent from closing it.
+- **A job can start from any branch** (`base_branch` on the dispatch tool, `AgentTaskSession::baseBranch()`): checkout,
+  push checks and the pull request all use it, and a retry, a follow-up and an approved plan's build keep it. The
+  recipe is still read from the repository's own base branch, since it decides which commands run without asking.
 - **Whoever follows a task sees its jobs.** `check_self_hosted_coding_job` is the coding agent's own; a PM reads
   `coding_jobs` on `get_nervous_system_task` / `read_plan_activity` (`DescribesCodingJobs`). Activity there is the
   agent's last message, not the heartbeat, which stays fresh while a step hangs.

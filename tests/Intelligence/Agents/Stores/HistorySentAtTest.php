@@ -54,6 +54,22 @@ final class HistorySentAtTest extends TestCase
         );
     }
 
+    public function testACardFiledApartFromTheTextIsStillNamedInTheHistory(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+        $this->leadMessage(
+            $lead,
+            'Here it is.',
+            fromAgent: true,
+            payload: ['artifacts' => [['component' => 'entity', 'title' => 'Handoff', 'props' => ['id' => 42]]]]
+        );
+
+        $turns = $this->contents($this->rollupStore($lead->company, $lead)->loadActive('thread'));
+
+        $this->assertSame(["Here it is.\n[card shown: Handoff #42]"], $turns);
+    }
+
     public function testASalespersonsTurnIsDated(): void
     {
         Queue::fake();

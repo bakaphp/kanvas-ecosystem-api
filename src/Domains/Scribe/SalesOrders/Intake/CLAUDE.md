@@ -36,8 +36,9 @@ Who the PO is from is read off the email printed on it, then the sender's, then 
   (`Organization::findByPersonEmail()`). An organization has several people and a PO carries one of theirs, so a
   customer does not need an email of its own to be found.
 - **Only one answer counts.** A person on file for two organizations names neither, and the PO waits.
-- **The name is an exact match** (case and outer spaces aside): "The Corner Shop" does not find "Corner Shop".
-  Loosening it is not decided (Max, 2026-12-03); a near name can pick the wrong customer.
+- **The name is an exact match** (case and outer spaces aside), and failing that the one customer whose name
+  is the same once a legal ending, accents, punctuation and a leading "The" are set aside: "Corner Shop, Inc."
+  finds "Corner Shop". Two such customers, or one more or one less word, and the PO waits.
   A near name is only listed in the waiting message (`similarNames()`: "Similar customers: …"), never picked.
 - A PO sent by one of the customer's people came from the client, so its authorized signer is ticked.
 
@@ -73,6 +74,22 @@ a PO that needs a person (unreadable, unknown client), or a quote the ERP refuse
 lands in the owner's in-app notifications; the sender is never written to, since a rep who forwards a PO is not
 the customer.
 
+## A file can hold several POs
+
+Each one is its own sales order (`ParsedCustomerPo::$others`, `CustomerPoIntakeResult::all()`):
+- A PDF or picture: the classifier lists the further ones in `other_purchase_orders`; entries sharing a PO number
+  and naming no other customer are one PO.
+- A spreadsheet or CSV: a column titled "PO#", "PO Number", "P.O. No" or "Purchase Order #" splits the lines by
+  its value. A blank cell belongs to the number above it.
+- Word files and typed text are still read as one PO.
+- Each PO is judged and received on its own: one that fails or cannot be read leaves the others registered.
+- A client named by a person is for every PO still to be made. When those print different customers it needs the
+  PO number too (`submit_customer_po`'s `po_number`), and with a number it is that PO's only. A number two
+  unmade POs share names neither, and a number the file does not hold registers nothing.
+
+The inbox log links one order (a new one first) and keeps the rest in `inbound_metadata.other_sales_orders`, so
+the owner gets one mail per PO. While any PO of the file made no order, the file waits.
+
 ## A PO that made no sales order waits on the inbox log
 
 Unknown client, unreadable file or a failed intake: no sales order, so the record is the `pdf_ingest_log` row
@@ -84,6 +101,8 @@ read it, so never rebuild the filter beside it.
   the PO inbox keeps the row as a `customer_po`, since everything sent there is one until read otherwise.
   `submit_customer_po` on its file, or the same email again, reads it again. A file type nobody can read is
   refused and does not wait.
+- **A run that dies does not leave the row "Being read".** The queue's next attempt reads a `pending` row again,
+  and when it gives up `ProcessAccountingPdfJob::failed()` closes the row as never read.
 - **A person finishes one by telling the agent the client.** `list_customer_pos_waiting` gives the row's file and
   sender, `submit_customer_po` reads that file again with `customer_organization_id`. There is no mutation.
 - **The row closes itself.** `ReceiveCustomerPoAction` ends by running `SettleWaitingCustomerPoAction` whenever it
@@ -323,6 +342,10 @@ only makes the client order. A NetSuite sales order made from the quote updates 
 
   Never add a per-customer parser.
 
+  An order form lists the whole catalog and the customer fills in a few rows: when most rows of a PO have an
+  empty or zero quantity and some are filled, only the filled ones are the order, and a warning counts the rest.
+  A formula error (`#VALUE!`) is never empty, so it still waits for a person.
+
   In a workbook the PO is the first sheet with item lines (up to five are tried), and what sits on the sheets
   before it is read with its header. Later sheets with the same column titles continue it, and an exact copy is
   ignored; one with other columns is left out, with a warning. The order is made with a doubt for a person when
@@ -344,7 +367,10 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   unknown client, leaves no order.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
-  file is not read twice.
+  file is not read twice. A file of several POs records how many it held (`orders_in_file`): with fewer standing
+  it is read again, and the orders already made are found before any client is picked, by the number and customer
+  the file printed (`po_in_file`), or with no number by what it asks
+  for, so a second reading in another order still knows each one.
 
 ## Setup: opt-in, never part of the accounting setup
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Microsoft\OneDrive\Enums;
 
+use Kanvas\Connectors\Microsoft\OneDrive\OneDriveClient;
+
 enum OneDriveDocumentTypeEnum: string
 {
     case WORD = 'word';
@@ -14,6 +16,14 @@ enum OneDriveDocumentTypeEnum: string
         return match ($this) {
             self::WORD => 'docx',
             self::EXCEL => 'xlsx',
+        };
+    }
+
+    public function maxDownloadBytes(): int
+    {
+        return match ($this) {
+            self::WORD => OneDriveClient::MAX_OFFICE_DOWNLOAD_BYTES,
+            self::EXCEL => OneDriveClient::MAX_DOWNLOAD_BYTES,
         };
     }
 

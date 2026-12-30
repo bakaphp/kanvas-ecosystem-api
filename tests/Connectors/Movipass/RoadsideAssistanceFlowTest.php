@@ -4,19 +4,27 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Movipass;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\Movipass\Actions\AcceptOrderAssignmentAction;
+use Kanvas\Connectors\Movipass\Actions\GetAvailableMechanicsAction;
 use Kanvas\Connectors\Movipass\Actions\SyncRoadsideAssistanceStatusesAction;
+use Kanvas\Connectors\Movipass\Enums\CustomFieldEnum;
+use Kanvas\Connectors\Movipass\Enums\MechanicAvailabilityEnum;
 use Kanvas\Connectors\Movipass\Enums\MovipassOrderStatusEnum;
 use Kanvas\Connectors\Movipass\Enums\OrderTypeEnum;
 use Kanvas\Connectors\Movipass\Enums\RoadsideNotProceedReasonEnum;
 use Kanvas\Connectors\Movipass\Handlers\MovipassHandler;
 use Kanvas\Connectors\Movipass\Workflows\Activities\SyncMovipassRoadsideAssistanceActivity;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Souk\Orders\Actions\UpdateOrderAction;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderStatus;
 use Kanvas\Souk\Orders\Models\OrderStatusTransitions;
 use Kanvas\Souk\Orders\Models\OrderTypes;
+use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -338,6 +346,121 @@ final class RoadsideAssistanceFlowTest extends TestCase
 
         $order->refresh();
         $this->assertSame(MovipassOrderStatusEnum::AWAITING_OPERATOR->slug(), $order->orderStatus?->slug);
+    }
+
+    /**
+     * Regression: updateOrder refused every paid order, so a paid case could never leave
+     * awaiting_operator.
+     */
+    public function testAPaidCaseCanBeAssignedThroughUpdateOrder(): void
+    {
+        $order = $this->paidOrderAwaitingOperator();
+
+        $result = $this->updateOrderCase($order, ['assign_mechanic_id' => $this->authUser->getId()]);
+
+        $this->assertSame('success', $result['status']);
+
+        $order->refresh();
+        $this->assertSame(MovipassOrderStatusEnum::DISPATCHED->slug(), $order->orderStatus?->slug);
+        $this->assertSame(PaymentStatusEnum::PAID->value, $order->payment_status);
+    }
+
+    public function testAPaidCaseCanBeCancelledThroughUpdateOrder(): void
+    {
+        $order = $this->paidOrderAwaitingOperator();
+
+        $this->updateOrderCase($order, ['cancel_order' => true]);
+
+        $this->assertSame(MovipassOrderStatusEnum::SERVICE_CANCELLED->slug(), $order->refresh()->orderStatus?->slug);
+    }
+
+    public function testAcceptingWithoutTheTransitionConfiguredFailsAndLeavesTheCaseUnassigned(): void
+    {
+        $order = $this->paidOrderAwaitingOperator();
+        $this->setAssistanceCase($order, ['notified_mechanic_ids' => [$this->authUser->getId()]]);
+
+        OrderStatusTransitions::where('from_status_id', $this->statusId(MovipassOrderStatusEnum::AWAITING_OPERATOR))
+            ->where('to_status_id', $this->statusId(MovipassOrderStatusEnum::PROVIDER_ASSIGNED))
+            ->delete();
+
+        try {
+            new AcceptOrderAssignmentAction($order, $this->authUser)->execute();
+            $this->fail('The accept reported success without moving the order');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('could not transition', $e->getMessage());
+        }
+
+        $this->assertArrayNotHasKey('mechanic', $order->refresh()->metadata['assistance_case']);
+    }
+
+    public function testRetryingAnAcceptThatRolledBackKeepsThePinOnTheCase(): void
+    {
+        Notification::fake();
+        $order = $this->paidOrderAwaitingOperator();
+        $this->setAssistanceCase($order, ['pin_hash' => null, 'notified_mechanic_ids' => [$this->authUser->getId()]]);
+
+        OrderStatusTransitions::where('from_status_id', $this->statusId(MovipassOrderStatusEnum::PROVIDER_ASSIGNED))
+            ->where('to_status_id', $this->statusId(MovipassOrderStatusEnum::DISPATCHED))
+            ->delete();
+
+        try {
+            new AcceptOrderAssignmentAction($order, $this->authUser)->execute();
+            $this->fail('The accept reported success without dispatching the order');
+        } catch (ValidationException) {
+            $this->assertNull($order->refresh()->metadata['assistance_case']['pin_hash']);
+        }
+
+        new SyncRoadsideAssistanceStatusesAction($this->apps)->execute();
+        $order = new AcceptOrderAssignmentAction($order, $this->authUser)->execute();
+
+        $assistanceCase = $order->refresh()->metadata['assistance_case'];
+        $this->assertNotEmpty($assistanceCase['pin']);
+        $this->assertSame($assistanceCase['pin'], (string) $order->get(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN->value));
+        $this->assertSame(
+            $assistanceCase['pin_hash'],
+            $order->get(CustomFieldEnum::ROADSIDE_ASSISTANCE_PIN_HASH->value)
+        );
+    }
+
+    public function testOnlyMechanicsOfTheAppAreAvailable(): void
+    {
+        $outsider = Users::factory()->create();
+
+        foreach ([$this->authUser, $outsider] as $mechanic) {
+            $mechanic->set(CustomFieldEnum::MECHANIC_AVAILABILITY->value, MechanicAvailabilityEnum::ACTIVO->value);
+        }
+
+        DB::connection($outsider->getConnectionName())
+            ->table('users_associated_apps')
+            ->where('users_id', $outsider->getId())
+            ->where('apps_id', $this->apps->getId())
+            ->delete();
+
+        $availableIds = new GetAvailableMechanicsAction($this->apps)->execute()->pluck('id');
+
+        $this->assertContains($this->authUser->getId(), $availableIds);
+        $this->assertNotContains($outsider->getId(), $availableIds);
+    }
+
+    private function paidOrderAwaitingOperator(): Order
+    {
+        $order = $this->walkTo($this->createRoadsideOrder(), MovipassOrderStatusEnum::AWAITING_OPERATOR);
+        $order->updateQuietly(['payment_status' => PaymentStatusEnum::PAID->value]);
+
+        return $order;
+    }
+
+    private function updateOrderCase(Order $order, array $assistanceCase): array
+    {
+        Notification::fake();
+
+        new UpdateOrderAction(
+            $order,
+            ['metadata' => ['assistance_case' => $assistanceCase]],
+            $this->authUser
+        )->disableWorkflow()->execute();
+
+        return $this->runUpdate($order->refresh());
     }
 
     private function runUpdate(Order $order): array

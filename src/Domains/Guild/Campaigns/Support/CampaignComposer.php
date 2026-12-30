@@ -17,6 +17,7 @@ use Kanvas\Guild\Campaigns\Services\CampaignVariableService;
 use Kanvas\Guild\Customers\Actions\Communication\SendEmailToPeopleAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Templates\Support\PlainData;
 use Kanvas\Templates\Support\TemplateSandbox;
 
@@ -126,10 +127,15 @@ final readonly class CampaignComposer
     ): Content {
         $draft = $this->draft;
         $lead = $recipient instanceof Lead ? $recipient : null;
+        $message = $this->message($recipient, $variables);
+        $blocks = $lead !== null ? LeadEmailPlaceholders::blocksFor($lead, $message) : [];
+        // The send takes unfilled placeholders out of the text, never out of the HTML made here.
+        $htmlSource = LeadEmailPlaceholders::remove($draft->message, array_keys($blocks));
 
         return new SendEmailToPeopleAction($lead !== null ? $lead->people : $recipient)->compose(
-            message: $this->message($recipient, $variables),
-            subject: $this->subject($recipient, $variables) ?? 'Message from ' . $draft->company->name,
+            message: $message,
+            subject: Str::trimToNull(LeadEmailPlaceholders::remove((string) $this->subject($recipient, $variables), []))
+                ?? 'Message from ' . $draft->company->name,
             attachments: CampaignRecipient::mergeAttachmentUrls($draft->attachmentUrls, $attachmentUrls),
             template: $draft->templateName ?? EmailComposer::DEFAULT_TEMPLATE,
             options: new EmailOptions(
@@ -140,7 +146,8 @@ final readonly class CampaignComposer
                 campaignRecipientId: $slot?->getId(),
                 trackOpens: $trackOpens,
                 important: $draft->important,
-                html: TemplateSandbox::renderMessageHtml($draft->message, $this->context($recipient, $variables))
+                html: TemplateSandbox::renderMessageHtml($htmlSource, $this->context($recipient, $variables)),
+                blocks: LeadEmailPlaceholders::contentOf($blocks)
             ),
             fromAgent: $draft->agent,
             signatureOwner: $draft->user

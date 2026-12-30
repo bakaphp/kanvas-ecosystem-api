@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Shipping\DataTransferObject;
 
+use Illuminate\Support\Carbon;
 use Spatie\LaravelData\Data;
 
 class ShippingQuote extends Data
@@ -32,5 +33,12 @@ class ShippingQuote extends Data
             amount: 0.0,
             currency: $currency,
         );
+    }
+
+    public function estimatedShippingDate(): ?string
+    {
+        return $this->transitMaxDays === null
+            ? null
+            : Carbon::now()->addWeekdays($this->transitMaxDays)->toDateString();
     }
 }

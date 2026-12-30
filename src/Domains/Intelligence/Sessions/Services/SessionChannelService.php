@@ -65,6 +65,22 @@ class SessionChannelService
     }
 
     /**
+     * The session that answers on a lead's or a person's AI Assist channel, the same pick as the
+     * activity that answers there: whoever asks on it is who reads the answer.
+     */
+    public static function aiAssistSession(Lead|People $entity): ?Session
+    {
+        $channel = Channel::query()
+            ->fromApp($entity->app)
+            ->fromCompany($entity->company)
+            ->notDeleted()
+            ->where('slug', self::aiAssistSlug($entity))
+            ->first();
+
+        return $channel === null ? null : Session::query()->answeringOn($channel)->first();
+    }
+
+    /**
      * Canonical Session.uuid for a channel-scoped agent conversation. Every runtime chat path
      * keys on this so OpenClaw/Hermes transcripts, the Intelligence Session, and the Social
      * channel share one id.

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Actions\Outreach;
 
 use Baka\Support\Str;
-use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\RespondIO\Enums\MessageTypeEnum as RespondIoMessageTypeEnum;
 use Kanvas\Connectors\Twilio\Enums\MessageTypeEnum as TwilioMessageTypeEnum;
@@ -14,6 +13,7 @@ use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
+use Kanvas\Guild\Leads\Support\LeadEmailPlaceholders;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
@@ -116,9 +116,11 @@ class AgentReachOutOnChannelAction
         // A caller's own instruction writes to someone already contacted, so the gate applies there.
         // Applied before persisting so deferDelivery locks the body it ships.
         if ($this->channelType === ChannelCategoryEnum::SMS->value) {
-            $responseText = $this->instruction === null
-                ? SmsOptOutNoticeService::appendTo($responseText)
-                : SmsOptOutNoticeService::appendIfFirstOutbound($channel, $responseText);
+            $responseText = SmsOptOutNoticeService::forOutreach(
+                $channel,
+                $responseText,
+                firstTouch: $this->instruction === null
+            );
         }
 
         $messageTypeVerb = $this->resolveMessageTypeVerb();
@@ -205,7 +207,7 @@ class AgentReachOutOnChannelAction
                     to: $this->recipient,
                     fromAgent: $this->agent,
                 );
-            new LinkDeliveryMessageAction($outbound)->execute($providerResponse);
+            LeadEmailPlaceholders::linkDelivery($outbound, $responseText, $providerResponse);
 
             if (($providerResponse['success'] ?? true) === false) {
                 $this->refusal = (string) ($providerResponse['error'] ?? 'The provider refused the send');

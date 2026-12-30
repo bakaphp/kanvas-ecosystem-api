@@ -84,7 +84,7 @@ class ApplyShippingQuoteToCartAction
                 ShippingConditionEnum::SERVICE->value => $quote->serviceCode,
                 ShippingConditionEnum::SERVICE_NAME->value => $quote->serviceName,
                 ShippingConditionEnum::METHOD_NAME->value => $quote->serviceName,
-                ShippingConditionEnum::ESTIMATE_SHIPPING_DATE->value => $this->estimateDate($quote),
+                ShippingConditionEnum::ESTIMATE_SHIPPING_DATE->value => $quote->estimatedShippingDate(),
                 ShippingConditionEnum::DESTINATION->value => $this->destination->toInput(),
                 ShippingConditionEnum::QUOTED_AMOUNT->value => $this->carrierAmount($quote),
                 ShippingConditionEnum::CURRENCY->value => $quote->currency,
@@ -97,12 +97,5 @@ class ApplyShippingQuoteToCartAction
     private function carrierAmount(ShippingQuote $quote): float
     {
         return $quote->meta[ShippingConditionEnum::CARRIER_AMOUNT->value] ?? $quote->amount;
-    }
-
-    private function estimateDate(ShippingQuote $quote): ?string
-    {
-        return $quote->transitMaxDays === null
-            ? null
-            : Carbon::now()->addWeekdays($quote->transitMaxDays)->toDateString();
     }
 }

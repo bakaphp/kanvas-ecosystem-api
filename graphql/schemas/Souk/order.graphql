@@ -678,6 +678,11 @@ extend type Query @guard {
                 relation: "allItems"
                 columns: ["product_name", "product_sku", "variant_id"]
             )
+        hasShippingDetails: _
+            @whereHasConditions(
+                relation: "shippingDetails"
+                columns: ["status", "shipping_service", "shipping_tiers_id"]
+            )
         hasPeople: _
             @whereHasConditions(
                 handler: "App\\GraphQL\\Souk\\Handlers\\HasPeopleHandler"
@@ -766,6 +771,11 @@ extend type Query @guard {
             @whereHasConditions(
                 relation: "allItems"
                 columns: ["product_name", "product_sku", "variant_id"]
+            )
+        hasShippingDetails: _
+            @whereHasConditions(
+                relation: "shippingDetails"
+                columns: ["status", "shipping_service", "shipping_tiers_id"]
             )
         hasPeople: _
             @whereHasConditions(

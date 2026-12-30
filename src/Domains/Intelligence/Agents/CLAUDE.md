@@ -50,12 +50,12 @@ The archetype above is declared in code by one of two empty marker interfaces in
 | Session keyed on | the entity (lead) timeline | the user thread |
 | Memory | prospect-isolated — continuity within the lead only | company-wide recall via `read_my_ledger` |
 | Speaks as | a persona, name only, never internal ids | itself, its own user |
-| Implemented by | `SalesAgent`, `ReceptionistAgent`, `ShoppingAssistantAgent` — all share `Neuron\Concerns\HasProspectIsolatedHistory` for the per-prospect rollup | `SystemUserAgent` |
+| Implemented by | `SalesAgent`, `ReceptionistAgent`, `ShoppingAssistantAgent` — all share `Neuron\Concerns\HasProspectIsolatedHistory` for the per-prospect rollup; `FollowUpAgent`, which writes to the customer but keeps no company memory | `SystemUserAgent` |
 | Read at runtime | `Agent::conversesWithCustomer()` | `Agent::conversesWithUser()` |
 
 **They are markers, not a required choice — and internal is the default.** Subclassing inherits the
 marker (`CompanyBrainAgent extends SystemUserAgent` is `ConversesWithUser` for free), but an agent
-that extends `BaseRagAgent` directly and declares neither (`CFOAgent`, `FollowUpAgent`) is treated as
+that extends `BaseRagAgent` directly and declares neither (`CFOAgent`) is treated as
 internal, because the gates are written as a negation of the customer marker:
 
 ```php

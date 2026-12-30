@@ -64,6 +64,11 @@ class Client
         }
     }
 
+    public static function pullRequestNumber(?string $url): ?int
+    {
+        return preg_match('~/pull/(\d+)~', (string) $url, $match) === 1 ? (int) $match[1] : null;
+    }
+
     public static function normalizeRepository(string $repository): string
     {
         $value = trim($repository);

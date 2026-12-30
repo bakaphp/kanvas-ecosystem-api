@@ -226,9 +226,9 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             - A finished job pushes its branch and opens a pull request. Report the PR, not just the branch.
             - read_coding_pull_request_feedback tells you whether it merged, whether CI passed, and what
               reviewers said. Use it when asked how a job landed, and before acting on any feedback.
-            - To act on a review, ALWAYS use continue_self_hosted_coding_job on that job id. It reuses the
-              branch, so the same pull request gains the commits. Dispatching a fresh task instead starts
-              from the base branch and would wipe out the work being reviewed.
+            - To act on a review, use continue_self_hosted_coding_job on that job id, or, on a pull request
+              none of your jobs opened, dispatch with its link as pull_request. Either way the same pull
+              request gains the commits; a dispatch without the link starts over from the base branch.
             - If feedback says the branch is behind, or a merge is blocked because it is out of date,
               sync_coding_pull_request_branch updates it. A real conflict still needs a person.
             - Failing checks come back named, with their output. Read them before guessing at a fix.
@@ -255,7 +255,24 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
 
         $prompt = str_replace('{COMPUTERS}', trim($this->computersPromptBlock()), $base);
 
-        return $prompt . $this->ownMachinePromptBlock() . $this->platformContextBlock();
+        return $prompt . $this->ownMachinePromptBlock() . $this->ownRoleBlock($prompt) . $this->platformContextBlock();
+    }
+
+    /**
+     * The console fills a new agent's prompt with a copy of the built-in one. Only the lines the team wrote
+     * count, or an old copy would win over the current rules.
+     */
+    private function ownRoleBlock(string $builtIn): string
+    {
+        $builtInLines = array_map(trim(...), explode("\n", $builtIn));
+        $role = collect(['background', 'steps', 'output'])
+            ->flatMap(fn (string $section): array => explode("\n", $this->agent?->roleSection($section, "\n") ?? ''))
+            ->reject(fn (string $line): bool => in_array(trim($line), $builtInLines, true))
+            ->implode("\n");
+
+        return $role === ''
+            ? ''
+            : "\n\nYOUR OWN ROLE, set by your team. Where it disagrees with the rules above, those win:\n" . $role;
     }
 
     /**

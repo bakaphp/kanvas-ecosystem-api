@@ -43,6 +43,41 @@ trait BuildsDocumentFixtures
     }
 
     /**
+     * An Excel 2.x sheet: bare records with no container. A `[value, format]` pair takes the format at that index.
+     *
+     * @param list<list<mixed>> $rows
+     * @param list<string> $formats
+     * @param string $records raw records written before the rows
+     */
+    protected static function biff2Bytes(array $rows, array $formats = ['General'], string $records = ''): string
+    {
+        $record = static fn (int $type, string $data): string => pack('vv', $type, strlen($data)) . $data;
+        $text = static fn (string $value): string => chr(strlen($value)) . $value;
+        $bytes = $record(0x0009, pack('vv', 2, 0x0010));
+
+        foreach ($formats as $format) {
+            $bytes .= $record(0x001E, $text($format));
+        }
+
+        $bytes .= $records;
+
+        foreach ($rows as $row => $cells) {
+            foreach ($cells as $column => $cell) {
+                [$value, $format] = is_array($cell) ? $cell : [$cell, 0];
+                $at = pack('vv', $row, $column) . "\x00" . chr($format) . "\x00";
+                $bytes .= match (true) {
+                    $value === null => $record(0x0001, $at),
+                    is_int($value) => $record(0x0002, $at . pack('v', $value)),
+                    is_float($value) => $record(0x0003, $at . pack('e', $value)),
+                    default => $record(0x0004, $at . $text($value)),
+                };
+            }
+        }
+
+        return $bytes . $record(0x000A, '');
+    }
+
+    /**
      * The deck shows the slides in the order given, as PowerPoint does after a slide is moved, while
      * each keeps the file its key names.
      *

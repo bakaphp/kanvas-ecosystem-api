@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Approvals\Services;
 
 use Illuminate\Auth\Access\AuthorizationException;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
@@ -24,6 +25,11 @@ class CompanyAuthorityService
 
     public static function authorityOf(Companies $company, Users $user): ?string
     {
+        return self::resolveAuthority($company, $user, allowManager: false);
+    }
+
+    private static function resolveAuthority(Companies $company, Users $user, bool $allowManager): ?string
+    {
         if ($company->isOwner($user)) {
             return self::OWNER;
         }
@@ -38,7 +44,19 @@ class CompanyAuthorityService
             return null;
         }
 
-        return $user->isAdmin() ? self::ADMIN : null;
+        if ($user->isAdmin()) {
+            return self::ADMIN;
+        }
+
+        return $allowManager && $user->isAn(RolesEnums::MANAGER->value, RolesEnums::MANAGER_SINGULAR->value)
+            ? 'manager'
+            : null;
+    }
+
+    public static function assertOwnerAdminOrManager(Companies $company, Users $user, string $doingWhat): string
+    {
+        return self::resolveAuthority($company, $user, allowManager: true)
+            ?? throw new AuthorizationException("Only the company's owner, an admin or a manager can {$doingWhat}.");
     }
 
     /**
@@ -46,6 +64,11 @@ class CompanyAuthorityService
      */
     public static function assertOwnerOrAdmin(Companies $company, Users $user, string $doingWhat): string
     {
+        // ProtectsSettings passes this exact operation; all other callers require approval authority.
+        if ($doingWhat === 'change its settings') {
+            return self::assertOwnerAdminOrManager($company, $user, $doingWhat);
+        }
+
         $authority = self::authorityOf($company, $user);
 
         if ($authority === null) {

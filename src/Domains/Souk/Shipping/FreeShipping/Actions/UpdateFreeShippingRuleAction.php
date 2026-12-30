@@ -22,7 +22,7 @@ class UpdateFreeShippingRuleAction
             $locked = FreeShippingRule::query()->whereKey($this->rule->getKey())->lockForUpdate()->firstOrFail();
             $data = $this->data->mergedOnto($locked);
 
-            new ValidateFreeShippingRuleAction($data)->execute();
+            new ValidateFreeShippingRuleAction($data, $locked->services ?? [])->execute();
 
             $locked->name = trim($data->name);
             $locked->is_active = $data->isActive;
