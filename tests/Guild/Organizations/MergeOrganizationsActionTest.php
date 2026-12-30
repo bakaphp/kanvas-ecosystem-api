@@ -10,10 +10,16 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Organizations\Actions\LinkOrganizationToCompanyAction;
 use Kanvas\Guild\Organizations\Actions\MergeOrganizationsAction;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Organizations\Models\OrganizationPeople;
 use Kanvas\NervousSystem\Ledger\Models\Event;
+use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
+use Kanvas\Scribe\Payments\Models\Payment;
+use Kanvas\Scribe\Payments\Services\CustomerCreditService;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoLineMatcher;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -26,7 +32,7 @@ class MergeOrganizationsActionTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'accounting', 'intelligence'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'crm', 'accounting', 'intelligence', 'workflow'];
 
     private Apps $kanvasApp;
     private Companies $company;
@@ -264,7 +270,132 @@ class MergeOrganizationsActionTest extends TestCase
         $this->assertTrue($threwDeleted, 'merging an already-deleted source should be rejected.');
     }
 
+    public function test_moves_everything_else_that_points_at_the_customer(): void
+    {
+        $source = $this->seedOrganization('ACME Source');
+        $target = $this->seedOrganization('ACME Target');
+        $orderId = $this->seedSalesOrder($source, 'PO-100');
+        $creditId = DB::connection('accounting')->table('payments')->insertGetId($this->creditRow($source));
+        $linked = Companies::factory()->create();
+        new LinkOrganizationToCompanyAction($source, $linked)->execute();
+
+        $approvers = DB::connection('crm')->table('organization_approvers');
+        foreach ([[$source, 501], [$source, 502], [$target, 501]] as [$organization, $userId]) {
+            (clone $approvers)->insert([
+                'organizations_id' => $organization->id,
+                'users_id' => $userId,
+                'created_at' => Carbon::now(),
+            ]);
+        }
+
+        $relations = DB::connection('crm')->table('organizations_related');
+        foreach ([[$source->id, 701], [$target->id, 701], [$source->id, $target->id], [702, $source->id]] as [$one, $other]) {
+            (clone $relations)->insert(['organizations_id' => $one, 'related_organizations_id' => $other]);
+        }
+
+        $source->set(CustomerPoLineMatcher::REFERENCES_FIELD, [
+            '111' => ['variant_id' => 1],
+            '222' => ['variant_id' => 2],
+        ]);
+        $target->set(CustomerPoLineMatcher::REFERENCES_FIELD, ['222' => ['variant_id' => 9]]);
+
+        new MergeOrganizationsAction($source, $target, static::$cachedUser)->execute();
+
+        $accounting = DB::connection('accounting');
+        $this->assertSame(
+            (int) $target->id,
+            (int) $accounting->table('sales_orders')->where('id', $orderId)->value('customer_organization_id')
+        );
+        $this->assertSame(
+            (int) $target->id,
+            new CustomerCreditService()->organizationId(Payment::getById($creditId, $this->kanvasApp))
+        );
+        $this->assertSame(
+            [501, 502],
+            (clone $approvers)->where('organizations_id', $target->id)->orderBy('users_id')->pluck('users_id')
+                ->map(fn (mixed $id): int => (int) $id)->all()
+        );
+        $this->assertSame(0, (clone $approvers)->where('organizations_id', $source->id)->count());
+        $this->assertSame($linked->getId(), (int) $target->refresh()->linked_companies_id);
+        $this->assertSame(1, (clone $relations)->where('organizations_id', $target->id)->count());
+        $this->assertSame(1, (clone $relations)->where('related_organizations_id', $target->id)->count());
+        $this->assertSame(0, (clone $relations)->where('organizations_id', $source->id)->count());
+
+        $codes = $target->get(CustomerPoLineMatcher::REFERENCES_FIELD);
+        $this->assertSame(1, $codes['111']['variant_id']);
+        $this->assertSame(9, $codes['222']['variant_id']);
+    }
+
+    public function test_refuses_when_both_hold_a_standing_order_for_the_same_po(): void
+    {
+        $source = $this->seedOrganization('ACME Source');
+        $target = $this->seedOrganization('ACME Target');
+        $orderId = $this->seedSalesOrder($source, 'PO-200');
+        $this->seedSalesOrder($target, 'PO-200');
+
+        try {
+            new MergeOrganizationsAction($source, $target, static::$cachedUser)->execute();
+            $this->fail('The merge should have been refused.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('PO-200', $e->getMessage());
+        }
+
+        $this->assertFalse((bool) $source->refresh()->is_deleted);
+        $this->assertSame(
+            (int) $source->id,
+            (int) DB::connection('accounting')->table('sales_orders')->where('id', $orderId)
+                ->value('customer_organization_id')
+        );
+    }
+
     // ─────────────────────── fixtures ───────────────────────
+
+    private function seedSalesOrder(Organization $customer, string $poNumber): int
+    {
+        return DB::connection('accounting')->table('sales_orders')->insertGetId([
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => $this->company->getId(),
+            'uuid' => (string) Str::uuid(),
+            'customer_organization_id' => $customer->id,
+            'customer_po_number' => $poNumber,
+            'order_number' => 'SO-' . Str::random(8),
+            'po_source' => 'customer_po',
+            'document_status' => 'received',
+            'currency' => 'USD',
+            'received_at' => Carbon::now(),
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function creditRow(Organization $customer): array
+    {
+        return [
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => static::$cachedUser->getId(),
+            'uuid' => (string) Str::uuid(),
+            'direction' => 'inbound',
+            'status' => 'cleared',
+            'amount_native' => 10,
+            'amount_base' => 10,
+            'fx_rate_to_base' => 1,
+            'payment_date' => Carbon::today(),
+            'method' => 'bank_transfer',
+            'currency' => 'USD',
+            'metadata' => json_encode([
+                CustomerCreditService::METADATA_KEY => CustomerCreditService::marker(
+                    $customer->getId(),
+                    AccountSubTypeEnum::CUSTOMER_PREPAYMENTS
+                ),
+            ]),
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ];
+    }
 
     private function seedOrganization(string $name): Organization
     {
