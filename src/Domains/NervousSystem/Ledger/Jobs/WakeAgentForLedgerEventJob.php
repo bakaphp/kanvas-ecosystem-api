@@ -17,6 +17,7 @@ use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\Actions\EvaluateLedgerEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
+use Kanvas\NervousSystem\Ledger\Enums\LedgerQueueEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\NervousSystem\Ledger\Models\EventSubscription;
 use Kanvas\NervousSystem\Ledger\Support\LedgerWakeScope;
@@ -58,6 +59,7 @@ class WakeAgentForLedgerEventJob implements ShouldQueue
         public readonly int $eventId,
         public readonly int $subscriptionId,
     ) {
+        $this->onQueue(LedgerQueueEnum::AGENT_WAKES->value);
     }
 
     public function handle(): void

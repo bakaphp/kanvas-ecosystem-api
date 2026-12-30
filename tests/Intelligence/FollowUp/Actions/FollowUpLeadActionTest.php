@@ -2407,12 +2407,10 @@ class FollowUpLeadActionTest extends TestCase
         );
     }
 
-    public function testProviderErrorFallbackReachesOutcomeReasonWithoutLeakingRawException(): void
+    public function testProviderErrorSkipsWithAReadableReasonWithoutLeakingRawException(): void
     {
-        // Force the provider to throw so RunNeuronChatAction's catch block fires and returns its
-        // humanized fallback. The follow-up action's invalid-JSON catch bubbles that fallback into
-        // outcome.reason — but the raw exception class/message must never appear in it, since that
-        // string is also what a live-chat channel would show a real user.
+        // The team reads outcome.reason: it says the turn failed, never the raw provider error and
+        // never the "What do you mean?" a customer-facing agent answers a live chat with.
         $cfg = $this->defaultStageConfig();
         $cfg['follow_up']['channels'] = [
             ['type' => 'sms', 'enabled' => true, 'template_name' => null],
@@ -2435,7 +2433,8 @@ class FollowUpLeadActionTest extends TestCase
 
         $this->assertSame(FollowUpOutcomeKindEnum::SKIPPED, $outcome->kind);
         $this->assertStringStartsWith('agent_call_failed: ', (string) $outcome->reason);
-        $this->assertStringContainsString('I ran into a hiccup processing that', (string) $outcome->reason);
+        $this->assertStringContainsString('The AI could not finish this turn', (string) $outcome->reason);
+        $this->assertStringNotContainsString('What do you mean?', (string) $outcome->reason);
         $this->assertStringNotContainsString('RuntimeException', (string) $outcome->reason);
         $this->assertStringNotContainsString('Simulated Gemini timeout', (string) $outcome->reason);
 

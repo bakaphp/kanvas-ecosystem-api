@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\CRM;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
+use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Neuron\BaseRagAgent;
 use Kanvas\Intelligence\Agents\Traits\MergesRegisteredTools;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
@@ -26,7 +27,7 @@ use Override;
     description: 'Re-engages idle leads after a silence window — decides whether to send a nudge, advance the pipeline stage, or stand down. Returns a strict JSON decision.',
     provider: 'neuron',
 )]
-class FollowUpAgent extends BaseRagAgent
+class FollowUpAgent extends BaseRagAgent implements ConversesWithCustomer
 {
     use MergesRegisteredTools;
 

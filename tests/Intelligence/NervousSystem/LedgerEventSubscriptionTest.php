@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem;
 
+use App\Console\Commands\KanvasStatusCommand;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -15,11 +16,13 @@ use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\Actions\SubscribeAgentToEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\EventSubscription as EventSubscriptionData;
+use Kanvas\NervousSystem\Ledger\Enums\LedgerQueueEnum;
 use Kanvas\NervousSystem\Ledger\Jobs\WakeAgentForLedgerEventJob;
 use Kanvas\NervousSystem\Ledger\Listeners\WakeAgentOnLedgerEventListener;
 use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\NervousSystem\Ledger\Models\EventSubscription;
 use Kanvas\NervousSystem\Ledger\Support\LedgerWakeScope;
+use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 
 /**
@@ -50,6 +53,22 @@ final class LedgerEventSubscriptionTest extends TestCase
         $this->kanvasApp = app(Apps::class);
         $this->company = auth()->user()->getCurrentCompany();
         $this->subject = random_int(1_000_000, 9_000_000);
+    }
+
+    public function testWakesRunOnTheirOwnQueueWithAWorkerInEveryComposeFile(): void
+    {
+        $this->subscribe($this->agent());
+        $this->append();
+
+        $queue = LedgerQueueEnum::AGENT_WAKES->value;
+        Queue::assertPushedOn($queue, WakeAgentForLedgerEventJob::class);
+        $this->assertContains($queue, KanvasStatusCommand::QUEUES);
+
+        foreach (['docker-compose.yml', 'docker-compose.1.x.yml', 'docker-compose.development.yml'] as $file) {
+            $service = Yaml::parseFile(base_path($file), Yaml::PARSE_CUSTOM_TAGS)['services']['ledger-agent-wakes-queue'];
+
+            $this->assertStringContainsString('--queue=' . $queue . ' ', $service['command'][2], $file);
+        }
     }
 
     public function testEveryAgentSubscribedToTheEventIsWoken(): void

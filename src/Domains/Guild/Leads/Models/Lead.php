@@ -130,11 +130,18 @@ class Lead extends BaseModel implements
     use HasPeopleAiState;
 
     /**
-     * What a lead's ledger events say about the customer in free text: a hand-off's summary, an
-     * agent's verdict on the conversation, a provider's error (which can quote the number). The
-     * ledger channels are public, so these stay on the stored row only.
+     * What a lead's ledger events say about the customer in free text: a hand-off's summary and need,
+     * an agent's verdict on the conversation, why something was skipped or closed, a provider's error
+     * (which can quote the number). The ledger channels are public, so these stay on the stored row only.
      */
-    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = ['summary', 'answer', 'error', 'instruction'];
+    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = [
+        'summary',
+        'need',
+        'reason',
+        'answer',
+        'error',
+        'instruction',
+    ];
 
     public const string REACH_OUT_APPLIES_MODE = 'reach_out_applies_mode';
 

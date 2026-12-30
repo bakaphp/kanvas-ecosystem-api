@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Leads\Handoffs\Actions\CancelClosedLeadHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\EscalateOverdueHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\MoveHandoffAction;
 use Kanvas\Guild\Leads\Handoffs\Actions\OpenHandoffAction;
@@ -27,6 +28,7 @@ use Kanvas\Guild\Leads\Handoffs\Services\HandoffDeadlineService;
 use Kanvas\Guild\Leads\Handoffs\Services\HandoffReportService;
 use Kanvas\Guild\Leads\Handoffs\Services\HandoffSettingService;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Services\LeadMessageLedgerService;
 use Kanvas\Guild\Leads\Services\LeadWakeContextService;
 use Kanvas\Intelligence\Actions\AskOwnerAboutHandoffAction;
@@ -646,12 +648,77 @@ final class HandoffLifecycleTest extends TestCase
         $event->event_type = 'created';
         $event->status = EventStatusEnum::INFO->value;
         $event->occurred_at = now();
-        $event->payload = ['attributes' => ['summary' => 'She lost her job.', 'need' => 'FINANCING']];
+        $event->payload = [
+            'attributes' => ['summary' => 'She lost her job.', 'need' => 'Lower payments', 'urgency' => 'urgent'],
+        ];
 
         $sent = new LedgerEventBroadcast($event)->broadcastWith()['payload']['attributes'];
 
         $this->assertSame('[redacted]', $sent['summary']);
-        $this->assertSame('FINANCING', $sent['need']);
+        $this->assertSame('[redacted]', $sent['need']);
+        $this->assertSame('urgent', $sent['urgency']);
+    }
+
+    public function testAHandoffEventKeepsItsReasonAndNeedOffThePublicLedgerChannel(): void
+    {
+        $lead = $this->lead();
+        $handoff = $this->handedOff($lead);
+        new MoveHandoffAction(
+            handoff: $handoff,
+            to: HandoffStageKindEnum::RESOLVED,
+            reason: 'She got her loan approved.',
+        )->execute();
+
+        $resolved = $this->ledger($lead, 'lead.handoff.resolved')[0];
+        $sent = new LedgerEventBroadcast($resolved)->broadcastWith()['payload'];
+
+        $this->assertSame('She got her loan approved.', $resolved->payload['reason']);
+        $this->assertSame('[redacted]', $sent['reason']);
+        $this->assertSame($handoff->getKey(), $sent['handoff_id']);
+
+        $created = $this->ledger($lead, 'lead.handoff.created')[0];
+        $created->payload = [...$created->payload, 'need' => 'Lower payments'];
+
+        $this->assertSame('[redacted]', new LedgerEventBroadcast($created)->broadcastWith()['payload']['need']);
+    }
+
+    public function testClosingTheLeadCancelsItsOpenHandoff(): void
+    {
+        $lead = $this->lead();
+        $handoff = $this->handedOff($lead);
+
+        $this->closeLead($lead);
+
+        $handoff->refresh();
+        $this->assertFalse($handoff->isOpen());
+        $this->assertSame(HandoffStageKindEnum::CANCELLED, $handoff->stage->kind);
+        $this->assertSame(CancelClosedLeadHandoffAction::REASON, $handoff->close_reason);
+        $this->assertNull($handoff->closed_by_users_id);
+        $this->assertNull($handoff->resolution_timing, 'A closed lead does not count as a resolved handoff.');
+        $this->assertCount(1, $this->ledger($lead, 'lead.handoff.cancelled'));
+    }
+
+    public function testClosingTheLeadLeavesAnAlreadyResolvedHandoffAlone(): void
+    {
+        $lead = $this->lead();
+        $handoff = $this->handedOff($lead);
+        new MoveHandoffAction($handoff, HandoffStageKindEnum::RESOLVED, $this->owner($lead))->execute();
+
+        $this->closeLead($lead);
+
+        $this->assertSame(HandoffStageKindEnum::RESOLVED, $handoff->refresh()->stage->kind);
+        $this->assertCount(0, $this->ledger($lead, 'lead.handoff.cancelled'));
+    }
+
+    public function testAnOrdinaryLeadUpdateKeepsItsHandoffOpen(): void
+    {
+        $lead = $this->lead();
+        $handoff = $this->handedOff($lead);
+
+        $lead->description = 'Asked about trade-in';
+        $lead->saveOrFail();
+
+        $this->assertTrue($handoff->refresh()->isOpen());
     }
 
     public function testAButtonPressedLateDoesNotAnswerANewerHandoff(): void
@@ -1089,6 +1156,20 @@ final class HandoffLifecycleTest extends TestCase
                 'answer' => $answer,
             ],
         ))->execute();
+    }
+
+    private function closeLead(Lead $lead): void
+    {
+        $status = new LeadStatus();
+        $status->apps_id = $lead->apps_id;
+        $status->companies_id = $lead->companies_id;
+        $status->name = 'Lost ' . uniqid();
+        $status->is_default = 0;
+        $status->is_open = 0;
+        $status->saveOrFail();
+
+        $lead->leads_status_id = $status->getId();
+        $lead->saveOrFail();
     }
 
     private function owner(Lead $lead): Users

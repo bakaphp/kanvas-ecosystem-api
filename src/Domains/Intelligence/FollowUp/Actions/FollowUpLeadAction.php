@@ -82,6 +82,8 @@ final class FollowUpLeadAction
     /** After these the lead is exhausted as handed off, like one never reminded: the overdue alert has it. */
     private const int MAX_HANDOFF_REMINDERS = 3;
 
+    private const string AGENT_TURN_FAILED = 'The AI could not finish this turn. It is tried again on the next run.';
+
     public function __construct(
         protected readonly Apps $app,
         protected readonly Companies $company,
@@ -248,6 +250,7 @@ final class FollowUpLeadAction
 
         // What the agent decides is about the conversation as it was when it was asked.
         $askedAt = Carbon::now();
+        $raw = null;
 
         try {
             $raw = new AgentChatKernel(
@@ -264,6 +267,8 @@ final class FollowUpLeadAction
                 // The prompt is the follow-up template, not the lead's words. Kept out of memory so a
                 // later turn cannot recall it as a request; the sent follow-up is stored on the lead.
                 privateUserTurn: true,
+                // Nobody reads this reply: a failed turn is a skip, never prose to parse as a decision.
+                fallbackOnFailure: false,
             )->execute();
             $result = AgentSendDecision::parse($raw);
         } catch (AgentReplySkippedException $e) {
@@ -291,7 +296,11 @@ final class FollowUpLeadAction
                 $e,
             ));
 
-            return $this->skip(FollowUpFailureReasonEnum::AGENT_CALL_FAILED->value . ': ' . $e->getMessage());
+            // The team reads the reason: an answer we could not use is shown, a provider's raw error is not.
+            return $this->skip(
+                FollowUpFailureReasonEnum::AGENT_CALL_FAILED->value . ': '
+                . ($raw === null ? self::AGENT_TURN_FAILED : $e->getMessage())
+            );
         }
 
         // A plan moves the stage on its own schedule, so for one an advance without a message is a decline.

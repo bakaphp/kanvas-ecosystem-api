@@ -42,7 +42,7 @@ class Handoff extends BaseModel
      * The same free text `Lead` keeps off the public ledger channels: this model's own created and
      * updated rows carry it too.
      */
-    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = ['summary', 'need_evaluation', 'close_reason'];
+    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = ['summary', 'need', 'need_evaluation', 'close_reason'];
 
     protected $table = 'handoffs';
     protected $guarded = [];
