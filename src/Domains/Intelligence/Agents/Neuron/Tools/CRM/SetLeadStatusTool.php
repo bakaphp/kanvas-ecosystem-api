@@ -149,9 +149,7 @@ class SetLeadStatusTool extends Tool
     private function availableStatuses(): Collection
     {
         return LeadStatus::query()
-            ->notDeleted()
-            ->fromPublicOrCurrentApp($this->app)
-            ->fromCompanyAndGlobal($this->company)
+            ->visibleTo($this->app, $this->company)
             ->orderBy('name')
             ->get();
     }

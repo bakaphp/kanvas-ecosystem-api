@@ -6,6 +6,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class LeadStatusTest extends TestCase
@@ -79,6 +80,59 @@ class LeadStatusTest extends TestCase
         $input['status_id'] = $global;
         $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree()
             ->assertJsonPath('data.updateLead.status.id', (string) $global);
+    }
+
+    #[TestWith([0])]
+    #[TestWith([null])]
+    public function testUnspecifiedLeadStatusDefaultsOnCreateAndIsPreservedOnUpdate(?int $statusId): void
+    {
+        [$own] = $this->statusIds();
+        $default = LeadStatus::getDefault(app(Apps::class), auth()->user()->getCurrentCompany());
+        $input = [
+            'title' => fake()->uuid(),
+            'branch_id' => auth()->user()->getCurrentBranch()->getId(),
+            'pipeline_stage_id' => 0,
+            'people' => ['firstname' => fake()->word(), 'lastname' => fake()->word(), 'contacts' => []],
+            'status_id' => $statusId,
+        ];
+        $create = 'mutation ($input: LeadInput!) {
+            createLead(input: $input) { id people { id } status { id } }
+        }';
+        $lead = $this->graphQL($create, compact('input'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.createLead.status.id', (string) $default->getId())->json('data.createLead');
+
+        $update = 'mutation ($id: ID!, $input: LeadUpdateInput!) {
+            updateLead(id: $id, input: $input) { status { id } }
+        }';
+        $id = $lead['id'];
+        $input = ['people_id' => $lead['people']['id'], 'status_id' => $own];
+        $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.updateLead.status.id', (string) $own);
+        $input['status_id'] = $statusId;
+        $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree();
+        $this->assertDatabaseHas('leads', ['id' => $id, 'leads_status_id' => $own], 'crm');
+    }
+
+    #[TestWith([0])]
+    #[TestWith([null])]
+    public function testUnspecifiedDealStatusDefaultsOnCreateAndIsPreservedOnUpdate(?int $statusId): void
+    {
+        [$own] = $this->statusIds();
+        $default = LeadStatus::getDefault(app(Apps::class), auth()->user()->getCurrentCompany());
+        $input = ['title' => fake()->uuid(), 'status_id' => $statusId];
+        $create = 'mutation ($input: DealInput!) { createDeal(input: $input) { id status { id } } }';
+        $id = $this->graphQL($create, compact('input'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.createDeal.status.id', (string) $default->getId())->json('data.createDeal.id');
+
+        $update = 'mutation ($id: ID!, $input: UpdateDealInput!) {
+            updateDeal(id: $id, input: $input) { status { id } }
+        }';
+        $input['status_id'] = $own;
+        $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree()
+            ->assertJsonPath('data.updateDeal.status.id', (string) $own);
+        $input['status_id'] = $statusId;
+        $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree();
+        $this->assertDatabaseHas('deals', ['id' => $id, 'status_id' => $own], 'crm');
     }
 
     #[Group('serial')]
