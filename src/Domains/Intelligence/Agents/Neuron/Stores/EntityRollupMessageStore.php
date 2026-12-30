@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Stores;
 
+use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
@@ -314,7 +315,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
     {
         return $this->reader !== null
             && $speaker->getId() !== $this->reader->getId()
-            && trim((string) $speaker->public_name) !== ''
+            && Str::trimToNull($speaker->public_name) !== null
             && $speaker->spokenName() !== $this->reader->spokenName();
     }
 

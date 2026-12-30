@@ -123,7 +123,10 @@ final class ContactHistoryServiceTest extends TestCase
 
         $lines = $service->toPromptLines($service->forLead($lead));
 
-        $this->assertStringContainsString('- Maya: [voice outbound 2026-12-30 14:00 UTC, conversation] Wants the demo.', $lines);
+        $this->assertStringContainsString(
+            '- Maya: [voice outbound 2026-12-30 14:00 UTC, conversation] Wants the demo.',
+            $lines
+        );
         $this->assertMatchesRegularExpression('/^- Omega: \[sms outbound, .+\] Asked for the files$/m', $lines);
         $this->assertMatchesRegularExpression('/^- \[voice inbound, .+\] Old call$/m', $lines);
         $this->assertStringNotContainsString('Foreign', $lines);

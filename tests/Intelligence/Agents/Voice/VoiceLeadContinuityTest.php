@@ -381,7 +381,12 @@ final class VoiceLeadContinuityTest extends TestCase
         )->execute();
         $people = People::find($result['people_id']);
         $this->attachTextMessage($people, 'When is the demo?', fromAgent: false);
-        $this->attachTextMessage($people, 'Tomorrow at 3.', fromAgent: true, agent: $sales);
+        $this->attachTextMessage(
+            $people,
+            'Tomorrow at 3.',
+            fromAgent: true,
+            agent: $sales
+        );
 
         $context = new BuildVoiceAgentLeadContextAction(agent: $manager, phone: $phone)->execute();
 

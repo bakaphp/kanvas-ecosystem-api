@@ -23,6 +23,15 @@ use Kanvas\Intelligence\Enums\ConfigurationEnum;
  *
  * One history per person, shared by every agent. Each entry names the agent that had the contact, so
  * an agent never takes another one's conversation for its own.
+ *
+ * @phpstan-type ContactEntry array{
+ *     channel: string,
+ *     direction: ?string,
+ *     summary: string,
+ *     at: string,
+ *     agent_id?: ?int,
+ *     agent?: string,
+ * }
  */
 class ContactHistoryService
 {
@@ -58,7 +67,7 @@ class ContactHistoryService
     /**
      * Newest first, across the lead and its person.
      *
-     * @return array<int, array{channel: string, direction: ?string, summary: string, at: string, agent_id?: ?int, agent?: string}>
+     * @return array<int, ContactEntry>
      */
     public function forLead(Lead $lead, int $limit = 5): array
     {
@@ -71,7 +80,7 @@ class ContactHistoryService
     }
 
     /**
-     * @return array<int, array{channel: string, direction: ?string, summary: string, at: string, agent_id?: ?int, agent?: string}>
+     * @return array<int, ContactEntry>
      */
     public function forPeople(People $people, int $limit = 5): array
     {
@@ -82,21 +91,18 @@ class ContactHistoryService
      * One line per contact for an LLM prompt. A summary that already carries its own
      * "[voice outbound ...]" header (the voice runtime adds one) is used as-is.
      *
-     * @param array<int, array{channel: string, direction: ?string, summary: string, at: string, agent_id?: ?int, agent?: string}> $entries
+     * @param array<int, ContactEntry> $entries
      */
     public function toPromptLines(array $entries): string
     {
-        return implode("\n", array_map(
-            fn (array $entry): string => '- ' . (isset($entry['agent']) ? $entry['agent'] . ': ' : '')
-                . (str_starts_with($entry['summary'], '[') ? $entry['summary'] : sprintf(
-                    '[%s %s, %s] %s',
-                    $entry['channel'],
-                    $entry['direction'] ?? '',
-                    $entry['at'],
-                    $entry['summary']
-                )),
-            $entries
-        ));
+        return implode("\n", array_map(function (array $entry): string {
+            $speaker = isset($entry['agent']) ? "{$entry['agent']}: " : '';
+            $header = str_starts_with($entry['summary'], '[')
+                ? ''
+                : sprintf('[%s %s, %s] ', $entry['channel'], $entry['direction'] ?? '', $entry['at']);
+
+            return "- {$speaker}{$header}{$entry['summary']}";
+        }, $entries));
     }
 
     /**
