@@ -130,6 +130,7 @@ class CaptureVoiceCallerAction
                 channel: 'voice',
                 direction: $this->direction,
                 summary: $this->buildContextInfo(),
+                agentId: $this->agent->getId(),
             );
         }
 

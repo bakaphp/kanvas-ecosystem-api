@@ -89,6 +89,21 @@ final class ContactHistoryServiceTest extends TestCase
         );
     }
 
+    public function testAgentIdsKeepOnlyThoseAgentsEntries(): void
+    {
+        $lead = $this->createLead();
+        $service = new ContactHistoryService();
+        $service->record(entity: $lead, channel: 'voice', direction: 'outbound', summary: 'Sales call', agentId: 10);
+        $service->record(entity: $lead, channel: 'voice', direction: 'outbound', summary: 'PM call', agentId: 20);
+        $service->record(entity: $lead, channel: 'voice', direction: 'inbound', summary: 'Old call');
+
+        $this->assertSame(['Sales call'], array_column($service->forLead($lead, agentIds: [10]), 'summary'));
+        $this->assertSame(['PM call', 'Sales call'], array_column($service->forLead($lead, agentIds: [10, 20]), 'summary'));
+        $this->assertSame([], $service->forLead($lead, agentIds: [30]));
+        $this->assertCount(3, $service->forLead($lead));
+        $this->assertSame(20, $service->forLead($lead, agentIds: [20])[0]['agent_id']);
+    }
+
     public function testLegacyStringContextInfoIsReadAsArray(): void
     {
         $lead = $this->createLead();

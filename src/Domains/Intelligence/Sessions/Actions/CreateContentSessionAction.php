@@ -18,6 +18,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Intelligence\Agents\Services\AgentThreadService;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session as DataTransferObjectSession;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -134,7 +135,14 @@ class CreateContentSessionAction
                 'company_timezone' => $lead->company->timezone,
                 'kanvas_flow_state' => $lead->get('kanvas_flow_state'),
                 'additional_context_information' => $lead->getAiContextInfo(),
-                'contact_history' => new ContactHistoryService()->forLead($lead),
+                // This agent's thread only (and the agents it shares threads with): another agent's
+                // calls are a different conversation.
+                'contact_history' => new ContactHistoryService()->forLead(
+                    $lead,
+                    agentIds: $this->session->agent !== null
+                        ? AgentThreadService::readableAgentIds($this->session->agent)
+                        : null,
+                ),
                 'impersonate_email' => $lead->company->get('impersonate_email'),
                 'last_message_time' => $lastMessageTime,
                 'last_message' => $lastMessage,
