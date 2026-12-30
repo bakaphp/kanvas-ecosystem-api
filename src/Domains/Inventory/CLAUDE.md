@@ -451,6 +451,8 @@ company setting `products_owner_only_writes` (`Products/Enums/ConfigurationEnum:
   product could otherwise rewrite another owner's variant.
 - **An admin upsert keeps the owner.** `ProductsObserver::updating()` reverts any `users_id` change,
   so an admin reusing a product by slug edits it without taking it over.
+  `CreateVariantsAction` and `UpdateVariantsAction` keep an existing variant's `users_id` the same way.
+  They do it in the action, not an observer, so a repair command can still set the owner.
 - **Turn it on with `$company->set(...)`** (tinker or the settings UI), never an `INSERT`:
   company settings are read through Redis, which would keep serving the old value.
 

@@ -157,6 +157,58 @@ final class OwnerOnlyProductWritesTest extends TestCase
         $this->assertSame($this->owner->getId(), (int) $original->refresh()->users_id);
     }
 
+    public function testAnAdminImportingAnExistingVariantKeepsItsOwner(): void
+    {
+        $product = $this->createProduct($this->owner, 'Kia Picanto ' . uniqid(), 'TAG-OWNER');
+        $variant = $product->variants()->first();
+
+        VariantService::createVariantsFromArray(
+            $product,
+            [['name' => 'Renamed by the admin', 'sku' => $variant->sku]],
+            auth()->user(),
+        );
+
+        $variant->refresh();
+        $this->assertSame('Renamed by the admin', $variant->name);
+        $this->assertSame($this->owner->getId(), (int) $variant->users_id);
+    }
+
+    public function testCreatingAVariantThatAlreadyExistsKeepsItsOwner(): void
+    {
+        $product = $this->createProduct($this->owner, 'Kia Picanto ' . uniqid(), 'TAG-OWNER');
+        $variant = $product->variants()->first();
+
+        $saved = new CreateVariantsAction(
+            VariantsDto::from([
+                'product' => $product,
+                'products_id' => $product->getId(),
+                'name' => 'Renamed by the admin',
+                'sku' => $variant->sku,
+            ]),
+            auth()->user(),
+        )->execute();
+
+        $this->assertSame($variant->getId(), $saved->getId());
+        $this->assertSame($this->owner->getId(), (int) $saved->refresh()->users_id);
+    }
+
+    public function testANewVariantBelongsToWhoCreatesIt(): void
+    {
+        $product = $this->createProduct($this->owner, 'Kia Picanto ' . uniqid(), 'TAG-OWNER');
+
+        $variant = new CreateVariantsAction(
+            VariantsDto::from([
+                'product' => $product,
+                'products_id' => $product->getId(),
+                'name' => 'Added by the admin',
+                'sku' => 'ADMIN-' . uniqid(),
+            ]),
+            auth()->user(),
+        )->execute();
+
+        $this->assertSame(auth()->user()->getId(), (int) $variant->users_id);
+    }
+
     public function testWithoutTheFlagAnyCompanyUserCanWrite(): void
     {
         $product = $this->createProduct($this->owner, 'Kia Picanto ' . uniqid(), 'TAG-OWNER');
