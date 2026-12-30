@@ -64,6 +64,8 @@ class ProcessVideoRequestAction
             return;
         }
 
+        // A save that failed halfway can be in the database without the model knowing it, and then it saves nothing.
+        $this->entity->syncOriginalAttribute('message');
         $this->entity->message = Arr::except($this->entity->message, ['video_request_id', 'video_processing_status']);
         $this->entity->save();
     }
@@ -172,6 +174,9 @@ class ProcessVideoRequestAction
                 VideoProcessingService::CHECKED_FILES => $checkedFiles,
             ];
         } catch (Exception $e) {
+            // The post must not keep a request that is refunded and that nobody checks.
+            rescue(fn () => $this->forgetRequest());
+
             return [
                 'result' => false,
                 'message_id' => $this->entity->getId(),

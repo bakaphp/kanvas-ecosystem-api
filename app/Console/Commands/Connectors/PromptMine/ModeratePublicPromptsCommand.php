@@ -24,8 +24,10 @@ class ModeratePublicPromptsCommand extends Command
 {
     use KanvasJobsTrait;
 
-    private const string MEDIA_URL_PATTERN = '/^https?:\/\/\S+\.(png|jpe?g|webp|gif|mp4|mov|webm)(\?\S*)?$/i';
-    private const string VIDEO_URL_PATTERN = '/\.(mp4|mov|webm)(\?\S*)?$/i';
+    private const string IMAGE_EXTENSIONS = 'png|jpe?g|webp|gif|heic|heif|avif|tiff?|svg';
+    private const string VIDEO_EXTENSIONS = 'mp4|mov|webm|avi|m4v|wmv|mkv|flv|3gp|mpe?g';
+    private const string MEDIA_URL_PATTERN = '/^https?:\/\/\S+\.(' . self::IMAGE_EXTENSIONS . '|' . self::VIDEO_EXTENSIONS . ')(\?\S*)?$/i';
+    private const string VIDEO_URL_PATTERN = '/\.(' . self::VIDEO_EXTENSIONS . ')(\?\S*)?$/i';
 
     protected $signature = 'kanvas:prompt-moderate-public-content
         {app_id}
@@ -152,7 +154,8 @@ class ModeratePublicPromptsCommand extends Command
         foreach ($post as $message) {
             $data = $this->messageData($message);
             $texts = [...$texts, ...$this->collectTexts($data)];
-            $attachedUrls = $message->getFiles()->pluck('url')->all();
+            // A file can keep the name its owner gave it, with spaces.
+            $attachedUrls = str_replace(' ', '%20', $message->getFiles()->pluck('url')->all());
             $mediaUrls = [...$mediaUrls, ...$this->collectMediaUrls([$data, $attachedUrls])];
         }
 

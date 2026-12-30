@@ -56,6 +56,7 @@ class VideoProcessingService
 
     private ?VideoReview $review = null;
     private bool $hasTriedToPublish = false;
+    private bool $isPublicationUnknown = false;
 
     /**
      * @var array<string, true>
@@ -83,8 +84,7 @@ class VideoProcessingService
         $status = $this->entity->message['video_processing_status'] ?? null;
         $marker = $this->entity->get($key);
 
-        // Nothing is published for a post that its owner deleted while the video was made.
-        if ($status === 'COMPLETED' || $this->entity->isDeleted()) {
+        if ($status === 'COMPLETED') {
             return;
         }
 
@@ -98,6 +98,8 @@ class VideoProcessingService
             if (is_array($marker)) {
                 if ($status !== $marker['status']) {
                     $this->carryOut($marker, $params);
+                } elseif (! ($marker['is_owner_told'] ?? false)) {
+                    $this->tellOwner($marker, $params);
                 }
 
                 return;
@@ -119,12 +121,13 @@ class VideoProcessingService
             $result = $this->pollForVideoResult($requestId, $videoModel);
 
             if ($result['status'] === 'COMPLETED' && isset($result['video_url'])) {
-                if (! $this->claim($key)) {
+                // Nothing is published for a post that its owner deleted while the video was made.
+                if ($this->entity->isDeleted() || ! $this->claim($key)) {
                     return;
                 }
 
                 // Process the completed video
-                $this->processCompletedVideo($result['video_url'], $requestId, $params, $videoModel);
+                $this->processCompletedVideo($result['video_url'], $requestId, $params);
             } elseif ($result['status'] === 'FAILED') {
                 $error = $result['error'] ?? 'Video processing failed';
                 $this->withholdVideo(
@@ -150,6 +153,11 @@ class VideoProcessingService
                 notice: 'We could not finish your video, please try again.',
                 params: $params,
             );
+        }
+
+        // Not in the try: when this fails too, the queue has to run the job again, and not refund a video that is out.
+        if ($this->isPublicationUnknown) {
+            $this->scheduleCheckAfterClaim(now()->timestamp, $videoModel, $params);
         }
     }
 
@@ -202,7 +210,7 @@ class VideoProcessingService
     /**
      * The run that claimed the video can end without finishing it, so somebody has to look again.
      */
-    private function scheduleCheckAfterClaim(int $claimedAt, string $videoModel, array $params): void
+    protected function scheduleCheckAfterClaim(int $claimedAt, string $videoModel, array $params): void
     {
         $entity = $this->entity;
         $app = $this->app;
@@ -331,12 +339,8 @@ class VideoProcessingService
         return $message ?? 'Video processing failed on external service';
     }
 
-    protected function processCompletedVideo(
-        string $videoUrl,
-        string $requestId,
-        array $params,
-        string $videoModel = ''
-    ): void {
+    protected function processCompletedVideo(string $videoUrl, string $requestId, array $params): void
+    {
         $tempFile = null;
 
         try {
@@ -355,11 +359,8 @@ class VideoProcessingService
             $this->finalizeProcessing($fileSystemRecord, $videoUrl, $params, $requestId);
         } catch (Throwable $e) {
             report($e);
-            $isPublished = $this->isPublished();
 
-            if ($isPublished === null) {
-                $this->scheduleCheckAfterClaim(now()->timestamp, $videoModel, $params);
-            } elseif (! $isPublished) {
+            if (! $this->isPublished()) {
                 $this->withholdAfterError(
                     reason: 'The video could not be published',
                     notice: 'We could not publish your video, please try again.',
@@ -382,16 +383,16 @@ class VideoProcessingService
 
     /**
      * Read from the database: a step after publishing can fail, and that video is already out and paid for.
-     * Null when that cannot be read either: a video that may be out is not refunded until it can.
+     * When that cannot be read either, a video that may be out counts as published until it can.
      */
-    private function isPublished(): ?bool
+    private function isPublished(): bool
     {
         try {
             return ($this->entity->fresh()?->message['video_processing_status'] ?? null) === 'COMPLETED';
         } catch (Throwable $e) {
             report($e);
 
-            return $this->hasTriedToPublish ? null : false;
+            return $this->isPublicationUnknown = $this->hasTriedToPublish;
         }
     }
 
@@ -532,7 +533,7 @@ class VideoProcessingService
      */
     private function carryOut(array $decision, array $params): void
     {
-        ['status' => $status, 'reason' => $reason, 'notice' => $notice] = $decision;
+        ['status' => $status, 'reason' => $reason] = $decision;
         $isBlocked = $status === 'BLOCKED';
         $fields = $isBlocked
             ? ['nsfw_flag' => true, 'nsfw_reason' => $reason]
@@ -559,9 +560,17 @@ class VideoProcessingService
 
         // Last, because its status tells a later run that the decision was carried out.
         $this->entity->save();
+        $this->tellOwner($decision, $params);
+    }
 
+    /**
+     * @param array{status: string, reason: string, notice: string} $decision
+     */
+    private function tellOwner(array $decision, array $params): void
+    {
         try {
-            $this->failedNotification(['error' => $notice], $params);
+            $this->failedNotification(['error' => $decision['notice']], $params);
+            $this->entity->set($this->decisionKey($params), [...$decision, 'is_owner_told' => true]);
         } catch (Throwable $e) {
             report($e);
         }

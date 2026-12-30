@@ -590,7 +590,12 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
         new DetachUncheckedFilesAction($entity, $this->checkedFileIds)->execute();
 
         // Both or neither: the nugget is a public copy of an image that a failed save refunds.
-        $createNuggetMessage = $entity->getConnection()->transaction(function () use ($entity, $title, $cdnImageUrl): Message {
+        $connection = $entity->getConnection();
+        $createNuggetMessage = $connection->transaction(function () use ($connection, $entity, $title, $cdnImageUrl): Message {
+            // The first thing to run after the commit, because a job that cannot be queued then fails the transaction.
+            $connection->afterCommit(function (): void {
+                $this->isPublished = true;
+            });
             $entity->is_public = 1;
             $entity->save();
 
@@ -604,7 +609,6 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                 messageTypeVerb: 'chat-response',
             )->execute();
         });
-        $this->isPublished = true;
 
         $endViaList = $params['via'] ?? ['database'];
 

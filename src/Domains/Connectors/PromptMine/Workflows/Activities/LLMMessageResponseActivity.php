@@ -8,8 +8,6 @@ use Baka\Contracts\AppInterface;
 use Closure;
 use Exception;
 use GuzzleHttp\Exception\BadResponseException;
-use GuzzleHttp\Exception\ClientException;
-use GuzzleHttp\Exception\ServerException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use Kanvas\Companies\Models\Companies;
@@ -136,7 +134,7 @@ class LLMMessageResponseActivity extends KanvasActivity
                 }
 
                 $isBlockedBeforeGeneration = $isBlockedBeforeGeneration || ($result['blocked_before_generation'] ?? false);
-                $error = false;
+                $error = $result['error'] ?? false;
                 $errorReason = null;
                 // A submitted video has no URL yet; VideoProcessingService fills it in when the job finishes.
                 $isVideoProcessing = $result['is_processing'] ?? false;
@@ -188,20 +186,28 @@ class LLMMessageResponseActivity extends KanvasActivity
                 ]);
                 $messageType = (new CreateMessageTypeAction($messageTypeDto))->execute();
 
-                $createMessage = (new CreateMessageAction(
-                    MessageInput::fromArray(
-                        $messageInput,
-                        $message->user,
-                        $messageType,
-                        $message->company,
-                        $app
-                    ),
-                ))->execute();
+                $connection = $message->getConnection();
+                $createMessage = $connection->transaction(function () use (
+                    $connection,
+                    $messageInput,
+                    $message,
+                    $messageType,
+                    $app,
+                    $isNotSafeForWork,
+                    $error
+                ): Message {
+                    // Once the chat has its image, nothing that fails later gives the credit back. In a transaction of
+                    // its own, because these callbacks run in the order in which their transactions end.
+                    if (! $isNotSafeForWork && ! $error) {
+                        $connection->transaction(fn () => $connection->afterCommit(function (): void {
+                            $this->imageCharge = null;
+                        }));
+                    }
 
-                // The chat has its image now, so an error from here on does not give the credit back.
-                if (! $isNotSafeForWork && ! $error) {
-                    $this->imageCharge = null;
-                }
+                    return new CreateMessageAction(
+                        MessageInput::fromArray($messageInput, $message->user, $messageType, $message->company, $app)
+                    )->execute();
+                });
 
                 if ($promptChannel && empty($promptChannel->title) && isset($message->message['title']) && ! empty($message->message['title'])) {
                     $channelName = $this->cleanChannelTitle($message->message['title']);
@@ -222,7 +228,7 @@ class LLMMessageResponseActivity extends KanvasActivity
                 UpdateUserProfileEvent::dispatch($createMessage->user);
 
                 // Text is free and the video services settle their own charge, so only an image can be owed a credit.
-                if ($hasError && $totalMessagesInChannel <= 1) {
+                if ($hasError && (! $isNotSafeForWork || $totalMessagesInChannel <= 1)) {
                     $this->imageCharge?->refundDeducted();
                 }
 
@@ -255,6 +261,17 @@ class LLMMessageResponseActivity extends KanvasActivity
                 throw $e;
             }
         };
+    }
+
+    private function providerError(Throwable $e): string
+    {
+        if ($e instanceof BadResponseException) {
+            return $e->getResponse()->getBody()->getContents();
+        }
+
+        report($e);
+
+        return 'The provider could not be reached';
     }
 
     protected function promptClient(Message $message): PromptClient
@@ -331,8 +348,8 @@ class LLMMessageResponseActivity extends KanvasActivity
             // Extract response text and update chat history
             $responseText = $promptClient->extractChatResponseText($apiResponse);
             $fullConversation = $promptClient->getFullConversation($messages, $apiResponse);
-        } catch (ClientException | ServerException $e) {
-            $errorBody = $e->getResponse()->getBody()->getContents();
+        } catch (Throwable $e) {
+            $errorBody = $this->providerError($e);
             $isNotSafeForWork = Str::contains($errorBody, ['NSFW', 'blocked']);
 
             $endViaList = ['push', 'mail'];
@@ -360,7 +377,7 @@ class LLMMessageResponseActivity extends KanvasActivity
                 'response' => $isNotSafeForWork ? 'Your prompt was flagged as not safe for work and could not be processed.' : 'We could not process your prompt at this time, please try again.',
                 'chat_history' => [],
                 'message' => Str::isJson($errorBody) ? json_decode($errorBody, true) : $errorBody,
-                'nsfw_flag' => true,
+                'nsfw_flag' => $isNotSafeForWork,
                 'error' => ! $isNotSafeForWork,
             ];
         }
@@ -421,9 +438,11 @@ class LLMMessageResponseActivity extends KanvasActivity
                 'image_url' => $isNotSafeForWork ? $message->app->get('NSFW_IMAGE_URL') : (string) $message->app->get('PLACE_HOLDER_IMAGE_URL') . '?text=' . $placeHolderText,
                 'chat_history' => [],
                 'flag' => true,
-                'message' => $moderationUnavailable
-                    ? $imageFilterResult['message']
-                    : 'You have reached your daily image generation limit.',
+                'message' => match (true) {
+                    $moderationUnavailable => $imageFilterResult['message'],
+                    $isNotSafeForWork => 'Image flagged as NSFW by content moderation',
+                    default => 'The image could not be generated',
+                },
                 'nsfw_flag' => $isNotSafeForWork,
                 'error' => ! $isNotSafeForWork,
                 'blocked_before_generation' => $imageFilterResult['blocked_before_generation'] ?? false,
@@ -518,7 +537,9 @@ class LLMMessageResponseActivity extends KanvasActivity
 
     private function moderateTextResponse(array $result, GeneratedContentModerationService $moderation): array
     {
-        if (($result['nsfw_flag'] ?? false) || ! $moderation->checkText($result['response'])->isBlocked()) {
+        $isFinal = ($result['nsfw_flag'] ?? false) || ($result['error'] ?? false);
+
+        if ($isFinal || ! $moderation->checkText($result['response'])->isBlocked()) {
             return $result;
         }
 
@@ -553,7 +574,7 @@ class LLMMessageResponseActivity extends KanvasActivity
         GeneratedContentModerationService $moderation,
         Message $message
     ): array {
-        if (($result['nsfw_flag'] ?? false) || empty($result['response'])) {
+        if (($result['nsfw_flag'] ?? false) || ($result['error'] ?? false) || empty($result['response'])) {
             return $result;
         }
 
@@ -662,15 +683,12 @@ class LLMMessageResponseActivity extends KanvasActivity
         $hasNsfwFlag = $message->message['nsfw_flag'] ?? false;
         $hasNsfwReason = isset($message->message['nsfw_reason']) && $message->message['nsfw_reason'] !== null;
 
-        // Valid if NOT flagged as NSFW/error
-        return ! ($hasNsfwFlag && $hasNsfwReason);
+        // The image of a reply with an error is only a placeholder.
+        return ! ($hasNsfwFlag && $hasNsfwReason) && ! ($message->message['error'] ?? false);
     }
 
     private function generateImageResponse(Message $message): array
     {
-        $this->imageCharge = new MessageOrderFulfillmentAction($message);
-        $this->imageCharge->execute('image');
-
         $promptClient = $this->promptClient($message);
         $prompt = $message->message['prompt'] ?? null;
         $params = [];
@@ -702,7 +720,9 @@ class LLMMessageResponseActivity extends KanvasActivity
                 } else {
                     $previousChatResponseMessage = $previousChatResponse->message['prompt'] ?? null;
                     $previousChatMessageChildren = $previousChatResponse->children()?->first();
-                    $params['previousImageUrl'] = $previousChatMessageChildren instanceof Message ? $previousChatMessageChildren->message['image'] ?? null : null;
+                    $params['previousImageUrl'] = $this->isValidImageResponse($previousChatMessageChildren)
+                        ? $previousChatMessageChildren->message['image'] ?? null
+                        : null;
                 }
 
                 $params['previousPrompts'] = $previousChatResponseMessage ? [$previousChatResponseMessage] : [];
@@ -714,6 +734,10 @@ class LLMMessageResponseActivity extends KanvasActivity
         if ($imageLimitValidation !== null) {
             return $imageLimitValidation;
         }
+
+        // After the limit, which lets a user who still has a credit through.
+        $this->imageCharge = new MessageOrderFulfillmentAction($message);
+        $this->imageCharge->execute('image');
 
         try {
             // MK-3947: If we do not have a valid previous image URL, do NOT call continueImageChat.
@@ -740,13 +764,7 @@ class LLMMessageResponseActivity extends KanvasActivity
                 //params: $params
             );
         } catch (Throwable $e) {
-            if ($e instanceof BadResponseException) {
-                $errorBody = $e->getResponse()->getBody()->getContents();
-            } else {
-                report($e);
-                $errorBody = 'The image could not be generated';
-            }
-
+            $errorBody = $this->providerError($e);
             $isNotSafeForWork = Str::contains($errorBody, ['NSFW', 'blocked']);
 
             $endViaList = ['push', 'mail'];
@@ -781,7 +799,8 @@ class LLMMessageResponseActivity extends KanvasActivity
                 'response' => $isNotSafeForWork ? $message->app->get('NSFW_IMAGE_URL') : (string) $message->app->get('PLACE_HOLDER_IMAGE_URL') . '?text=' . $placeHolderText,
                 'chat_history' => $chatHistory,
                 'message' => Str::isJson($errorBody) ? json_decode($errorBody, true) : $errorBody,
-                'nsfw_flag' => true,
+                'nsfw_flag' => $isNotSafeForWork,
+                'error' => ! $isNotSafeForWork,
             ];
         }
 
@@ -865,7 +884,8 @@ class LLMMessageResponseActivity extends KanvasActivity
                 'limit' => $message->app->get('message-post-limit') ?? 0,
                 'flag' => true,
                 'message' => 'You have reached your daily image generation limit.',
-                'nsfw_flag' => true,
+                'nsfw_flag' => false,
+                'error' => true,
             ];
         }
 

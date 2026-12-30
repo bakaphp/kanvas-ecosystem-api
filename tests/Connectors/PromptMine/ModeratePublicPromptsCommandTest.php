@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\PromptMine;
 
+use Baka\Http\SafeUrlFetcher;
 use Baka\Search\Jobs\TenantAwareMakeSearchable;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\TestCase;
@@ -112,15 +114,36 @@ final class ModeratePublicPromptsCommandTest extends TestCase
         $this->assertSame(0, (int) $root->fresh()->is_public);
     }
 
-    public function testAnExplicitAttachedPictureIsCaught(): void
+    #[TestWith(['.png'])]
+    #[TestWith([' of my cat.jpg'])]
+    public function testAnExplicitAttachedPictureIsCaught(string $restOfItsName): void
     {
         $this->fakeModeration();
         $root = $this->createPromptMessage(['prompt' => 'a harmless prompt']);
-        $root->addFileFromUrl('https://cdn.example.com/' . self::EXPLICIT_TEXT . '.png', 'image');
+        $root->addFileFromUrl('https://cdn.example.com/' . self::EXPLICIT_TEXT . $restOfItsName, 'image');
 
         $this->runCommand($root, apply: true);
 
         $this->assertSame(0, (int) $root->fresh()->is_public);
+    }
+
+    #[TestWith(['m4v'])]
+    #[TestWith(['avi'])]
+    public function testAnAttachedVideoIsCheckedAsAVideo(string $extension): void
+    {
+        $this->fakeModeration();
+        $fetched = [];
+        SafeUrlFetcher::fake(function (string $url) use (&$fetched): string {
+            $fetched[] = $url;
+
+            return 'not a video';
+        });
+        $root = $this->createPromptMessage(['prompt' => 'a harmless prompt']);
+        $root->addFileFromUrl("https://cdn.example.com/clip.{$extension}", 'video');
+
+        $this->runCommand($root);
+
+        $this->assertSame(["https://cdn.example.com/clip.{$extension}"], $fetched);
     }
 
     public function testAnExplicitReplyDeepInTheThreadTakesTheWholePostDown(): void

@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Agents\VideoReviewAgent;
 use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
@@ -660,19 +661,48 @@ final class VideoProcessingModerationTest extends TestCase
         Notification::assertSentToTimes($prompt->user, VideoProcessingPushNotification::class, 1);
     }
 
-    public function testAVideoIsNotPublishedForAPostItsOwnerDeleted(): void
+    public function testAnOwnerWhoCouldNotBeToldIsToldByALaterRun(): void
     {
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+        $this->fakeProvider(['status' => 'FAILED', 'error' => 'The provider is full']);
+        $notifications = new class () extends NotificationFake {
+            public bool $isDown = true;
+
+            public function send($notifiables, $notification): void
+            {
+                $this->isDown ? throw new RuntimeException('The queue is down') : parent::send($notifiables, $notification);
+            }
+        };
+        Notification::swap($notifications);
+
+        $this->checkStatus($prompt);
+        $notifications->isDown = false;
+        $this->checkStatus($prompt->fresh());
+        $this->checkStatus($prompt->fresh());
+
+        Notification::assertSentToTimes($prompt->user, VideoProcessingPushNotification::class, 1);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
+    }
+
+    #[TestWith([true, 1])]
+    #[TestWith([false, 2])]
+    public function testTheVideoOfADeletedPostIsNotPublishedAndIsRefundedOnlyWhenItFailed(
+        bool $isFinished,
+        int $creditsLeft
+    ): void {
         $prompt = $this->approvedVideoPrompt();
-        $this->fakeProvider(...$this->finishedVideo());
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        $this->fakeProvider(...($isFinished ? $this->finishedVideo() : [['status' => 'FAILED', 'error' => 'Full']]));
         $prompt->softDelete();
         $replies = $prompt->children()->count();
 
         $this->checkStatus($prompt);
 
         VideoReviewAgent::assertNeverPrompted();
-        Http::assertNothingSent();
         $this->assertSame($replies, $prompt->children()->count());
         $this->assertSame(0, (int) $prompt->is_public);
+        $this->assertSame(['video' => ['fal-ai/veo3' => $creditsLeft]], auth()->user()->fresh()->get('order_credits'));
     }
 
     public function testAProviderThatIsDownDoesNotDiscardTheVideo(): void
@@ -790,9 +820,12 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertSame($messagesBefore, $this->totalMessages(), 'A message that was rolled back is not counted');
     }
 
-    public function testAPublishedVideoIsNotRefundedWhenItsStateCannotBeRead(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAPublishedVideoIsNotRefundedWhenItsStateCannotBeRead(bool $isQueueDown): void
     {
         $prompt = $this->approvedVideoPrompt();
+        $this->fakeProvider(...$this->finishedVideo());
         auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
         $connection = $prompt->getConnection();
         $level = $connection->transactionLevel();
@@ -806,13 +839,26 @@ final class VideoProcessingModerationTest extends TestCase
             }
         });
         MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->update(['verb' => 'prompt-renamed']);
-        Queue::fake();
+        $service = new class ($prompt, app(Apps::class), ['is_queue_down' => $isQueueDown]) extends VideoProcessingService {
+            public int $checksLeft = 0;
 
-        $this->completeVideo($prompt, chargedModels: ['fal-ai/veo3']);
+            protected function scheduleCheckAfterClaim(int $claimedAt, string $videoModel, array $params): void
+            {
+                $this->config['is_queue_down'] ? throw new RuntimeException('The queue is down') : $this->checksLeft++;
+            }
+        };
+        $failure = null;
+
+        try {
+            $service->checkVideoProcessingStatus('request-1', 'veo3', $this->chargedParams());
+        } catch (RuntimeException $e) {
+            $failure = $e->getMessage();
+        }
 
         $this->assertTrue($isDown);
-        // Nobody knows yet whether it is out, so somebody has to look again.
-        Queue::assertPushed(CallQueuedClosure::class, 1);
+        // Nobody knows yet whether it is out, so another job has to look again, or the queue repeats this one.
+        $this->assertSame($isQueueDown ? 0 : 1, $service->checksLeft);
+        $this->assertSame($isQueueDown ? 'The queue is down' : null, $failure);
         $isDown = false;
         $prompt = $prompt->fresh();
         $this->assertSame('COMPLETED', $prompt->message['video_processing_status']);

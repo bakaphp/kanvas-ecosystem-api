@@ -247,13 +247,22 @@ final class PromptImageFilterActivityModerationTest extends TestCase
         $this->assertSame(0, (int) $prompt->fresh()->is_public);
     }
 
-    public function testAnImageIsNotRefundedWhenAStepAfterItsPublicationFails(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAnImageIsNotRefundedWhenAStepAfterItsPublicationFails(bool $isRightAfterTheCommit): void
     {
         $this->fakeFinishedImage();
         $this->ensureMessageTypes();
         $this->setCredits(['image' => ['gpt-image-1' => 2]]);
         $prompt = $this->filterPrompt();
-        MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->update(['verb' => 'prompt-renamed']);
+
+        if ($isRightAfterTheCommit) {
+            Message::created(function (Message $nugget): void {
+                $nugget->getConnection()->afterCommit(fn () => throw new RuntimeException('The queue is down'));
+            });
+        } else {
+            MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->update(['verb' => 'prompt-renamed']);
+        }
 
         $this->runWithInputImage($prompt, self::TEMPLATES);
 

@@ -47,6 +47,9 @@ Rules that must keep holding:
   never be published, and one whose save failed still ends.
 - **One request and one charge per message.** Ask `ProcessVideoRequestAction::submittedRequest()` before charging.
   When the check of the video cannot be queued, `forgetRequest()` lets the next run send and charge it again.
+- **A post that its owner deleted gets nothing published.** A finished video keeps its charge, a failed one is refunded.
+- **A failure is an error, not explicit content.** `nsfw_flag` is only for content that was refused, because the app
+  shows it as explicit. Everything else that fails sets `error`, stays private, and gives an image credit back.
 - **A rejection is final.** Whatever breaks after the review, a blocked video stays `BLOCKED` and paid for.
 - **Publish all or nothing.** The nugget is a second public copy of the video, so it is created in the same
   transaction as the prompt it belongs to. An image follows the same rule, and once it is out, or its reply is in
@@ -61,7 +64,8 @@ Rules that must keep holding:
   `PromptVideoFilterActivity` are separate workflow activities, and a blocked prompt stops before the charge. Each
   one makes the message private first, so an error on the way cannot leave an unchecked prompt public.
 - **Every ending goes through `VideoProcessingService::withholdVideo()` or publishing.** A video sent from the
-  composer has no chat reply, so the push notification is the only way its owner learns that it failed.
+  composer has no chat reply, so the push notification is the only way its owner learns that it failed. The decision
+  says whether it was sent (`is_owner_told`), and a later run sends the one that is missing.
 - **A provider that refuses a video still says `COMPLETED`.** The refusal is only in the answer to the `result`
   call, as a 4xx. A video still rendering, or a provider that is down, is checked again every 2 minutes for
   about 35 minutes in total.
