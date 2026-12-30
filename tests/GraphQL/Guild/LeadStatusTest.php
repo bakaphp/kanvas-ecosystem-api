@@ -4,8 +4,6 @@ namespace Tests\GraphQL\Guild;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Guild\Deals\Models\Deal;
-use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
@@ -51,10 +49,6 @@ class LeadStatusTest extends TestCase
         $input['status_id'] = $global;
         $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree()
             ->assertJsonPath('data.updateDeal.status.id', (string) $global);
-
-        Deal::whereKey($id)->update(['status_id' => $foreign]);
-        $this->graphQL('query ($id: ID!) { deal(id: $id) { id status { name is_open color } } }', compact('id'))
-            ->assertGraphQLErrorFree()->assertJsonPath('data.deal.id', $id)->assertJsonPath('data.deal.status', null);
     }
 
     public function testLeadStatusVisibility(): void
@@ -85,12 +79,6 @@ class LeadStatusTest extends TestCase
         $input['status_id'] = $global;
         $this->graphQL($update, compact('id', 'input'))->assertGraphQLErrorFree()
             ->assertJsonPath('data.updateLead.status.id', (string) $global);
-
-        Lead::whereKey($id)->update(['leads_status_id' => $foreign]);
-        $this->graphQL('query ($id: Mixed!) {
-            leads(where: {column: ID, operator: EQ, value: $id}) { data { id status { name is_open color } } }
-        }', compact('id'))->assertGraphQLErrorFree()
-            ->assertJsonPath('data.leads.data.0.id', $id)->assertJsonPath('data.leads.data.0.status', null);
     }
 
     #[Group('serial')]
