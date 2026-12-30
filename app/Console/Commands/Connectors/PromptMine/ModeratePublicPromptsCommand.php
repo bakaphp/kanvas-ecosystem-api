@@ -177,13 +177,17 @@ class ModeratePublicPromptsCommand extends Command
     }
 
     /**
-     * All or nothing: a reply left public still shows what was flagged.
+     * All or nothing: a reply left public still shows what was flagged. The check takes a while, so each message is
+     * read again under a lock, to keep what its author saved in the meantime.
      *
      * @param Collection<int, Message> $post
      */
     private function takeDown(Collection $post): void
     {
-        $post->first()->getConnection()->transaction(fn () => $post->each($this->makePrivate(...)));
+        $post->first()->getConnection()->transaction(function () use ($post): void {
+            Message::withTrashed()->whereKey($post->modelKeys())->lockForUpdate()->pluck('id');
+            $post->each(fn (Message $message) => $this->makePrivate($message->refresh()));
+        });
     }
 
     /**

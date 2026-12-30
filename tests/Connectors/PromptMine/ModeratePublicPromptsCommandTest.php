@@ -305,6 +305,25 @@ final class ModeratePublicPromptsCommandTest extends TestCase
         $this->assertSame(1, $this->searchJobsFor($root));
     }
 
+    public function testAnEditMadeDuringTheCheckIsKept(): void
+    {
+        $root = $this->createPromptMessage(['prompt' => self::EXPLICIT_TEXT, 'title' => 'The old title']);
+        Http::fake([self::MODERATION_ENDPOINT => function () use ($root) {
+            Message::findOrFail($root->getId())
+                ->update(['message' => ['prompt' => self::EXPLICIT_TEXT, 'title' => 'The new title']]);
+
+            return Http::response(['results' => [$this->moderationResult(sexual: true)]]);
+        }]);
+
+        $this->runCommand($root, apply: true);
+
+        $this->assertSame(0, (int) $root->fresh()->is_public);
+        $this->assertSame(
+            ['prompt' => self::EXPLICIT_TEXT, 'title' => 'The new title', 'nsfw_flag' => true],
+            $root->fresh()->message
+        );
+    }
+
     public function testAFailedTakedownLeavesTheRootPublicSoTheNextScanFindsIt(): void
     {
         $this->fakeModeration();
