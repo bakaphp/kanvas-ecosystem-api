@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\DealerAppCenter;
 
+use Baka\Search\SearchEngineResolver;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\DealerAppCenter\Actions\ImportPublisherVehiclesAction;
 use Kanvas\Connectors\DealerAppCenter\Support\Vin;
@@ -12,6 +14,8 @@ use Kanvas\Inventory\Importer\Enums\ProductImportRunStatusEnum;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
+use Laravel\Scout\Engines\NullEngine;
+use Override;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Inventory\Integration\Imports\PublishesChannelVariants;
 use Tests\TestCase;
@@ -107,6 +111,58 @@ final class ImportPublisherVehiclesActionTest extends TestCase
 
         $this->assertFalse($result['channel_published']);
         $this->assertSame(0, (int) $channel->refresh()->is_published);
+    }
+
+    public function testAVehicleWeighsItsPhotosAndIsIndexedWithThem(): void
+    {
+        [$channel] = $this->publishVariantsInANewChannel(0);
+        $vin = $this->vin();
+        $photos = array_map(
+            fn (int $i) => "https://media.example.test/dealergroups/1/vehicles/1/{$vin}-{$i}.jpg",
+            range(1, 3)
+        );
+        $indexed = [];
+        $engine = new class ($indexed) extends NullEngine {
+            public function __construct(private array &$indexed)
+            {
+            }
+
+            #[Override]
+            public function update($models): void
+            {
+                foreach ($models as $model) {
+                    if ($model instanceof Products) {
+                        $this->indexed[] = $model->toSearchableArray();
+                    }
+                }
+            }
+        };
+        $this->mock(SearchEngineResolver::class)->shouldReceive('resolveEngine')->andReturn($engine);
+        // Only what the import writes itself: the queued writes are what arrived without photos.
+        config(['scout.queue' => true]);
+        Queue::fake();
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+        $before = $company->get('product_increase_weight_by_image_count');
+        $company->set('product_increase_weight_by_image_count', 1);
+
+        try {
+            $this->import($channel, [[...$this->vehicle($vin), 'photos' => $photos]]);
+            $this->import($channel, [[...$this->vehicle($vin), 'photos' => $photos]]);
+        } finally {
+            $before === null
+                ? $company->del('product_increase_weight_by_image_count')
+                : $company->set('product_increase_weight_by_image_count', $before);
+        }
+
+        $product = Products::where('slug', $vin)->fromApp($app)->fromCompany($company)->firstOrFail();
+        $records = array_values(array_filter($indexed, fn (array $record) => $record['id'] === (string) $product->id));
+
+        $this->assertSame(3.0, (float) $product->weight);
+        $this->assertCount(2, $records);
+        $this->assertSame($photos, collect($records[0]['files'])->pluck('url')->all());
+        $this->assertSame(3, $records[0]['weight']);
+        $this->assertSame(3, $records[1]['weight']);
     }
 
     public function testASkippedVehicleIsReportedAndNotImported(): void

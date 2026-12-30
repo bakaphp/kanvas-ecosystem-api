@@ -113,13 +113,14 @@ class ImportPublisherVehiclesAction
 
         foreach ($rows as $vin => $row) {
             try {
-                new ProductImporterAction(
+                $product = new ProductImporterAction(
                     ProductImporter::from($row),
                     $this->company,
                     $this->user,
                     $region,
                     $this->app,
                 )->execute();
+                $this->rankByPhotosAndIndex($product, count($row['files']));
                 $result['imported']++;
             } catch (Throwable $e) {
                 $result['failed'][$vin] = $e->getMessage();
@@ -137,6 +138,21 @@ class ImportPublisherVehiclesAction
         }
 
         return $result;
+    }
+
+    /**
+     * The site sorts on weight, most real photos first. Set after the import because the product and
+     * variant observers rewrite weight on every save. Indexed here and not on the queue: a worker
+     * reading a replica can build the record before the photos reach it.
+     */
+    protected function rankByPhotosAndIndex(Products $product, int $photoCount): void
+    {
+        Products::whereKey($product->getKey())->update(['weight' => $photoCount]);
+        $product->refresh();
+
+        if ($product->shouldBeSearchable()) {
+            $product->searchableSync();
+        }
     }
 
     /**
