@@ -89,6 +89,7 @@ class AgentManagementMutation
             createdBy: auth()->user(),
             isSubAgent: (bool) ($input['is_sub_agent'] ?? false),
             agentLlmConfig: $llmConfig,
+            publicName: self::publicName($input['public_name'] ?? null),
         );
 
         $agent = new CreateAgentAction($agentDTO)->execute();
@@ -199,6 +200,8 @@ class AgentManagementMutation
             parentAgent: $parentAgent,
             isSubAgent: (bool) ($input['is_sub_agent'] ?? false),
             agentLlmConfig: $llmConfig,
+            // An admin that doesn't send the field keeps the stored name.
+            publicName: array_key_exists('public_name', $input) ? self::publicName($input['public_name']) : $agent->public_name,
         );
 
         $agent = new UpdateAgentAction($agentDTO, $agent)->execute();
@@ -257,6 +260,16 @@ class AgentManagementMutation
      * (voice_config.llm_config_id); empty — null, '' or 0 — means none. Throws for another
      * company's config.
      */
+    /**
+     * The public name as stored: trimmed and capped, null when blank (then the agent goes by its name).
+     */
+    private static function publicName(mixed $value): ?string
+    {
+        $name = trim((string) ($value ?? ''));
+
+        return $name === '' ? null : mb_substr($name, 0, 255);
+    }
+
     private function resolveLlmConfig(mixed $configId, CompanyInterface $company, AppInterface $app): ?AgentLlmConfig
     {
         if (empty($configId)) {

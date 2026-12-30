@@ -327,7 +327,7 @@ class BuildVoiceAgentLeadContextAction
             $lines[] = "Status: {$state}.";
         }
         if ($c['owner'] !== null) {
-            $lines[] = "Assigned salesperson: {$c['owner']}.";
+            $lines[] = "Assigned salesperson (a colleague, not you): {$c['owner']}.";
         }
         if ($c['vehicle_interest'] !== null) {
             $lines[] = "Interest: {$c['vehicle_interest']}.";

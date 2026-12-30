@@ -33,6 +33,7 @@ class RestoreAgentFromConfigBackupAction
 
         $agent->update([
             'name' => $agentData['name'],
+            'public_name' => $agentData['public_name'] ?? $agent->public_name,
             'description' => $agentData['description'],
             'soul' => $agentData['soul'],
             'instructions' => $agentData['instructions'],

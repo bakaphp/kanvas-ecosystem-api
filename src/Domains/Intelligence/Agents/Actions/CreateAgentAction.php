@@ -32,6 +32,7 @@ class CreateAgentAction
             'agent_model_id' => $this->agent->agentModel?->id ?? null,
             'agent_llm_config_id' => $this->agent->agentLlmConfig?->getId(),
             'name' => $this->agent->name,
+            'public_name' => $this->agent->publicName,
             'role' => $this->agent->role,
             'is_active' => $this->agent->is_active,
             'description' => $this->agent->description,
