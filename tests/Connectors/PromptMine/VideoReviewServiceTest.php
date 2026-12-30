@@ -121,14 +121,22 @@ final class VideoReviewServiceTest extends TestCase
         VideoReviewAgent::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->attachments->count() === 20);
     }
 
-    public function testAVideoWhoseLastPictureIsMissingIsNotApproved(): void
+    #[DataProvider('unfinishedVideos')]
+    public function testOnlyAVideoThatCanBeReadToItsEndIsApproved(float $part, ModerationVerdictEnum $expected): void
     {
         $this->fakeFrameScan();
         VideoReviewAgent::fake([$this->answer('approve', 'none')]);
-        $path = $this->videoCutBeforeItsEnd();
-        $this->assertCount(10, VideoFrameService::contactSheets($path, 12, 3, 480), 'Eight seconds need eleven');
 
-        $this->assertSame(ModerationVerdictEnum::UNAVAILABLE, $this->review($path)->verdict);
+        $this->assertSame($expected, $this->review($this->firstPartOfAVideo($part))->verdict);
+    }
+
+    public static function unfinishedVideos(): array
+    {
+        return [
+            'the last picture is missing' => [0.92, ModerationVerdictEnum::UNAVAILABLE],
+            'the last picture misses a few frames' => [0.96, ModerationVerdictEnum::UNAVAILABLE],
+            'nothing is missing' => [1.0, ModerationVerdictEnum::ALLOWED],
+        ];
     }
 
     public function testAProbeThatHangsIsStopped(): void
@@ -438,13 +446,13 @@ final class VideoReviewServiceTest extends TestCase
     /**
      * An unfinished download: the header still says eight seconds. Every frame is a key frame, so the cut is exact.
      */
-    private function videoCutBeforeItsEnd(): string
+    private function firstPartOfAVideo(float $part): string
     {
         $whole = $this->makeVideo(seconds: 8);
         $path = $whole . '.cut.mp4';
         exec('ffmpeg -loglevel error -y -i ' . escapeshellarg($whole) . ' -g 1 -movflags +faststart ' . escapeshellarg($path));
         @unlink($whole);
-        file_put_contents($path, substr((string) file_get_contents($path), 0, (int) (filesize($path) * 0.92)));
+        file_put_contents($path, substr((string) file_get_contents($path), 0, (int) (filesize($path) * $part)));
 
         return $path;
     }

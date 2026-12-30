@@ -8,6 +8,7 @@ use FFMpeg\Coordinate\TimeCode;
 use FFMpeg\FFMpeg;
 use FFMpeg\FFProbe;
 use Illuminate\Support\Facades\File;
+use RuntimeException;
 
 class VideoFrameService
 {
@@ -55,6 +56,8 @@ class VideoFrameService
     /**
      * A model takes few pictures per request, so every picture is a square grid of frames.
      *
+     * @throws RuntimeException when a part of the clip cannot be read
+     *
      * @return array<int, string> raw JPEG bytes in playing order, the last frame of the clip included
      */
     public static function contactSheets(
@@ -66,6 +69,7 @@ class VideoFrameService
         $directory = sys_get_temp_dir() . '/' . uniqid('contact_sheets_', true);
         File::makeDirectory($directory);
         $step = 1 / $framesPerSecond;
+        $expectedFrames = max(1, (int) floor(self::duration($path) * $framesPerSecond));
 
         try {
             static::ffmpeg()->getFFMpegDriver()->command([
@@ -77,6 +81,8 @@ class VideoFrameService
                 // The last frame is held for one more step, because the frame rate alone can skip it.
                 "tpad=stop_mode=clone:stop_duration={$step},fps={$framesPerSecond},"
                     . "scale=w='if(gte(iw,ih),{$frameEdge},-2)':h='if(gte(iw,ih),-2,{$frameEdge})',"
+                    // One line for each frame, because a grid with missing frames looks like any last one.
+                    . "metadata=mode=add:key=frame:value=1,metadata=mode=print:key=frame:file={$directory}/frames.txt,"
                     . "tile={$columns}x{$columns}:padding=6:color=white",
                 '-fps_mode',
                 'passthrough',
@@ -84,6 +90,12 @@ class VideoFrameService
                 '4',
                 "{$directory}/%04d.jpg",
             ]);
+
+            $frames = substr_count(File::get("{$directory}/frames.txt"), 'pts_time:');
+
+            if ($frames < $expectedFrames) {
+                throw new RuntimeException("Only {$frames} of {$expectedFrames} frames could be read");
+            }
 
             return array_map(File::get(...), File::glob("{$directory}/*.jpg"));
         } finally {

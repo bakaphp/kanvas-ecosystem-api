@@ -15,6 +15,7 @@ Since then a finished video is private until it is reviewed, and **the review ag
 2. **`VideoReviewAgent`** gets the whole clip as grids of nine frames in playing order (12 frames per second,
    20 pictures at most) and answers approve or reject, with a category, what the video shows and the reason.
    **It is the only thing that can approve.** When the frame scan is down, the agent still decides.
+   It only gets a clip whose every frame could be read; any other one is not approved.
 
 | Outcome | Video | Credit | `video_processing_status` |
 |---|---|---|---|

@@ -12,7 +12,6 @@ use Kanvas\Connectors\PromptMine\Enums\VideoReviewCategoryEnum;
 use Laravel\Ai\Files\Image;
 use Laravel\Ai\Responses\Data\FinishReason;
 use Laravel\Ai\Responses\StructuredAgentResponse;
-use RuntimeException;
 use Throwable;
 
 class VideoReviewService
@@ -132,10 +131,6 @@ class VideoReviewService
             columns: self::SHEET_COLUMNS,
             frameEdge: self::FRAME_EDGE,
         );
-
-        if (count($sheets) < max(1, ceil(floor($seconds * $framesPerSecond) / $framesPerSheet))) {
-            throw new RuntimeException('Only part of the video could be read: ' . count($sheets) . ' sheets');
-        }
 
         return array_map(
             fn (string $sheet): Image => Image::fromBase64(base64_encode($sheet), 'image/jpeg'),
