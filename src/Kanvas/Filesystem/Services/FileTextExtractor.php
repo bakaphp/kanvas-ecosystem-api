@@ -617,7 +617,20 @@ final class FileTextExtractor
             }
         });
 
-        return [$reader->load($path), $sheets];
+        $book = $reader->load($path);
+        $this->emptyPictureCells($book);
+
+        return [$book, $sheets];
+    }
+
+    /** A picture placed in a cell is that cell's value, and toArray() throws on it. */
+    private function emptyPictureCells(Spreadsheet $book): void
+    {
+        foreach ($book->getAllSheets() as $sheet) {
+            foreach ($sheet->getInCellDrawingCollection() as $picture) {
+                $sheet->getCell($picture->getCoordinates())->setValue(null);
+            }
+        }
     }
 
     /**

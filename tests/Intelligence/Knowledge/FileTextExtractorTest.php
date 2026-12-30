@@ -14,6 +14,7 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
+use PhpOffice\PhpSpreadsheet\Worksheet\Drawing;
 use PhpOffice\PhpSpreadsheet\Writer\Ods;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -284,6 +285,31 @@ class FileTextExtractorTest extends TestCase
 
         $this->assertStringNotContainsString('only the first', $narrow);
         $this->assertStringContainsString('only the first 100 columns were read', $wide);
+    }
+
+    public function testAPictureInACellIsAnEmptyCell(): void
+    {
+        $png = (string) tempnam(sys_get_temp_dir(), 'pic');
+        file_put_contents($png, base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        ));
+        $book = new Spreadsheet();
+        $sheet = $book->getActiveSheet()->fromArray([['Code', 'Image', 'Qty'], ['A-1', null, 6], ['A-2', null, 12]]);
+
+        foreach (['B2', 'B3'] as $cell) {
+            $picture = new Drawing();
+            $picture->setPath($png);
+            $sheet->setCellValue($cell, $picture);
+        }
+
+        $bytes = $this->xlsxBytes($book);
+        @unlink($png);
+        $extractor = new FileTextExtractor();
+        $read = $extractor->sheetRows($bytes, 'xlsx')[0];
+
+        $this->assertFalse($read['partial']);
+        $this->assertSame([['Code', 'Image', 'Qty'], ['A-1', null, '6'], ['A-2', null, '12']], $read['rows']);
+        $this->assertStringContainsString("A-2\t\t12", $extractor->extractFrom($bytes, 'xlsx'));
     }
 
     public function testASheetInsideTheCapsCarriesNoNote(): void

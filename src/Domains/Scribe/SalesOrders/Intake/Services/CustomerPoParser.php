@@ -91,6 +91,8 @@ class CustomerPoParser
     private const string CELL_PATTERN = '/ *"(?:[^"\t]++|"")*+" *(?=[\t,;|]|$)'
         . '|(?<![^,;|]) *"(?:[^"]++|"")*+" *(?=[,;|]|$)|[^\t,;|]+/';
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
+    // Raise it when the column map instructions change, so layouts saved without a person are read again.
+    private const int LAYOUT_VERSION = 2;
     private const string PO_NUMBER_COLUMN = '/^\s*(?:p\.? ?o\.?|purchase order) ?(?:#|no\.?|num\.?|number)\s*$/i';
 
     public function __construct(
@@ -1588,6 +1590,7 @@ class CustomerPoParser
     private function tablePrompt(array $peek, ?string $notes): string
     {
         return implode("\n\n", array_filter([
+            $this->supplierNote(),
             $peek['preamble'] !== [] ? "Lines above the table:\n" . $this->tsv($peek['preamble']) : null,
             "Table header:\n" . implode("\t", $peek['header']),
             "Sample rows:\n" . $this->tsv($peek['sample_rows']),
@@ -1598,9 +1601,17 @@ class CustomerPoParser
     private function documentPrompt(string $document, ?string $notes): string
     {
         return implode("\n\n", array_filter([
+            $this->supplierNote(),
             "Purchase order:\n" . $document,
             Str::trimToNull($notes) !== null ? "Email the PO came with:\n" . $notes : null,
         ]));
+    }
+
+    /** A spreadsheet often prints supplier and buyer side by side with no titles. */
+    private function supplierNote(): string
+    {
+        return "The supplier this PO is addressed to is {$this->seller->name}, possibly printed under a parent or "
+            . 'distributor name. It is never the buyer.';
     }
 
     /**
@@ -1675,9 +1686,16 @@ class CustomerPoParser
             ->notDeleted()
             ->whereIn('name', $names)
             ->get()
+            ->filter(fn (FilesystemMapper $layout): bool => $this->isCurrentLayout($layout))
             ->keyBy('name');
 
         return $layouts->get($names[0]) ?? $layouts->get($names[1] ?? '');
+    }
+
+    private function isCurrentLayout(FilesystemMapper $layout): bool
+    {
+        return ($layout->configuration['confirmed_by_users_id'] ?? null) !== null
+            || ($layout->configuration['version'] ?? null) === self::LAYOUT_VERSION;
     }
 
     /**
@@ -1696,6 +1714,7 @@ class CustomerPoParser
         $name = $this->layoutName($buyer, $fingerprint);
         $configuration = [
             'fingerprint' => $fingerprint,
+            'version' => self::LAYOUT_VERSION,
             'buyer_organizations_id' => $buyer?->getId(),
             'skip_row_patterns' => array_values(array_map('strval', $skipPatterns)),
             'confirmed_by_users_id' => $confirmedByPerson ? $this->user->getId() : null,
