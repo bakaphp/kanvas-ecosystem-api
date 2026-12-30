@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Orders\Actions;
 
-use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
@@ -31,7 +30,6 @@ class ExportOrderPaymentsAction
         protected readonly array $providerCompanyIds = [],
         protected readonly ?array $metadata = null,
         protected readonly bool $includeSummary = true,
-        protected readonly ?CompanyInterface $company = null,
     ) {
     }
 
@@ -53,7 +51,6 @@ class ExportOrderPaymentsAction
                 orderTypeNames: $this->orderTypeNames,
                 userEmail: $this->userEmail,
                 providerCompanyIds: $this->providerCompanyIds,
-                company: $this->company,
             )->execute(
                 startDate: $this->startDate,
                 endDate: $this->endDate,
@@ -69,7 +66,6 @@ class ExportOrderPaymentsAction
         $orders = Order::query()
             ->select('orders.*')
             ->where('orders.apps_id', $this->app->getId())
-            ->when($this->company, fn ($q) => $q->where('orders.companies_id', $this->company->getId()))
             ->whereIn('orders.payment_status', $this->paidStates)
             ->when(! empty($this->orderTypeNames), function ($q) {
                 $q->join('order_types', 'orders.order_types_id', '=', 'order_types.id')

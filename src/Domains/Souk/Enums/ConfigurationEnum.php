@@ -10,7 +10,6 @@ enum ConfigurationEnum: string
     case SEND_NEW_ORDER_NOTIFICATION = 'souk_send_new_order_notification';
     case SEND_NEW_ORDER_TO_OWNER_NOTIFICATION = 'souk_send_new_order_to_owner_notification';
     case USE_B2B_COMPANY_GROUP = 'USE_B2B_COMPANY_GROUP';
-    case ORDER_REPORTS_COMPANY_SCOPE = 'ORDER_REPORTS_COMPANY_SCOPE';
     case B2B_GLOBAL_COMPANY = 'B2B_GLOBAL_COMPANY';
     case ALLOW_CROSS_COMPANY_VARIANTS = 'souk_allow_cross_company_variants';
     case EVENT_LARAVEL_CART_ADDED = 'LaravelCart.Added';

@@ -64,7 +64,7 @@ class PaymentsFinancialReportService
 
     private function transactions(Carbon $start, Carbon $end): Collection
     {
-        $paidDates = new OrderPaymentRepository($this->report->app, $this->report->company)->getPaidOrderDates(
+        $paidDates = new OrderPaymentRepository($this->report->app)->getPaidOrderDates(
             start: $start,
             end: $end,
             paidStates: $this->report->paidStates,

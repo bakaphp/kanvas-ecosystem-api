@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Orders\DataTransferObject;
 
-use Baka\Contracts\CompanyInterface;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Souk\Payments\Enums\PaymentChannelEnum;
@@ -26,7 +25,6 @@ class PaymentsFinancialReport extends Data
         public readonly ?string $userEmail = null,
         public readonly array $providerCompanyIds = [],
         public readonly array $metadata = [],
-        public readonly ?CompanyInterface $company = null,
     ) {
     }
 
@@ -36,7 +34,6 @@ class PaymentsFinancialReport extends Data
         array $providerCompanyIds,
         array $input,
         array $metadata,
-        ?CompanyInterface $company = null,
     ): self {
         $variant = isset($input['variantId'])
             ? Variants::getById((int) $input['variantId'], $app)
@@ -59,7 +56,6 @@ class PaymentsFinancialReport extends Data
             userEmail: $input['user_email'] ?? null,
             providerCompanyIds: $providerCompanyIds,
             metadata: $metadata,
-            company: $company,
         );
     }
 }

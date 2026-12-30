@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Orders\Actions;
 
-use Baka\Contracts\CompanyInterface;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +33,6 @@ class GetOrderStatsAction
         protected ?string $userEmail = null,
         protected array $excludeStates = [],
         protected OrderStatsExcludeModeEnum $excludeMode = OrderStatsExcludeModeEnum::CURRENT,
-        protected ?CompanyInterface $company = null,
     ) {
         if ($this->variantId) {
             $this->productVariantIds = collect([$this->variantId]);
@@ -104,7 +101,6 @@ class GetOrderStatsAction
             ->selectRaw('order_id, MIN(changed_at) as initial_date')
             ->whereBetween('changed_at', [$start, $end])
             ->where('apps_id', $this->app->id)
-            ->when($this->company, fn ($query) => $query->whereHas('order', $this->ofCompany(...)))
             ->when(! empty($this->orderTypeNames), function ($query) {
                 $query->whereHas('order', function ($q) {
                     $q->whereHas('orderType', function ($typeQuery) {
@@ -137,7 +133,6 @@ class GetOrderStatsAction
             ->selectRaw('order_id, MAX(changed_at) as final_date')
             ->whereBetween('changed_at', [$start, $end])
             ->where('apps_id', $this->app->id)
-            ->when($this->company, fn ($query) => $query->whereHas('order', $this->ofCompany(...)))
             ->when(! empty($this->orderTypeNames), function ($query) {
                 $query->whereHas('order', function ($q) {
                     $q->whereHas('orderType', function ($typeQuery) {
@@ -222,13 +217,6 @@ class GetOrderStatsAction
             WHERE orders.id = history.order_id
               AND orders.is_deleted = 0
         )';
-
-        if ($this->company !== null) {
-            $bindings[] = $this->company->getId();
-            $filters .= ' AND EXISTS (
-                SELECT 1 FROM orders WHERE orders.id = history.order_id AND orders.companies_id = ?
-            )';
-        }
 
         if (! empty($this->orderTypeNames)) {
             $filters .= ' AND EXISTS (
@@ -353,16 +341,10 @@ class GetOrderStatsAction
         return implode(', ', array_fill(0, count($values), '?'));
     }
 
-    private function ofCompany(Builder $query): Builder
-    {
-        return $query->where('orders.companies_id', $this->company->getId());
-    }
-
     private function getCurrentCount(?string $baseDate = null, string $timezone = 'UTC'): int
     {
         return Order::query()
             ->where('apps_id', $this->app->id)
-            ->when($this->company, $this->ofCompany(...))
             ->when($baseDate, fn ($q) => $q->where('created_at', '>=', Carbon::parse($baseDate, $timezone)->timezone('UTC')))
             ->when(! empty($this->orderTypeNames), function ($query) {
                 $query->whereHas('orderType', function ($q) {
@@ -397,7 +379,6 @@ class GetOrderStatsAction
             ->groupBy('date')
             ->orderBy('date')
             ->where('apps_id', $this->app->id)
-            ->when($this->company, fn ($query) => $query->whereHas('order', $this->ofCompany(...)))
             ->when(! empty($this->orderTypeNames), function ($query) {
                 $query->whereHas('order', function ($q) {
                     $q->whereHas('orderType', function ($typeQuery) {
@@ -435,7 +416,6 @@ class GetOrderStatsAction
             ->groupBy('date')
             ->orderBy('date')
             ->where('apps_id', $this->app->id)
-            ->when($this->company, fn ($query) => $query->whereHas('order', $this->ofCompany(...)))
             ->when(! empty($this->orderTypeNames), function ($query) {
                 $query->whereHas('order', function ($q) {
                     $q->whereHas('orderType', function ($typeQuery) {
@@ -547,7 +527,6 @@ class GetOrderStatsAction
         return Order::query()
             ->whereBetween('created_at', [$start, $end])
             ->where('apps_id', $this->app->id)
-            ->when($this->company, $this->ofCompany(...))
             ->when(! empty($this->providerCompanyIds), function ($query) {
                 $db = config('database.connections.commerce.database', 'commerce');
                 $ids = implode(',', array_map('intval', $this->providerCompanyIds));
