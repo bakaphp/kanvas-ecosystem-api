@@ -26,4 +26,20 @@ trait CreatesPromptMessages
             'total_liked' => 0,
         ]);
     }
+
+    /**
+     * What gets published takes one of the app's own types, and a new database has none.
+     *
+     * @param array<int, string> $verbs
+     */
+    private function ensureMessageTypes(array $verbs): void
+    {
+        $app = app(Apps::class);
+
+        foreach ($verbs as $verb) {
+            if (! MessageType::fromApp($app)->where('verb', $verb)->exists()) {
+                MessageType::factory()->create(['apps_id' => $app->getId(), 'verb' => $verb, 'name' => $verb]);
+            }
+        }
+    }
 }

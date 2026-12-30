@@ -829,6 +829,7 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
 
     public function testAPictureAttachedWhileTheImageIsMadeIsNotPublishedWithIt(): void
     {
+        $this->ensureMessageTypes(['prompt']);
         $prompt = $this->filterPrompt();
         $this->fakeModeration(array_fill(0, 3, $this->moderationResult(sexual: false)), [
             self::IMAGE_OPENAI_API_URL => function () use ($prompt) {

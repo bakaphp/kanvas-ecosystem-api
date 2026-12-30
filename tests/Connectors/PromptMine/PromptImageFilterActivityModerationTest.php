@@ -252,7 +252,7 @@ final class PromptImageFilterActivityModerationTest extends TestCase
     public function testAnImageIsNotRefundedWhenAStepAfterItsPublicationFails(bool $isRightAfterTheCommit): void
     {
         $this->fakeFinishedImage();
-        $this->ensureMessageTypes();
+        $this->ensureMessageTypes(['prompt', 'chat-response']);
         $this->setCredits(['image' => ['gpt-image-1' => 2]]);
         $prompt = $this->filterPrompt();
 
@@ -276,7 +276,7 @@ final class PromptImageFilterActivityModerationTest extends TestCase
     public function testAnImageWhoseReplyCannotBeSavedIsNotPublishedAndIsRefunded(): void
     {
         $this->fakeFinishedImage();
-        $this->ensureMessageTypes();
+        $this->ensureMessageTypes(['prompt', 'chat-response']);
         $this->setCredits(['image' => ['gpt-image-1' => 2]]);
         $prompt = $this->filterPrompt();
         Message::creating(fn () => throw new RuntimeException('The database is down'));
@@ -291,7 +291,7 @@ final class PromptImageFilterActivityModerationTest extends TestCase
     public function testAnImageWhosePostCannotBeSavedLeavesNoPublicCopy(): void
     {
         $this->fakeFinishedImage();
-        $this->ensureMessageTypes();
+        $this->ensureMessageTypes(['prompt', 'chat-response']);
         $this->setCredits(['image' => ['gpt-image-1' => 2]]);
         $prompt = $this->filterPrompt();
         Message::updating(function (Message $message) use ($prompt): void {
@@ -310,7 +310,7 @@ final class PromptImageFilterActivityModerationTest extends TestCase
     public function testAPictureAttachedWhileTheImageIsMadeIsNotPublishedWithIt(): void
     {
         Http::fake([self::MODERATION_ENDPOINT => Http::response($this->moderationBody(sexual: false))]);
-        $this->ensureMessageTypes();
+        $this->ensureMessageTypes(['prompt', 'chat-response']);
         $prompt = $this->filterPrompt();
         $prompt->addFileFromUrl('https://cdn.example.com/input.png', 'image');
         $checkedFileId = $prompt->getFiles()->sole()->filesystem_id;
@@ -338,17 +338,6 @@ final class PromptImageFilterActivityModerationTest extends TestCase
         $disk = Storage::fake('s3');
         Storage::extend('s3', fn () => $disk);
         Storage::extend('gcs', fn () => $disk);
-    }
-
-    private function ensureMessageTypes(): void
-    {
-        $app = app(Apps::class);
-
-        foreach (['prompt', 'chat-response'] as $verb) {
-            if (! MessageType::fromApp($app)->where('verb', $verb)->exists()) {
-                MessageType::factory()->create(['apps_id' => $app->getId(), 'verb' => $verb, 'name' => $verb]);
-            }
-        }
     }
 
     private function runWithInputImage(Message $prompt, array $params = []): array

@@ -1019,20 +1019,6 @@ final class VideoProcessingModerationTest extends TestCase
         return $prompt;
     }
 
-    /**
-     * A published video becomes a prompt and gets a memo nugget, so the app needs both types.
-     */
-    private function ensureMessageTypes(array $verbs): void
-    {
-        $app = app(Apps::class);
-
-        foreach ($verbs as $verb) {
-            if (! MessageType::fromApp($app)->where('verb', $verb)->exists()) {
-                MessageType::factory()->create(['apps_id' => $app->getId(), 'verb' => $verb, 'name' => $verb]);
-            }
-        }
-    }
-
     private function totalMessages(): int
     {
         return (int) auth()->user()->getAppProfile(app(Apps::class))->fresh()->total_messages_count;
