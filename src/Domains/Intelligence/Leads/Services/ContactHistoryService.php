@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Leads\Services;
 use Baka\Support\Str;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 
 /**
@@ -19,6 +20,18 @@ use Kanvas\Intelligence\Enums\ConfigurationEnum;
  * Voice capture stores it on the People, lead or not, so a contact who never becomes a lead has the
  * same history as one who does. A lead can hold entries of its own; reads merge the lead's and its
  * person's.
+ *
+ * One history per person, shared by every agent. Each entry names the agent that had the contact, by
+ * its public name, so an agent never takes another one's conversation for its own.
+ *
+ * @phpstan-type ContactEntry array{
+ *     channel: string,
+ *     direction: ?string,
+ *     summary: string,
+ *     at: string,
+ *     agent_id?: ?int,
+ *     agent?: string,
+ * }
  */
 class ContactHistoryService
 {
@@ -29,6 +42,7 @@ class ContactHistoryService
         string $channel,
         ?string $direction,
         string $summary,
+        ?int $agentId = null,
     ): void {
         $summary = Str::trimToNull($summary);
         if ($summary === null) {
@@ -41,6 +55,7 @@ class ContactHistoryService
             'direction' => $direction,
             'summary' => $summary,
             'at' => now()->toIso8601String(),
+            'agent_id' => $agentId,
         ]);
 
         $entity->set(
@@ -52,7 +67,7 @@ class ContactHistoryService
     /**
      * Newest first, across the lead and its person.
      *
-     * @return array<int, array{channel: string, direction: ?string, summary: string, at: string}>
+     * @return array<int, ContactEntry>
      */
     public function forLead(Lead $lead, int $limit = 5): array
     {
@@ -61,37 +76,58 @@ class ContactHistoryService
             $entries = array_merge($entries, $this->entries($lead->people));
         }
 
-        return $this->newest($entries, $limit);
+        return $this->withAgentNames($lead, $this->newest($entries, $limit));
     }
 
     /**
-     * @return array<int, array{channel: string, direction: ?string, summary: string, at: string}>
+     * @return array<int, ContactEntry>
      */
     public function forPeople(People $people, int $limit = 5): array
     {
-        return $this->newest($this->entries($people), $limit);
+        return $this->withAgentNames($people, $this->newest($this->entries($people), $limit));
     }
 
     /**
      * One line per contact for an LLM prompt. A summary that already carries its own
      * "[voice outbound ...]" header (the voice runtime adds one) is used as-is.
      *
-     * @param array<int, array{channel: string, direction: ?string, summary: string, at: string}> $entries
+     * @param array<int, ContactEntry> $entries
      */
     public function toPromptLines(array $entries): string
     {
-        return implode("\n", array_map(
-            fn (array $entry): string => str_starts_with($entry['summary'], '[')
-                ? '- ' . $entry['summary']
-                : sprintf(
-                    '- [%s %s, %s] %s',
-                    $entry['channel'],
-                    $entry['direction'] ?? '',
-                    $entry['at'],
-                    $entry['summary']
-                ),
-            $entries
-        ));
+        return implode("\n", array_map(function (array $entry): string {
+            $speaker = isset($entry['agent']) ? "{$entry['agent']}: " : '';
+            $header = str_starts_with($entry['summary'], '[')
+                ? ''
+                : sprintf('[%s %s, %s] ', $entry['channel'], $entry['direction'] ?? '', $entry['at']);
+
+            return "- {$speaker}{$header}{$entry['summary']}";
+        }, $entries));
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $entries
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function withAgentNames(Lead|People $entity, array $entries): array
+    {
+        if ($entity->app === null || $entity->company === null) {
+            return $entries;
+        }
+
+        $speakers = AgentsRepository::getSpeakers(
+            $entity->app,
+            $entity->company,
+            array_column($entries, 'agent_id')
+        );
+
+        return array_map(function (array $entry) use ($speakers): array {
+            // Never the internal name: a customer-facing agent reads these entries.
+            $name = Str::trimToNull($speakers->get((int) ($entry['agent_id'] ?? 0))?->public_name);
+
+            return $name !== null ? [...$entry, 'agent' => $name] : $entry;
+        }, $entries);
     }
 
     /**

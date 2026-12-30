@@ -6,6 +6,7 @@ namespace Tests\Intelligence\Leads;
 
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
 use Tests\TestCase;
@@ -89,6 +90,64 @@ final class ContactHistoryServiceTest extends TestCase
         );
     }
 
+    public function testEveryAgentsEntriesAreReadAndNamed(): void
+    {
+        $lead = $this->createLead();
+        $sales = $this->agentNamed($lead, 'Maya');
+        $manager = $this->agentNamed($lead, 'Omega');
+        $foreign = $this->agentNamed($lead, 'Foreign', companyId: $lead->companies_id + 1);
+        $service = new ContactHistoryService();
+        $service->record(entity: $lead, channel: 'voice', direction: 'inbound', summary: 'Old call');
+        $service->record(
+            entity: $lead,
+            channel: 'voice',
+            direction: 'outbound',
+            summary: '[voice outbound 2026-12-30 14:00 UTC, conversation] Wants the demo.',
+            agentId: $sales->getId(),
+        );
+        $service->record(
+            entity: $lead,
+            channel: 'sms',
+            direction: 'outbound',
+            summary: 'Asked for the files',
+            agentId: $manager->getId(),
+        );
+        $service->record(
+            entity: $lead,
+            channel: 'sms',
+            direction: 'outbound',
+            summary: 'From elsewhere',
+            agentId: $foreign->getId(),
+        );
+        $sales->delete();
+
+        $lines = $service->toPromptLines($service->forLead($lead));
+
+        $this->assertStringContainsString(
+            '- Maya: [voice outbound 2026-12-30 14:00 UTC, conversation] Wants the demo.',
+            $lines
+        );
+        $this->assertMatchesRegularExpression('/^- Omega: \[sms outbound, .+\] Asked for the files$/m', $lines);
+        $this->assertMatchesRegularExpression('/^- \[voice inbound, .+\] Old call$/m', $lines);
+        $this->assertStringNotContainsString('Foreign', $lines);
+    }
+
+    public function testAnAgentWithoutAPublicNameIsNotNamed(): void
+    {
+        $lead = $this->createLead();
+        $agent = $this->agentNamed($lead, null);
+        $service = new ContactHistoryService();
+        $service->record(
+            entity: $lead,
+            channel: 'voice',
+            direction: 'inbound',
+            summary: '[voice inbound] Hi',
+            agentId: $agent->getId(),
+        );
+
+        $this->assertSame('- [voice inbound] Hi', $service->toPromptLines($service->forLead($lead)));
+    }
+
     public function testLegacyStringContextInfoIsReadAsArray(): void
     {
         $lead = $this->createLead();
@@ -99,6 +158,14 @@ final class ContactHistoryServiceTest extends TestCase
         $lead->set(ConfigurationEnum::LEAD_CONTEXT_INFO->value, ['lead_intent' => ['lead_intent' => 'buy']]);
 
         $this->assertSame(['lead_intent' => ['lead_intent' => 'buy']], $lead->getAiContextInfo());
+    }
+
+    private function agentNamed(Lead $lead, ?string $publicName, ?int $companyId = null): Agent
+    {
+        return Agent::factory()
+            ->withAppId($lead->apps_id)
+            ->withCompanyId($companyId ?? $lead->companies_id)
+            ->create(['public_name' => $publicName]);
     }
 
     private function createLead(): Lead

@@ -374,6 +374,24 @@ Connectors set two protected props on their class:
 - `$messageTypeVerb` — e.g. `'whatsapp'`, `'mailgun-email'`, `'respondio-text'`, `'twilio-sms'` (used by `createMessage()` for the outbound's `MessageType`)
 - `$communicationChannel` — e.g. `'whatsapp'`, `'email'`, `'sms'`, `'respondio'` (written to the outbound message's custom field)
 
+## One conversation per person, and every entry says which agent spoke
+
+A person has one history, whatever the channel and whichever agent they reached: someone who talks to
+an agent on the phone and then texts is remembered. Never filter it by agent. What keeps agents from
+taking each other's words for their own is the name on each entry:
+
+- `ContactHistoryService::record()` stores `agent_id`; reads add the agent's `public_name`
+  and `toPromptLines()` puts it first (`- Maya: [voice outbound …] Wants the demo`). An entry older than
+  the field, or by an agent with no public name, names nobody and reads as before.
+- `LeadConversationTranscriptService::lines()` puts the agent's `public_name` on each of its turns
+  (`[Maya] …`), or `[Agent]` when it has none: customer-facing agents read these lines, so an internal
+  name never goes in.
+- In a live turn, `EntityRollupMessageStore` hands another agent's message over as
+  `[Another agent - Maya · date]`, a user turn like a salesperson's, never as a labelled assistant turn:
+  a model copies the shape of its past replies, and the history folds neighbouring assistant turns into
+  one. Only an agent with its own `public_name` counts as another one. Follow-up and outreach agents
+  have none and write as the persona the contact already knows.
+
 ## Voice notes: a model that cannot listen gets words
 
 Audio reaches a Neuron agent as an `AudioContent` block, and only Gemini, Mistral and the Bedrock
