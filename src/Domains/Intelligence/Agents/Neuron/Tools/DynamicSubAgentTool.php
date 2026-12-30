@@ -6,16 +6,20 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent as AgentRecord;
+use Kanvas\Intelligence\Agents\Neuron\Contracts\AnswersAsTool;
 use Kanvas\Intelligence\Agents\Neuron\Factories\NeuronAgentFactory;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
+use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /**
@@ -27,6 +31,13 @@ use Override;
  */
 class DynamicSubAgentTool extends Tool
 {
+    use ReportsToolOutcome;
+    use TrackByInputs {
+        getRunKey as private runKeyByInputs;
+    }
+
+    private const int MAX_RUNS = 3;
+
     private bool $outsideContent = false;
 
     public function __construct(
@@ -43,7 +54,19 @@ class DynamicSubAgentTool extends Tool
             ?? $this->agentRecord->description
             ?? $this->agentRecord->name;
 
-        $this->setMaxRuns(3);
+        $this->setMaxRuns(self::MAX_RUNS);
+    }
+
+    /**
+     * A classifier is asked once per item (every note of a turn), so each item has its own budget. A
+     * specialist keeps one for the whole turn, however the request is worded.
+     */
+    #[Override]
+    public function getRunKey(): string
+    {
+        return is_a((string) $this->agentRecord->type?->handler, AnswersAsTool::class, true)
+            ? $this->runKeyByInputs()
+            : parent::getRunKey();
     }
 
     /**
@@ -88,6 +111,17 @@ class DynamicSubAgentTool extends Tool
         $agent->setUnattendedTurn($this->unattended);
         $agent->setSession($this->session);
         $agent->setCurrentLead($this->currentLead);
+
+        if ($agent instanceof AnswersAsTool) {
+            try {
+                return $agent->answerAsTool($request);
+            } catch (ValidationException $e) {
+                return (string) json_encode($this->failed(
+                    $e->getMessage(),
+                    guidance: 'There is no classification for this item. Carry on without one and do not make one up.'
+                ), JSON_UNESCAPED_UNICODE);
+            }
+        }
 
         $message = $agent->chat(new UserMessage($request))->getMessage();
 

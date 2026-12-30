@@ -20,6 +20,7 @@ use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Helpers\ConversationUsageSqlHelper;
 use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
+use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -144,7 +145,11 @@ class EntityRollupMessageStore extends KanvasMessageStore
                     // person with several deals need telling apart.
                     $ownLabel = $this->includeInternal ? $leadPrefix : '';
 
-                    return new AssistantMessage($ownLabel . $clean)
+                    $artifacts = is_array($stored['artifacts'] ?? null) ? $stored['artifacts'] : [];
+
+                    return new AssistantMessage(
+                        $ownLabel . new ArtifactBlockService()->withMarkers($clean, $artifacts)
+                    )
                         ->setId('social:' . $socialMessage->getId());
                 }
 

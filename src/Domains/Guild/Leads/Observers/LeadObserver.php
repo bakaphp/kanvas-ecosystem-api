@@ -17,6 +17,7 @@ use Kanvas\Guild\Leads\Actions\Timeline\WriteLeadEventMessageAction;
 use Kanvas\Guild\Leads\Enums\LeadTimelineEventEnum;
 use Kanvas\Guild\Leads\Events\LeadCompanyUpdateEvent;
 use Kanvas\Guild\Leads\Events\LeadUpdateEvent;
+use Kanvas\Guild\Leads\Handoffs\Actions\CancelClosedLeadHandoffAction;
 use Kanvas\Guild\Leads\Jobs\SummarizeLeadConversationJob;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
@@ -185,6 +186,10 @@ class LeadObserver
             );
         }
 
+        if ($lead->wasChanged('closed_at') && $lead->closed_at !== null && $lead->getOriginal('closed_at') === null) {
+            $this->cancelOpenHandoff($lead);
+        }
+
         $this->recordPeopleLeadChange($lead);
 
         if ($lead->wasChanged('leads_status_id')) {
@@ -225,6 +230,17 @@ class LeadObserver
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * After commit, so a handoff is never cancelled for a close that rolled back, and never a reason
+     * to lose the close itself.
+     */
+    private function cancelOpenHandoff(Lead $lead): void
+    {
+        $lead->getConnection()->afterCommit(
+            fn () => rescue(fn () => new CancelClosedLeadHandoffAction($lead)->execute())
+        );
     }
 
     private function moveAppointmentsToTheNewOwner(Lead $lead): void

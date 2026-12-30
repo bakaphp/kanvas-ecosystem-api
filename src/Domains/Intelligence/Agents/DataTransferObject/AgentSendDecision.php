@@ -23,6 +23,10 @@ final class AgentSendDecision extends Data
 
     private const string ASK = 'Your answer is a decision, not the message';
 
+    /** Who a declined message is waiting on, when the agent was asked to say. */
+    public const string PENDING_SALESPERSON = 'salesperson';
+    public const string PENDING_CUSTOMER = 'customer';
+
     /** Where the ask starts in a reply's prompt: everything after it is ours, not the person's. */
     private const string ASKED = "\n\n[" . self::ASK;
 
@@ -33,6 +37,9 @@ final class AgentSendDecision extends Data
         public readonly ?string $reason = null,
         public readonly bool $customerAskedNoContact = false,
         public readonly bool $advanceStage = false,
+        public readonly ?string $pending = null,
+        public readonly ?string $need = null,
+        public readonly ?string $resumeAt = null,
     ) {
     }
 
@@ -167,6 +174,9 @@ final class AgentSendDecision extends Data
                     FILTER_VALIDATE_BOOL
                 ),
                 advanceStage: $advanceStage,
+                pending: Str::trimmedStringOrNull($record['pending'] ?? null),
+                need: Str::trimmedStringOrNull($record['need'] ?? null),
+                resumeAt: Str::trimmedStringOrNull($record['resume_at'] ?? null),
             );
         }
 

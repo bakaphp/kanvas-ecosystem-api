@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Services;
 
+use Baka\Support\Str;
 use Kanvas\Intelligence\Agents\Enums\ArtifactComponentEnum;
 
 /**
@@ -139,14 +140,56 @@ class ArtifactBlockService
             $this->blockPattern(),
             function (array $match): string {
                 $block = json_decode(trim($match[1]), true);
-                $props = is_array($block) && is_array($block['props'] ?? null) ? $block['props'] : [];
-                $title = is_array($block) ? trim((string) ($block['title'] ?? $props['title'] ?? $block['component'] ?? 'card')) : 'card';
-                $id = $props['id'] ?? null;
 
-                return '[card shown: ' . $title . (is_scalar($id) && (string) $id !== '' ? " #{$id}" : '') . ']';
+                return $this->marker(is_array($block) ? $block : []);
             },
             $text
         );
+    }
+
+    /**
+     * A reply whose cards were filed apart from its text (`separate()`), read back with a marker for
+     * each card the text does not already name.
+     *
+     * @param list<array<string, mixed>> $artifacts
+     */
+    public function withMarkers(string $text, array $artifacts): string
+    {
+        $markers = array_map(
+            $this->marker(...),
+            array_filter(
+                $artifacts,
+                fn (mixed $block): bool => is_array($block) && ! str_contains($text, $this->label($block, 'card'))
+            )
+        );
+
+        return implode("\n", [$text, ...$markers]);
+    }
+
+    /**
+     * @param array<string, mixed> $block
+     */
+    private function marker(array $block): string
+    {
+        return '[card shown: ' . $this->label($block, 'card') . ']';
+    }
+
+    /**
+     * A card in words: its title, else its component, with the id of the record it names. Empty when
+     * it has neither and no `$untitled` is given.
+     *
+     * @param array<string, mixed> $block
+     */
+    public function label(array $block, string $untitled = ''): string
+    {
+        $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        $title = Str::trimmedScalarOrNull($block['title'] ?? null)
+            ?? Str::trimmedScalarOrNull($props['title'] ?? null)
+            ?? Str::trimmedScalarOrNull($block['component'] ?? null)
+            ?? $untitled;
+        $id = Str::trimmedScalarOrNull($props['id'] ?? null);
+
+        return $title !== '' && $id !== null ? $title . ' #' . $id : $title;
     }
 
     /**
@@ -178,6 +221,36 @@ class ArtifactBlockService
             fn (string $json): mixed => json_decode(trim($json), true),
             $matches[1]
         ), 'is_array'));
+    }
+
+    /**
+     * A reply split into its prose and its blocks, for a channel message: the blocks travel in the
+     * message's `artifacts` and the text stays clean, so a client that draws none shows no JSON.
+     *
+     * @return array{text: string, artifacts: list<array<string, mixed>>}
+     */
+    public function separate(string $reply): array
+    {
+        if (! str_contains($reply, self::FENCE)) {
+            return ['text' => $reply, 'artifacts' => []];
+        }
+
+        $artifacts = [];
+        $text = (string) preg_replace_callback(
+            $this->blockPattern(),
+            function (array $match) use (&$artifacts): string {
+                $block = json_decode(trim($match[1]), true);
+
+                if (is_array($block)) {
+                    $artifacts[] = $block;
+                }
+
+                return '';
+            },
+            $reply
+        );
+
+        return ['text' => trim((string) preg_replace('/\n{3,}/', "\n\n", $text)), 'artifacts' => $artifacts];
     }
 
     private function blockPattern(): string

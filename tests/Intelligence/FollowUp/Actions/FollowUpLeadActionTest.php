@@ -14,12 +14,15 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
+use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
 use Kanvas\Guild\Pipelines\Models\PipelineStage;
+use Kanvas\Intelligence\Actions\HandOffAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\AgentEnum;
@@ -683,6 +686,10 @@ class FollowUpLeadActionTest extends TestCase
     // ─────────────────────────────────────────────────────────────────────
     public function testSendsWhenAgentSaysShouldRespond(): void
     {
+        $sender = Mockery::mock(SendMessageToLeadAction::class);
+        $sender->shouldReceive('execute')->once()->andReturn(['success' => true]);
+        $this->app->bind(SendMessageToLeadAction::class, fn () => $sender);
+
         $cfg = $this->defaultStageConfig();
         $cfg['follow_up']['channels'] = [
             // sms doesn't have the 24h restriction — simpler happy path.
@@ -727,6 +734,8 @@ class FollowUpLeadActionTest extends TestCase
             ->latest('id')
             ->first();
         $this->assertNotNull($event);
+        $this->assertTrue($event->payload['message_sent']);
+        $this->assertNotNull($event->payload['message_id']);
     }
 
     // The test company has no Twilio sender route, which SendMessageToLeadAction reports as
@@ -764,6 +773,14 @@ class FollowUpLeadActionTest extends TestCase
         $this->assertSame('send_failed', $event->payload['reason']);
         $this->assertSame('sms', $event->payload['channel']);
         $this->assertStringContainsString('no number connected', $event->payload['error']);
+        $this->assertNotNull($event->payload['message_id']);
+        $this->assertArrayHasKey('follow_up_count', $event->payload);
+
+        $touch = Event::query()
+            ->where('event_type', 'lead.follow_up.sent')
+            ->where('source_entity_id', $lead->getId())
+            ->sole();
+        $this->assertFalse($touch->payload['message_sent'], 'A refused send reached nobody.');
     }
 
     public function testSmsFollowUpOmitsOptOutNoticeWhenTheSmsChannelAlreadyHasAnOutbound(): void
@@ -1211,6 +1228,164 @@ class FollowUpLeadActionTest extends TestCase
         // Critical: lead is NOT exhausted — retries next cron tick.
         $this->assertFalse($lead->isFollowUpExhausted());
         $this->assertNull($lead->getFollowUpExhaustedReason());
+    }
+
+    #[Group('serial')]
+    public function testAFollowUpWaitingOnTheSalespersonHandsOffInsteadOfSending(): void
+    {
+        Notification::fake();
+        $this->checkPendingBeforeFollowingUp();
+        $lead = $this->seedSmsLeadReadyForTheAgent();
+        FollowUpAgentStub::$cannedResponse = (string) json_encode([
+            'send' => false,
+            'pending' => 'salesperson',
+            'need' => 'TRADE_IN',
+            'reason' => 'She is waiting for the trade-in value.',
+        ]);
+
+        $outcome = $this->followUp($lead);
+        $handoff = Handoff::openFor($lead);
+
+        $this->assertSame(FollowUpOutcomeKindEnum::SKIPPED, $outcome->kind);
+        $this->assertSame('pending_salesperson: She is waiting for the trade-in value.', $outcome->reason);
+        $this->assertStringContainsString('"pending": "salesperson"', FollowUpAgentStub::lastPromptText());
+        $this->assertNotNull($handoff);
+        $this->assertSame('TRADE_IN', $handoff->need);
+        $this->assertSame('She is waiting for the trade-in value.', $handoff->summary);
+    }
+
+    #[Group('serial')]
+    public function testAFollowUpWaitingOnTheCustomerHoldsUntilTheTimeTheyAsked(): void
+    {
+        $this->checkPendingBeforeFollowingUp();
+        $lead = $this->seedSmsLeadReadyForTheAgent();
+        FollowUpAgentStub::$cannedResponse = (string) json_encode([
+            'send' => false,
+            'pending' => 'customer',
+            'resume_at' => Carbon::now()->addDays(3)->toIso8601String(),
+            'reason' => 'Asked to be left until next week.',
+        ]);
+
+        $first = $this->followUp($lead);
+        FollowUpAgentStub::configure(shouldRespond: true, message: 'Checking in.');
+        $held = $this->followUp($lead->refresh(), force: true);
+
+        $this->assertSame('pending_customer: Asked to be left until next week.', $first->reason);
+        $this->assertSame('waiting_on_customer', $held->reason);
+        $this->assertNull(Handoff::openFor($lead));
+
+        $this->travel(4)->days();
+
+        $this->assertNotSame('waiting_on_customer', $this->followUp($lead->refresh(), force: true)->reason);
+    }
+
+    #[Group('serial')]
+    public function testAPendingAnswerWinsOverAdvancingTheStage(): void
+    {
+        $this->checkPendingBeforeFollowingUp();
+        $lead = $this->seedSmsLeadReadyForTheAgent();
+        $stageId = $lead->pipeline_stage_id;
+        FollowUpAgentStub::$cannedResponse = (string) json_encode([
+            'send' => false,
+            'advance_stage' => true,
+            'pending' => 'customer',
+            'resume_at' => Carbon::now()->addDays(3)->toIso8601String(),
+            'reason' => 'Back on Monday.',
+        ]);
+
+        $outcome = $this->followUp($lead);
+
+        $this->assertSame('pending_customer: Back on Monday.', $outcome->reason);
+        $this->assertSame($stageId, $lead->refresh()->pipeline_stage_id);
+    }
+
+    public function testWithoutTheSettingAPendingAnswerIsAnOrdinaryDecline(): void
+    {
+        $lead = $this->seedSmsLeadReadyForTheAgent();
+        FollowUpAgentStub::$cannedResponse = (string) json_encode([
+            'send' => false,
+            'pending' => 'salesperson',
+            'reason' => 'Waiting for a price.',
+        ]);
+
+        $outcome = $this->followUp($lead);
+
+        $this->assertSame('agent: Waiting for a price.', $outcome->reason);
+        $this->assertStringNotContainsString('"pending"', FollowUpAgentStub::lastPromptText());
+        $this->assertNull(Handoff::openFor($lead));
+    }
+
+    #[Group('serial')]
+    public function testALeadWaitingOnAPersonIsRemindedOncePerIntervalInsteadOfExhausted(): void
+    {
+        Notification::fake();
+        $this->checkPendingBeforeFollowingUp();
+        $lead = $this->seedLeadWithStageConfig($this->defaultStageConfig());
+        new HandOffAction($lead, $this->testApp, ['need' => 'PRICING'])->execute();
+
+        $tooEarly = $this->followUp($lead);
+        $this->travel(1441)->minutes();
+        $reminded = $this->followUp($lead);
+        $again = $this->followUp($lead);
+
+        $this->assertSame('handoff_open', $tooEarly->reason);
+        $this->assertSame('handoff_reminded', $reminded->reason);
+        $this->assertSame('handoff_open', $again->reason);
+        $this->assertSame(1, Handoff::openFor($lead)->reminders_count);
+        $this->assertFalse($lead->refresh()->isFollowUpExhausted());
+    }
+
+    #[Group('serial')]
+    public function testAReminderKeepsTheTimeTheCustomerAgreed(): void
+    {
+        Notification::fake();
+        $this->checkPendingBeforeFollowingUp();
+        $lead = $this->seedLeadWithStageConfig($this->defaultStageConfig());
+        $agreed = Carbon::now()->addDays(5)->startOfHour();
+        new HandOffAction($lead, $this->testApp, [
+            'urgency' => 'specific_timing',
+            'due_at' => $agreed->toIso8601String(),
+        ])->execute();
+        $this->travel(1441)->minutes();
+
+        $reminded = $this->followUp($lead);
+        $handoff = Handoff::openFor($lead);
+
+        $this->assertSame('handoff_reminded', $reminded->reason);
+        $this->assertSame('specific_timing', $handoff->urgency->value);
+        $this->assertTrue($agreed->equalTo($handoff->due_at));
+    }
+
+    /** Company settings outlive the test's transaction, so the switch is put back when the test ends. */
+    private function checkPendingBeforeFollowingUp(): void
+    {
+        $this->company->set(FollowUpLeadAction::PENDING_CHECK_SETTING, 1);
+        $this->beforeApplicationDestroyed(
+            fn () => $this->company->set(FollowUpLeadAction::PENDING_CHECK_SETTING, 0)
+        );
+    }
+
+    private function seedSmsLeadReadyForTheAgent(): Lead
+    {
+        $cfg = $this->defaultStageConfig();
+        $cfg['follow_up']['channels'] = [
+            ['type' => 'sms', 'enabled' => true, 'template_name' => null],
+        ];
+        $lead = $this->seedLeadWithStageConfig($cfg);
+        $this->seedSessionAndChannel($lead, 'sms');
+
+        return $lead;
+    }
+
+    private function followUp(Lead $lead, bool $force = false): FollowUpOutcome
+    {
+        return new FollowUpLeadAction(
+            app: $this->testApp,
+            company: $this->company,
+            lead: $lead,
+            agent: $this->seedFollowUpAgent(),
+            force: $force,
+        )->execute();
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -2263,12 +2438,10 @@ class FollowUpLeadActionTest extends TestCase
         );
     }
 
-    public function testProviderErrorFallbackReachesOutcomeReasonWithoutLeakingRawException(): void
+    public function testProviderErrorSkipsWithAReadableReasonWithoutLeakingRawException(): void
     {
-        // Force the provider to throw so RunNeuronChatAction's catch block fires and returns its
-        // humanized fallback. The follow-up action's invalid-JSON catch bubbles that fallback into
-        // outcome.reason — but the raw exception class/message must never appear in it, since that
-        // string is also what a live-chat channel would show a real user.
+        // The team reads outcome.reason: it says the turn failed, never the raw provider error and
+        // never the "What do you mean?" a customer-facing agent answers a live chat with.
         $cfg = $this->defaultStageConfig();
         $cfg['follow_up']['channels'] = [
             ['type' => 'sms', 'enabled' => true, 'template_name' => null],
@@ -2291,7 +2464,8 @@ class FollowUpLeadActionTest extends TestCase
 
         $this->assertSame(FollowUpOutcomeKindEnum::SKIPPED, $outcome->kind);
         $this->assertStringStartsWith('agent_call_failed: ', (string) $outcome->reason);
-        $this->assertStringContainsString('I ran into a hiccup processing that', (string) $outcome->reason);
+        $this->assertStringContainsString('The AI could not finish this turn', (string) $outcome->reason);
+        $this->assertStringNotContainsString('What do you mean?', (string) $outcome->reason);
         $this->assertStringNotContainsString('RuntimeException', (string) $outcome->reason);
         $this->assertStringNotContainsString('Simulated Gemini timeout', (string) $outcome->reason);
 

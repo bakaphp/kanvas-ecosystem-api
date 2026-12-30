@@ -32,4 +32,10 @@ enum LedgerConfigurationEnum: string
      * an app where the kanban UI isn't needed.
      */
     case BROADCAST_PLAN_EVENTS = 'broadcast_plan_events';
+
+    /**
+     * Int. How long a subscribed agent's wake waits after the ledger event that caused it, so a
+     * burst of events about one record is one wake. Defaults to 30.
+     */
+    case AGENT_WAKE_DEBOUNCE_SECONDS = 'ledger_agent_wake_debounce_seconds';
 }

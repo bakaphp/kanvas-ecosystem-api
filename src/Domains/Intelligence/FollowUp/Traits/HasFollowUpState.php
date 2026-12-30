@@ -125,7 +125,32 @@ trait HasFollowUpState
             'last_template' => null,
             'exhausted_at' => null,
             'exhausted_reason' => null,
+            'suppressed_until' => null,
         ]));
+    }
+
+    /**
+     * Holds the follow-ups until a time the other side asked for. A stage change or a reset lifts
+     * it, since both rewrite the state.
+     *
+     * @param DateTimeInterface|null $since when the conversation was read to decide it, so a reply
+     *                                      that came in while it was being decided still lifts it
+     */
+    public function suppressFollowUpUntil(DateTimeInterface $until, ?DateTimeInterface $since = null): void
+    {
+        $this->set('follow_up_state', array_merge($this->followUpState(), [
+            'suppressed_at' => Carbon::instance($since ?? Carbon::now())->toIso8601String(),
+            'suppressed_until' => Carbon::instance($until)->toIso8601String(),
+        ]));
+    }
+
+    /** When the hold in force was set, so a caller can tell what has happened since. Null without one. */
+    public function getFollowUpSuppressedSince(): ?Carbon
+    {
+        $state = $this->followUpState();
+        $until = DateHelper::tryParseCarbon($state['suppressed_until'] ?? null);
+
+        return $until?->isFuture() ? DateHelper::tryParseCarbon($state['suppressed_at'] ?? null) : null;
     }
 
     /**

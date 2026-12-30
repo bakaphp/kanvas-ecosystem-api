@@ -10,6 +10,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesToolDependencies;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\CRM\FollowUpAgent;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\RemoteMcpToolkit;
 use Kanvas\Intelligence\Agents\Traits\MergesRegisteredTools;
@@ -62,6 +63,18 @@ final class McpCustomerFacingGuardTest extends McpTestCase
 
         new SetAgentToolAction(
             agent: $this->makeAgent(SalesAgent::class),
+            tool: $this->mcpTool(),
+            enabled: true,
+            actor: $this->mcpUser,
+        )->execute();
+    }
+
+    public function testTheFollowUpAgentWritesToCustomersSoItCannotBeGrantedAnMcpServer(): void
+    {
+        $this->expectException(ValidationException::class);
+
+        new SetAgentToolAction(
+            agent: $this->makeAgent(FollowUpAgent::class),
             tool: $this->mcpTool(),
             enabled: true,
             actor: $this->mcpUser,
