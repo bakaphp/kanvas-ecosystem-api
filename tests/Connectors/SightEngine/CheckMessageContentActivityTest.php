@@ -17,6 +17,7 @@ use Kanvas\Social\Messages\Workflows\Activities\CheckMessageContentActivity;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use PHPUnit\Framework\Attributes\Group;
+use RuntimeException;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\Connectors\Traits\HasIntegrationCompany;
 use Tests\TestCase;
@@ -28,7 +29,7 @@ final class CheckMessageContentActivityTest extends TestCase
     use DatabaseTransactions;
     use HasIntegrationCompany;
 
-    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'social'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'inventory', 'social', 'workflow'];
 
     private const array SETTINGS = [
         'enable-image-moderation' => 1,
@@ -93,6 +94,31 @@ final class CheckMessageContentActivityTest extends TestCase
         $stored = Message::withoutGlobalScopes()->find($message->getId());
         $this->assertSame(1, (int) $stored->is_public);
         $this->assertSame(0, (int) $stored->is_deleted);
+    }
+
+    public function testABlockThatCouldNotBeSavedIsThrownSoTheQueueTriesAgain(): void
+    {
+        Http::fake(['api.sightengine.com/*' => Http::response($this->imageResult(sexualDisplay: 0.93))]);
+        $message = $this->childMessage();
+        Message::saving(fn (Message $saved) => $saved->getId() === $message->getId()
+            ? throw new RuntimeException('The database is down')
+            : null);
+
+        $this->expectExceptionMessage('The database is down');
+
+        $this->runActivity($message);
+    }
+
+    public function testAScanThatFailedIsReportedAndLeavesTheMessageAlone(): void
+    {
+        Http::fake(['api.sightengine.com/*' => Http::response('', 503)]);
+        $message = $this->childMessage();
+
+        $result = $this->runActivity($message);
+
+        $this->assertFalse($result['result'], json_encode($result));
+        $this->assertStringContainsString('The content check failed', $result['message']);
+        $this->assertSame(1, (int) Message::withoutGlobalScopes()->find($message->getId())->is_public);
     }
 
     private function childMessage(): Message

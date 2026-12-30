@@ -16,6 +16,7 @@ use Kanvas\Workflow\Contracts\WorkflowActivityInterface;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
 use Override;
+use Throwable;
 
 #[WorkflowAction]
 class CheckMessageContentActivity extends KanvasActivity implements WorkflowActivityInterface
@@ -47,7 +48,19 @@ class CheckMessageContentActivity extends KanvasActivity implements WorkflowActi
             app: $app,
             integration: IntegrationsEnum::PROMPT_MINE,
             integrationOperation: function ($entity, $app) {
-                if ((new CheckMessageContentAction($entity->message, $app))->execute()) {
+                try {
+                    $isFlagged = new CheckMessageContentAction($entity->message, $app)->execute();
+                } catch (Throwable $e) {
+                    report($e);
+
+                    return $this->failWorkflow([
+                        'message' => 'The content check failed: ' . $e->getMessage(),
+                        'message_id' => $entity->getId(),
+                        'result' => false,
+                    ]);
+                }
+
+                if ($isFlagged) {
                     $entity->is_public = 0;
                     $entity->is_deleted = 1;
                     $entity->saveOrFail();
@@ -68,6 +81,8 @@ class CheckMessageContentActivity extends KanvasActivity implements WorkflowActi
                 ];
             },
             company: $company,
+            // Only a block that could not be saved gets here, and the queue has to try that again.
+            throwException: true,
         );
     }
 }

@@ -7,6 +7,7 @@ namespace Tests\Connectors\SightEngine;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\SightEngine\Services\ContentModerationService;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -93,6 +94,18 @@ final class ContentModerationServiceTest extends TestCase
         $this->expectException(RuntimeException::class);
 
         new ContentModerationService()->scanText('explicit text');
+    }
+
+    #[TestWith(['scanImage', 'https://cdn.example.com/image.png'])]
+    #[TestWith(['scanText', 'explicit text'])]
+    public function testAScanWithoutItsScoresIsNotReadAsClean(string $scan, string $content): void
+    {
+        Http::fake(['api.sightengine.com/*' => Http::response(['status' => 'success'])]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('SightEngine');
+
+        new ContentModerationService()->{$scan}($content);
     }
 
     private function failureBody(): array

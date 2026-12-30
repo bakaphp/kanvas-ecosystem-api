@@ -35,7 +35,7 @@ class ContentModerationService
             'api_secret' => config('services.sightengine.api_secret'),
         ]);
 
-        return $this->formatImageModerationResults($this->successfulResults($response));
+        return $this->formatImageModerationResults($this->successfulResults($response, 'nudity'));
     }
 
     public function scanText(string $text): array
@@ -49,14 +49,14 @@ class ContentModerationService
             'api_secret' => config('services.sightengine.api_secret'),
         ]);
 
-        return $this->formatTextModerationResults($this->successfulResults($response));
+        return $this->formatTextModerationResults($this->successfulResults($response, 'moderation_classes'));
     }
 
-    private function successfulResults(Response $response): array
+    private function successfulResults(Response $response, string $scores): array
     {
         $results = $response->throw()->json() ?? [];
 
-        if (($results['status'] ?? null) !== 'success') {
+        if (($results['status'] ?? null) !== 'success' || ! is_array($results[$scores] ?? null)) {
             throw new RuntimeException('SightEngine scan failed: ' . json_encode($results['error'] ?? $results));
         }
 
