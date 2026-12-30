@@ -6,6 +6,7 @@ namespace Tests\Intelligence\Agents\Voice;
 
 use App\GraphQL\Intelligence\Queries\Agent\VoiceAgentLeadContextQuery;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\StateEnums;
@@ -24,6 +25,7 @@ use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
+use Kanvas\Intelligence\Agents\Services\StaffConversationService;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Actions\CreateUserSessionAction;
@@ -185,6 +187,52 @@ final class VoiceStaffCallerTest extends TestCase
         );
     }
 
+    public function testACallSentAgainAfterANewerChatIsStillSavedOnce(): void
+    {
+        $staff = $this->member($this->phone);
+        $this->consoleChat($staff, 'First chat.', 'Noted.');
+        $conversation = new StaffConversationService($this->agent, $staff);
+
+        $first = $conversation->recordCall('CA0000000000000000000000000000abca', 'Asked to call Max.');
+        $this->travel(1)->minutes();
+        $this->logTurn(
+            $staff,
+            (string) Str::uuid(),
+            'A newer chat.',
+            'Noted.'
+        );
+
+        $this->assertTrue($first);
+        $this->assertFalse($conversation->recordCall('CA0000000000000000000000000000abca', 'Asked to call Max.'));
+    }
+
+    public function testACallGoesIntoTheLatestChatEvenOneOpenedFromALead(): void
+    {
+        $staff = $this->member($this->phone);
+        $this->consoleChat($staff, 'An older chat.', 'Noted.');
+        $this->travel(1)->minutes();
+        $leadChat = (string) Str::uuid();
+        $this->logTurn(
+            $staff,
+            $leadChat,
+            'What does this lead want?',
+            'A demo.'
+        );
+
+        new StaffConversationService($this->agent, $staff)
+            ->recordCall('CA0000000000000000000000000000abcb', 'Asked to call Max.');
+
+        $this->assertSame(
+            $leadChat,
+            AgentConversationMessage::query()
+                ->where('user_id', $staff->getId())
+                ->where('content', 'Asked to call Max.')
+                ->sole()
+                ->conversation
+                ->title
+        );
+    }
+
     public function testACallOpensWithWhatTheySaidInTheConsoleAndOnTheLastCall(): void
     {
         $staff = $this->member($this->phone);
@@ -254,6 +302,16 @@ final class VoiceStaffCallerTest extends TestCase
         $this->assertStringContainsString('Move the demo to Monday.', (string) end($history)->getContent());
     }
 
+    public function testAMemberWithNoFirstNameIsStillNamedInTheirChat(): void
+    {
+        $staff = $this->member($this->phone);
+        $staff->firstname = '';
+        $staff->saveQuietly();
+        $this->consoleChat($staff, 'Remind me about the demo.', 'Noted.');
+
+        $this->assertStringContainsString("[{$staff->displayname} · ", $this->context('inbound')['recent_messages']);
+    }
+
     public function testTheNewestMessagesAreTheOnesThatFit(): void
     {
         $staff = $this->member($this->phone);
@@ -307,17 +365,31 @@ final class VoiceStaffCallerTest extends TestCase
                 app: $this->agent->app,
                 company: $this->company,
             )->execute();
+        $this->logTurn(
+            $staff,
+            $session->uuid,
+            $question,
+            $answer
+        );
+
+        return $session;
+    }
+
+    private function logTurn(
+        Users $staff,
+        string $sessionUuid,
+        string $question,
+        string $answer
+    ): void {
         new KanvasConversationStore()->logTurn(
             userId: $staff->getId(),
-            sessionId: $session->uuid,
+            sessionId: $sessionUuid,
             agentClass: Agent::class,
             userMessage: $question,
             assistantResponse: $answer,
             agentId: $this->agent->getId(),
             participant: $staff,
         );
-
-        return $session;
     }
 
     private function contact(): ?People

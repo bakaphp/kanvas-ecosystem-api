@@ -45,8 +45,9 @@ use function Sentry\captureException;
  * or never ran), one is created from the number, so the call is never lost; only a withheld number,
  * which names nobody, is skipped. A staff member calling in (VoiceCallerLookupService::staffCaller())
  * is no customer, and filing their call would create a contact from their number: it goes into their
- * own chat with the agent instead (StaffConversationService), where the console picks it up. When Kanvas placed the call for a named person (`$peopleId`), the
- * call goes on that person, see VoiceCallerLookupService::resolve(). A call placed on someone's
+ * own chat with the agent instead (StaffConversationService), where the console picks it up. When
+ * Kanvas placed the call for a named person (`$peopleId`), the call goes on that person, see
+ * VoiceCallerLookupService::resolve(). A call placed on someone's
  * request (`$requestRef`) also tells them how it went; one placed to a colleague
  * (`request_call(user_id)`) only does that: it isn't a customer conversation, so no message is filed
  * on anyone. The slug is the call's CallSid, so a re-sent call saves nothing twice (and uploads no
@@ -392,9 +393,10 @@ class RecordVoiceTranscriptAction
      */
     private function transcriptText(array $turns, string $caller = self::SPEAKERS['customer']): string
     {
+        $speakers = [...self::SPEAKERS, 'customer' => $caller];
+
         return implode("\n", array_map(
-            fn (array $turn): string => ($turn['role'] === 'customer' ? $caller : self::SPEAKERS[$turn['role']])
-                . ': ' . $turn['text'],
+            fn (array $turn): string => $speakers[$turn['role']] . ': ' . $turn['text'],
             $turns,
         ));
     }
