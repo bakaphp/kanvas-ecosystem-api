@@ -12,6 +12,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
 use Kanvas\Connectors\PromptMine\Actions\ProcessVideoRequestAction;
+use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
 use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\ModelNotFoundException;
@@ -44,6 +45,14 @@ class PromptVideoFilterActivity extends KanvasActivity
             integrationOperation: function ($entity, $app, $integrationCompany, $additionalParams) use ($params) {
                 $entity->setPrivate();
 
+                if (new GeneratedContentModerationService($app)->isPromptBlocked($entity)) {
+                    return $this->failWorkflow([
+                        'result' => false,
+                        'message_id' => $entity->getId(),
+                        'message' => 'Prompt flagged as NSFW by content moderation',
+                    ]);
+                }
+
                 $charge = new MessageOrderFulfillmentAction($entity);
 
                 try {
@@ -62,6 +71,7 @@ class PromptVideoFilterActivity extends KanvasActivity
                     $params['video_url_key'] = isset($result['is_google_service']) && $result['is_google_service'] ? 'videoUri' : 'video_url';
                     $params['videoKey'] = $result['videoKey'] ?? null;
                     $params[VideoProcessingService::CHARGED_MODELS] = $charge->deductedModelIndexes();
+                    $params[VideoProcessingService::CHECKED_FILES] = $result[VideoProcessingService::CHECKED_FILES] ?? [];
 
                     if ($result['result'] && isset($result['request_id'])) {
                         // Schedule delayed processing using the service

@@ -38,11 +38,17 @@ Rules that must keep holding:
   `MessageOrderFulfillmentAction::refundDeducted()`. The video job runs later, so the charged models travel in its
   params (`VideoProcessingService::CHARGED_MODELS`) and `VideoProcessingService::refundCredit()` pays them back once
   per request, before the save, so a failed save cannot lose it and a job the queue runs again cannot repeat it.
+- **A step that must happen once goes through `VideoProcessingService::claim()`.** The queue can run a job again
+  while the next check of the same video is active, and both would publish or refund it.
 - **A rejection is final.** Whatever breaks after the review, a blocked video stays `BLOCKED` and paid for.
 - **Publish all or nothing.** The nugget is a second public copy of the video, so it is created in the same
   transaction as the prompt it belongs to.
 - **Check what the user sends too.** An input picture is published with the post, so one that could not be checked
-  stops the request, the same as an unchecked result.
+  stops the request, the same as an unchecked result. The owner can change the attachments at any moment, so use
+  only the files that were checked: they travel in the job as `VideoProcessingService::CHECKED_FILES`, and any
+  other picture is ignored for the thumbnail.
+- **Every way in checks the prompt.** `LLMMessageResponseActivity`, `PromptImageFilterActivity` and
+  `PromptVideoFilterActivity` are separate workflow activities, and a blocked prompt stops before the charge.
 - **Every ending goes through `VideoProcessingService::withholdVideo()` or publishing.** A video sent from the
   composer has no chat reply, so the push notification is the only way its owner learns that it failed.
 - **A provider that refuses a video still says `COMPLETED`.** The refusal is only in the answer to the `result`

@@ -231,20 +231,72 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
                 throw new RuntimeException('The queue is down');
             }
         };
-        $app = app(Apps::class);
-        $this->setIntegration(
-            $app,
-            IntegrationsEnum::PROMPT_MINE,
-            PromptMineHandler::class,
-            $prompt->company,
-            auth()->user()
-        );
 
-        $result = $activity->execute($prompt, $app, []);
+        $result = $this->runVideoWorkflow($activity, $prompt);
 
         $this->assertFalse($result['result'] ?? null, json_encode($result));
         $this->assertStringContainsString('The queue is down', $result['message']);
         $this->assertSame(['video' => $videoCredits], $this->credits());
+    }
+
+    public function testTheVideoWorkflowStopsABlockedPromptBeforeItIsCharged(): void
+    {
+        Queue::fake();
+        $this->fakeModeration(
+            [$this->moderationResult(sexual: true)],
+            [self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1'])]
+        );
+        $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
+        $prompt = $this->createPromptMessage($this->videoPrompt('an explicit request'), isPublic: 1);
+        $activity = new PromptVideoFilterActivity(0, now()->toDateTimeString(), new StoredWorkflow(), []);
+
+        $result = $this->runVideoWorkflow($activity, $prompt);
+
+        $this->assertFalse($result['result'] ?? null, json_encode($result));
+        $this->assertStringContainsString('Prompt flagged as NSFW', $result['message']);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 2]], $this->credits());
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        Http::assertNotSent(fn (Request $request): bool => str_starts_with($request->url(), self::VIDEO_API_URL));
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testAPictureSwappedDuringItsCheckIsNeitherSentNorTrusted(bool $isWorkflow): void
+    {
+        Queue::fake();
+        $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
+        $prompt = $this->createPromptMessage([
+            ...$this->videoPrompt('animate this picture'),
+            'hasFiles' => true,
+        ], isPublic: 1);
+        $prompt->addFileFromUrl('https://cdn.example.com/checked.png', 'image');
+        $checkedFile = $prompt->getFiles()->first();
+        Http::fake([
+            self::MODERATION_ENDPOINT => function (Request $request) use ($prompt) {
+                if (! is_string($request['input'])) {
+                    $prompt->deleteFiles();
+                    $prompt->addFileFromUrl('https://cdn.example.com/swapped.png', 'other');
+                }
+
+                return Http::response(['results' => [$this->moderationResult(sexual: false)]]);
+            },
+            self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1']),
+        ]);
+
+        $result = $isWorkflow
+            ? $this->runVideoWorkflow(
+                new PromptVideoFilterActivity(0, now()->toDateTimeString(), new StoredWorkflow(), []),
+                $prompt
+            )
+            : new VideoCreationService(app(Apps::class), $prompt, [])->execute();
+
+        $this->assertTrue($result['result'] ?? null, json_encode($result));
+        $this->assertSame('https://cdn.example.com/swapped.png', $prompt->getFiles()->first()->url);
+        Http::assertSent(fn (Request $request): bool => str_starts_with($request->url(), self::VIDEO_API_URL)
+            && $request['image_url'] === 'https://cdn.example.com/checked.png');
+        $job = Queue::pushed(CallQueuedClosure::class)->sole();
+        $params = new ReflectionFunction($job->closure->getClosure())->getStaticVariables()['params'];
+        $this->assertSame([$checkedFile->filesystem_id], $params[VideoProcessingService::CHECKED_FILES]);
     }
 
     public function testABlockedInputImageNeverMintsAVideoCredit(): void
@@ -630,6 +682,23 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
             IntegrationsEnum::PROMPT_MINE,
             PromptMineHandler::class,
             $activity->integrationCompany($app, $prompt),
+            auth()->user()
+        );
+
+        return $activity->execute($prompt, $app, []);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function runVideoWorkflow(PromptVideoFilterActivity $activity, Message $prompt): array
+    {
+        $app = app(Apps::class);
+        $this->setIntegration(
+            $app,
+            IntegrationsEnum::PROMPT_MINE,
+            PromptMineHandler::class,
+            $prompt->company,
             auth()->user()
         );
 

@@ -7,8 +7,10 @@ namespace Tests\Connectors\PromptMine;
 use Baka\Http\SafeUrlFetcher;
 use Baka\Search\Jobs\TenantAwareMakeSearchable;
 use Closure;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Queue\CallQueuedClosure;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -22,6 +24,7 @@ use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
+use Kanvas\Workflow\Enums\IntegrationsEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -305,16 +308,40 @@ final class VideoProcessingModerationTest extends TestCase
     public function testAVideoTheAgentApprovesIsPublishedAndItsOwnerNotified(): void
     {
         $prompt = $this->approvedVideoPrompt();
+        $messagesBefore = $this->totalMessages();
 
         $this->completeVideo($prompt);
 
         $prompt->refresh();
+        $this->assertSame($messagesBefore + 1, $this->totalMessages());
         $this->assertSame('COMPLETED', $prompt->message['video_processing_status'], json_encode($prompt->message));
         $this->assertSame(1, (int) $prompt->is_public);
         $this->assertNotEmpty($prompt->message['ai_video']);
         $this->assertSame('allowed', $prompt->get(CustomFieldEnum::VIDEO_REVIEW->value)['verdict']);
         // The job carries no templates, which used to crash the "video is ready" notification.
         Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
+    }
+
+    public function testOnlyAPictureThatWasCheckedBecomesTheThumbnail(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        $prompt->addFileFromUrl('https://cdn.example.com/added-while-rendering.png', 'image');
+
+        $this->completeVideo($prompt);
+
+        $this->assertStringNotContainsString('added-while-rendering', $this->publishedThumbnail($prompt));
+    }
+
+    public function testACheckedInputPictureIsStillTheThumbnail(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        $prompt->addFileFromUrl('https://cdn.example.com/added-while-rendering.png', 'image');
+        $prompt->addFileFromUrl('https://cdn.example.com/checked-input.png', 'input');
+        $checkedFile = $prompt->getFiles()->firstWhere('url', 'https://cdn.example.com/checked-input.png');
+
+        $this->completeVideo($prompt, checkedFiles: [$checkedFile->filesystem_id]);
+
+        $this->assertStringContainsString('checked-input.png', $this->publishedThumbnail($prompt));
     }
 
     public function testAVideoShorterThanTheThumbnailSecondIsPublishedWithAThumbnail(): void
@@ -396,6 +423,48 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertSame(['video' => ['fal-ai/veo3' => 2]], auth()->user()->fresh()->get('order_credits'));
     }
 
+    public function testTwoJobsThatFailAtTheSameTimeRefundTheVideoOnce(): void
+    {
+        $this->fakeProvider(['status' => 'FAILED', 'error' => 'refused']);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        [$prompt] = $this->videoPromptWithResponse();
+        $otherJob = VideoProcessingService::claimLock($prompt, CustomFieldEnum::VIDEO_REFUNDED->value . '_request-1');
+        $this->assertTrue($otherJob->get());
+
+        try {
+            $this->checkStatus($prompt);
+        } finally {
+            $otherJob->release();
+        }
+
+        $this->assertSame('FAILED', $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 1]], auth()->user()->fresh()->get('order_credits'));
+    }
+
+    public function testTwoJobsThatFindTheSameVideoFinishedPublishItOnce(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        $this->fakeProvider(
+            ['status' => 'COMPLETED'],
+            ['data' => ['video' => ['url' => 'https://v3.fal.media/files/video.mp4']]]
+        );
+        $otherJob = VideoProcessingService::claimLock(
+            $prompt,
+            IntegrationsEnum::PROMPT_MINE->value . '_video_processed_request-1'
+        );
+        $this->assertTrue($otherJob->get());
+
+        try {
+            $this->checkStatus($prompt);
+        } finally {
+            $otherJob->release();
+        }
+
+        VideoReviewAgent::assertNeverPrompted();
+        $this->assertSame('IN_QUEUE', $prompt->fresh()->message['video_processing_status']);
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+    }
+
     public function testASecondRequestForTheSamePromptIsRefundedToo(): void
     {
         $this->fakeProvider(['status' => 'FAILED', 'error' => 'The provider is full']);
@@ -449,6 +518,7 @@ final class VideoProcessingModerationTest extends TestCase
     public function testANuggetThatWasRolledBackIsNeverIndexed(): void
     {
         $prompt = $this->approvedVideoPrompt();
+        $messagesBefore = $this->totalMessages();
         Queue::fake([TenantAwareMakeSearchable::class]);
         $nuggetId = null;
         Message::saved(function (Message $message) use (&$nuggetId): void {
@@ -472,6 +542,34 @@ final class VideoProcessingModerationTest extends TestCase
             unserialize(serialize($job))->models,
             'The worker reads the rows again, and this one was rolled back'
         ));
+        $this->assertSame($messagesBefore, $this->totalMessages(), 'A message that was rolled back is not counted');
+    }
+
+    public function testAPublishedVideoIsNotRefundedWhenItsStateCannotBeRead(): void
+    {
+        $prompt = $this->approvedVideoPrompt();
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
+        $connection = $prompt->getConnection();
+        $level = $connection->transactionLevel();
+        $isDown = false;
+        Event::listen(function (TransactionCommitted $event) use ($connection, $level, &$isDown): void {
+            $isDown = $isDown || ($event->connection === $connection && $connection->transactionLevel() === $level);
+        });
+        Message::retrieved(function () use (&$isDown): void {
+            if ($isDown) {
+                throw new RuntimeException('The database is down');
+            }
+        });
+        MessageType::fromApp(app(Apps::class))->where('verb', 'prompt')->update(['verb' => 'prompt-renamed']);
+
+        $this->completeVideo($prompt, chargedModels: ['fal-ai/veo3']);
+
+        $this->assertTrue($isDown);
+        $isDown = false;
+        $prompt = $prompt->fresh();
+        $this->assertSame('COMPLETED', $prompt->message['video_processing_status']);
+        $this->assertSame(1, (int) $prompt->is_public);
+        $this->assertSame(['video' => ['fal-ai/veo3' => 1]], auth()->user()->fresh()->get('order_credits'));
     }
 
     public function testAVideoThatIsAlreadyPublishedIsNotRefundedWhenALaterStepFails(): void
@@ -584,10 +682,23 @@ final class VideoProcessingModerationTest extends TestCase
         }
     }
 
+    private function totalMessages(): int
+    {
+        return (int) auth()->user()->getAppProfile(app(Apps::class))->fresh()->total_messages_count;
+    }
+
+    private function publishedThumbnail(Message $prompt): string
+    {
+        $this->assertSame('COMPLETED', $prompt->fresh()->message['video_processing_status']);
+
+        return $prompt->children()->get()->pluck('message.thumbnail')->filter()->sole();
+    }
+
     /**
      * @param array<int, string> $chargedModels
+     * @param array<int, int> $checkedFiles
      */
-    private function completeVideo(Message $prompt, array $chargedModels = []): void
+    private function completeVideo(Message $prompt, array $chargedModels = [], array $checkedFiles = []): void
     {
         $service = new class ($prompt, app(Apps::class)) extends VideoProcessingService {
             public function complete(string $videoUrl, array $params): void
@@ -596,10 +707,11 @@ final class VideoProcessingModerationTest extends TestCase
             }
         };
 
-        $service->complete(
-            'https://v3.fal.media/files/video.mp4',
-            [VideoProcessingService::CHARGED_MODELS => $chargedModels, VideoProcessingService::REQUEST_ID => 'request-1']
-        );
+        $service->complete('https://v3.fal.media/files/video.mp4', [
+            VideoProcessingService::CHARGED_MODELS => $chargedModels,
+            VideoProcessingService::CHECKED_FILES => $checkedFiles,
+            VideoProcessingService::REQUEST_ID => 'request-1',
+        ]);
     }
 
     private function agentAnswer(string $decision, string $category): array

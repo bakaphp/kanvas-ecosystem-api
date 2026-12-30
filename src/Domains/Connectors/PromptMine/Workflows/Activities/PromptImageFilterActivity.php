@@ -103,9 +103,19 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                     ]);
                 }
 
+                $moderation = new GeneratedContentModerationService($this->app);
+
+                if ($moderation->isPromptBlocked($entity)) {
+                    return $this->failWorkflow([
+                        'result' => false,
+                        'message_id' => $entity->getId(),
+                        'message' => 'Prompt flagged as NSFW by content moderation',
+                    ]);
+                }
+
                 $inputImageUrls = $messageFiles->map(fn ($file) => $file->url)->all();
 
-                $inputVerdict = new GeneratedContentModerationService($this->app)->checkImageUrls($inputImageUrls);
+                $inputVerdict = $moderation->checkImageUrls($inputImageUrls);
 
                 if ($inputVerdict->isBlocked()) {
                     return $this->failWorkflow([

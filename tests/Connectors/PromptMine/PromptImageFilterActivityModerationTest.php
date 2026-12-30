@@ -7,6 +7,7 @@ namespace Tests\Connectors\PromptMine;
 use Baka\Contracts\AppInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
@@ -84,15 +85,34 @@ final class PromptImageFilterActivityModerationTest extends TestCase
 
     public function testAFlaggedInputImageIsRejectedBeforeAnythingIsCharged(): void
     {
-        Http::fake([self::MODERATION_ENDPOINT => Http::response($this->moderationBody(sexual: true))]);
+        Http::fake([self::MODERATION_ENDPOINT => fn (Request $request) => Http::response(
+            $this->moderationBody(sexual: ! is_string($request['input']))
+        )]);
         $this->setCredits(['image' => ['gpt-image-1' => 2]]);
         $prompt = $this->filterPrompt();
 
         $result = $this->runWithInputImage($prompt);
 
         $this->assertFalse($result['result'], json_encode($result));
-        $this->assertStringContainsString('flagged as NSFW', $result['message']);
+        $this->assertStringContainsString('Input image flagged as NSFW', $result['message']);
         $this->assertSame(['image' => ['gpt-image-1' => 2]], $this->credits(), 'A rejected input is never charged');
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+        Http::assertSentCount(2);
+    }
+
+    public function testAFlaggedPromptIsRejectedBeforeAnythingIsCharged(): void
+    {
+        Http::fake([self::MODERATION_ENDPOINT => fn (Request $request) => Http::response(
+            $this->moderationBody(sexual: is_string($request['input']))
+        )]);
+        $this->setCredits(['image' => ['gpt-image-1' => 2]]);
+        $prompt = $this->filterPrompt();
+
+        $result = $this->runWithInputImage($prompt);
+
+        $this->assertFalse($result['result'], json_encode($result));
+        $this->assertStringContainsString('Prompt flagged as NSFW', $result['message']);
+        $this->assertSame(['image' => ['gpt-image-1' => 2]], $this->credits());
         $this->assertSame(0, (int) $prompt->fresh()->is_public);
         Http::assertSentCount(1);
     }

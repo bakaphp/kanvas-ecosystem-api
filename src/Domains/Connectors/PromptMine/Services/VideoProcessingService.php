@@ -10,8 +10,10 @@ use Exception;
 use FFMpeg\Coordinate\TimeCode;
 use FFMpeg\FFMpeg;
 use finfo;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
@@ -36,16 +38,19 @@ use function Laravel\Ai\agent;
 
 class VideoProcessingService
 {
-    /** Travels in the queued job, because a user can edit the fields of their own message. */
+    /** These travel in the queued job, because a user can edit the fields and files of their own message. */
     public const string CHARGED_MODELS = 'charged_models';
+    public const string CHECKED_FILES = 'checked_files';
     public const string REQUEST_ID = 'request_id';
 
     private const string STATUS_RETRIES = 'status_retries';
     private const int MAX_STATUS_RETRIES = 15;
     private const int MINUTES_BETWEEN_CHECKS = 2;
     private const THUMBNAIL_FRAME_SECONDS = 5;
+    private const int CLAIM_LOCK_SECONDS = 30;
 
     private ?VideoReview $review = null;
+    private bool $hasTriedToPublish = false;
 
     public function __construct(
         protected Message $entity,
@@ -87,8 +92,9 @@ class VideoProcessingService
             $result = $this->pollForVideoResult($requestId, $videoModel);
 
             if ($result['status'] === 'COMPLETED' && isset($result['video_url'])) {
-                // Mark as processed to prevent duplicate processing
-                $this->entity->set($key, true);
+                if (! $this->claim($key)) {
+                    return;
+                }
 
                 // Process the completed video
                 $this->processCompletedVideo($result['video_url'], $requestId, $params);
@@ -330,10 +336,17 @@ class VideoProcessingService
 
     /**
      * Read from the database: a step after publishing can fail, and that video is already out and paid for.
+     * When that cannot be read either, a video that may be out is not refunded.
      */
     private function isPublished(): bool
     {
-        return ($this->entity->fresh()?->message['video_processing_status'] ?? null) === 'COMPLETED';
+        try {
+            return ($this->entity->fresh()?->message['video_processing_status'] ?? null) === 'COMPLETED';
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->hasTriedToPublish;
+        }
     }
 
     protected function rejectVideo(VideoReview $review, array $params): void
@@ -382,12 +395,33 @@ class VideoProcessingService
         $chargedModels = $params[self::CHARGED_MODELS] ?? [];
         $refundedKey = CustomFieldEnum::VIDEO_REFUNDED->value . '_' . ($params[self::REQUEST_ID] ?? '');
 
-        if ($chargedModels === [] || $this->entity->get($refundedKey)) {
+        if ($chargedModels === [] || ! $this->claim($refundedKey)) {
             return;
         }
 
-        $this->entity->set($refundedKey, true);
         new MessageOrderFulfillmentAction($this->entity)->refund('video', $chargedModels);
+    }
+
+    /**
+     * The queue can run a job again while the next check of the same video is active. Only one of them may take
+     * a step that must happen once, and the marker keeps it taken after the lock is gone.
+     */
+    private function claim(string $marker): bool
+    {
+        return (bool) self::claimLock($this->entity, $marker)->get(function () use ($marker): bool {
+            if ($this->entity->get($marker)) {
+                return false;
+            }
+
+            $this->entity->set($marker, true);
+
+            return true;
+        });
+    }
+
+    public static function claimLock(Message $message, string $marker): Lock
+    {
+        return Cache::lock("prompt-mine:video:{$message->getId()}:{$marker}", self::CLAIM_LOCK_SECONDS);
     }
 
     private function withholdVideo(
@@ -478,7 +512,10 @@ class VideoProcessingService
         }
 
         $totalDelivery = 0;
-        $thumbnailImageUrl = $this->entity->getFiles()->first() ?? $this->generateThumbnailFromVideo($fileSystemRecord->url);
+        // The owner can attach another picture while the video is made, and nobody checked that one.
+        $thumbnailImageUrl = $this->entity->getFiles()
+            ->whereIn('filesystem_id', $params[self::CHECKED_FILES] ?? [])
+            ->first() ?? $this->generateThumbnailFromVideo($fileSystemRecord->url);
         $cdnThumbnailUrl = $this->entity->app->get('cloud-cdn') . '/' . $thumbnailImageUrl->path;
         $cdnVideoUrl = $this->entity->app->get('cloud-cdn') . '/' . $fileSystemRecord->path;
         $createNuggetMessage = $this->publish([
@@ -540,6 +577,8 @@ class VideoProcessingService
      */
     private function publish(array $nugget): Message
     {
+        $this->hasTriedToPublish = true;
+
         return $this->entity->getConnection()->transaction(function () use ($nugget): Message {
             $this->entity->message = [
                 ...$this->entity->message,

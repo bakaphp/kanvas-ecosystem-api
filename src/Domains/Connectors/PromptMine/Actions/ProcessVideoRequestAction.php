@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
+use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Services\ImageOptimizerService;
 use Kanvas\Social\Messages\Models\Message;
@@ -71,6 +72,8 @@ class ProcessVideoRequestAction
                 ];
             }
 
+            $checkedFiles = [];
+
             if ($isImageToVideo) {
                 // Process image-to-video
                 //$messageFiles = $this->entity->getFiles();
@@ -104,7 +107,8 @@ class ProcessVideoRequestAction
                     ];
                 }
 
-                $results = $this->submitImageToVideo($imageUrlsArray, $videoModel, $apiUrl);
+                $checkedFiles = $messageFiles->pluck('filesystem_id')->all();
+                $results = $this->submitImageToVideo($messageFiles, $videoModel, $apiUrl);
                 $requestId = $results['request_id'] ?? null;
             } else {
                 // Process text-to-video
@@ -139,6 +143,7 @@ class ProcessVideoRequestAction
                 'video_type' => $isImageToVideo ? 'image-to-video' : 'text-to-video',
                 'is_google_service' => $isGoogleService,
                 'videoKey' => $videoKey,
+                VideoProcessingService::CHECKED_FILES => $checkedFiles,
             ];
         } catch (Exception $e) {
             return [
@@ -228,8 +233,10 @@ class ProcessVideoRequestAction
 
     /**
      * Submit image-to-video request and return request ID
+     *
+     * @param SupportCollection<int, FilesystemEntities> $checkedFiles never read again: the owner can change them
      */
-    protected function submitImageToVideo(array $imageUrlsArray, string $videoModel, string $apiUrl): array
+    protected function submitImageToVideo(SupportCollection $checkedFiles, string $videoModel, string $apiUrl): array
     {
         // Get default values from app settings
         $defaultValues = $this->getDefaultVideoValues('image-to-video');
@@ -241,7 +248,7 @@ class ProcessVideoRequestAction
             'prompt' => $this->entity->message['prompt'] ?? '',
         ];
 
-        $submitPayload = $this->constructModelPayload($submitPayload);
+        $submitPayload = $this->constructModelPayload($submitPayload, $checkedFiles);
 
         // Add optional webhook URL if configured
         $webhookUrl = $this->entity->app->get('PROMPT_VIDEO_WEBHOOK_URL');
@@ -365,9 +372,8 @@ class ProcessVideoRequestAction
         return $defaults;
     }
 
-    private function constructModelPayload(array $payload): array
+    private function constructModelPayload(array $payload, SupportCollection $messageFiles): array
     {
-        $messageFiles = $this->entity->getFiles();
         $imageUrls = $this->processFileUrls($messageFiles);
         $attachmentType = $this->entity->message['attachment_type'] ?? 'reference_to_video';
         $isSingleFile = $messageFiles->count() === 1;

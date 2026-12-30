@@ -49,6 +49,7 @@ class VideoCreationService
             $params['video_url_key'] = isset($result['is_google_service']) && $result['is_google_service'] ? 'videoUri' : 'video_url';
             $params['videoKey'] = $result['videoKey'] ?? null;
             $params[VideoProcessingService::CHARGED_MODELS] = $charge->deductedModelIndexes();
+            $params[VideoProcessingService::CHECKED_FILES] = $result[VideoProcessingService::CHECKED_FILES] ?? [];
 
             if ($result['result'] && isset($result['request_id'])) {
                 // Schedule delayed processing using the service

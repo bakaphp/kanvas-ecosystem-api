@@ -8,6 +8,7 @@ use Baka\Contracts\AppInterface;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\PromptMine\Enums\ConfigurationEnum;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
+use Kanvas\Social\Messages\Models\Message;
 use RuntimeException;
 use Throwable;
 
@@ -35,6 +36,16 @@ class GeneratedContentModerationService
         }
 
         return $this->moderate($text);
+    }
+
+    /**
+     * Only a clear block stops a request: its result is checked again before anything is published.
+     */
+    public function isPromptBlocked(Message $message): bool
+    {
+        $prompt = $message->message['prompt'] ?? null;
+
+        return is_string($prompt) && $this->checkText($prompt)->isBlocked();
     }
 
     public function checkImageUrl(string $url): ModerationVerdictEnum
