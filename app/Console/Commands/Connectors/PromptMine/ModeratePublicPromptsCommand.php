@@ -13,6 +13,9 @@ use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
+use Kanvas\Filesystem\Enums\MediaTypeEnum;
+use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Social\Messages\Models\Message;
 use Throwable;
 
@@ -26,8 +29,8 @@ class ModeratePublicPromptsCommand extends Command
 
     private const string IMAGE_EXTENSIONS = 'png|jpe?g|webp|gif|heic|heif|avif|tiff?|svg';
     private const string VIDEO_EXTENSIONS = 'mp4|mov|webm|avi|m4v|wmv|mkv|flv|3gp|mpe?g';
-    private const string MEDIA_URL_PATTERN = '/^https?:\/\/\S+\.(' . self::IMAGE_EXTENSIONS . '|' . self::VIDEO_EXTENSIONS . ')(\?\S*)?$/i';
-    private const string VIDEO_URL_PATTERN = '/\.(' . self::VIDEO_EXTENSIONS . ')(\?\S*)?$/i';
+    private const string MEDIA_URL_PATTERN = '/^https?:\/\/\S+\.(' . self::IMAGE_EXTENSIONS . '|' . self::VIDEO_EXTENSIONS . ')([?#]\S*)?$/i';
+    private const string VIDEO_URL_PATTERN = '/\.(' . self::VIDEO_EXTENSIONS . ')([?#]\S*)?$/i';
 
     protected $signature = 'kanvas:prompt-moderate-public-content
         {app_id}
@@ -149,19 +152,27 @@ class ModeratePublicPromptsCommand extends Command
         GeneratedContentModerationService $moderation
     ): ModerationVerdictEnum {
         $texts = [];
-        $mediaUrls = [];
+        $linkedMedia = [];
+        $attachedMedia = [];
 
         foreach ($post as $message) {
             $data = $this->messageData($message);
             $texts = [...$texts, ...$this->collectTexts($data)];
-            // A file can keep the name its owner gave it, with spaces.
-            $attachedUrls = str_replace(' ', '%20', $message->getFiles()->pluck('url')->all());
-            $mediaUrls = [...$mediaUrls, ...$this->collectMediaUrls([$data, $attachedUrls])];
+            $linkedMedia += $this->linkedMedia($data);
+            $attachedMedia += $this->attachedMedia($message);
         }
+
+        $media = $attachedMedia + $linkedMedia;
 
         return $moderation->firstBlockingVerdict([
             ...array_map(fn (string $text) => fn () => $moderation->checkText($text), array_unique($texts)),
-            ...array_map(fn (string $url) => fn () => $this->moderateUrl($url, $moderation), array_unique($mediaUrls)),
+            ...array_map(
+                fn (string $url, bool $isVideo) => fn () => $isVideo
+                    ? $this->moderateVideoUrl($url, $moderation)
+                    : $moderation->checkImageUrl($url),
+                array_keys($media),
+                $media
+            ),
         ]);
     }
 
@@ -211,12 +222,8 @@ class ModeratePublicPromptsCommand extends Command
         return (int) $message->is_public === 0 && (! is_array($body) || ($body['nsfw_flag'] ?? false) === true);
     }
 
-    private function moderateUrl(string $url, GeneratedContentModerationService $moderation): ModerationVerdictEnum
+    private function moderateVideoUrl(string $url, GeneratedContentModerationService $moderation): ModerationVerdictEnum
     {
-        if (preg_match(self::VIDEO_URL_PATTERN, $url) !== 1) {
-            return $moderation->checkImageUrl($url);
-        }
-
         $tempFile = tempnam(sys_get_temp_dir(), 'moderate_video_');
 
         try {
@@ -255,19 +262,38 @@ class ModeratePublicPromptsCommand extends Command
     }
 
     /**
-     * @return array<string>
+     * @return array<string, bool> each URL, and whether it is a video
      */
-    private function collectMediaUrls(array $data): array
+    private function linkedMedia(array $data): array
     {
-        $urls = [];
+        $media = [];
 
-        array_walk_recursive($data, function (mixed $value) use (&$urls): void {
+        array_walk_recursive($data, function (mixed $value) use (&$media): void {
             if (is_string($value) && preg_match(self::MEDIA_URL_PATTERN, $value) === 1) {
-                $urls[] = $value;
+                $media[$value] = preg_match(self::VIDEO_URL_PATTERN, $value) === 1;
             }
         });
 
-        return $urls;
+        return $media;
+    }
+
+    /**
+     * Reads the type saved with the file, because its URL does not have to end in one. A file of an unknown type is
+     * checked as a picture, so one that is not a picture is reported as unavailable instead of skipped.
+     *
+     * @return array<string, bool> each URL, and whether it is a video
+     */
+    private function attachedMedia(Message $message): array
+    {
+        return $message->getFiles()
+            // A file can keep the name its owner gave it, with spaces.
+            ->keyBy(fn (FilesystemEntities $file): string => str_replace(' ', '%20', $file->url))
+            ->map(fn (FilesystemEntities $file): MediaTypeEnum => MediaTypeEnum::fromFilesystem(
+                new Filesystem($file->only(['url', 'name', 'file_type']))
+            ))
+            ->reject(fn (MediaTypeEnum $type): bool => $type->isDocument() || $type->isAudio())
+            ->map(fn (MediaTypeEnum $type): bool => $type->isVideo())
+            ->all();
     }
 
     private function messageData(Message $message): array

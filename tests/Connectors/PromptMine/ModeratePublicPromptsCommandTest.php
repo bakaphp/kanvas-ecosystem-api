@@ -13,6 +13,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -127,23 +128,48 @@ final class ModeratePublicPromptsCommandTest extends TestCase
         $this->assertSame(0, (int) $root->fresh()->is_public);
     }
 
-    #[TestWith(['m4v'])]
-    #[TestWith(['avi'])]
-    public function testAnAttachedVideoIsCheckedAsAVideo(string $extension): void
+    #[TestWith(['clip.m4v', 'm4v'])]
+    #[TestWith(['clip.avi', 'avi'])]
+    #[TestWith(['clip.m4v#t=1', 'm4v'])]
+    #[TestWith(['download/42', 'mp4'])]
+    public function testAnAttachedVideoIsCheckedAsAVideo(string $path, string $savedType): void
     {
         $this->fakeModeration();
         $fetched = [];
         SafeUrlFetcher::fake(function (string $url) use (&$fetched): string {
             $fetched[] = $url;
 
-            return 'not a video';
+            throw new RuntimeException('The file is gone');
         });
         $root = $this->createPromptMessage(['prompt' => 'a harmless prompt']);
-        $root->addFileFromUrl("https://cdn.example.com/clip.{$extension}", 'video');
+        $this->attach($root, "https://cdn.example.com/{$path}", $savedType);
 
         $this->runCommand($root);
 
-        $this->assertSame(["https://cdn.example.com/clip.{$extension}"], $fetched);
+        $this->assertSame(["https://cdn.example.com/{$path}"], $fetched);
+    }
+
+    public function testAnAttachedFileOfAnUnknownTypeIsNotSkipped(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => 'a harmless prompt']);
+        $this->attach($root, 'https://cdn.example.com/' . self::EXPLICIT_TEXT, 'unknown');
+
+        $this->runCommand($root, apply: true);
+
+        $this->assertSame(0, (int) $root->fresh()->is_public);
+    }
+
+    public function testAnAttachedDocumentIsNotSentToTheImageCheck(): void
+    {
+        $this->fakeModeration();
+        $root = $this->createPromptMessage(['prompt' => 'a harmless prompt']);
+        $this->attach($root, 'https://cdn.example.com/' . self::EXPLICIT_TEXT . '.pdf', 'pdf');
+
+        $this->runCommand($root, apply: true);
+
+        $this->assertSame(1, (int) $root->fresh()->is_public);
+        Http::assertSentCount(1);
     }
 
     public function testAnExplicitReplyDeepInTheThreadTakesTheWholePostDown(): void
@@ -339,6 +365,12 @@ final class ModeratePublicPromptsCommandTest extends TestCase
             TenantAwareMakeSearchable::class,
             fn (TenantAwareMakeSearchable $job): bool => $job->models->contains($message)
         )->count();
+    }
+
+    private function attach(Message $message, string $url, string $savedType): void
+    {
+        $message->addFileFromUrl($url, 'media');
+        Filesystem::where('url', $url)->update(['file_type' => $savedType]);
     }
 
     private function runCommand(Message $message, bool $apply = false): void
