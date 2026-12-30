@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\Elead\Workflow;
 
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
+use Kanvas\Connectors\Elead\Events\LeadBannerReadyEvent;
 use Kanvas\Guild\Leads\Models\LeadParticipant;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
@@ -46,6 +47,7 @@ class PushParticipantActivity extends KanvasActivity
                     'phone' => $people->getPhones()->count() ? $people->getPhones()->first()->value : null,
                 ];
                 $lead->set('cobuyer-customer-imported', $customerData);
+                LeadBannerReadyEvent::dispatch((string) $lead->uuid, LeadBannerReadyEvent::CO_BUYER_ADDED);
 
                 return [
                     'message' => 'Participant synced successfully',

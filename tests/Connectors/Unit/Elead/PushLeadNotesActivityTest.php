@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Unit\Elead;
 
+use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Collection;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
+use Kanvas\Connectors\Elead\Events\LeadBannerReadyEvent;
 use Kanvas\Connectors\Elead\Workflow\PushLeadNotesActivity;
+use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Messages\Models\Message;
@@ -22,6 +25,31 @@ use ReflectionClass;
 final class PushLeadNotesActivityTest extends TestCase
 {
     use MockeryPHPUnitIntegration;
+
+    private Container $previousContainer;
+
+    /** @var list<string|LeadBannerReadyEvent> what was written and broadcast, in order */
+    private array $log = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $dispatcher = Mockery::mock();
+        $dispatcher->shouldReceive('dispatch')->andReturnUsing(function (object $event): void {
+            $this->log[] = $event;
+        });
+
+        $this->previousContainer = Container::getInstance();
+        Container::setInstance(new Container())->instance('events', $dispatcher);
+    }
+
+    protected function tearDown(): void
+    {
+        Container::setInstance($this->previousContainer);
+
+        parent::tearDown();
+    }
 
     #[DataProvider('submittedActions')]
     public function testSubmittedActionIncludesTheCustomerNameInTheEleadComment(
@@ -64,6 +92,7 @@ final class PushLeadNotesActivityTest extends TestCase
 
     #[DataProvider('importedApplications')]
     public function testImportedApplicationStoresTheDataKeyTheExtensionPopupReads(
+        ActionEnum $action,
         CustomFieldEnum $flag,
         CustomFieldEnum $dataKey,
         string $expectedFlag,
@@ -71,23 +100,35 @@ final class PushLeadNotesActivityTest extends TestCase
     ): void {
         $data = ['firstname' => 'Jane', 'lastname' => 'Doe'];
         $lead = Mockery::mock(Lead::class)->makePartial();
-        $lead->shouldReceive('set')->once()->with($expectedDataKey, $data);
+        $lead->uuid = 'test-lead-uuid';
+        $logWrite = function (string $name): AppsCustomFields {
+            $this->log[] = $name;
+
+            return Mockery::mock(AppsCustomFields::class);
+        };
+        $lead->shouldReceive('set')->once()->with($expectedDataKey, $data)->andReturnUsing($logWrite);
         $lead->shouldReceive('set')->once()->with(
             $expectedFlag,
             Mockery::on(fn (array $value) => $value['active'] === 1
                 && $value['message'] === 'Ready'
                 && isset($value['date']))
-        );
+        )->andReturnUsing($logWrite);
 
         $reflection = new ReflectionClass(PushLeadNotesActivity::class);
         $reflection->getMethod('flagReadyForImport')->invoke(
             $reflection->newInstanceWithoutConstructor(),
             $lead,
+            $action,
             $flag,
             $dataKey,
             $data,
             'Ready'
         );
+
+        // The extension re-reads the lead once per event, so the data has to be there first.
+        $this->assertSame([$expectedDataKey, $expectedFlag], array_slice($this->log, 0, 2));
+        $this->assertCount(3, $this->log);
+        $this->assertBannerReady($action->value, $this->log[2]);
     }
 
     public function testSubmittedCoSignerFlagsTheCoBuyerApplicationForImport(): void
@@ -100,6 +141,7 @@ final class PushLeadNotesActivityTest extends TestCase
         $company->shouldReceive('get')->andReturn(null);
 
         $lead = Mockery::mock(Lead::class)->makePartial();
+        $lead->uuid = 'test-lead-uuid';
         $lead->setRelation('people', $people);
         $lead->setRelation('company', $company);
         $lead->shouldReceive('get')->andReturn('elead-opportunity');
@@ -136,18 +178,30 @@ final class PushLeadNotesActivityTest extends TestCase
         );
 
         $this->assertStringContainsString('co_buyer=true', $result['url']);
+        $this->assertCount(1, $this->log);
+        $this->assertBannerReady('co-signer', $this->log[0]);
+    }
+
+    private function assertBannerReady(string $action, mixed $event): void
+    {
+        $this->assertInstanceOf(LeadBannerReadyEvent::class, $event);
+        $this->assertSame('lead-banner-test-lead-uuid', $event->broadcastOn()->name);
+        $this->assertSame('lead.banner.ready', $event->broadcastAs());
+        $this->assertSame(['action' => $action], $event->broadcastWith());
     }
 
     public static function importedApplications(): array
     {
         return [
             'credit application' => [
+                ActionEnum::CREDIT_APP,
                 CustomFieldEnum::CREDIT_APP_IMPORTER,
                 CustomFieldEnum::CREDIT_APP_DATA,
                 'credit_app_imported',
                 'creditapp_data',
             ],
             'co-signer application' => [
+                ActionEnum::CO_SIGNER,
                 CustomFieldEnum::CO_BUYER_APP_IMPORTER,
                 CustomFieldEnum::CO_BUYER_APP_DATA,
                 'co_buyer_imported',
