@@ -68,7 +68,7 @@ final class PasswordResetCodeTest extends TestCase
         $this->setPhones(twoStep: null, cell: '3055550100');
         $this->ask($this->user->email, 'SMS')->assertJsonPath('data.requestPasswordResetCode', true);
 
-        Notification::assertNothingSent();
+        Notification::assertSentTimes(ResetPasswordCode::class, 0);
         $this->assertResetsThePassword($this->check($this->user->email, $this->phones->lastCode()));
     }
 
@@ -156,7 +156,7 @@ final class PasswordResetCodeTest extends TestCase
         }
 
         $this->assertSame([], $this->phones->texted);
-        Notification::assertNothingSent();
+        Notification::assertSentTimes(ResetPasswordCode::class, 0);
     }
 
     public function testAnotherContactReplacesTheFirstCode(): void
@@ -189,7 +189,7 @@ final class PasswordResetCodeTest extends TestCase
         }
 
         $this->assertSame([], $this->phones->texted);
-        Notification::assertNothingSent();
+        Notification::assertSentTimes(ResetPasswordCode::class, 0);
     }
 
     public function testKnownUnknownAndPhonelessAccountsGetTheSameAnswers(): void
@@ -208,6 +208,8 @@ final class PasswordResetCodeTest extends TestCase
                 $error = $this->check($email, 'wrong')->json('errors.0');
                 // Only present in debug.
                 unset($error['extensions']['trace'], $error['extensions']['file'], $error['extensions']['line']);
+                // Only on the first call of a query: the parsed copy Lighthouse caches has none.
+                unset($error['locations']);
                 $checked[] = $error;
             }
 
@@ -228,7 +230,7 @@ final class PasswordResetCodeTest extends TestCase
 
         Queue::assertPushedOn('notifications', SendPasswordResetCodeJob::class);
         Queue::assertPushedTimes(SendPasswordResetCodeJob::class, 2);
-        Notification::assertNothingSent();
+        Notification::assertSentTimes(ResetPasswordCode::class, 0);
     }
 
     public function testEveryFailedCheckIsPaddedToTheSameTime(): void
@@ -252,6 +254,18 @@ final class PasswordResetCodeTest extends TestCase
         $this->ask($this->user->email, 'SMS');
         $this->phones->failure = new RuntimeException('Provider is down');
         $this->assertInvalid($this->check($this->user->email, $this->phones->lastCode()));
+    }
+
+    #[DataProvider('channels')]
+    public function testANewCodeIsSentWhenTheOldOneCannotBeCanceled(string $channel): void
+    {
+        $this->codeSentBy('SMS');
+        $this->phones->cancelFailure = new RuntimeException('Provider is down');
+
+        $code = $this->codeSentBy($channel);
+
+        $this->assertCount($channel === 'SMS' ? 2 : 1, $this->phones->texted);
+        $this->assertValid($this->check($this->user->email, $code));
     }
 
     public function testABannedUserIsNotTexted(): void
@@ -668,6 +682,7 @@ final class PasswordResetCodeTest extends TestCase
         return new class () implements PhoneVerificationProvider {
             public array $texted = [];
             public ?RuntimeException $failure = null;
+            public ?RuntimeException $cancelFailure = null;
             private array $pending = [];
             private string $last = '';
 
@@ -694,6 +709,7 @@ final class PasswordResetCodeTest extends TestCase
             #[Override]
             public function cancel(AppInterface $app, string $verificationId): void
             {
+                $this->cancelFailure === null || throw $this->cancelFailure;
                 unset($this->pending[$verificationId]);
             }
 

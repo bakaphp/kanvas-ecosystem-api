@@ -120,7 +120,12 @@ class PasswordResetCode
 
         // While a verification is pending Twilio texts its same code again.
         if (isset($previous['verification_id'])) {
-            $this->phoneVerification->cancel($this->app, $previous['verification_id']);
+            try {
+                $this->phoneVerification->cancel($this->app, $previous['verification_id']);
+            } catch (Throwable $e) {
+                // The old code is already forgotten here, and the user still needs the new one.
+                report($e);
+            }
         }
 
         if ($contact['channel'] === PasswordResetChannelEnum::SMS) {
