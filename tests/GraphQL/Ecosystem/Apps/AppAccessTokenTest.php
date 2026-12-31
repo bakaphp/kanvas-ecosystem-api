@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Ecosystem\Apps;
 
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Actions\CreateAppKeyAction;
 use Kanvas\Apps\DataTransferObject\AppKeyInput;
@@ -20,6 +21,7 @@ final class AppAccessTokenTest extends TestCase
 {
     private const string CREATE = 'mutation ($app: ID!) { createAppAccessToken(app: $app) { token expires_in } }';
     private const string SECRETS = '{ apps(first: 100) { data { key secrets { client_id client_secret_id } } } }';
+    private const string PASSWORD = 'Current-2026!';
     private const string ADMIN_ONLY = '{ appUsers(first: 1) { data { id } } }';
 
     private Apps $currentApp;
@@ -203,21 +205,27 @@ final class AppAccessTokenTest extends TestCase
     #[DataProvider('signInDetailMutations')]
     public function testAnAccessTokenCannotChangeSignInDetails(string $mutation, string $input): void
     {
-        $email = $this->member->email;
-        $password = $this->storedPassword();
+        $profile = $this->member->getAppProfile($this->currentApp);
+        $profile->password = Hash::make(self::PASSWORD);
+        $profile->saveOrFail();
+        $before = $this->signInDetails();
         $query = 'mutation { ' . $mutation . '(' . str_replace('UUID', $this->member->uuid, $input) . ') }';
 
         $response = $this->send($query, ['X-Kanvas-Key' => $this->accessToken()]);
 
         $this->assertStringContainsString('Not available with an access token', $response->getContent());
         $this->assertNull($response->json('data.' . $mutation));
-        $this->assertSame($email, $this->member->refresh()->email);
-        $this->assertSame($password, $this->storedPassword());
+        $this->assertSame($before, $this->signInDetails());
     }
 
     public static function signInDetailMutations(): array
     {
         return [
+            'own password' => [
+                'changePassword',
+                'current_password: "' . self::PASSWORD . '", new_password: "Changed-2026!", '
+                    . 'new_password_confirmation: "Changed-2026!"',
+            ],
             'password by uuid' => ['appUserUpdatePassword', 'uuid: "UUID", password: "Changed-2026!"'],
             'password reset' => ['appResetUserPassword', 'user_id: "UUID", password: "Changed-2026!"'],
             'another email' => ['appUserUpdateEmail', 'uuid: "UUID", email: "changed@example.com"'],
@@ -227,14 +235,14 @@ final class AppAccessTokenTest extends TestCase
 
     public function testThePermanentKeyStillChangesAPassword(): void
     {
-        $password = $this->storedPassword();
+        $before = $this->signInDetails();
 
         $this->send(
             'mutation { appUserUpdatePassword(uuid: "' . $this->member->uuid . '", password: "Changed-2026!") }',
             ['X-Kanvas-Key' => $this->appKey->client_secret_id]
         )->assertJsonPath('data.appUserUpdatePassword', true);
 
-        $this->assertNotSame($password, $this->storedPassword());
+        $this->assertNotSame($before, $this->signInDetails());
     }
 
     public function testAnAccessTokenCannotEnrollAMachine(): void
@@ -294,9 +302,11 @@ final class AppAccessTokenTest extends TestCase
         );
     }
 
-    private function storedPassword(): ?string
+    private function signInDetails(): array
     {
-        return $this->member->getAppProfile($this->currentApp)->refresh()->password;
+        $profile = $this->member->getAppProfile($this->currentApp)->refresh();
+
+        return [$this->member->refresh()->email, $profile->email, $profile->password];
     }
 
     /**
