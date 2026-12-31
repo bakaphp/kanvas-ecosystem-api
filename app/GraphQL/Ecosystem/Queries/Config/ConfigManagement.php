@@ -74,6 +74,7 @@ class ConfigManagement
                     default => (string) $value['value'],
                 },
                 'public' => $isAdmin && $value['public'],
+                'secret' => $entity::isEncryptedValue($value['value']),
             ];
         }
 

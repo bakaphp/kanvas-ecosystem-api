@@ -12,6 +12,10 @@ interface HashTableInterface
 
     public function setEncrypted(string $key, mixed $value): bool;
 
+    public function markAsSecret(string $key): bool;
+
+    public function unmarkAsSecret(string $key): bool;
+
     public function get(string $key): mixed;
 
     public function getBool(string $key, bool $default = false): bool;

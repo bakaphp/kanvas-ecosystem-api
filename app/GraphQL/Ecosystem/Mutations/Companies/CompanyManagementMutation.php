@@ -90,6 +90,7 @@ class CompanyManagementMutation
 
         if (! empty($request['input']['custom_fields'])) {
             $this->assertMayChangeSettings($company);
+            $this->assertMaySaveSecrets($company, array_column($request['input']['custom_fields'], 'data', 'name'));
         }
 
         if (auth()->user()->isAdmin() && key_exists('users_id', $request['input'])) {

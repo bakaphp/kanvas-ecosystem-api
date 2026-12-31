@@ -25,6 +25,7 @@ class CustomFieldMutation
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
         $this->assertMayChangeSettings($entity);
+        $this->assertMaySaveSecrets($entity, [$customFieldInput->name => $customFieldInput->data]);
 
         if (method_exists($entity, 'set')) {
             $customField = $entity->set(
@@ -72,6 +73,7 @@ class CustomFieldMutation
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
         $this->assertMayChangeSettings($entity);
+        $this->assertMayChangeSecrets($entity, $customFieldInput->name);
 
         if (method_exists($entity, 'del')) {
             return (bool) $entity->del(

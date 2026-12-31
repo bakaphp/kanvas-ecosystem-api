@@ -143,16 +143,8 @@ class SettingsVisibilityTest extends TestCase
 
     public function testAnAppKeyAloneDoesNotReadCredentials(): void
     {
-        [$owner, $customer] = [$this->createUser(), $this->createUser()];
-        $customer->roles()->detach();
-        $owner->assignOwnerOf(app(Apps::class));
-        $key = new CreateAppKeyAction(
-            new AppKeyInput('visibility-' . $this->suffix, app(Apps::class), $owner),
-            createUserInApp: false
-        )->execute();
-        $session = $owner->createToken('test')->toArray();
-        $token = AppAccessToken::issue($key, Sessions::getById($session['sessionId']))->token;
-
+        $owner = $this->createUser();
+        $callers = $this->callersFor($owner);
         $secret = 'client_secret_' . $this->suffix;
         $ordinary = 'color_' . $this->suffix;
         $company = $owner->getCurrentCompany();
@@ -175,12 +167,7 @@ class SettingsVisibilityTest extends TestCase
             }
         }';
 
-        foreach ([
-            'key alone' => [$key->client_secret_id, null, false],
-            'key and a customer' => [$key->client_secret_id, $customer->createToken('test')->toArray()['token'], false],
-            'key and an owner' => [$key->client_secret_id, $session['token'], true],
-            'access token' => [$token, null, true],
-        ] as $caller => [$credential, $login, $reads]) {
+        foreach ($callers as $caller => [$credential, $login, $reads]) {
             $data = $this->sendAs($credential, $login, $query)->assertJsonMissingPath('errors')->json('data');
 
             foreach (['app', 'company', 'user'] as $list) {
@@ -198,6 +185,67 @@ class SettingsVisibilityTest extends TestCase
                 $caller
             );
         }
+    }
+
+    public function testAnAppKeyAloneDoesNotChangeASecret(): void
+    {
+        $owner = $this->createUser();
+        $callers = $this->callersFor($owner);
+        [$app, $company] = [app(Apps::class), $owner->getCurrentCompany()];
+        $secret = 'client_secret_' . $this->suffix;
+        $ordinary = 'color_' . $this->suffix;
+        $customField = 'name: "' . $secret . '", system_module_uuid: "' . addslashes(Companies::class)
+            . '", entity_id: "' . $company->uuid . '", data: "new"';
+
+        $changes = [
+            [$app, 'setAppSetting(input: {key: "' . $secret . '", value: "new"})', 'new'],
+            [$app, 'deleteAppSetting(key: "' . $secret . '")', null],
+            [$app, 'saveAppSettings(id: "' . $app->key . '", input: {name: "' . $secret . '", value: "new"})', 'new'],
+            [$company, 'setCompanySetting(input: {entity_uuid: "' . $company->uuid . '", key: "' . $secret . '", value: "new"})', 'new'],
+            [$company, 'deleteCompanySetting(input: {entity_uuid: "' . $company->uuid . '", key: "' . $secret . '", value: ""})', null],
+            [$company, 'setCustomField(input: {' . $customField . '})', 'new'],
+            [$company, 'deleteCustomField(input: {' . $customField . '})', null],
+        ];
+
+        foreach ($callers as $caller => [$credential, $login, $isTrusted]) {
+            foreach ($changes as [$entity, $mutation, $after]) {
+                $this->written[] = [$entity, $secret];
+                $entity->setEncrypted($secret, self::VALUE);
+
+                $response = $this->sendAs($credential, $login, 'mutation { ' . $mutation . ' }');
+
+                $this->assertSame($isTrusted, $response->json('errors') === null, "{$caller}: {$mutation}");
+                $this->assertSame($isTrusted ? $after : self::VALUE, $entity->get($secret), "{$caller}: {$mutation}");
+                $this->assertSame(! $isTrusted || $after !== null, $entity->isSecret($secret), "{$caller}: {$mutation}");
+            }
+
+            $this->written[] = [$app, $ordinary];
+            $this->sendAs($credential, $login, 'mutation { setAppSetting(input: {key: "' . $ordinary . '", value: "blue"}) }')
+                ->assertJson(['data' => ['setAppSetting' => true]]);
+        }
+    }
+
+    /**
+     * @return array<string, array{string, ?string, bool}> credential, login, and whether it may read credentials
+     */
+    private function callersFor(Users $owner): array
+    {
+        $customer = $this->createUser();
+        $customer->roles()->detach();
+        $owner->assignOwnerOf(app(Apps::class));
+        $key = new CreateAppKeyAction(
+            new AppKeyInput('visibility-' . $this->suffix, app(Apps::class), $owner),
+            createUserInApp: false
+        )->execute();
+        $session = $owner->createToken('test')->toArray();
+        $token = AppAccessToken::issue($key, Sessions::getById($session['sessionId']))->token;
+
+        return [
+            'key alone' => [$key->client_secret_id, null, false],
+            'key and a customer' => [$key->client_secret_id, $customer->createToken('test')->toArray()['token'], false],
+            'key and an owner' => [$key->client_secret_id, $session['token'], true],
+            'access token' => [$token, null, true],
+        ];
     }
 
     private function receiverFor(Companies $company, Users $user): ReceiverWebhook
