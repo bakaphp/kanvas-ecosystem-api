@@ -30,6 +30,7 @@ final readonly class EmailVehicle
         public ?string $color,
         public ?string $engine,
         public ?string $transmission,
+        public ?string $vin,
         public ?string $stockNumber,
         public ?string $comments,
         public ?string $link
@@ -55,6 +56,8 @@ final readonly class EmailVehicle
             color: $text('color'),
             engine: $text('engine'),
             transmission: $text('transmission'),
+            // A vehicle's SKU is its VIN.
+            vin: Str::trimToNull($variant->sku),
             stockNumber: $text('stock_number'),
             comments: self::plainText((string) $variant->description),
             link: $link,
@@ -71,6 +74,7 @@ final readonly class EmailVehicle
             'Color' => $this->color,
             'Engine' => $this->engine,
             'Transmission' => $this->transmission,
+            'VIN' => $this->vin,
             'Stock number' => $this->stockNumber,
         ]);
     }
