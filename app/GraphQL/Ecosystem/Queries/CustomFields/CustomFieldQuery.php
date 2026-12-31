@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Queries\CustomFields;
 
+use Baka\Contracts\HashTableInterface;
 use Baka\Enums\StateEnums;
 use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Database\Eloquent\Model;
@@ -84,6 +85,20 @@ class CustomFieldQuery
     }
 
     /**
+     * The settings of a user or a company are listed as its custom fields.
+     */
+    public function value(array|Model $root): mixed
+    {
+        $value = $root['value'] ?? null;
+
+        return match (true) {
+            $root instanceof UserConfig => Users::isHiddenSetting($root->name, $value, true) ? null : $value,
+            $root instanceof CompaniesSettings => Companies::isHiddenSetting($root->name, $value, true) ? null : $value,
+            default => $value,
+        };
+    }
+
+    /**
     * Get custom field
     */
     public function get(mixed $rootValue, array $request): mixed
@@ -95,6 +110,10 @@ class CustomFieldQuery
         );
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
+
+        if ($entity instanceof HashTableInterface) {
+            return $entity->getReadableSetting($customFieldInput->name);
+        }
 
         if (method_exists($entity, 'get')) {
             return $entity->get(
@@ -116,6 +135,10 @@ class CustomFieldQuery
             $request['entity_id']
         );
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
+
+        if ($entity instanceof HashTableInterface) {
+            return $entity->getReadableSettings();
+        }
 
         if (method_exists($entity, 'getAll')) {
             return $entity->getAll();

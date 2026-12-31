@@ -18,6 +18,10 @@ interface HashTableInterface
 
     public function getAll(bool $onlyPublicSettings = false, bool $publicFormat = false, bool $fromRedis = true): array;
 
+    public function getReadableSettings(): array;
+
+    public function getReadableSetting(string $key): mixed;
+
     public function isSecret(string $key): bool;
 
     public static function isEncryptedValue(mixed $value): bool;

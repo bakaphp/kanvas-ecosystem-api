@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Ecosystem\Mutations\CustomFields;
 
 use App\GraphQL\Ecosystem\Concerns\ProtectsSettings;
+use Baka\Contracts\HashTableInterface;
 use Kanvas\CustomFields\DataTransferObject\CustomFieldInput;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
@@ -45,6 +46,10 @@ class CustomFieldMutation
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
+        if ($entity instanceof HashTableInterface) {
+            return $entity->getReadableSetting($customFieldInput->name);
+        }
+
         if (method_exists($entity, 'get')) {
             return $entity->get(
                 $customFieldInput->name
@@ -62,6 +67,10 @@ class CustomFieldMutation
         $customFieldInput = CustomFieldInput::viaRequest($request['input']);
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
+
+        if ($entity instanceof HashTableInterface) {
+            return $entity->getReadableSettings();
+        }
 
         if (method_exists($entity, 'getAll')) {
             return $entity->getAll();

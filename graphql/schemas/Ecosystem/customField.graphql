@@ -1,8 +1,13 @@
 type CustomField {
     name: String!
     value: Mixed
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Queries\\CustomFields\\CustomFieldQuery@value"
+        )
     systemModule: SystemModule!
-        @field(resolver: "App\\GraphQL\\Ecosystem\\Queries\\CustomFields\\CustomFieldQuery@systemModule")
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Queries\\CustomFields\\CustomFieldQuery@systemModule"
+        )
     entity_id: ID!
 }
 
