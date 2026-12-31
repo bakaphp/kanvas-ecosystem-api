@@ -78,7 +78,7 @@ input RolePermissionsInput {
     module_permissions: [String!]
 }
 
-extend type Mutation @guardByAdmin {
+extend type Mutation @logsAdminAction @guardByAdmin {
     createRole(input: RoleInput!): Role
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Roles\\RolesManagementMutation@createRole"

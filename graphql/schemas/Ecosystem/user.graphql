@@ -231,6 +231,7 @@ extend type Mutation {
         new_password_confirmation: String
     ): Boolean!
         @guard
+        @logsAdminAction
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Users\\UserManagementMutation@changePassword"
         )
@@ -258,6 +259,7 @@ extend type Mutation {
         )
     updateEmail(email: String!): Boolean!
         @guard
+        @logsAdminAction
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Users\\UserManagementMutation@updateUserEmail"
         )

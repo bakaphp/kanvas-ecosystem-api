@@ -51,6 +51,7 @@ use App\Console\Commands\Souk\OrderFinishExpiredCommand;
 use App\Console\Commands\Workflow\PruneIntegrationHistoryCommand;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
+use Kanvas\Apps\Models\AdminActionLog;
 use Kanvas\Apps\Models\AppKeySource;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use Override;
@@ -89,7 +90,7 @@ class Kernel extends ConsoleKernel
         // grows. Time-boxed per run, so it finishes before the business day and never overlaps.
         $schedule->command(PruneIntegrationHistoryCommand::class)->dailyAt('04:00')
             ->withoutOverlapping(60)->onOneServer();
-        $schedule->command('model:prune', ['--model' => [AppKeySource::class]])->dailyAt('03:45')
+        $schedule->command('model:prune', ['--model' => [AppKeySource::class, AdminActionLog::class]])->dailyAt('03:45')
             ->withoutOverlapping(120)->onOneServer();
         $schedule->command(KanvasAppKeyAlertPendingSourcesCommand::class)->everyTenMinutes()
             ->withoutOverlapping(20)->onOneServer();

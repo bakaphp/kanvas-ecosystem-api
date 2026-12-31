@@ -400,18 +400,22 @@ extend type Mutation @guard {
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Companies\\CompanyBranchManagementMutation@deleteCompanyBranch"
         )
     addUserToBranch(id: ID!, user_id: ID!): Boolean!
+        @logsAdminAction
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Companies\\CompanyBranchManagementMutation@addUserToBranch"
         )
     removeUserFromBranch(id: ID!, user_id: ID!): Boolean!
+        @logsAdminAction
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Companies\\CompanyBranchManagementMutation@removeUserFromBranch"
         )
     addUserToCompany(id: ID!, user_id: ID!, rol_id: ID): Boolean!
+        @logsAdminAction
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Companies\\CompanyManagementMutation@addUserToCompany"
         )
     removeUserFromCompany(id: ID!, user_id: ID!): Boolean!
+        @logsAdminAction
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Companies\\CompanyManagementMutation@removeUserFromCompany"
         )

@@ -19,6 +19,10 @@ Run the editor's "Format Document" on every `.graphql` file you add or edit, or 
 
 Use `@can` for create/edit/delete on mutations that need model-level permissions; abilities must match the schema literals `create`, `edit`, `delete`. Tests with `@can` need Bouncer setup — see `tests/CLAUDE.md`.
 
+## Admin action log
+
+Every mutation behind `@guardByAppKey` is recorded in `admin_action_logs` without a tag (`LogAppKeyMutationsListener`). One that machines call all day goes on its `NOT_LOGGED` list. A sensitive mutation behind another guard (roles, invites, passwords) needs `@logsAdminAction` written on it. `php artisan kanvas:admin-actions` reads the log.
+
 ## Don't expose FK ids when the relation exists
 
 If a type has `@belongsTo(relation: "x")`, drop the matching `x_id` column. Generalizes to all FKs (apps_id, companies_id, users_id, plan_id, agent_id, etc.).

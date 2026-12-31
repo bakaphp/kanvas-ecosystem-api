@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\GraphQL\Listeners\LogAppKeyMutationsListener;
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
 use Kanvas\Companies\Groups\Observers\CompaniesGroupsObserver;
 use Kanvas\Companies\Models\CompaniesGroups;
@@ -71,6 +72,7 @@ use Kanvas\Subscription\Subscriptions\Observers\AppsStripeCustomerObserver;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Observers\UsersObserver;
 use Laravel\Cashier\Events\WebhookHandled;
+use Nuwave\Lighthouse\Events\ManipulateAST;
 use Override;
 
 class EventServiceProvider extends ServiceProvider
@@ -138,6 +140,9 @@ class EventServiceProvider extends ServiceProvider
         MessageMentionsStoredEvent::class => [
             RespondToAgentMentionListener::class,
             NotifyMentionedUsersListener::class,
+        ],
+        ManipulateAST::class => [
+            LogAppKeyMutationsListener::class,
         ],
     ];
 
