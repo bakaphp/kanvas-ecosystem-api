@@ -74,7 +74,7 @@ extend type Query @guard {
         )
 }
 
-extend type Mutation @logsAdminAction @guardByAppKey {
+extend type Mutation @guardByAppKey {
     updateReferralCode(
         id: ID!
         input: UpdateReferralCodeInput! @spread

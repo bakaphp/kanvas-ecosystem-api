@@ -392,7 +392,7 @@ type AgentAnalytics {
 #         )
 # }
 
-extend type Mutation @logsAdminAction @guardByAppKey {
+extend type Mutation @guardByAppKey {
     setAgentKanvasModule(
         agent_id: ID!
         kanvas_module_id: ID!

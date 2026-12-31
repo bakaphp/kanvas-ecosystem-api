@@ -187,7 +187,7 @@ extend type Query {
         )
 }
 
-extend type Mutation @logsAdminAction @guardByAppKey {
+extend type Mutation @guardByAppKey {
     createApp(input: AppInput!): App!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppManagementMutation@createApp"

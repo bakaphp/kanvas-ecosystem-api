@@ -38,8 +38,9 @@ class LogsAdminActionDirective extends BaseDirective implements FieldMiddleware,
 """
 Keeps a record of who ran this mutation, with which credential, from where, and whether it worked.
 
-On a type, write it before the guard (`@logsAdminAction @guardByAppKey`): the last directive of a type
-runs first, and callers the guard turns away are not worth a row.
+Mutations behind `@guardByAppKey` get it from LogAppKeyMutationsListener. On a type, write it before the
+guard (`@logsAdminAction @guard`): the last directive of a type runs first, and callers the guard turns
+away are not worth a row.
 """
 directive @logsAdminAction on FIELD_DEFINITION | OBJECT
 GRAPHQL;

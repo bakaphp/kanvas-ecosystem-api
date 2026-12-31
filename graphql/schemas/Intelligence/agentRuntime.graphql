@@ -188,7 +188,7 @@ extend type Mutation @guard {
         )
 }
 
-extend type Mutation @logsAdminAction @guardByAppKey {
+extend type Mutation @guardByAppKey {
     agentRuntimeExecCommand(
         deployment_id: ID!
         command: String!

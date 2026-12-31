@@ -152,7 +152,7 @@ extend type Mutation @guard {
         )
 }
 
-extend type Mutation @logsAdminAction @guardByAppKey {
+extend type Mutation @guardByAppKey {
     sendNotificationBaseOnTemplate(
         template_name: String!
         data: Mixed!

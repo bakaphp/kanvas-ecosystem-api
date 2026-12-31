@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Ecosystem\Apps;
 
+use App\GraphQL\Listeners\LogAppKeyMutationsListener;
 use GraphQL\Language\AST\DirectiveNode;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Notification;
@@ -27,29 +28,6 @@ use Tests\TestCase;
 final class AdminActionLogTest extends TestCase
 {
     private const string IP = '203.0.113.40';
-
-    /**
-     * Mutations the machines behind an app key run all day; a row for each would bury the rest.
-     */
-    private const array NOT_ADMIN_ACTIONS = [
-        'createCities',
-        'updateCities',
-        'deleteCities',
-        'createCountry',
-        'updateCountry',
-        'deleteCountry',
-        'createState',
-        'updateState',
-        'deleteState',
-        'runVoiceAgentTool',
-        'captureVoiceLead',
-        'recordVoiceTranscript',
-        'recordRequestedCallStatus',
-        'publicAgentChat',
-        'generateCheckoutSession',
-        'sendOrderEmail',
-        'orderChangeCustomer',
-    ];
 
     private Apps $currentApp;
     private Users $member;
@@ -250,7 +228,7 @@ final class AdminActionLogTest extends TestCase
     }
 
     /**
-     * A new mutation behind the app key has to be logged, or listed here as one that should not be.
+     * Also fails when a mutation on the list is renamed or removed and its entry is left behind.
      */
     public function testEveryAppKeyMutationIsLoggedOrKnowinglyLeftOut(): void
     {
@@ -267,7 +245,7 @@ final class AdminActionLogTest extends TestCase
             }
         }
 
-        $this->assertEqualsCanonicalizing(self::NOT_ADMIN_ACTIONS, $missing);
+        $this->assertEqualsCanonicalizing(LogAppKeyMutationsListener::NOT_LOGGED, $missing);
     }
 
     public function testTheCommandFiltersByAddress(): void
