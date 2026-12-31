@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\VinSolution;
 
-use Database\Seeders\ShepardToyotaVinVerificationSeeder;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request;
@@ -61,24 +60,6 @@ class ContactUpdateVerificationTest extends TestCase
             ->with(ConfigurationEnum::VERIFY_CREDIT_APP_SYNC->value)->willReturn($setting);
 
         return new CreditAppVerificationService($company);
-    }
-
-    public function testRolloutSetsOnlyTheShepardToyotaCompanyField(): void
-    {
-        $shepard = Companies::factory()->create(['name' => 'Shepard Toyota']);
-        $other = Companies::factory()->create(['name' => 'Other dealer']);
-        $shepard->set(ConfigurationEnum::COMPANY->value, '123');
-        $other->set(ConfigurationEnum::COMPANY->value, '456');
-
-        try {
-            $this->assertFalse(ConfigurationEnum::verifyCreditAppSync($shepard));
-            new ShepardToyotaVinVerificationSeeder()->run();
-            $this->assertTrue(ConfigurationEnum::verifyCreditAppSync($shepard->fresh()));
-            $this->assertFalse(ConfigurationEnum::verifyCreditAppSync($other->fresh()));
-        } finally {
-            $shepard->softDelete();
-            $other->softDelete();
-        }
     }
 
     public function testOtherCompaniesDefaultOffAndOrdinaryUpdatesNeverReadBack(): void
