@@ -164,6 +164,22 @@ final class AppKeyOperationsTest extends TestCase
         }
     }
 
+    public function testAResultHeldBackByTheLimitIsWrittenOnceItLifts(): void
+    {
+        $limit = 'app-key-operations:' . $this->appKey->client_id;
+        $this->operations(['--record' => true])->run();
+        $this->check()->execute();
+
+        $this->operations(['--allow' => ['regions'], '--enforce' => true, '--force' => true])->run();
+        RateLimiter::increment($limit, 3600, 1000);
+        $this->assertSame(AppKeyOperationResultEnum::REFUSED, $this->check()->execute());
+        $this->assertSame([AppKeyOperationResultEnum::ALLOWED], $this->recorded()->pluck('result')->all());
+
+        RateLimiter::clear($limit);
+        $this->check()->execute();
+        $this->assertSame([AppKeyOperationResultEnum::REFUSED], $this->recorded()->pluck('result')->all());
+    }
+
     public function testACallerCannotFillTheRecord(): void
     {
         $this->operations(['--record' => true])->run();
