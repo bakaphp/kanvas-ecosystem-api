@@ -80,6 +80,18 @@ final class VehicleEmailBlocksTest extends TestCase
         $this->assertStringNotContainsString('12,958', $html, 'no price is shown');
     }
 
+    public function testTheRequestedVehicleShowsItsVinRightAboveItsStockNumber(): void
+    {
+        $vehicle = $this->vehicle('C-Class', 12958);
+
+        $html = $this->emailTo($this->lead($vehicle), self::LETTER);
+
+        $this->assertMatchesRegularExpression(
+            '#>VIN</td>\s*<td[^>]*>' . $vehicle->sku . '</td>\s*</tr>\s*<tr>\s*<td[^>]*>Stock number</td>\s*<td[^>]*>A1234</td>#',
+            $html
+        );
+    }
+
     public function testTheEmailShowsEveryPhotoOfTheRequestedVehicleAndOneOfEachSimilarOne(): void
     {
         $lead = $this->lead($this->vehicle('C-Class', 12958, photos: 5));
