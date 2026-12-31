@@ -163,7 +163,16 @@ class KanvasAppKeyOperationsCommand extends Command
         }
 
         $this->table(
-            ['operation', 'signed in', 'client', 'last ip', 'first seen', 'last seen', 'on the list'],
+            [
+                'operation',
+                'signed in',
+                'client',
+                'last ip',
+                'first seen',
+                'last seen',
+                'result',
+                'on the list',
+            ],
             $recorded->map(fn (AppKeyOperation $used) => [
                 $used->operation,
                 $used->signed_in ? 'yes' : 'no',
@@ -171,6 +180,7 @@ class KanvasAppKeyOperationsCommand extends Command
                 $used->ip,
                 $used->first_seen_at,
                 $used->last_seen_at,
+                $used->result?->value ?? '-',
                 $key->allowsOperation($used->operation, $used->signed_in) ? 'yes' : 'no',
             ])->all()
         );

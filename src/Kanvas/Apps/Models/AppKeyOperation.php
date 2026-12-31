@@ -7,6 +7,7 @@ namespace Kanvas\Apps\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
+use Kanvas\Apps\Enums\AppKeyOperationResultEnum;
 use Override;
 
 /**
@@ -17,6 +18,7 @@ use Override;
  * @property bool $signed_in
  * @property string $client product name at the start of the user agent
  * @property string $ip the last one seen
+ * @property ?AppKeyOperationResultEnum $result the last one; null on rows older than the column
  * @property string $first_seen_at
  * @property string $last_seen_at
  */
@@ -36,6 +38,7 @@ class AppKeyOperation extends Model
     {
         return [
             'signed_in' => 'boolean',
+            'result' => AppKeyOperationResultEnum::class,
         ];
     }
 

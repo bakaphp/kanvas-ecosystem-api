@@ -7,6 +7,7 @@ namespace App\GraphQL\Directives;
 use Baka\Support\IPInfo;
 use Baka\Support\Str;
 use Kanvas\Apps\Actions\CheckAppKeyOperationAction;
+use Kanvas\Apps\Enums\AppKeyOperationResultEnum;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Auth\AppAccessToken;
 use Nuwave\Lighthouse\Exceptions\AuthorizationException;
@@ -72,7 +73,7 @@ GRAPHQL;
         // With no bearer token the user is the key's owner, put there by the middleware.
         $signedIn = ! empty($request->bearerToken()) && $context->user() !== null;
 
-        $allowed = new CheckAppKeyOperationAction(
+        $result = new CheckAppKeyOperationAction(
             appKey: $appKey,
             operation: $operation,
             signedIn: $signedIn,
@@ -80,11 +81,11 @@ GRAPHQL;
             userAgent: $request->userAgent(),
         )->execute();
 
-        if ($allowed) {
+        if ($result === AppKeyOperationResultEnum::ALLOWED) {
             return;
         }
 
-        if (! $signedIn) {
+        if ($result === AppKeyOperationResultEnum::REFUSED) {
             throw new AuthorizationException("This app key cannot be used for {$operation}.");
         }
 

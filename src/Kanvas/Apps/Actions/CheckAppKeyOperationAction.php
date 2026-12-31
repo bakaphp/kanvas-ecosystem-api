@@ -7,6 +7,7 @@ namespace Kanvas\Apps\Actions;
 use Baka\Support\Str;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
+use Kanvas\Apps\Enums\AppKeyOperationResultEnum;
 use Kanvas\Apps\Enums\AppKeyOperationsModeEnum;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\AppKeyOperation;
@@ -29,22 +30,32 @@ class CheckAppKeyOperationAction
         $this->client = mb_substr(Str::before(trim((string) $userAgent), ' '), 0, 60);
     }
 
-    /**
-     * Whether the key may run the operation. While it only records, everything may.
-     */
-    public function execute(): bool
+    public function execute(): AppKeyOperationResultEnum
     {
         if ($this->appKey->hasOpenOperations()) {
-            return true;
+            return AppKeyOperationResultEnum::ALLOWED;
         }
 
-        rescue(fn () => $this->record());
+        $result = $this->result();
+        rescue(fn () => $this->record($result));
 
-        return $this->appKey->operations_mode === AppKeyOperationsModeEnum::RECORD
-            || $this->appKey->allowsOperation($this->operation, $this->signedIn);
+        return $result;
     }
 
-    private function record(): void
+    /**
+     * While the key only records, everything may run.
+     */
+    private function result(): AppKeyOperationResultEnum
+    {
+        return match (true) {
+            $this->appKey->operations_mode === AppKeyOperationsModeEnum::RECORD,
+            $this->appKey->allowsOperation($this->operation, $this->signedIn) => AppKeyOperationResultEnum::ALLOWED,
+            $this->signedIn => AppKeyOperationResultEnum::WITHOUT_KEY,
+            default => AppKeyOperationResultEnum::REFUSED,
+        };
+    }
+
+    private function record(AppKeyOperationResultEnum $result): void
     {
         $seen = implode(':', [
             'app-key-operation',
@@ -54,16 +65,19 @@ class CheckAppKeyOperationAction
             sha1($this->client),
         ]);
 
-        if (! Cache::add($seen, true, self::SEEN_TTL_SECONDS)) {
+        // A new result is written at once: it is how a change to the list shows.
+        if (Cache::get($seen) === $result->value) {
             return;
         }
+
+        Cache::put($seen, $result->value, self::SEEN_TTL_SECONDS);
 
         // The user agent is the caller's to choose, so without a ceiling it could fill the table.
         try {
             RateLimiter::attempt(
                 'app-key-operations:' . $this->appKey->client_id,
                 self::MAX_WRITES_PER_HOUR,
-                $this->save(...),
+                fn () => $this->save($result),
                 self::SEEN_TTL_SECONDS
             );
         } catch (Throwable $e) {
@@ -73,7 +87,7 @@ class CheckAppKeyOperationAction
         }
     }
 
-    private function save(): void
+    private function save(AppKeyOperationResultEnum $result): void
     {
         $now = now();
         $operation = AppKeyOperation::firstOrCreate(
@@ -86,13 +100,14 @@ class CheckAppKeyOperationAction
             [
                 'apps_id' => $this->appKey->apps_id,
                 'ip' => $this->ip,
+                'result' => $result,
                 'first_seen_at' => $now,
                 'last_seen_at' => $now,
             ]
         );
 
         if (! $operation->wasRecentlyCreated) {
-            $operation->update(['ip' => $this->ip, 'last_seen_at' => $now]);
+            $operation->update(['ip' => $this->ip, 'result' => $result, 'last_seen_at' => $now]);
         }
     }
 }

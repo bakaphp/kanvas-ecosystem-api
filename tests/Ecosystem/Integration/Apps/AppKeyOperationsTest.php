@@ -10,6 +10,7 @@ use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Actions\CheckAppKeyOperationAction;
 use Kanvas\Apps\Actions\CreateAppKeyAction;
 use Kanvas\Apps\DataTransferObject\AppKeyInput;
+use Kanvas\Apps\Enums\AppKeyOperationResultEnum;
 use Kanvas\Apps\Enums\AppKeyOperationsModeEnum;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\AppKeyOperation;
@@ -97,26 +98,57 @@ final class AppKeyOperationsTest extends TestCase
         $this->assertSame([now()->toDateTimeString()], $this->recorded()->pluck('last_seen_at')->all());
     }
 
+    public function testItRecordsWhatTheListDidWithAnOperation(): void
+    {
+        $this->enforce('me');
+
+        $this->send(self::ME);
+        $this->send(self::SETTINGS);
+        $this->send(self::SETTINGS, signedIn: true);
+
+        $this->assertSame(
+            [
+                ['adminAppSettings', false, AppKeyOperationResultEnum::REFUSED],
+                ['adminAppSettings', true, AppKeyOperationResultEnum::WITHOUT_KEY],
+                ['me', false, AppKeyOperationResultEnum::ALLOWED],
+            ],
+            $this->recorded()->orderBy('operation')->orderBy('signed_in')->get()
+                ->map(fn (AppKeyOperation $used) => [$used->operation, $used->signed_in, $used->result])
+                ->all()
+        );
+        $this->operations([])->expectsOutputToContain('without_key')->assertExitCode(0)->run();
+    }
+
+    public function testAChangedResultIsWrittenWithoutWaiting(): void
+    {
+        $this->operations(['--record' => true])->run();
+        $this->send(self::SETTINGS);
+        $this->assertSame([AppKeyOperationResultEnum::ALLOWED], $this->recorded()->pluck('result')->all());
+
+        $this->operations(['--allow' => ['me'], '--enforce' => true, '--force' => true])->run();
+        $this->assertRefused($this->send(self::SETTINGS));
+        $this->assertSame([AppKeyOperationResultEnum::REFUSED], $this->recorded()->pluck('result')->all());
+
+        $this->operations(['--allow' => ['adminAppSettings']])->run();
+        $this->send(self::SETTINGS)->assertJsonMissingPath('errors');
+        $this->assertSame([AppKeyOperationResultEnum::ALLOWED], $this->recorded()->pluck('result')->all());
+    }
+
     public function testAFailedWriteIsTriedAgain(): void
     {
         $this->operations(['--record' => true])->run();
-        $check = new CheckAppKeyOperationAction(
-            appKey: $this->storedKey(),
-            operation: 'me',
-            signedIn: false,
-            ip: '203.0.113.7',
-        );
+        $check = $this->check();
 
         AppKeyOperation::creating(fn () => throw new RuntimeException('Not written'));
 
         try {
-            $this->assertTrue($check->execute());
+            $this->assertSame(AppKeyOperationResultEnum::ALLOWED, $check->execute());
             $this->assertSame(0, $this->recorded()->count());
         } finally {
             AppKeyOperation::flushEventListeners();
         }
 
-        $this->assertTrue($check->execute());
+        $this->assertSame(AppKeyOperationResultEnum::ALLOWED, $check->execute());
         $this->assertSame(1, $this->recorded()->count());
     }
 
@@ -137,12 +169,7 @@ final class AppKeyOperationsTest extends TestCase
         $this->operations(['--record' => true])->run();
         RateLimiter::increment('app-key-operations:' . $this->appKey->client_id, 3600, 1000);
 
-        $this->assertTrue(new CheckAppKeyOperationAction(
-            appKey: $this->storedKey(),
-            operation: 'me',
-            signedIn: false,
-            ip: '203.0.113.7',
-        )->execute());
+        $this->assertSame(AppKeyOperationResultEnum::ALLOWED, $this->check()->execute());
         $this->assertSame(0, $this->recorded()->count());
     }
 
@@ -361,6 +388,16 @@ final class AppKeyOperationsTest extends TestCase
             ->expectsOutputToContain('Shop/1')
             ->assertExitCode(0)
             ->run();
+    }
+
+    private function check(): CheckAppKeyOperationAction
+    {
+        return new CheckAppKeyOperationAction(
+            appKey: $this->storedKey(),
+            operation: 'me',
+            signedIn: false,
+            ip: '203.0.113.7',
+        );
     }
 
     private function enforce(string ...$operations): void
