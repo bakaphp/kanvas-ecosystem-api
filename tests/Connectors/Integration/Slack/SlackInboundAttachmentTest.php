@@ -174,6 +174,38 @@ final class SlackInboundAttachmentTest extends TestCase
         );
     }
 
+    public function testAnAttachmentKeepsOnlyItsBaseName(): void
+    {
+        $escaped = 'slack-name-' . Str::random(8) . '.pdf';
+
+        Http::fake([
+            'slack.com/api/users.info' => Http::response([
+                'ok' => true,
+                'user' => ['profile' => ['email' => $this->user->email]],
+            ]),
+            'files.slack.com/*' => Http::response($this->pdfBytes(), 200, ['Content-Type' => 'application/pdf']),
+            'slack.com/api/*' => Http::response(['ok' => true, 'ts' => '1700000000.000100']),
+        ]);
+
+        // Only the last part of the name is kept.
+        $this->dispatch($this->messageEvent([
+            'channel' => self::DM_CHANNEL,
+            'channel_type' => 'im',
+            'files' => [[
+                'id' => 'FNAME1',
+                'name' => 'x/../../no-such-folder/' . $escaped,
+                'mimetype' => 'application/pdf',
+                'filetype' => 'pdf',
+                'url_private_download' => 'https://files.slack.com/files-pri/FNAME1/download/report.pdf',
+            ]],
+        ]));
+
+        $files = $this->messagesOn(self::DM_CHANNEL)->first()->files;
+
+        $this->assertCount(1, $files);
+        $this->assertSame($escaped, $files->first()->name);
+    }
+
     private function capturedUserText(): string
     {
         $text = '';

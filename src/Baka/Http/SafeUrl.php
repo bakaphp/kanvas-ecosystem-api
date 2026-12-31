@@ -67,6 +67,31 @@ final class SafeUrl
     }
 
     /**
+     * Validate a URL and return the Guzzle options that connect only to the address just validated, so a
+     * DNS answer that changes afterwards has no effect. Covers this one URL: turn redirects off and call
+     * it again for each hop.
+     *
+     * @return array{curl: array<int, mixed>}
+     *
+     * @throws SsrfException
+     */
+    public static function pinnedOptions(string $url): array
+    {
+        $ips = self::resolve($url);
+        $parts = parse_url($url);
+        $host = trim($parts['host'], '[]');
+        $port = $parts['port'] ?? (strtolower($parts['scheme']) === 'https' ? 443 : 80);
+
+        return [
+            'curl' => [
+                CURLOPT_RESOLVE => ["{$host}:{$port}:" . implode(',', $ips)],
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            ],
+        ];
+    }
+
+    /**
      * The host-only half of resolve(), for non-HTTP transports (FTP, SFTP) that have no URL to
      * validate. Connect to a returned IP rather than the hostname, so a DNS rebind between this
      * check and the connect can't swap in a private address.
