@@ -82,6 +82,16 @@ class AppKey extends BaseModel
         return (int) $this->users_id === $userId;
     }
 
+    /**
+     * The secret as the API may answer it: enough to recognise the key by, unless keys are readable.
+     */
+    public function readableSecret(): string
+    {
+        return config('kanvas.app_key.secret_readable')
+            ? $this->client_secret_id
+            : '****' . substr($this->client_secret_id, -4);
+    }
+
     public function hasExpired(): bool
     {
         return ! empty($this->expires_at) && $this->expires_at < date('Y-m-d H:i:s');

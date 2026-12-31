@@ -61,17 +61,36 @@ final class AppAccessTokenTest extends TestCase
 
     public function testAnAccessTokenCannotReadKeys(): void
     {
+        config(['kanvas.app_key.secret_readable' => true]);
+
         $response = $this->send(self::SECRETS, ['X-Kanvas-Key' => $this->accessToken()]);
 
         $this->assertNotEmpty($response->json('errors'));
         $this->assertStringNotContainsString($this->appKey->client_secret_id, $response->getContent());
     }
 
-    public function testAMemberStillReadsTheirKeyWithTheirLogin(): void
+    public function testAMemberReadsTheirKeyWhenKeysAreReadable(): void
     {
+        config(['kanvas.app_key.secret_readable' => true]);
+
         $response = $this->send(self::SECRETS, ['Authorization' => 'Bearer ' . $this->session['token']]);
 
         $this->assertStringContainsString($this->appKey->client_secret_id, $response->getContent());
+    }
+
+    public function testKeysAreNotAnswered(): void
+    {
+        $secret = $this->appKey->client_secret_id;
+
+        foreach ([['Authorization' => 'Bearer ' . $this->session['token']], ['X-Kanvas-Key' => $secret]] as $headers) {
+            $response = $this->send(self::SECRETS, $headers)->assertJsonMissingPath('errors');
+
+            $this->assertStringNotContainsString($secret, $response->getContent());
+            $this->assertStringContainsString('****' . substr($secret, -4), $response->getContent());
+        }
+
+        $this->send(self::ADMIN_ONLY, ['X-Kanvas-Key' => $secret])->assertJsonMissingPath('errors');
+        $this->send(self::ADMIN_ONLY, ['X-Kanvas-Key' => $this->accessToken()])->assertJsonMissingPath('errors');
     }
 
     public function testNeitherAKeyNorAnAccessTokenOpensAnApp(): void
