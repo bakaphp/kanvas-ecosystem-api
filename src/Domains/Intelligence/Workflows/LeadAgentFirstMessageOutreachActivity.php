@@ -29,6 +29,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Intelligence\Leads\Actions\CreateLeadContextInfoAction;
 use Kanvas\Intelligence\Leads\Actions\CreateLeadFirstEngagementMessageAction;
+use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Sessions\Actions\CreateSessionAction;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session;
@@ -426,6 +427,10 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
             return false;
         }
 
+        if (new LeadConfigurationService()->holdsFirstMessage($lead)) {
+            return false;
+        }
+
         if (! $lead->isAiSupport()) {
             return true;
         }
@@ -513,7 +518,13 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
                     'from_me' => true,
             ],
             is_public: 1,
-            tags: [$to,'first-message'],
+            tags: [
+                $to,
+                'first-message',
+                ...(new LeadConfigurationService()->holdsFirstMessage($lead)
+                    ? [AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG]
+                    : []),
+            ],
         );
 
         $leadSystemModule = SystemModulesRepository::getByModelName(get_class($lead), $lead->app);

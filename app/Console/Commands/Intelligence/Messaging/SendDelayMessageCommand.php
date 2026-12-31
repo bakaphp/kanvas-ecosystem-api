@@ -9,6 +9,7 @@ use Baka\Traits\KanvasJobsTrait;
 use Exception;
 use GuzzleHttp\Exception\ClientException;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
@@ -53,15 +54,18 @@ class SendDelayMessageCommand extends Command
         // Agent Reach Out uses 60 minutes as its fallback. Include companies
         // with pending delayed drafts even when they have no explicit legacy
         // delay setting, without changing how legacy first messages are found.
-        $pendingCompanyIds = Message::fromApp($app)
-            ->where('is_locked', 1)
-            ->whereHas('tags', fn ($query) => $query->where('name', 'agent-reach-out-delayed'))
-            ->distinct()
-            ->pluck('companies_id');
-
-        foreach ($pendingCompanyIds as $companyId) {
+        foreach ($this->companyIdsHolding($app, 'agent-reach-out-delayed') as $companyId) {
             if (! $companies->has($companyId)) {
                 $companies->put($companyId, Companies::getById((int) $companyId));
+            }
+        }
+
+        // Here only for these messages: its other legacy first messages stay as they were, unsent.
+        $onlyHeldFirstMessages = [];
+        foreach ($this->companyIdsHolding($app, AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG) as $companyId) {
+            if (! $companies->has($companyId)) {
+                $companies->put($companyId, Companies::getById((int) $companyId));
+                $onlyHeldFirstMessages[$companyId] = true;
             }
         }
 
@@ -74,11 +78,29 @@ class SendDelayMessageCommand extends Command
             $messages = $this->getLockedFirstMessages($app, $company, $delayMinutes);
 
             foreach ($messages as $message) {
+                if (isset($onlyHeldFirstMessages[$company->getId()])
+                    && ! $message->hasTag([AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG])
+                ) {
+                    continue;
+                }
+
                 $this->processMessage($company, $message, $delayMinutes);
             }
 
             $this->info('Processed messages for company: ' . $company->name);
         }
+    }
+
+    /**
+     * @return Collection<int, int>
+     */
+    private function companyIdsHolding(Apps $app, string $tag): Collection
+    {
+        return Message::fromApp($app)
+            ->where('is_locked', 1)
+            ->whereHas('tags', fn ($query) => $query->where('name', $tag))
+            ->distinct()
+            ->pluck('companies_id');
     }
 
     protected function getLockedFirstMessages(Apps $app, Companies $company, int $delayMinutes): iterable

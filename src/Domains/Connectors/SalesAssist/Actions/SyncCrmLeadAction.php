@@ -17,6 +17,7 @@ use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Exceptions\CrmLeadSyncException;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -384,8 +385,12 @@ class SyncCrmLeadAction
                 $contact->fireWorkflow(WorkflowEnum::CONTACT_SAVED->value, true, $params);
             }
 
-            if ($this->driver->announcesOnPull()) {
+            $pull = $this->driver->pullThatAnnounces($lead, $this->data->user);
+
+            if ($pull !== null) {
+                $lead->set(LeadConfigurationEnum::HOLD_FIRST_MESSAGE->value, true);
                 $lead->set(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value, true);
+                dispatch($pull);
 
                 return;
             }

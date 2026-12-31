@@ -188,11 +188,15 @@ company gets one (`usesSharedStatuses()`), and a new source keeps its VinSolutio
 created goes to the rep who opened it (`fallbackOwnerId()`) and an existing one keeps its owner. Reynolds matches by
 name and refuses the create.
 
-A created VinSolutions lead is not announced by the page sync: `announcesOnPull()` makes it leave the
-`announce_on_pull` mark, and `VinSolution/Actions/PullLeadAction` fires `created` and `trigger-ai` once, after the
-vehicle and the other reads, whichever pull gets there first. Announced by the page sync, the agent would write the
-first message without the vehicle. Until a pull succeeds the lead gets no first message, and one we already wrote to
-(`guild_first_answer`) is not announced.
+A created VinSolutions lead is not announced by the page sync: it leaves the `announce_on_pull` mark, and
+`VinSolution/Actions/PullLeadAction` fires `created` and `trigger-ai` once, after the vehicle and the other reads,
+whichever pull gets there first. Announced by the page sync, the agent would write the first message without the
+vehicle. The extension's pull is normally first; `pullThatAnnounces()` also queues `PullLeadCreatedFromPageJob` two
+minutes later for a rep who left before it, and it does nothing once the mark is gone. Until a pull succeeds the lead
+gets no first message, and one we already wrote to (`guild_first_answer`) is not announced.
+
+The page sync also sets `guild_hold_first_message`: the rep has the lead open, so the first message waits for them in
+any AI mode (see "First answer" in [`../Guild/Leads/CLAUDE.md`](../Guild/Leads/CLAUDE.md)).
 
 ### `executeIntegration` requires `additionalParams`
 

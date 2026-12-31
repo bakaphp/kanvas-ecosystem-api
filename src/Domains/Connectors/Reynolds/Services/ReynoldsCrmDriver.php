@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Reynolds\Services;
 
 use Baka\Contracts\CompanyInterface;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Reynolds\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Reynolds\Enums\CustomFieldEnum;
@@ -14,6 +15,7 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
 
 class ReynoldsCrmDriver implements CrmLeadDriver
@@ -76,9 +78,9 @@ class ReynoldsCrmDriver implements CrmLeadDriver
         return null;
     }
 
-    public function announcesOnPull(): bool
+    public function pullThatAnnounces(Lead $lead, Users $user): ?ShouldQueue
     {
-        return false;
+        return null;
     }
 
     /**

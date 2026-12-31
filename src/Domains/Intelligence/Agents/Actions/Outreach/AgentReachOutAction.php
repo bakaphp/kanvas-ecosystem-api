@@ -10,12 +10,14 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\RecordUnsentAgentMessageAction;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Exceptions\AgentMessageNotSentException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
+use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -191,7 +193,14 @@ class AgentReachOutAction
         $outbounds = [];
         $errors = [];
         $unreadAnswer = false;
-        $deferDelivery = $this->deferDelivery ?? $this->lead->isAiSupport();
+        $holdsFirstMessage = new LeadConfigurationService()->holdsFirstMessage($this->lead);
+        $deferDelivery = $this->deferDelivery ?? ($holdsFirstMessage || $this->lead->isAiSupport());
+        // The wait ends in a send, so outside support mode it must not replace the approval of an email.
+        $emailAwaitsApproval = $holdsFirstMessage
+            && ! $this->lead->isAiSupport()
+            && $this->lead->company->requiresAgentHumanApproval();
+        $defersOn = fn (string $channelType): bool => $deferDelivery
+            && ! ($emailAwaitsApproval && $channelType === LeadCommunicationChannelEnum::EMAIL->value);
         $unsent = new RecordUnsentAgentMessageAction($this->lead);
 
         foreach ($channels as $pair) {
@@ -201,7 +210,7 @@ class AgentReachOutAction
                     agent: $agent,
                     channelType: $pair['channel_type'],
                     recipient: $pair['recipient'],
-                    deferDelivery: $deferDelivery,
+                    deferDelivery: $defersOn($pair['channel_type']),
                     from: isset($this->params['from']) ? (string) $this->params['from'] : null,
                     // The first answer decides for the lead. Once a message is filed nobody is asked
                     // again whether to write, so a filed message never has to be taken back.
@@ -254,7 +263,7 @@ class AgentReachOutAction
             $messages
         ));
 
-        if ($deferDelivery) {
+        if (array_filter($reached, $defersOn) !== []) {
             $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SCHEDULED);
             $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, []);
 
