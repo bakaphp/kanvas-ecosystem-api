@@ -4,23 +4,27 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\Apps;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\AppAccessToken;
+use Kanvas\Sessions\Models\Sessions;
 use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 
 class AppAccessTokenMutation
 {
+    use ResolvesActingContext;
+
     public function create(mixed $root, array $request): array
     {
         // A person's own sign-in is what opens an app: neither a key nor another access token does.
-        if (empty(request()->bearerToken()) || app()->bound(AppAccessToken::class)) {
+        if (empty(request()->bearerToken()) || $this->actingThroughAccessToken()) {
             throw new AuthorizationException('Sign in to open this app.');
         }
 
         $accessToken = AppAccessToken::issue(
             $this->ownKey((string) $request['app']),
-            (string) auth()->getRequestJwtToken()->claims()->get('sessionId')
+            Sessions::getById(auth()->getRequestJwtToken()->claims()->get('sessionId'), app(Apps::class))
         );
 
         return [

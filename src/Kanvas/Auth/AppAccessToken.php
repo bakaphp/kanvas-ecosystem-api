@@ -32,18 +32,22 @@ final readonly class AppAccessToken
     ) {
     }
 
-    public static function issue(AppKey $appKey, string $sessionId): self
+    public static function issue(AppKey $appKey, Sessions $session): self
     {
         $config = Jwt::getConfig();
         $now = new DateTimeImmutable();
-        $expiresIn = (int) config('kanvas.app_key.access_token_seconds');
+        $expiresIn = min(
+            (int) config('kanvas.app_key.access_token_seconds'),
+            $session->expires_at->getTimestamp() - $now->getTimestamp()
+        );
 
         $token = $config->builder()
             ->issuedBy(self::ISSUER)
+            ->permittedFor($appKey->app->key)
             ->relatedTo($appKey->client_id)
             ->issuedAt($now)
             ->expiresAt($now->modify("+{$expiresIn} seconds"))
-            ->withClaim(self::SESSION_CLAIM, $sessionId)
+            ->withClaim(self::SESSION_CLAIM, $session->id)
             ->getToken($config->signer(), $config->signingKey());
 
         return new self($token->toString(), $appKey, $expiresIn);

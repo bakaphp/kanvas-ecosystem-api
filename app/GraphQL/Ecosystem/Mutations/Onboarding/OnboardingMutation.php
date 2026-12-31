@@ -12,6 +12,7 @@ use Kanvas\Companies\Onboarding\Actions\StartOnboardingAction;
 use Kanvas\Companies\Onboarding\Actions\UpdateOnboardingProfileAction;
 use Kanvas\Companies\Onboarding\DataTransferObject\OnboardingState;
 use Kanvas\Companies\Onboarding\Services\OnboardingStateService;
+use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 
 final class OnboardingMutation
 {
@@ -23,6 +24,11 @@ final class OnboardingMutation
      */
     public function start(mixed $root, array $request): array
     {
+        // The answer carries the workspace's key, which an access token may not read.
+        if ($this->actingThroughAccessToken()) {
+            throw new AuthorizationException('Not available with an access token.');
+        }
+
         $ctx = $this->actingContext();
         $input = (array) $request['input'];
 

@@ -8,6 +8,7 @@ use Baka\Support\DateHelper;
 use DateTimeInterface;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Auth\AppAccessToken;
 
 /**
  * Resolves the acting tenant context (logged-in user + current app + current company) for a GraphQL
@@ -34,6 +35,11 @@ trait ResolvesActingContext
     protected function actingThroughAppKeyOnly(): bool
     {
         return app()->bound(AppKey::class) && empty(request()->bearerToken());
+    }
+
+    protected function actingThroughAccessToken(): bool
+    {
+        return app()->bound(AppAccessToken::class);
     }
 
     /**

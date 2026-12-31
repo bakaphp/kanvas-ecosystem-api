@@ -123,6 +123,34 @@ final class AppAccessTokenTest extends TestCase
         $this->assertExpired($this->accessToken());
     }
 
+    public function testItEndsWithTheSignIn(): void
+    {
+        Sessions::query()->where('id', $this->session['sessionId'])->update(['expires_at' => now()->addMinutes(5)]);
+
+        $expiresIn = $this->createAccessToken()->json('data.createAppAccessToken.expires_in');
+
+        $this->assertGreaterThan(0, $expiresIn);
+        $this->assertLessThanOrEqual(300, $expiresIn);
+    }
+
+    public function testItNamesTheAppItOpens(): void
+    {
+        $claims = json_decode(base64_decode(strtr(explode('.', $this->accessToken())[1], '-_', '+/')), true);
+
+        $this->assertSame($this->currentApp->key, $claims['aud']);
+    }
+
+    public function testAnAccessTokenCannotStartOnboarding(): void
+    {
+        $response = $this->send(
+            'mutation { startOnboarding(input: { app_name: "Access token test" }) { app_key } }',
+            ['X-Kanvas-Key' => $this->accessToken()]
+        );
+
+        $this->assertNotEmpty($response->json('errors'));
+        $this->assertNull($response->json('data.startOnboarding'));
+    }
+
     public function testATamperedTokenIsRefused(): void
     {
         [$header, $claims, $signature] = explode('.', $this->accessToken());
@@ -157,7 +185,7 @@ final class AppAccessTokenTest extends TestCase
 
     private function accessToken(): string
     {
-        return AppAccessToken::issue($this->appKey, $this->session['sessionId'])->token;
+        return AppAccessToken::issue($this->appKey, Sessions::getById($this->session['sessionId']))->token;
     }
 
     private function createAccessToken(?array $headers = null, ?string $app = null): TestResponse

@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Queries\Apps;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Kanvas\Apps\Models\AppKey;
-use Kanvas\Auth\AppAccessToken;
 use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 
 class AppKeyQuery
 {
+    use ResolvesActingContext;
+
     public function secret(AppKey $appKey): string
     {
-        if (app()->bound(AppAccessToken::class)) {
+        if ($this->actingThroughAccessToken()) {
             throw new AuthorizationException('Not available with an access token.');
         }
 

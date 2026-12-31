@@ -25,7 +25,9 @@ type App {
 type AppKey {
     client_id: ID!
     client_secret_id: ID!
-        @field(resolver: "App\\GraphQL\\Ecosystem\\Queries\\Apps\\AppKeyQuery@secret")
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Queries\\Apps\\AppKeyQuery@secret"
+        )
     name: String!
     user: User! @belongsTo
     created_at: String!
@@ -149,7 +151,7 @@ extend type Query @guard {
 }
 
 extend type Mutation @guard {
-    "Opens an app for the signed-in user: the token goes in the X-Kanvas-Key header."
+    "For a user who already has a key in this app: a short-lived token to send in the X-Kanvas-Key header."
     createAppAccessToken(app: ID!): AppAccessToken!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppAccessTokenMutation@create"
