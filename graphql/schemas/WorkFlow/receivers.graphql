@@ -5,12 +5,13 @@ type WorkflowReceiversHistory {
     status: String
     url: String
     headers: Mixed
-        @field(
-            resolver: "App\\GraphQL\\Workflow\\Queries\\Receivers\\ReceiverCallHeadersQuery"
-        )
+        @field(resolver: "App\\GraphQL\\Workflow\\Queries\\VisibleValuesQuery")
     payload: Mixed
+        @field(resolver: "App\\GraphQL\\Workflow\\Queries\\VisibleValuesQuery")
     results: Mixed
+        @field(resolver: "App\\GraphQL\\Workflow\\Queries\\VisibleValuesQuery")
     exception: Mixed
+        @field(resolver: "App\\GraphQL\\Workflow\\Queries\\VisibleValuesQuery")
     created_at: DateTime
 }
 
@@ -22,11 +23,9 @@ type WorkflowReceiver {
     url: String @method(name: "getUrl")
     is_active: Boolean!
     run_async: Boolean!
-    "Secrets are left out for anyone who is not an admin."
+    "Secrets are left out for anyone who is not a signed-in admin."
     configuration: Mixed
-        @field(
-            resolver: "App\\GraphQL\\Workflow\\Queries\\Receivers\\ReceiverConfigurationQuery"
-        )
+        @field(resolver: "App\\GraphQL\\Workflow\\Queries\\VisibleValuesQuery")
     company: Company
     action: WorkflowAction!
     webhookCalls: [WorkflowReceiversHistory!] @hasMany(relation: "webhookCalls")

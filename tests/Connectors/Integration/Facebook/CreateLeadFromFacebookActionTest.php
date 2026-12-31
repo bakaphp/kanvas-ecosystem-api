@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\Facebook;
 
+use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Facebook\Actions\CreateLeadFromFacebookAction;
 use Kanvas\Connectors\Facebook\Enums\ConfigurationEnum;
@@ -163,6 +164,27 @@ class CreateLeadFromFacebookActionTest extends TestCase
         $this->assertEquals('123 Main St', $result['street_address']);
         $this->assertEquals('10001', $result['zip_code']);
         $this->assertEquals('US', $result['country']);
+    }
+
+    public function testThePageTokenIsReadWhenItIsSecret(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+        $pageId = (string) random_int(10 ** 14, 10 ** 15);
+        $name = ConfigurationEnum::PAGE_ACCESS_TOKEN->value . '-' . $app->getId() . '-' . $company->getId() . '-' . $pageId;
+        $method = new ReflectionMethod(CreateLeadFromFacebookAction::class, 'getPageConfig');
+
+        try {
+            foreach (['page-token', ['access_token' => 'page-token']] as $value) {
+                $company->setEncrypted($name, $value);
+                $config = $method->invoke($this->action, $app, $pageId);
+
+                $this->assertSame('page-token', $config['token']);
+                $this->assertSame($company->getId(), $config['company']->getId());
+            }
+        } finally {
+            $company->del($name);
+        }
     }
 
     /**

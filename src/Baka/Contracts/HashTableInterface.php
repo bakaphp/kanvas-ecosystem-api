@@ -12,11 +12,21 @@ interface HashTableInterface
 
     public function setEncrypted(string $key, mixed $value): bool;
 
+    public function markAsSecret(string $key): bool;
+
+    public function unmarkAsSecret(string $key): bool;
+
     public function get(string $key): mixed;
 
     public function getBool(string $key, bool $default = false): bool;
 
     public function getAll(bool $onlyPublicSettings = false, bool $publicFormat = false, bool $fromRedis = true): array;
+
+    public function getReadableSettings(): array;
+
+    public function getReadableSetting(string $key): mixed;
+
+    public static function isHiddenSetting(string $name, mixed $value, bool $isPublic): bool;
 
     public function isSecret(string $key): bool;
 

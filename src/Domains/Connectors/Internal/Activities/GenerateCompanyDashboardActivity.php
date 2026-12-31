@@ -85,7 +85,7 @@ class GenerateCompanyDashboardActivity extends KanvasActivity implements Workflo
         } catch (Throwable $e) {
             return [
                 'error' => $e->getMessage(),
-                'trace' => $e->getTrace(),
+                'trace' => $e->getTraceAsString(),
             ];
         }
     }

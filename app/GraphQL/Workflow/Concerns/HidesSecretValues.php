@@ -4,20 +4,21 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Workflow\Concerns;
 
-use Kanvas\Users\Models\Users;
+use App\GraphQL\Concerns\ResolvesActingContext;
 
 trait HidesSecretValues
 {
-    private const string SECRET_NAMES = '/secret|token|password|key|auth|cookie|signature/i';
+    use ResolvesActingContext;
+
+    /** `args` is what the calls of a recorded stack trace were given. */
+    private const string SECRET_NAMES = '/secret|token|password|key|auth|cookie|signature|credential|^args$/i';
 
     /**
-     * Everything for an admin; for anyone else, without the entries whose name says they hold a secret.
+     * Everything for whoever may read credentials; for anyone else, without the entries whose name says they hold a secret.
      */
     protected function visibleValues(mixed $values): mixed
     {
-        $user = auth()->user();
-
-        return $user instanceof Users && $user->isAdmin() ? $values : $this->withoutSecrets($values);
+        return $this->mayReadCredentials() ? $values : $this->withoutSecrets($values);
     }
 
     private function withoutSecrets(mixed $values): mixed

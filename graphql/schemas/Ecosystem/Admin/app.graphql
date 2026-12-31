@@ -220,7 +220,8 @@ extend type Mutation @guardByAppKey {
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppManagementMutation@deActive"
         )
-    saveAppSettings(id: String!, input: appSettingInput): Mixed!
+    "Returns the saved value, or null when the setting is secret."
+    saveAppSettings(id: String!, input: appSettingInput): Mixed
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppSettingsMutation@saveSettings"
         )

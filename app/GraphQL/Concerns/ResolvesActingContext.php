@@ -9,6 +9,7 @@ use DateTimeInterface;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\AppAccessToken;
+use Kanvas\Users\Models\Users;
 use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 
 /**
@@ -41,6 +42,24 @@ trait ResolvesActingContext
     protected function actingThroughAccessToken(): bool
     {
         return app()->bound(AppAccessToken::class);
+    }
+
+    /**
+     * An app key on its own is not a person, and with someone's login it is only as good as that login.
+     */
+    protected function mayReadCredentials(): bool
+    {
+        $user = auth()->user();
+
+        if (! $user instanceof Users) {
+            return false;
+        }
+
+        if (! app()->bound(AppKey::class) || $this->actingThroughAccessToken()) {
+            return $user->isAdmin();
+        }
+
+        return ! $this->actingThroughAppKeyOnly() && $user->isOwnerOf(app(Apps::class));
     }
 
     /**
