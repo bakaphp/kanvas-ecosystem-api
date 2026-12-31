@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\Users;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use App\GraphQL\Concerns\SyncsEntityRelatedInput;
 use Exception;
 use Illuminate\Support\Arr;
@@ -43,6 +44,7 @@ use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 class UserManagementMutation
 {
     use HasMutationUploadFiles;
+    use ResolvesActingContext;
     use SyncsEntityRelatedInput;
 
     /**
@@ -275,6 +277,8 @@ class UserManagementMutation
 
     public function updateUserEmail(mixed $rootValue, array $request): bool
     {
+        $this->refuseAccessToken();
+
         $user = auth()->user();
         $app = app(Apps::class);
         UsersRepository::belongsToThisApp($user, app(Apps::class));

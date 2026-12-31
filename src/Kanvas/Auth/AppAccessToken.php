@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Auth;
 
 use DateTimeImmutable;
+use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Sessions\Models\Sessions;
 use Lcobucci\JWT\Exception as JwtException;
@@ -36,10 +37,11 @@ final readonly class AppAccessToken
     {
         $config = Jwt::getConfig();
         $now = new DateTimeImmutable();
-        $expiresIn = min(
-            (int) config('kanvas.app_key.access_token_seconds'),
-            $session->expires_at->getTimestamp() - $now->getTimestamp()
-        );
+        $expiresIn = min(array_filter([
+            $now->getTimestamp() + (int) config('kanvas.app_key.access_token_seconds'),
+            $session->expires_at->getTimestamp(),
+            $appKey->expires_at ? Carbon::parse($appKey->expires_at)->getTimestamp() : null,
+        ])) - $now->getTimestamp();
 
         $token = $config->builder()
             ->issuedBy(self::ISSUER)

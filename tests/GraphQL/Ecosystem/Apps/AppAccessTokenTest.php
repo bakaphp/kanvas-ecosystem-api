@@ -13,6 +13,7 @@ use Kanvas\Auth\AppAccessToken;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Users\Models\Users;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 final class AppAccessTokenTest extends TestCase
@@ -29,6 +30,7 @@ final class AppAccessTokenTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['kanvas.app_key.access_token_seconds' => 3600]);
 
         $this->currentApp = app(Apps::class);
         $this->member = $this->createUser();
@@ -141,6 +143,17 @@ final class AppAccessTokenTest extends TestCase
         $this->assertLessThanOrEqual(300, $expiresIn);
     }
 
+    public function testItEndsWithTheKey(): void
+    {
+        $this->appKey->expires_at = now()->addMinutes(5)->toDateTimeString();
+        $this->appKey->saveOrFail();
+
+        $expiresIn = $this->createAccessToken()->json('data.createAppAccessToken.expires_in');
+
+        $this->assertGreaterThan(0, $expiresIn);
+        $this->assertLessThanOrEqual(300, $expiresIn);
+    }
+
     public function testItNamesTheAppItOpens(): void
     {
         $claims = json_decode(base64_decode(strtr(explode('.', $this->accessToken())[1], '-_', '+/')), true);
@@ -157,6 +170,54 @@ final class AppAccessTokenTest extends TestCase
 
         $this->assertNotEmpty($response->json('errors'));
         $this->assertNull($response->json('data.startOnboarding'));
+    }
+
+    #[DataProvider('signInDetailMutations')]
+    public function testAnAccessTokenCannotChangeSignInDetails(string $mutation, string $input): void
+    {
+        $email = $this->member->email;
+        $password = $this->storedPassword();
+        $query = 'mutation { ' . $mutation . '(' . str_replace('UUID', $this->member->uuid, $input) . ') }';
+
+        $response = $this->send($query, ['X-Kanvas-Key' => $this->accessToken()]);
+
+        $this->assertStringContainsString('Not available with an access token', $response->getContent());
+        $this->assertNull($response->json('data.' . $mutation));
+        $this->assertSame($email, $this->member->refresh()->email);
+        $this->assertSame($password, $this->storedPassword());
+    }
+
+    public static function signInDetailMutations(): array
+    {
+        return [
+            'password by uuid' => ['appUserUpdatePassword', 'uuid: "UUID", password: "Changed-2026!"'],
+            'password reset' => ['appResetUserPassword', 'user_id: "UUID", password: "Changed-2026!"'],
+            'another email' => ['appUserUpdateEmail', 'uuid: "UUID", email: "changed@example.com"'],
+            'own email' => ['updateEmail', 'email: "changed@example.com"'],
+        ];
+    }
+
+    public function testThePermanentKeyStillChangesAPassword(): void
+    {
+        $password = $this->storedPassword();
+
+        $this->send(
+            'mutation { appUserUpdatePassword(uuid: "' . $this->member->uuid . '", password: "Changed-2026!") }',
+            ['X-Kanvas-Key' => $this->appKey->client_secret_id]
+        )->assertJsonPath('data.appUserUpdatePassword', true);
+
+        $this->assertNotSame($password, $this->storedPassword());
+    }
+
+    public function testAnAccessTokenCannotEnrollAMachine(): void
+    {
+        $token = $this->accessToken();
+        $this->startAsNewVisitor();
+
+        $this->withHeaders([AppEnums::KANVAS_APP_HEADER->getValue() => $this->currentApp->key, 'X-Kanvas-Key' => $token])
+            ->postJson('/v1/runner/enroll', ['hostname' => 'access-token-test', 'os' => 'linux'])
+            ->assertForbidden()
+            ->assertJsonMissingPath('token');
     }
 
     public function testATamperedTokenIsRefused(): void
@@ -205,17 +266,28 @@ final class AppAccessTokenTest extends TestCase
         );
     }
 
+    private function storedPassword(): ?string
+    {
+        return $this->member->getAppProfile($this->currentApp)->refresh()->password;
+    }
+
     /**
-     * Every call starts as a new visitor: the suite's signed-in user, and what the last request
-     * bound to the container, would otherwise answer for the credential being tested.
+     * The suite's signed-in user, and what the last request bound to the container, would otherwise
+     * answer for the credential being tested.
      */
-    private function send(string $query, array $headers, array $variables = []): TestResponse
+    private function startAsNewVisitor(): void
     {
         $this->app['auth']->forgetGuards();
         app()->offsetUnset(AppKey::class);
         app()->offsetUnset(AppAccessToken::class);
+        $this->flushHeaders();
+    }
 
-        return $this->flushHeaders()
+    private function send(string $query, array $headers, array $variables = []): TestResponse
+    {
+        $this->startAsNewVisitor();
+
+        return $this
             ->withHeaders([AppEnums::KANVAS_APP_HEADER->getValue() => $this->currentApp->key, ...$headers])
             ->postJson('/graphql', ['query' => $query, 'variables' => $variables]);
     }

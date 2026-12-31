@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\Apps;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Support\Str;
 use Baka\Validations\PasswordValidation;
 use Kanvas\Apps\Models\Apps;
@@ -21,11 +22,15 @@ use Kanvas\Users\Services\UserNotificationService;
 
 class AppUserManagementMutation
 {
+    use ResolvesActingContext;
+
     /**
      * userUpdatePassword.
      */
     public function updatePassword(mixed $root, array $request): bool
     {
+        $this->refuseAccessToken();
+
         $user = Users::getByUuid($request['uuid']);
         $app = app(Apps::class);
         UsersRepository::belongsToThisApp($user, $app);
@@ -35,6 +40,8 @@ class AppUserManagementMutation
 
     public function updateEmail(mixed $root, array $request): bool
     {
+        $this->refuseAccessToken();
+
         $user = Users::getByUuid($request['uuid']);
         $app = app(Apps::class);
         UsersRepository::belongsToThisApp($user, $app);
@@ -127,6 +134,8 @@ class AppUserManagementMutation
 
     public function appResetUserPassword(mixed $root, array $request): bool
     {
+        $this->refuseAccessToken();
+
         $user = Users::getByUuid($request['user_id']);
         $app = app(Apps::class);
         UsersRepository::belongsToThisApp($user, $app);
