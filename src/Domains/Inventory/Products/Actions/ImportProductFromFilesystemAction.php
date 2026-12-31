@@ -53,6 +53,7 @@ class ImportProductFromFilesystemAction
         'slug' => ['required' => false],
         'discounted_price' => ['required' => false],
         'quantity' => ['required' => false],
+        'weight' => ['required' => false],
         'is_published' => ['required' => false],
         'status' => ['required' => false],
         'categories' => ['required' => false],
@@ -165,7 +166,12 @@ class ImportProductFromFilesystemAction
             foreach ($reader->getRecords($headers) as $record) {
                 $record['extra'] = $this->filesystemImports->extra;
                 $variant = $this->mapper($mapping, $record);
+                if (is_string($variant['weight'] ?? null)) {
+                    $variant['weight'] = Str::trimToNull($variant['weight']);
+                }
                 if ($inline !== null) {
+                    $variant = $this->dropBlankValues($variant);
+                    $variant['keep_stored_stock'] = true;
                     $this->validateInlineVariant($variant, $configuration);
                 }
 
@@ -178,13 +184,18 @@ class ImportProductFromFilesystemAction
                             [
                                 'channels_id' => $channelsId,
                                 'warehouses_id' => $variant['warehouses'][0]['id'] ?? null,
-                                'price' => $this->cleanPrice($variant['price'] ?? 0.0),
+                                'price' => $inline !== null && ! isset($variant['price'])
+                                    ? null
+                                    : $this->cleanPrice($variant['price'] ?? 0.0),
                                 'discounted_price' => $this->cleanPrice($variant['discounted_price'] ?? 0.0),
                                 'is_published' => $variant['is_published'] ?? null,
                             ],
                             fn ($value) => $value !== null
                         ),
                     ];
+                    if ($inline !== null && ! ($variant['is_published'] ?? true)) {
+                        unset($variant['is_published']);
+                    }
                 }
 
                 // handler is optional: rows without one group by product name, so a user-facing
@@ -378,8 +389,32 @@ class ImportProductFromFilesystemAction
         }
         if (isset($configuration['warehouse_id'])) {
             Warehouses::getByIdFromCompanyApp((int) $configuration['warehouse_id'], $this->filesystemImports->company, $this->filesystemImports->app);
-            $variant['warehouses'] = [['id' => (int) $configuration['warehouse_id']]];
+            $stock = array_filter(
+                [
+                    'quantity' => $variant['quantity'] ?? null,
+                    'price' => isset($variant['price']) ? $this->cleanPrice($variant['price']) : null,
+                ],
+                fn ($value) => $value !== null
+            );
+            $variant['warehouses'] = [[
+                ...$stock,
+                ...($variant['warehouses'][0] ?? []),
+                'id' => (int) $configuration['warehouse_id'],
+            ]];
         }
+    }
+
+    private function dropBlankValues(array $values): array
+    {
+        $filled = array_filter($values, fn (mixed $value): bool => ! blank($value));
+
+        foreach (['warehouses', 'channels'] as $nested) {
+            if (isset($filled[$nested])) {
+                $filled[$nested] = array_map($this->dropBlankValues(...), $filled[$nested]);
+            }
+        }
+
+        return $filled;
     }
 
     private function cleanPrice(mixed $price): float
