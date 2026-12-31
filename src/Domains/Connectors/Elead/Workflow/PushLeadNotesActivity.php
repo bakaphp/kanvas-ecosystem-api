@@ -16,6 +16,7 @@ use Kanvas\Connectors\Elead\Actions\AddVehicleAction;
 use Kanvas\Connectors\Elead\Actions\ProcessDriversLicenseAction;
 use Kanvas\Connectors\Elead\Actions\SyncLeadAction;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
+use Kanvas\Connectors\Elead\Events\LeadBannerReadyEvent;
 use Kanvas\Connectors\SalesAssist\Actions\AttachTradeInPhotosAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address as AddressDto;
 use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
@@ -139,6 +140,7 @@ class PushLeadNotesActivity extends KanvasActivity
                     $lead->set('cobuyer_imported', 1);
                     $this->flagReadyForImport(
                         $lead,
+                        ActionEnum::CO_SIGNER,
                         CustomFieldEnum::CO_BUYER_APP_IMPORTER,
                         CustomFieldEnum::CO_BUYER_APP_DATA,
                         $result['data'] ?? null,
@@ -163,6 +165,7 @@ class PushLeadNotesActivity extends KanvasActivity
                     $lead->set('creditapp_imported', 1);
                     $this->flagReadyForImport(
                         $lead,
+                        ActionEnum::CREDIT_APP,
                         CustomFieldEnum::CREDIT_APP_IMPORTER,
                         CustomFieldEnum::CREDIT_APP_DATA,
                         $result['data'] ?? null,
@@ -205,6 +208,7 @@ class PushLeadNotesActivity extends KanvasActivity
      */
     protected function flagReadyForImport(
         Lead $lead,
+        ActionEnum $action,
         CustomFieldEnum $flag,
         CustomFieldEnum $dataKey,
         ?array $data,
@@ -216,6 +220,7 @@ class PushLeadNotesActivity extends KanvasActivity
             'message' => $message,
             'date' => date('Y-m-d H:i:s'),
         ]);
+        LeadBannerReadyEvent::dispatch((string) $lead->uuid, $action->value);
     }
 
     protected function updatePeopleAddress(People $people, array $result, array $messageData): void

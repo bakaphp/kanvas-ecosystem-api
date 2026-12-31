@@ -10,6 +10,7 @@ enum ConfigurationEnum: string
     case SEND_NEW_ORDER_NOTIFICATION = 'souk_send_new_order_notification';
     case SEND_NEW_ORDER_TO_OWNER_NOTIFICATION = 'souk_send_new_order_to_owner_notification';
     case USE_B2B_COMPANY_GROUP = 'USE_B2B_COMPANY_GROUP';
+    case ORDER_REPORTS_BY_PERMISSION = 'souk_order_reports_by_permission';
     case B2B_GLOBAL_COMPANY = 'B2B_GLOBAL_COMPANY';
     case ALLOW_CROSS_COMPANY_VARIANTS = 'souk_allow_cross_company_variants';
     case EVENT_LARAVEL_CART_ADDED = 'LaravelCart.Added';
@@ -25,6 +26,7 @@ enum ConfigurationEnum: string
     case DEFAULT_COMMISSION_RATE = 'default_commission_rate';
     case DISABLE_ORDER_ITEM_STOCK_VALIDATION = 'souk_disable_order_item_stock_validation';
     case ENFORCE_EXACT_PAYMENT_AMOUNT = 'souk_enforce_exact_payment_amount';
+    case PAYMENT_OPERATIONS_REQUIRE_USER = 'souk_payment_operations_require_user';
     case ALLOW_ORDER_CORRECTION_ON_FINAL_STATUS = 'souk_allow_order_correction_on_final_status';
     case PAYMENT_REPORT_DIGITAL_FEE_RATE = 'souk_payment_report_digital_fee_rate';
     case PAYMENT_REPORT_PHYSICAL_FEE_RATE = 'souk_payment_report_physical_fee_rate';

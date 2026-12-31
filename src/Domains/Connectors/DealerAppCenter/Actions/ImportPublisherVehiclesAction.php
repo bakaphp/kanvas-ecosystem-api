@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\DealerAppCenter\Enums\ConfigurationEnum;
 use Kanvas\Connectors\DealerAppCenter\Support\Vin;
 use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Importer\Actions\FinishProductImportAction;
@@ -66,8 +67,17 @@ class ImportPublisherVehiclesAction
             ...array_map(fn (Channels $channel) => $channel->getId(), $this->alsoPublishIn),
         ]));
 
+        $allowWithoutPhotos = $this->company->getBool(ConfigurationEnum::LIST_VEHICLES_WITHOUT_PHOTOS->value);
+        $allowWithoutPrice = $this->company->getBool(ConfigurationEnum::LIST_VEHICLES_WITHOUT_PRICE->value);
+
         foreach ($this->vehicles as $vehicle) {
-            $mapper = new MapVehicleToProductAction($vehicle, $this->warehouse->getId(), $channelIds);
+            $mapper = new MapVehicleToProductAction(
+                vehicle: $vehicle,
+                warehouseId: $this->warehouse->getId(),
+                channelIds: $channelIds,
+                allowWithoutPhotos: $allowWithoutPhotos,
+                allowWithoutPrice: $allowWithoutPrice,
+            );
             $reason = $mapper->skipReason();
 
             if ($reason !== null) {
@@ -113,13 +123,14 @@ class ImportPublisherVehiclesAction
 
         foreach ($rows as $vin => $row) {
             try {
-                new ProductImporterAction(
+                $product = new ProductImporterAction(
                     ProductImporter::from($row),
                     $this->company,
                     $this->user,
                     $region,
                     $this->app,
                 )->execute();
+                $this->rankByPhotosAndIndex($product, count($row['files']));
                 $result['imported']++;
             } catch (Throwable $e) {
                 $result['failed'][$vin] = $e->getMessage();
@@ -137,6 +148,21 @@ class ImportPublisherVehiclesAction
         }
 
         return $result;
+    }
+
+    /**
+     * The site sorts on weight, most real photos first. Set after the import because the product and
+     * variant observers rewrite weight on every save. Indexed here and not on the queue: a worker
+     * reading a replica can build the record before the photos reach it.
+     */
+    protected function rankByPhotosAndIndex(Products $product, int $photoCount): void
+    {
+        Products::whereKey($product->getKey())->update(['weight' => $photoCount]);
+        $product->refresh();
+
+        if ($product->shouldBeSearchable()) {
+            $product->searchableSync();
+        }
     }
 
     /**

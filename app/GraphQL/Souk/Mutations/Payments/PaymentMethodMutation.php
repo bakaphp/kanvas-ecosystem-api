@@ -13,6 +13,7 @@ use Kanvas\Payments\Actions\UpdatePaymentMethodAction;
 use Kanvas\Payments\DataTransferObjet\PaymentMethod;
 use Kanvas\Payments\Models\PaymentMethods;
 use Kanvas\Souk\Payments\Contracts\ActivationProcessorInterface;
+use Kanvas\Souk\Payments\Contracts\TokenizationProcessorInterface;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 
 class PaymentMethodMutation
@@ -23,17 +24,17 @@ class PaymentMethodMutation
         $app = app(Apps::class);
         $company = $user->getCurrentCompany();
         $input = $request['input'];
-        $card = null;
 
         try {
-            if ($input['processor']) {
+            if (! empty($input['processor'])) {
+                $processor = $this->processor($input['processor']);
+
                 if ($input['processor'] !== IntegrationsEnum::STRIPE->value && empty($input['number'] ?? null)) {
                     throw new ValidationException("'number' is required for processor '{$input['processor']}'.");
                 }
                 if (! empty($input['number'] ?? null)) {
                     $input['brand'] = $this->guessCardBrand($input['number']);
                 }
-                $processor = app("payment.{$input['processor']}");
                 $result = $processor->tokenize($input, $user);
 
                 if (! $result->success) {
@@ -63,6 +64,10 @@ class PaymentMethodMutation
                     ]),
                 );
             } else {
+                if (empty($input['number'])) {
+                    throw new ValidationException("'number' is required.");
+                }
+
                 $paymentMethod = new PaymentMethod(
                     app: $app,
                     user: $user,
@@ -72,15 +77,15 @@ class PaymentMethodMutation
                     payment_methods_brand: $this->guessCardBrand($input['number']),
                     stripe_card_id: $input['stripe_card_id'] ?? '',
                     expiration_date: $input['expiration_date'],
-                    zip_code: $input['zip_code'],
+                    zip_code: $input['zip_code'] ?? '',
                     processor: $input['processor'] ?? null,
                     metadata: $request['metadata'] ?? [
-                        'country' => $input['country'],
-                        'city' => $input['city'],
-                        'address' => $input['address'],
-                        'phone' => $input['phone'],
-                        'zip_code' => $input['zip_code'],
-                        'state' => $input['state'],
+                        'country' => $input['country'] ?? null,
+                        'city' => $input['city'] ?? null,
+                        'address' => $input['address'] ?? null,
+                        'phone' => $input['phone'] ?? null,
+                        'zip_code' => $input['zip_code'] ?? null,
+                        'state' => $input['state'] ?? null,
                         'firstname' => $input['firstname'] ?? null,
                         'lastname' => $input['lastname'] ?? null,
                     ],
@@ -129,7 +134,7 @@ class PaymentMethodMutation
         $paymentMethod = $this->ownPaymentMethod($request['id']);
 
         if ($paymentMethod->processor) {
-            $processor = app("payment.{$paymentMethod->processor}");
+            $processor = $this->processor($paymentMethod->processor);
             $paymentMethodUpdateData = $processor->updateToken(PaymentMethod::from([
                 ...$paymentMethod->toArray(),
                 'app' => $app,
@@ -163,7 +168,7 @@ class PaymentMethodMutation
         $paymentMethod = $this->ownPaymentMethod($request['id']);
 
         if ($paymentMethod->processor && $paymentMethod->stripe_card_id) {
-            $processor = app("payment.{$paymentMethod->processor}");
+            $processor = $this->processor($paymentMethod->processor);
             $processor->deleteToken($paymentMethod->stripe_card_id);
         }
 
@@ -178,7 +183,7 @@ class PaymentMethodMutation
             throw new ValidationException('Payment method has no processor configured');
         }
 
-        $processor = app("payment.{$paymentMethod->processor}");
+        $processor = $this->processor($paymentMethod->processor);
 
         if (! $processor instanceof ActivationProcessorInterface) {
             throw new ValidationException("Processor '{$paymentMethod->processor}' does not support activation");
@@ -248,6 +253,15 @@ class PaymentMethodMutation
         }
 
         return $sum % 10 === 0;
+    }
+
+    private function processor(string $name): TokenizationProcessorInterface
+    {
+        if (! app()->bound("payment.{$name}")) {
+            throw new ValidationException("Payment processor '{$name}' is not supported");
+        }
+
+        return app("payment.{$name}");
     }
 
     private function ownPaymentMethod(int|string $id): PaymentMethods

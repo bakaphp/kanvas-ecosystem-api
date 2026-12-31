@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Payments\Actions;
 
 use Exception;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 use Kanvas\Exceptions\ValidationException;
@@ -42,7 +43,7 @@ class CreatePaymentAction
         }
 
         $paymentMethodId = $formData['payment_methods_id'] ?? $this->order->payment_method_id;
-        $paymentMethod = $paymentMethodId ? PaymentMethods::fromApp($this->order->app)->where('id', $paymentMethodId)->first() : null;
+        $paymentMethod = $paymentMethodId ? $this->findUsablePaymentMethod($paymentMethodId) : null;
         $paymentIntent = $formData['payment_intent_id'] ?? null;
         $paymentMethodType = $formData['payment_method_type'] ?? null;
 
@@ -85,7 +86,7 @@ class CreatePaymentAction
             'amount' => $formData['amount'] ?? $this->order->getTotalDueAmount(),
             'payment_date' => $formData['payment_date'] ?? date('Y-m-d'),
             'concept' => $formData['concept'] ?? "Payment {$this->order->reference}",
-            'payment_methods_id' => $paymentMethodId,
+            'payment_methods_id' => $paymentMethod?->getId(),
             'payment_intent_id' => $paymentIntent,
             'idempotency_key' => $idempotencyKey,
             'users_id' => $this->user->getId(),
@@ -144,6 +145,18 @@ class CreatePaymentAction
         }
 
         return $payment;
+    }
+
+    private function findUsablePaymentMethod(int|string $id): ?PaymentMethods
+    {
+        return PaymentMethods::fromApp($this->order->app)
+            ->notDeleted()
+            ->where('id', $id)
+            ->when(
+                ! $this->user->isAppOwner(),
+                fn (Builder $query) => $query->where('users_id', $this->user->getId())
+            )
+            ->first();
     }
 
     public function hasPendingPayments(): bool

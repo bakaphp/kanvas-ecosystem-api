@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Payments;
 
+use App\GraphQL\Souk\Concerns\AuthorizesPaymentOperations;
 use DomainException;
 use Exception;
 use Kanvas\Apps\Models\Apps;
@@ -23,6 +24,8 @@ use RuntimeException;
 
 class PaymentProcessorMutation
 {
+    use AuthorizesPaymentOperations;
+
     public function processPayment(mixed $root, array $request): array
     {
         $app = app(Apps::class);
@@ -44,7 +47,7 @@ class PaymentProcessorMutation
 
             new EnforceCardVelocityLimitAction($payment)->execute();
 
-            $processor = ProcessorFactory::make($payment->paymentMethod?->processor, $app, $payment->company);
+            $processor = ProcessorFactory::make(self::processorOf($payment), $app, $payment->company);
 
             $previousStatus = $payment->status;
             $payment->update(['status' => PaymentStatusEnum::PROCESSING->value]);
@@ -83,7 +86,7 @@ class PaymentProcessorMutation
         $app = app(Apps::class);
         $user = auth()->user();
 
-        if (! $user->isAdmin()) {
+        if (! $this->canOperatePayments($user, $app)) {
             return self::adminOnly();
         }
 
@@ -97,7 +100,7 @@ class PaymentProcessorMutation
             $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
             $amount = isset($request['amount']) ? (float) $request['amount'] : null;
 
-            $processor = ProcessorFactory::make($payment->processorName(), $app, $payment->company);
+            $processor = ProcessorFactory::make(self::processorOf($payment), $app, $payment->company);
             $result = $processor->capture($payment, $order, $amount);
 
             return [
@@ -116,7 +119,7 @@ class PaymentProcessorMutation
         $app = app(Apps::class);
         $user = auth()->user();
 
-        if (! $user->isAdmin()) {
+        if (! $this->canOperatePayments($user, $app)) {
             return self::adminOnly();
         }
 
@@ -130,7 +133,7 @@ class PaymentProcessorMutation
             $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
             $amount = isset($request['amount']) ? (float) $request['amount'] : null;
 
-            $processor = ProcessorFactory::make($payment->paymentMethod?->processor, $app, $payment->company);
+            $processor = ProcessorFactory::make(self::processorOf($payment), $app, $payment->company);
             $result = $processor->refund($payment, $order, $amount, [
                 'user' => $user,
                 'reason' => $request['reason'] ?? null,
@@ -154,7 +157,7 @@ class PaymentProcessorMutation
         $app = app(Apps::class);
         $user = auth()->user();
 
-        if (! $user->isAdmin()) {
+        if (! $this->canOperatePayments($user, $app)) {
             return self::adminOnly();
         }
 
@@ -162,7 +165,7 @@ class PaymentProcessorMutation
             $payment = Payments::getByIdFromCompanyApp((int) $request['paymentId'], $user->getCurrentCompany(), $app);
             $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
 
-            $processor = ProcessorFactory::make($payment->processorName(), $app, $payment->company);
+            $processor = ProcessorFactory::make(self::processorOf($payment), $app, $payment->company);
             $result = $processor->void($payment, $order);
 
             return [
@@ -302,13 +305,11 @@ class PaymentProcessorMutation
         mixed $user
     ): Payments {
         $existing = $order->payments()
-            ->whereIn('status', [
-                PaymentStatusEnum::PENDING->value,
-                PaymentStatusEnum::WAITING_DEVICE_DATA->value,
-                PaymentStatusEnum::PENDING_AUTHORIZATION->value,
-            ])
+            ->with('paymentMethod')
+            ->whereIn('status', PaymentStatusEnum::awaitingPayer())
             ->latest()
-            ->first();
+            ->get()
+            ->first(fn (Payments $payment): bool => ! $payment->hasCardOfAnother($user));
 
         if ($existing) {
             return $existing;
@@ -394,9 +395,10 @@ class PaymentProcessorMutation
 
                 $payment = Payments::getLatestForEntity($order, [PaymentStatusEnum::PAID->value])
                     ?? throw new RuntimeException('No payment found for this order');
+                $payment = Payments::getForShopper($payment->getId(), $user, $app);
             }
 
-            $processor = ProcessorFactory::make($payment->processorName(), $app, $payment->company);
+            $processor = ProcessorFactory::make(self::processorOf($payment), $app, $payment->company);
             $result = $processor->verify($payment, $order);
 
             return [
@@ -422,7 +424,7 @@ class PaymentProcessorMutation
 
     private function resolveThreeDSProcessor(Payments $payment, Apps $app): ThreeDSProcessorInterface
     {
-        $processorName = $payment->processorName();
+        $processorName = self::processorOf($payment);
         $processor = ProcessorFactory::make($processorName, $app, $payment->company);
 
         if (! ($processor instanceof ThreeDSProcessorInterface)) {
@@ -430,6 +432,12 @@ class PaymentProcessorMutation
         }
 
         return $processor;
+    }
+
+    private static function processorOf(Payments $payment): string
+    {
+        return $payment->processorName()
+            ?? throw new RuntimeException('This payment was not made through a processor');
     }
 
     private static function adminOnly(): array

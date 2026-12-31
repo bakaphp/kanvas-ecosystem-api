@@ -37,6 +37,7 @@ class ImportPublisherVehiclesCommand extends Command
     protected $signature = 'kanvas-connectors:dealer-app-center-import-vehicles
         {app_id : Kanvas app id}
         {--publisher=57 : dealer-api publisher id whose feed is imported}
+        {--all-inventory : Every active vehicle with a price and a real photo, not only the publisher\'s feed}
         {--company=* : Limit to these Kanvas company ids (repeatable)}
         {--channel=* : Also publish in this channel id or slug, besides each company\'s default channel (repeatable)}
         {--media-url= : dealer-api VEHICLE_MEDIA_URL; defaults to the app setting}
@@ -63,8 +64,20 @@ class ImportPublisherVehiclesCommand extends Command
         $dealerDb = PushVehicleToDealerAction::resolveDealerConnection();
         $companyIdsByRooftop = $this->companyIdsByRooftop($app);
 
-        $vehicles = new PublisherVehicleFeedService($dealerDb, $mediaUrl, (int) $this->option('publisher'))
-            ->vehicles();
+        $vehicles = new PublisherVehicleFeedService(
+            db: $dealerDb,
+            mediaUrl: $mediaUrl,
+            publisherId: (int) $this->option('publisher'),
+            allInventory: (bool) $this->option('all-inventory'),
+            withoutPhotosRooftopIds: $this->rooftopsWithSetting(
+                $companyIdsByRooftop,
+                ConfigurationEnum::LIST_VEHICLES_WITHOUT_PHOTOS
+            ),
+            withoutPriceRooftopIds: $this->rooftopsWithSetting(
+                $companyIdsByRooftop,
+                ConfigurationEnum::LIST_VEHICLES_WITHOUT_PRICE
+            ),
+        )->vehicles();
         $feed = PublisherVehicleFeedService::keepLatestPerVin($vehicles);
         $byRooftop = $feed->groupBy('rooftop_id');
 
@@ -143,6 +156,25 @@ class ImportPublisherVehiclesCommand extends Command
             });
 
         return $map;
+    }
+
+    /**
+     * @param array<int, list<int>> $companyIdsByRooftop
+     *
+     * @return list<int>
+     */
+    protected function rooftopsWithSetting(array $companyIdsByRooftop, ConfigurationEnum $setting): array
+    {
+        $companies = Companies::query()
+            ->whereIn('id', array_merge(...array_values($companyIdsByRooftop)))
+            ->get()
+            ->filter(fn (Companies $company) => $company->getBool($setting->value))
+            ->modelKeys();
+
+        return array_keys(array_filter(
+            $companyIdsByRooftop,
+            fn (array $companyIds) => array_intersect($companyIds, $companies) !== []
+        ));
     }
 
     /**
