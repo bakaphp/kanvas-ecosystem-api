@@ -10,8 +10,6 @@ use Kanvas\Insurance\Enums\InsurancePaymentTermEnum;
 
 class InsuranceQuoteBinding
 {
-    private const string DEFAULT_TERM = 'default';
-
     public static function bind(
         int $appId,
         int $userId,
@@ -75,17 +73,14 @@ class InsuranceQuoteBinding
         ?InsurancePaymentTermEnum $term
     ): ?float {
         $prices = Cache::get(self::pricesKey($appId, $userId, $quoteNumber), []);
-        $price = (float) ($prices[$term?->value ?? self::DEFAULT_TERM] ?? 0);
+        $price = (float) ($prices[($term ?? InsurancePaymentTermEnum::ANNUAL)->value] ?? 0);
 
         return $price > 0 ? $price : null;
     }
 
     private static function pricesOf(QuoteResult $quote): array
     {
-        $prices = [
-            self::DEFAULT_TERM => $quote->total,
-            InsurancePaymentTermEnum::ANNUAL->value => $quote->total,
-        ];
+        $prices = [InsurancePaymentTermEnum::ANNUAL->value => $quote->total];
 
         foreach ($quote->paymentOptions as $option) {
             $prices[$option->term->value] = $option->amount;

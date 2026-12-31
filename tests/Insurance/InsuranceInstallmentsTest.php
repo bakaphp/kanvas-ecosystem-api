@@ -33,12 +33,14 @@ use Kanvas\Souk\Payments\Models\Payments;
 use Kanvas\Users\Models\Users;
 use Mockery;
 use RuntimeException;
+use Tests\Concerns\CreatesOtherApp;
 use Tests\Insurance\Concerns\SeedsInsuranceOrderPipeline;
 use Tests\Insurance\Fakes\FakeUniversalServer;
 use Tests\TestCase;
 
 final class InsuranceInstallmentsTest extends TestCase
 {
+    use CreatesOtherApp;
     use DatabaseTransactions;
     use SeedsInsuranceOrderPipeline;
 
@@ -496,7 +498,7 @@ final class InsuranceInstallmentsTest extends TestCase
         $this->assertStringContainsString('Installment not found', (string) $pay->json('errors.0.message'));
 
         $order->update(['users_id' => $this->kanvasUser->getId()]);
-        $otherApp = Apps::query()->where('id', '!=', $this->kanvasApp->getId())->firstOrFail();
+        $otherApp = $this->otherApp();
         $second->update(['apps_id' => $otherApp->getId()]);
 
         $crossApp = $this->pay($second, $method);
