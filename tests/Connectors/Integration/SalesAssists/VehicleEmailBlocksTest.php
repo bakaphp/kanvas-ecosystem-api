@@ -123,9 +123,11 @@ final class VehicleEmailBlocksTest extends TestCase
         $this->assertStringNotContainsString('ftp://', $html);
     }
 
-    public function testEveryPhotoOfTheRequestedVehicleOpensAtFullSize(): void
+    public function testEveryPhotoOfARequestedVehicleWithNoPageOpensAtFullSize(): void
     {
-        $html = $this->emailTo($this->lead($this->vehicle('C-Class', 12958, photos: 5)), self::LETTER);
+        $vehicle = $this->vehicle('C-Class', 12958, photos: 5);
+        VariantsChannels::where('products_variants_id', $vehicle->getId())->update(['is_published' => 0]);
+        $html = $this->emailTo($this->lead($vehicle), self::LETTER);
 
         preg_match_all('#<a href="([^"]+)" target="_blank"[^>]*><img src="([^"]+)" alt="([^"]+)"#', $html, $links, PREG_SET_ORDER);
         $photos = array_map(fn (int $index): string => $this->photo('C-Class', $index), range(0, 4));
@@ -141,9 +143,9 @@ final class VehicleEmailBlocksTest extends TestCase
         ], array_map(fn (array $link): array => array_slice($link, 1), $links));
     }
 
-    public function testEveryCarLinksToItsPageOnTheCustomerSite(): void
+    public function testEveryCarAndItsPhotosLinkToItsPageOnTheCustomerSite(): void
     {
-        $vehicle = $this->vehicle('C-Class', 12958);
+        $vehicle = $this->vehicle('C-Class', 12958, photos: 5);
         $civic = $this->vehicle('Civic', 18998);
         $lead = $this->lead($vehicle);
         $page = fn (Variants $car): string => 'href="https://cars.example.com/vehicle/' . $car->sku
@@ -153,8 +155,9 @@ final class VehicleEmailBlocksTest extends TestCase
 
         try {
             $html = $this->emailTo($lead, self::LETTER);
-            $this->assertStringContainsString($page($vehicle), $html);
-            $this->assertStringContainsString($page($civic), $html);
+            $this->assertSame(6, substr_count($html, $page($vehicle)), 'its five photos and its button');
+            $this->assertSame(2, substr_count($html, $page($civic)), 'its photo and its link');
+            $this->assertStringNotContainsString('href="https://photos.example.com', $html);
 
             VariantsChannels::where('products_variants_id', $vehicle->getId())->update(['is_published' => 0]);
             $html = $this->emailTo($lead, self::LETTER);
