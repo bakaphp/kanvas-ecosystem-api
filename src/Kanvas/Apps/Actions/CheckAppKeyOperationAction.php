@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Kanvas\Apps\Enums\AppKeyOperationsModeEnum;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\AppKeyOperation;
+use Throwable;
 
 class CheckAppKeyOperationAction
 {
@@ -58,12 +59,18 @@ class CheckAppKeyOperationAction
         }
 
         // The user agent is the caller's to choose, so without a ceiling it could fill the table.
-        RateLimiter::attempt(
-            'app-key-operations:' . $this->appKey->client_id,
-            self::MAX_WRITES_PER_HOUR,
-            $this->save(...),
-            self::SEEN_TTL_SECONDS
-        );
+        try {
+            RateLimiter::attempt(
+                'app-key-operations:' . $this->appKey->client_id,
+                self::MAX_WRITES_PER_HOUR,
+                $this->save(...),
+                self::SEEN_TTL_SECONDS
+            );
+        } catch (Throwable $e) {
+            Cache::forget($seen);
+
+            throw $e;
+        }
     }
 
     private function save(): void

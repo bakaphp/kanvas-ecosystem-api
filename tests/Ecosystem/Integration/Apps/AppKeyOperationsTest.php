@@ -21,6 +21,7 @@ use Kanvas\Enums\AppEnums;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Users\Models\Users;
+use RuntimeException;
 use Tests\TestCase;
 
 final class AppKeyOperationsTest extends TestCase
@@ -80,12 +81,55 @@ final class AppKeyOperationsTest extends TestCase
 
     public function testAnOperationIsWrittenOnceUntilItIsDueAgain(): void
     {
+        // Redis would not follow the test's clock.
+        config(['cache.default' => 'array']);
+        $this->freezeSecond();
+        $firstSeen = now()->toDateTimeString();
         $this->operations(['--record' => true])->run();
 
         $this->send('{ a: me { id } b: me { id } }');
+        $this->travel(59)->minutes();
         $this->send(self::ME);
+        $this->assertSame([$firstSeen], $this->recorded()->pluck('last_seen_at')->all());
 
+        $this->travel(2)->minutes();
+        $this->send(self::ME);
+        $this->assertSame([now()->toDateTimeString()], $this->recorded()->pluck('last_seen_at')->all());
+    }
+
+    public function testAFailedWriteIsTriedAgain(): void
+    {
+        $this->operations(['--record' => true])->run();
+        $check = new CheckAppKeyOperationAction(
+            appKey: $this->storedKey(),
+            operation: 'me',
+            signedIn: false,
+            ip: '203.0.113.7',
+        );
+
+        AppKeyOperation::creating(fn () => throw new RuntimeException('Not written'));
+
+        try {
+            $this->assertTrue($check->execute());
+            $this->assertSame(0, $this->recorded()->count());
+        } finally {
+            AppKeyOperation::flushEventListeners();
+        }
+
+        $this->assertTrue($check->execute());
         $this->assertSame(1, $this->recorded()->count());
+    }
+
+    public function testTheListHoldsOnEveryGraphQLEndpoint(): void
+    {
+        $this->enforce('me');
+
+        foreach (['/graphql', '/2026-01-graphql'] as $endpoint) {
+            $this->send(self::ME, endpoint: $endpoint)
+                ->assertJsonMissingPath('errors')
+                ->assertJsonPath('data.me.id', $this->memberId());
+            $this->assertRefused($this->send(self::SETTINGS, endpoint: $endpoint), $endpoint);
+        }
     }
 
     public function testACallerCannotFillTheRecord(): void
@@ -253,8 +297,11 @@ final class AppKeyOperationsTest extends TestCase
 
     public function testTheListIsKeptWhenTheLimitIsTurnedOff(): void
     {
-        $this->operations(['--allow' => ['me, products', 'orders'], '--allow-signed-in' => ['appUsers'], '--enforce' => true])
-            ->run();
+        $this->operations([
+            '--allow' => ['me, products', 'orders'],
+            '--allow-signed-in' => ['appUsers'],
+            '--enforce' => true,
+        ])->run();
         $this->operations(['--remove' => ['orders'], '--off' => true])->assertExitCode(0)->run();
 
         $key = $this->storedKey();
@@ -369,7 +416,8 @@ final class AppKeyOperationsTest extends TestCase
         string $query,
         bool $signedIn = false,
         string $agent = 'test-client',
-        array $headers = []
+        array $headers = [],
+        string $endpoint = '/graphql'
     ): TestResponse {
         $this->forgetCaller();
 
@@ -379,7 +427,7 @@ final class AppKeyOperationsTest extends TestCase
             'User-Agent' => $agent,
             ...$signedIn ? ['Authorization' => 'Bearer ' . $this->session['token']] : [],
             ...$headers,
-        ])->postJson('/graphql', ['query' => $query]);
+        ])->postJson($endpoint, ['query' => $query]);
     }
 
     private function enroll(): int

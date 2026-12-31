@@ -158,7 +158,12 @@ class KanvasAppKeyMiddleware
 
     private function isGraphQL(Request $request): bool
     {
-        return $request->is(trim((string) config('lighthouse.route.uri'), '/'));
+        $endpoints = [
+            config('lighthouse.route.uri'),
+            ...array_column(config('lighthouse-multi-schema.multi_schemas', []), 'route_uri'),
+        ];
+
+        return $request->is(array_map(fn (string $uri): string => trim($uri, '/'), $endpoints));
     }
 
     private function recordSource(Request $request, AppKey $kanvasAppKey, string $ip): void
