@@ -12,6 +12,7 @@ use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\VinSolutionException;
 use Kanvas\Connectors\VinSolution\Leads\Lead;
 use Kanvas\Connectors\VinSolution\Services\ContactService;
+use Kanvas\Connectors\VinSolution\Services\CreditAppVerificationService;
 use Kanvas\Connectors\VinSolution\Services\LeadUserService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
@@ -20,6 +21,8 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 
 class PushCoBuyerAction
 {
+    public private(set) array $verification = ['status' => 'disabled'];
+
     public function __construct(
         protected ModelsLead $lead,
         protected Message $message,
@@ -103,7 +106,9 @@ class PushCoBuyerAction
                     $contact->addresses = $contactInfo->address;
                     $contact->personalInformation = $contactInfo->personalInformation;
                     $contact->licenseData = $contactInfo->licenseData;
-                    $contact->update($vinCompany, $user);
+                    $verification = new CreditAppVerificationService($this->lead->company);
+                    $contact->update($vinCompany, $user, $verification);
+                    $this->verification = $verification->result;
                 }
 
                 $vinLead->coBuyerContact = $contactId;

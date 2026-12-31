@@ -94,7 +94,7 @@ class PushLeadNotesActivity extends KanvasActivity
                 return [
                     'note' => $leadNoteAction->execute(),
                     'results' => $results,
-                    'message' => 'VinSolution integration completed successfully',
+                    'message' => $results['message'],
                     'taskUpdates' => $processMessageTaskUpdatesAction,
                 ];
             },
@@ -123,7 +123,8 @@ class PushLeadNotesActivity extends KanvasActivity
             case ActionEnum::CO_SIGNER->value:
                 if ($status === ActionStatusEnum::SUBMITTED->value) {
                     $coBuyerAction = new PushCoBuyerAction($lead, $message);
-                    $results['coBuyer'] = $coBuyerAction->execute();
+                    $results['coBuyer'] = $coBuyerAction->execute()?->getId();
+                    $results['creditAppVerification'] = $coBuyerAction->verification;
                 }
 
                 break;
@@ -131,7 +132,8 @@ class PushLeadNotesActivity extends KanvasActivity
             case ActionEnum::BUSINESS_CREDIT_APP->value:
                 if ($status === ActionStatusEnum::SUBMITTED->value) {
                     $creditAppAction = new PushCreditAppAction($lead->people, $message);
-                    $results['creditApp'] = $creditAppAction->execute();
+                    $results['creditApp'] = ['id' => $creditAppAction->execute()->id];
+                    $results['creditAppVerification'] = $creditAppAction->verification;
 
                     if ($verb === ActionEnum::BUSINESS_CREDIT_APP->value) {
                         $results['businessNote'] = $this->pushBusinessNote($lead, $message);
@@ -170,11 +172,20 @@ class PushLeadNotesActivity extends KanvasActivity
                 break;
         }
 
-        return [
-            'success' => true,
-            'results' => $results,
-            'message' => 'VinSolution integration completed successfully',
-        ];
+        return $this->integrationResult($results);
+    }
+
+    protected function integrationResult(array $results): array
+    {
+        $status = $results['creditAppVerification']['status'] ?? 'disabled';
+        $message = 'VinSolution integration completed successfully';
+        if ($status === 'disabled') {
+            unset($results['creditAppVerification']);
+        } elseif ($status !== 'verified') {
+            $message .= "; warning: Credit App verification {$status}";
+        }
+
+        return ['success' => true, 'results' => $results, 'message' => $message];
     }
 
     /**

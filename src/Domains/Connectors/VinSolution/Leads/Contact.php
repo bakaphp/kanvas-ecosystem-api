@@ -10,6 +10,7 @@ use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Dealers\User;
 use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\ContactNotFoundException;
+use Kanvas\Connectors\VinSolution\Services\CreditAppVerificationService;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
 use Kanvas\Guild\Customers\Services\CrmConsentService;
@@ -75,11 +76,18 @@ class Contact
     /**
      * Get a contact by its ID.
      */
-    public static function getById(Dealer $dealer, User $user, int $contactId): Contact
-    {
-        $client = new Client($dealer->id, $user->id);
-
-        $response = $client->get('/gateway/v1/contact/' . $contactId . '?dealerId=' . $dealer->id . '&userId=' . $user->id);
+    public static function getById(
+        Dealer $dealer,
+        User $user,
+        int $contactId,
+        ?Client $client = null,
+        array $options = []
+    ): Contact {
+        $client ??= new Client($dealer->id, $user->id);
+        $response = $client->get(
+            '/gateway/v1/contact/' . $contactId . '?dealerId=' . $dealer->id . '&userId=' . $user->id,
+            $options
+        );
 
         return self::fromApiResponse($response, $contactId);
     }
@@ -130,17 +138,34 @@ class Contact
     /**
      * Create a new contact.
      */
-    public function update(Dealer $dealer, User $user): self
-    {
-        $client = new Client($dealer->id, $user->id);
+    public function update(
+        Dealer $dealer,
+        User $user,
+        ?CreditAppVerificationService $verification = null,
+        ?Client $client = null
+    ): self {
+        $client ??= new Client($dealer->id, $user->id);
 
         $data = $this->buildUpdatePayload($dealer->id, $user->id);
 
-        $client->put('/gateway/v1/contact/' . $this->id, json_encode($data));
+        $response = $client->put('/gateway/v1/contact/' . $this->id, json_encode($data));
 
         $data['ContactId'] = $this->id;
 
-        return new self($data);
+        $submitted = new self($data);
+        $verification?->verify(
+            $submitted,
+            $response,
+            fn () => self::getById(
+                $dealer,
+                $user,
+                $this->id,
+                $client,
+                ['timeout' => 5, 'connect_timeout' => 2, 'vin_no_retry' => true, 'allow_redirects' => false]
+            )
+        );
+
+        return $submitted;
     }
 
     /**

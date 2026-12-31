@@ -18,10 +18,31 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use Override;
+use ReflectionMethod;
 use Tests\TestCase;
 
 final class PushLeadNotesActivityTest extends TestCase
 {
+    public function testVerificationWarningsDoNotFailHistoryOrDisplaceNotes(): void
+    {
+        $activity = $this->makeActivity();
+        $result = new ReflectionMethod($activity, 'integrationResult');
+        foreach (['verified', 'disabled', 'mismatch', 'incomplete', 'unavailable'] as $status) {
+            $history = $result->invoke($activity, [
+                'businessNote' => ['success' => true],
+                'creditAppVerification' => ['status' => $status],
+            ]);
+            $this->assertTrue($history['success']);
+            $this->assertTrue($history['results']['businessNote']['success']);
+            $this->assertSame($status, $history['results']['creditAppVerification']['status'] ?? 'disabled');
+            if (in_array($status, ['verified', 'disabled'], true)) {
+                $this->assertSame('VinSolution integration completed successfully', $history['message']);
+            } else {
+                $this->assertStringContainsString('warning: Credit App verification ' . $status, $history['message']);
+            }
+        }
+    }
+
     public function testMessageAttachedToPeopleIsSkippedInsteadOfFatalling(): void
     {
         $app = app(Apps::class);

@@ -18,6 +18,8 @@ use Throwable;
 
 class CreditApp extends Data
 {
+    public const string HOUSING_TYPE_OWNER = 'Homeowner';
+
     public function __construct(
         public readonly array $address,
         public readonly array $personalInformation,
@@ -71,7 +73,6 @@ class CreditApp extends Data
                     'StreetAddress2' => $formData['housing']['address_line2'] ?? '',
                     'City' => $formData['housing']['city']['name'] ?? ($formData['housing']['city'] ?? ''),
                     'State' => $formData['housing']['state']['code'] ?? '',
-                    ///'County' => $formData['housing']['county'] ?? 'N/A',
                     'PostalCode' => ! empty($formData['housing']['zip_code']) ? Str::digitsOnly((string) $formData['housing']['zip_code']) : '',
                     'Duration' => isset($formData['housing']['time_at_address']) && ! empty($formData['housing']['time_at_address']) ? (string) $formData['housing']['time_at_address'] : '0',
                 ],
@@ -161,6 +162,14 @@ class CreditApp extends Data
             $result['address'][1]['Duration'] = isset($formData['housing']['previous_time_at_address']) && ! empty($formData['housing']['previous_time_at_address']) ? (string) $formData['housing']['previous_time_at_address'] : '0';
         }
 
+        foreach (['county', 'previous_county'] as $index => $key) {
+            $county = $formData['housing'][$key] ?? null;
+            $county = is_string($county) ? Str::trimToNull($county) : null;
+            if (isset($result['address'][$index]) && $county !== null) {
+                $result['address'][$index]['County'] = $county;
+            }
+        }
+
         return new self(
             address: $result['address'],
             personalInformation: $result['personalInformation'],
@@ -239,42 +248,25 @@ class CreditApp extends Data
     */
     protected static function employerStatusMapper(string $status): string
     {
-        switch (strtolower($status)) {
-            case 'part time':
-            case 'contract':
-            case 'full time':
-            case 'seasonal':
-            case 'temporary':
-            case 'self employed':
-            case 'employed':
-                return 'Employed';
-            case 'not applicable':
-            case 'unemployed':
-                return 'Unemployed';
-            case 'military':
-                return 'Active Military';
-            case 'retired':
-                return 'Retired';
-            default:
-                return 'Other';
-        }
+        return match (strtolower(trim($status))) {
+            'part time', 'full time', 'seasonal', 'temporary', 'employed',
+            'self employed', 'self-employed', 'contract', 'contractor' => 'Employed',
+            'not applicable' => 'Unemployed',
+            'unemployed' => 'Unemployed',
+            'military', 'active military' => 'Active Military',
+            'retired' => 'Retired',
+            default => 'Other',
+        };
     }
 
-    /**
-     * Get the employ status from vin solution.
-     */
     protected static function homeTypeMapper(string $type): string
     {
-        switch (strtolower($type)) {
-            case 'own':
-                return 'Homeowner';
-            case 'rent':
-                return 'Rent';
-            case 'relative':
-                return 'Family';
-            default:
-                return 'Other';
-        }
+        return match (strtolower(trim($type))) {
+            'own', 'mortgage', 'own free & clear' => self::HOUSING_TYPE_OWNER,
+            'rent', 'renting' => 'Rent',
+            'relative', 'with relatives' => 'Family',
+            default => 'Other',
+        };
     }
 
     /**
@@ -282,7 +274,7 @@ class CreditApp extends Data
      */
     protected static function incomeTypeMapper(string $type): string
     {
-        switch (strtolower($type)) {
+        switch (strtolower(trim($type))) {
             case 'weekly':
                 return 'Weekly';
             case 'bi-weekly':

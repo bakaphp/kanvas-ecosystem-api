@@ -8,6 +8,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\DataTransferObject\CreditApp;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Social\Messages\Models\Message;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class CreditAppTest extends TestCase
@@ -46,7 +47,7 @@ class CreditAppTest extends TestCase
                     ['DateType' => 'DateOfBirth', 'DateValue' => '1978-04-08T00:00:00Z'],
                 ],
                 'HousingInformation' => [
-                    'HousingType' => 'Other',
+                    'HousingType' => 'Homeowner',
                     'DurationYears' => 21,
                     'DurationMonths' => 0,
                     'Expense' => 2600.0,
@@ -96,6 +97,73 @@ class CreditAppTest extends TestCase
             ],
             $creditApp->licenseData
         );
+    }
+
+    public static function schemas(): iterable
+    {
+        yield ['Own', 'Homeowner', 'Self Employed', 'Employed', 'Weekly', 'Weekly'];
+        yield ['Mortgage', 'Homeowner', 'Self-Employed', 'Employed', ' Bi-Weekly ', 'BiWeekly'];
+        yield ['Own Free & Clear', 'Homeowner', 'Military', 'Active Military', 'Monthly', 'Monthly'];
+        yield ['Rent', 'Rent', 'Active Military', 'Active Military', ' yEaRlY ', 'Annual'];
+        yield ['Renting', 'Rent', 'Contract', 'Employed'];
+        yield ['Relative', 'Family', 'Contractor', 'Employed'];
+        yield ['With Relatives', 'Family', 'Full Time', 'Employed'];
+        yield [' WITH RELATIVES ', 'Family', 'Part Time', 'Employed'];
+        yield [' mOrTgAgE ', 'Homeowner', ' cONtRACtor ', 'Employed'];
+        yield ['Other', 'Other', 'Seasonal', 'Employed'];
+        yield ['', 'Other', 'Temporary', 'Employed', ''];
+        yield [null, 'Other', 'Employed', 'Employed', null];
+        yield ['unknown', 'Other', 'Retired', 'Retired'];
+        yield ['Own', 'Homeowner', 'Unemployed', 'Unemployed'];
+        yield ['Own', 'Homeowner', 'Not Applicable', 'Unemployed'];
+        yield [null, 'Other', null, 'Other'];
+        yield ['', 'Other', '', 'Other'];
+        yield ['?', 'Other', '?', 'Other'];
+    }
+
+    #[DataProvider('schemas')]
+    public function testSharedSchemas(
+        ?string $residence,
+        string $housing,
+        ?string $employment,
+        string $status,
+        ?string $interval = 'unknown',
+        string $income = 'Monthly'
+    ): void {
+        foreach (['credit-app', 'co-signer', 'business-credit-app'] as $verb) {
+            $business = $verb === 'business-credit-app';
+            $payload = $business ? $this->businessPayload() : $this->basePayload();
+            $payload['verb'] = $verb;
+            $home = $business ? 'cojoint' : 'housing';
+            $job = $business ? 'cojoint' : 'financial';
+            $payload['data']['form'][$home]['residence_type'] = $residence;
+            $payload['data']['form'][$home]['county'] = ' North ';
+            $payload['data']['form'][$home]['previous_address'] = '1 Test Lane';
+            $payload['data']['form'][$home]['previous_county'] = ' South ';
+            $payload['data']['form'][$job]['employment_status'] = $employment;
+            $payload['data']['form'][$job]['gross_income'] = 100;
+            $payload['data']['form'][$job]['income_interval'] = $interval;
+            $app = CreditApp::fromMessage($this->buildMessageFromPayload($payload));
+            $this->assertSame(['North', 'South'], array_column($app->address, 'County'));
+            $this->assertSame($housing, $app->personalInformation['HousingInformation']['HousingType']);
+            $current = $app->personalInformation['CurrentEmploymentInformation'];
+            $this->assertSame($status, $current['EmploymentStatusType']);
+            $this->assertSame($income, $current['IncomeType']);
+        }
+    }
+
+    public function testInvalidCountyIsOmittedAndPreviousCountyDoesNotCreateAnAddress(): void
+    {
+        $payload = $this->basePayload();
+        unset($payload['data']['form']['housing']['residence_type']);
+        $payload['data']['form']['housing']['previous_county'] = 'South';
+        foreach ([null, '', '  ', ['name' => 'North'], 42] as $invalid) {
+            $payload['data']['form']['housing']['county'] = $invalid;
+            $app = CreditApp::fromMessage($this->buildMessageFromPayload($payload));
+            $this->assertCount(1, $app->address);
+            $this->assertArrayNotHasKey('County', $app->address[0]);
+            $this->assertSame('Other', $app->personalInformation['HousingInformation']['HousingType']);
+        }
     }
 
     public function testPreviousAddressIsAppendedWhenProvided(): void

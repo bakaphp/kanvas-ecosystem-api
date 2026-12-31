@@ -13,6 +13,7 @@ use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\VinSolutionException;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
 use Kanvas\Connectors\VinSolution\Services\ContactService;
+use Kanvas\Connectors\VinSolution\Services\CreditAppVerificationService;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleDriverLicenseAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
 use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
@@ -22,6 +23,8 @@ use Kanvas\Social\Messages\Models\Message;
 
 class PushCreditAppAction
 {
+    public private(set) array $verification = ['status' => 'disabled'];
+
     public function __construct(
         protected People $people,
         protected Message $message,
@@ -109,6 +112,10 @@ class PushCreditAppAction
             $creditApp->toArray()
         );
 
-        return $contact->update($vinCompany, $user);
+        $verification = new CreditAppVerificationService($this->people->company);
+        $updated = $contact->update($vinCompany, $user, $verification);
+        $this->verification = $verification->result;
+
+        return $updated;
     }
 }

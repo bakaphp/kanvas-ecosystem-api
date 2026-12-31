@@ -88,7 +88,13 @@ class Client
             static fn (int $retries): int => 500 * (2 ** $retries)
         );
 
-        $stack->push($retry);
+        $stack->push(static function (callable $handler) use ($retry): callable {
+            $withRetries = $retry($handler);
+
+            return static fn ($request, array $options) => ($options['vin_no_retry'] ?? false)
+                ? $handler($request, $options)
+                : $withRetries($request, $options);
+        });
 
         return $stack;
     }
@@ -214,9 +220,9 @@ class Client
             $params
         );
 
-        return ! empty($response->getBody()->getContents()) ? json_decode(
-            $response->getBody()->getContents(),
-            true
-        ) : [];
+        $body = $response->getBody()->getContents();
+        $decoded = $body === '' ? [] : json_decode($body, true);
+
+        return is_array($decoded) ? $decoded : [];
     }
 }
