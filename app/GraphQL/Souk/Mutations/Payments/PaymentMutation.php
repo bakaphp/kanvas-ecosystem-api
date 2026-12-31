@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Payments;
 
+use App\GraphQL\Souk\Concerns\AuthorizesPaymentOperations;
 use Baka\Support\Money;
 use Exception;
 use Illuminate\Support\Facades\Log;
@@ -30,6 +31,8 @@ use Throwable;
 
 class PaymentMutation
 {
+    use AuthorizesPaymentOperations;
+
     public function makePaymentIntent(mixed $root, array $request): array
     {
         $app = app(Apps::class);
@@ -546,16 +549,16 @@ class PaymentMutation
 
     public function capturePayment(mixed $root, array $request): array
     {
+        $app = app(Apps::class);
         $user = auth()->user();
 
-        if (! $user->isAdmin()) {
+        if (! $this->canOperatePayments($user, $app)) {
             return [
                 'status' => 'error',
                 'message' => 'Unauthorized. Only administrators can capture payments.',
             ];
         }
 
-        $app = app(Apps::class);
         $paymentId = (int) $request['paymentId'];
 
         $payment = Payments::getByIdFromCompanyApp($paymentId, $user->getCurrentCompany(), $app);
@@ -600,16 +603,16 @@ class PaymentMutation
     {
         $this->logLegacyPortalUsage('reversePayment', $request);
 
+        $app = app(Apps::class);
         $user = auth()->user();
 
-        if (! $user->isAdmin()) {
+        if (! $this->canOperatePayments($user, $app)) {
             return [
                 'status' => 'error',
                 'message' => 'Unauthorized. Only administrators can reverse payments.',
             ];
         }
 
-        $app = app(Apps::class);
         $paymentId = (int) $request['paymentId'];
         $reason = $request['reason'] ?? 'Manual reversal';
 

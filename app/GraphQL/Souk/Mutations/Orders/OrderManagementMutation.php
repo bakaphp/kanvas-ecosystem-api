@@ -31,8 +31,10 @@ use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderStatus;
 use Kanvas\Souk\Payments\DataTransferObject\CreditCard;
 use Kanvas\Souk\Payments\DataTransferObject\CreditCardBilling;
+use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
 use Kanvas\Souk\Payments\Providers\AuthorizeNetPaymentProcessor;
 use Kanvas\Souk\Services\B2BConfigurationService;
+use Kanvas\Users\Models\Users;
 use Throwable;
 
 class OrderManagementMutation
@@ -198,6 +200,9 @@ class OrderManagementMutation
             $orderData['metadata'] = $existingMetadata;
             $orderData['metadata']['new_data'] = $newMetadata;
         }
+
+        $this->assertCoveredByPayments($order, $user, $orderData['payment_status'] ?? null);
+        $this->assertCoveredByPayments($order, $user, $orderData['status'] ?? null);
 
         if (isset($orderData['items'])) {
             $orderData['items'] = $this->withAllowedPrices($orderData['items'], $user, $order);
@@ -438,7 +443,7 @@ class OrderManagementMutation
             'companies_id' => $company->getId(),
         ])->first();
 
-        if (! $order) {
+        if (! $order || ! $this->canTransition($order, $user)) {
             throw new ValidationException('Order not found');
         }
 
@@ -458,6 +463,8 @@ class OrderManagementMutation
             $newOrderStatus = $order->orderType->nextStatus($order);
         }
 
+        $this->assertCoveredByPayments($order, $user, $newOrderStatus?->slug);
+
         try {
             return new TransitionOrderStateAction(
                 order: $order,
@@ -467,6 +474,24 @@ class OrderManagementMutation
             )->execute(customDate: $input['date'] ?? null);
         } catch (Throwable $e) {
             throw new ValidationException($e->getMessage());
+        }
+    }
+
+    private function canTransition(Order $order, Users $user): bool
+    {
+        return (int) $order->users_id === $user->getId()
+            || $user->can('update-orders')
+            || $order->acceptsOfflinePaymentFrom($user);
+    }
+
+    private function assertCoveredByPayments(Order $order, Users $user, ?string $status): void
+    {
+        if (strtolower(trim((string) $status)) !== PaymentStatusEnum::PAID->value) {
+            return;
+        }
+
+        if (! $user->isAdmin() && ! $user->can('update-orders') && ! $order->isPaid()) {
+            throw new ValidationException('The order has no payment that covers its total');
         }
     }
 }

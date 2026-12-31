@@ -14,6 +14,7 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Payments\Models\PaymentMethods;
 use Kanvas\Souk\Models\BaseModel;
+use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Actions\LogPaymentEventAction;
 use Kanvas\Souk\Payments\DataTransferObject\PaymentFailure;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
@@ -155,11 +156,31 @@ class Payments extends BaseModel
     {
         $payment = self::getByIdFromCompanyApp($id, LocationContext::shoppingCompany($user), $app);
 
-        if (LocationContext::isShopperOnly($user) && (int) $payment->users_id !== $user->getId()) {
+        if (! $payment->isUsableBy($user)) {
             throw new ModelNotFoundException('Payment not found');
         }
 
         return $payment;
+    }
+
+    public function hasCardOfAnother(UserInterface $user): bool
+    {
+        return $this->paymentMethod !== null && (int) $this->paymentMethod->users_id !== $user->getId();
+    }
+
+    private function isUsableBy(UserInterface $user): bool
+    {
+        if (Order::readsCompanyOrders($user)) {
+            return true;
+        }
+
+        if ($this->hasCardOfAnother($user)) {
+            return false;
+        }
+
+        return (int) $this->users_id === $user->getId()
+            || (! LocationContext::isShopperOnly($user)
+                && in_array($this->status, PaymentStatusEnum::awaitingPayer(), true));
     }
 
     public function isPaid(): bool
