@@ -176,7 +176,10 @@ final class HeldForThePersonWhoOpenedTheLeadTest extends TestCase
     {
         $lead = $this->lead(held: true);
         // A reach-out another test left held would bring the whole company in.
-        Message::fromApp($lead->app)->fromCompany($lead->company)->where('is_locked', 1)->update(['is_locked' => 0]);
+        Message::fromApp($lead->app)
+            ->fromCompany($lead->company)
+            ->where('is_locked', 1)
+            ->update(['is_locked' => 0]);
         $held = $this->olderFirstMessage($lead);
         $other = $this->olderFirstMessage($this->lead(held: false));
         $interval = CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value;
