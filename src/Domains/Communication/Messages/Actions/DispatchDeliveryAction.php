@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Messages\Actions;
 
+use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Communication\Channels\Email\EmailNotComposedException;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\Recipient;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
+use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Support\EligibilityResolver;
+use Kanvas\Communication\Support\PlaceholderGaps;
 use Kanvas\Communication\Support\TransportManager;
 use Throwable;
 
@@ -68,11 +71,19 @@ final class DispatchDeliveryAction
         }
 
         $content = Content::fromArray($request->content);
+        $outgoing = $this->withoutSignaturePlaceholder($content);
+
+        // A message that held only the signature token has nothing to say on this channel.
+        if ($outgoing->text !== $content->text && trim($outgoing->text) === '' && $outgoing->attachments === []) {
+            $this->delivery->finishWithoutSending(DeliveryStatusEnum::SKIPPED, 'nothing_to_send');
+
+            return $this->delivery;
+        }
 
         try {
             $result = new TransportManager()
                 ->for($connection->provider, $this->delivery->channel)
-                ->send($this->delivery, $content);
+                ->send($this->delivery, $outgoing);
         } catch (EmailNotComposedException $exception) {
             $result = TransportResult::failed('email_not_composed', $exception->getMessage());
         } catch (Throwable $exception) {
@@ -93,6 +104,22 @@ final class DispatchDeliveryAction
             : $this->fail($result, $recipient);
 
         return $this->delivery;
+    }
+
+    /**
+     * Only email has a signature to put where the token is; every other channel gets the text without it.
+     * The message the ledger files keeps the token as written.
+     */
+    private function withoutSignaturePlaceholder(Content $content): Content
+    {
+        if (
+            $this->delivery->channel === ChannelTypeEnum::EMAIL
+            || ! str_contains($content->text, EmailComposer::SIGNATURE_PLACEHOLDER)
+        ) {
+            return $content;
+        }
+
+        return $content->withText(PlaceholderGaps::close($content->text, [EmailComposer::SIGNATURE_PLACEHOLDER]));
     }
 
     /**
