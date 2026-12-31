@@ -82,7 +82,7 @@ final class EmailComposer
     public function subject(): string
     {
         if ($this->content->subject !== null && $this->content->subject !== '') {
-            $subject = PlaceholderGaps::close($this->content->subject, [self::SIGNATURE_PLACEHOLDER]);
+            $subject = self::withoutSignatureToken($this->content->subject);
 
             if ($subject !== '') {
                 return $subject;
@@ -284,6 +284,15 @@ final class EmailComposer
     }
 
     /**
+     * For a path that files or sends a body without composing an email (a CRM note, a WhatsApp group reply,
+     * a message to a teammate): the text with the token taken out and no signature put in its place.
+     */
+    public static function withoutSignatureToken(string $text): string
+    {
+        return PlaceholderGaps::close($text, [self::SIGNATURE_PLACEHOLDER]);
+    }
+
+    /**
      * The first placeholder takes the signature and every other one is removed. A null signature removes them all.
      */
     private static function placeSignature(string $body, ?string $signature): string
@@ -295,7 +304,7 @@ final class EmailComposer
         }
 
         if ($signature === null) {
-            return PlaceholderGaps::close($body, [self::SIGNATURE_PLACEHOLDER]);
+            return self::withoutSignatureToken($body);
         }
 
         return substr($body, 0, $first)

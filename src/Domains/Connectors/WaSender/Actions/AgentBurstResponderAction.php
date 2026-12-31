@@ -6,7 +6,6 @@ namespace Kanvas\Connectors\WaSender\Actions;
 
 use Illuminate\Support\Collection;
 use Kanvas\Communication\Channels\Email\EmailComposer;
-use Kanvas\Communication\Support\PlaceholderGaps;
 use Kanvas\Connectors\WaSender\Services\MessageService;
 use Kanvas\Intelligence\Agents\Actions\BaseAgentChannelReplyAction;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
@@ -75,7 +74,7 @@ class AgentBurstResponderAction extends BaseAgentChannelReplyAction
         $this->carryForwardBurstAttachments($messageResponse, $burst);
 
         // WhatsApp never shows the signature token; the filed message above keeps it as written.
-        $wireText = PlaceholderGaps::close($responseText, [EmailComposer::SIGNATURE_PLACEHOLDER]);
+        $wireText = EmailComposer::withoutSignatureToken($responseText);
         $replied = $shouldReply && ! $messageResponse->is_locked && trim($wireText) !== '';
 
         if ($replied) {

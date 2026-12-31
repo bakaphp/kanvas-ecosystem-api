@@ -229,8 +229,9 @@ when the company has no default connection for email — a connected provider al
   in `DispatchDeliveryAction`, so an SMS or WhatsApp text never shows it; a message that held nothing but the
   token is skipped (`nothing_to_send`), never sent empty. The ledger files the message with the token as
   written, and the clients hide it when they draw it. `LeadEmailPlaceholders` must not know the token: its
-  `remove()` runs before composing and would drop it before the signature is placed. Campaign variables do not list it: it is not a `{{ }}` name, and `LeadCampaignSendTest` checks every
-  listed name against the render data.
+  `remove()` runs before composing and would drop it before the signature is placed. Campaign variables do
+  not list it: it is not a `{{ }}` name, and `LeadCampaignSendTest` checks every listed name against the
+  render data.
 - The two template names every email falls back to (`EmailComposer::DEFAULT_TEMPLATE`,
   `REPLY_TEMPLATE`) also exist as global rows (apps_id 0, `EmailComposer::GLOBAL_TEMPLATES`,
   `views/emails/communication/message.twig`), so an app or company with none of its own sends instead of

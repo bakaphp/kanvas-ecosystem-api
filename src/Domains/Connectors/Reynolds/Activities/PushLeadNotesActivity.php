@@ -8,6 +8,7 @@ use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Engagements\Concerns\SkipsNonLeadEngagements;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Connectors\Intellicheck\Services\PeopleService;
 use Kanvas\Connectors\Reynolds\Actions\AddNoteToLeadAction;
 use Kanvas\Connectors\Reynolds\Enums\ConfigurationEnum;
@@ -190,6 +191,6 @@ class PushLeadNotesActivity extends KanvasActivity
     {
         $content = $message->message['content'] ?? '';
 
-        return is_string($content) ? trim($content) : '';
+        return is_string($content) ? trim(EmailComposer::withoutSignatureToken($content)) : '';
     }
 }

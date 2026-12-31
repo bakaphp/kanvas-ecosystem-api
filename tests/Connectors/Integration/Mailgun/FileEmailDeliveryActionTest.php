@@ -106,6 +106,25 @@ final class FileEmailDeliveryActionTest extends TestCase
         });
     }
 
+    public function testTheSignatureTokenIsRemovedFromTheSubjectTextAndHtml(): void
+    {
+        new SendAsAgentMailboxAction(
+            agent: $this->agentWithMailbox(),
+            to: 'teammate@example.com',
+            subject: 'Quote [SIGNATURE]',
+            markdownBody: "Here is the **quote**.\n\n[SIGNATURE]\n\nThanks.",
+        )->execute();
+
+        Http::assertSent(function (HttpRequest $request): bool {
+            $parts = collect($request->data())->pluck('contents', 'name');
+
+            return $parts['subject'] === 'Quote'
+                && $parts['text'] === "Here is the **quote**.\n\nThanks."
+                && $parts['html'] === EmailComposer::writtenHtml("Here is the **quote**.\n\nThanks.")
+                && ! str_contains((string) $parts['html'], '[SIGNATURE]');
+        });
+    }
+
     public function testTheSendResultLinksTheDeliveryToTheMessageWrittenAfterwards(): void
     {
         new SendAsAgentMailboxAction(
