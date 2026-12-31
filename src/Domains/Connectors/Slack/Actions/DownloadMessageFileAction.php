@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Slack\Actions;
 
-use Illuminate\Http\UploadedFile;
 use Kanvas\Connectors\Slack\Client;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
@@ -47,28 +46,10 @@ class DownloadMessageFileAction
 
         $bytes = $this->client->downloadFile($url);
 
-        $filename = $this->filename();
-        $tempPath = sys_get_temp_dir() . '/' . $filename;
-        file_put_contents($tempPath, $bytes);
-
         // Attribute the upload to the company's AI user when present (mirrors Twilio), else the author.
         $user = $this->message->company?->getAiAgentUser() ?? $this->message->user;
 
-        try {
-            $uploadedFile = new UploadedFile(
-                $tempPath,
-                $filename,
-                (string) ($this->file['mimetype'] ?? 'application/octet-stream'),
-                null,
-                true,
-            );
-
-            $filesystem = $this->filesystemService->upload($uploadedFile, $user);
-        } finally {
-            if (file_exists($tempPath)) {
-                @unlink($tempPath);
-            }
-        }
+        $filesystem = $this->filesystemService->uploadContents($bytes, $this->filename(), $user);
 
         $this->message->addFile($filesystem, $filesystem->name);
 
@@ -77,7 +58,7 @@ class DownloadMessageFileAction
 
     /**
      * Slack always sends `name` (the original filename, extension included). Fall back to id+filetype
-     * for the rare payload that omits it, and prefix so concurrent downloads can't collide on temp path.
+     * for the rare payload that omits it, and prefix so two files with one name stay apart.
      */
     private function filename(): string
     {

@@ -46,17 +46,7 @@ final class SafeUrlFetcher
 
         $maxBytes = (int) config('ssrf.max_bytes', 50 * 1024 * 1024);
 
-        $ips = SafeUrl::resolve($url);
-
-        $parts = parse_url($url);
-        $scheme = strtolower($parts['scheme'] ?? 'http');
-        $host = trim($parts['host'] ?? '', '[]');
-        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
-
-        $resolveMap = array_map(
-            static fn (string $ip): string => "{$host}:{$port}:{$ip}",
-            $ips
-        );
+        $pinned = SafeUrl::pinnedOptions($url);
 
         $client = new Client([
             'connect_timeout' => (float) config('ssrf.connect_timeout', 5),
@@ -74,11 +64,7 @@ final class SafeUrlFetcher
                     SafeUrl::assertSafe((string) $uri);
                 },
             ],
-            'curl' => [
-                CURLOPT_RESOLVE => $resolveMap,
-                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-                CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            ],
+            ...$pinned,
         ]);
 
         $response = $client->get($url);

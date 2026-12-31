@@ -73,6 +73,18 @@ final class SafeUrlTest extends TestCaseUnit
         $this->assertSame(['8.8.8.8'], SafeUrl::resolve('http://8.8.8.8/image.png'));
     }
 
+    public function testPinnedOptionsNameTheCheckedAddress(): void
+    {
+        $this->assertSame(['8.8.8.8:443:8.8.8.8'], SafeUrl::pinnedOptions('https://8.8.8.8/a')['curl'][CURLOPT_RESOLVE]);
+        $this->assertSame(['8.8.8.8:8080:8.8.8.8'], SafeUrl::pinnedOptions('HTTP://8.8.8.8:8080/a')['curl'][CURLOPT_RESOLVE]);
+    }
+
+    public function testPinnedOptionsRefuseAPrivateAddress(): void
+    {
+        $this->expectException(SsrfException::class);
+        SafeUrl::pinnedOptions('http://127.0.0.1:8000/');
+    }
+
     public function testIsPublicIpClassification(): void
     {
         $this->assertTrue(SafeUrl::isPublicIp('1.1.1.1'));
