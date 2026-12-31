@@ -42,7 +42,8 @@ class LeadRefTool extends Tool
         `leads_attempts`, present only when the lead has any, lists the payloads the lead arrived with,
         oldest first: where each came from and what was sent (the comments the customer wrote, the vehicle
         and price they asked about, the provider).
-        Call this once at the start of the conversation to know who you are talking to. Do not call it again.';
+        This is the lead as it is right now. It can change at any time, so call it again whenever you need the current
+        facts instead of relying on an earlier result.';
 
     #[Override]
     protected function properties(): array

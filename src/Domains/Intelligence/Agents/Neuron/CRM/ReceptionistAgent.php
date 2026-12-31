@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\CRM;
 
-use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Neuron\BaseRagAgent;
+use Kanvas\Intelligence\Agents\Neuron\Concerns\HasLeadContext;
 use Kanvas\Intelligence\Agents\Neuron\Concerns\HasProspectIsolatedHistory;
 use Kanvas\Intelligence\Agents\Neuron\Concerns\RendersRoleSections;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ArtifactsTool;
@@ -56,6 +56,7 @@ use Override;
 class ReceptionistAgent extends BaseRagAgent implements ConversesWithCustomer
 {
     use HasCustomerPersona;
+    use HasLeadContext;
     use HasProspectIsolatedHistory;
     use HasTemporalContext;
     use MergesRegisteredTools;
@@ -109,26 +110,6 @@ class ReceptionistAgent extends BaseRagAgent implements ConversesWithCustomer
             steps: explode("\n", $steps),
             output: explode("\n", $output),
         )->__toString();
-    }
-
-    /**
-     * Only IDs in the system prompt — full details come from get_lead_ref, called once per
-     * conversation. Mirrors SalesAgent to keep per-turn token cost low.
-     *
-     * @return list<string>
-     */
-    private function leadContextLines(Lead $lead): array
-    {
-        return [
-            "lead_id: {$lead->getId()}",
-            "companies_id: {$lead->companies_id}",
-            'A real lead is in scope for this conversation. Before you greet the prospect or ask them ANY question, '
-                . 'call get_lead_ref with the lead_id above ONCE — it returns the prospect name, contact info, '
-                . 'company, description / known context, source, pipeline stage, and owner. '
-                . 'NEVER ask the prospect to tell you their name, company, role, or contact info: '
-                . 'all of that is in the CRM and get_lead_ref returns it. '
-                . 'You only need to call get_lead_ref once per conversation; remember the facts for the rest of the chat.',
-        ];
     }
 
     #[Override]
