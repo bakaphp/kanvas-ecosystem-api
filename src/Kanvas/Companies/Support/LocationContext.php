@@ -42,6 +42,11 @@ final class LocationContext
             return null;
         }
 
+        // Not remembered with the rest: a request can go on without its app key.
+        if (self::isKeyHolder($user)) {
+            return $branch;
+        }
+
         self::$access ??= new WeakMap();
         $granted = self::$access[$branch] ?? [];
         $granted[$user->getId()] ??= self::canActIn($user, $branch->company);
@@ -108,12 +113,13 @@ final class LocationContext
             ?? ($user->isAppOwner() ? null : $user->getCurrentCompany());
     }
 
+    private static function isKeyHolder(UserInterface $user): bool
+    {
+        return app()->bound(AppKey::class) && app(AppKey::class)->isHeldBy((int) $user->getId());
+    }
+
     private static function canActIn(UserInterface $user, CompanyInterface $company): bool
     {
-        if (app()->bound(AppKey::class) && app(AppKey::class)->isHeldBy((int) $user->getId())) {
-            return true;
-        }
-
         return $user instanceof Users && ($user->isMemberOf($company) || $user->isOwnerOf(app(Apps::class)));
     }
 }

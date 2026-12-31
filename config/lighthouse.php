@@ -417,6 +417,7 @@ return [
     */
 
     'field_middleware' => [
+        \App\GraphQL\Directives\ChecksAppKeyOperationDirective::class,
         \Nuwave\Lighthouse\Schema\Directives\TrimDirective::class,
         \Nuwave\Lighthouse\Schema\Directives\ConvertEmptyStringsToNullDirective::class,
         \Nuwave\Lighthouse\Schema\Directives\SanitizeDirective::class,
