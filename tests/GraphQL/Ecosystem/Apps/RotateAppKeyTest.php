@@ -50,9 +50,12 @@ final class RotateAppKeyTest extends TestCase
     public function testTheNewKeyReplacesThePreviousOne(): void
     {
         $previous = $this->appKey->client_secret_id;
+        $this->whoIs($previous);
+        $this->assertNotNull($this->appKey->refresh()->last_used_date);
 
         $secret = $this->rotate()->assertJsonMissingPath('errors')->json('data.rotateAppKey.secret');
 
+        $this->assertNull($this->appKey->refresh()->last_used_date);
         $this->assertSame(128, strlen($secret));
         $this->assertNotSame($previous, $secret);
         $this->assertSame((string) $this->member->getId(), $this->whoIs($secret));

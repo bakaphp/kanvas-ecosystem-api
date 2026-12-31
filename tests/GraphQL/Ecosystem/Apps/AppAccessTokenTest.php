@@ -59,6 +59,15 @@ final class AppAccessTokenTest extends TestCase
             ->assertJsonPath('data.me.id', (string) $this->member->getId());
     }
 
+    public function testOnlyTheKeyItselfCountsAsUse(): void
+    {
+        $this->send('{ me { id } }', ['X-Kanvas-Key' => $this->accessToken()])->assertJsonMissingPath('errors');
+        $this->assertNull($this->appKey->refresh()->last_used_date);
+
+        $this->send('{ me { id } }', ['X-Kanvas-Key' => $this->appKey->client_secret_id]);
+        $this->assertNotNull($this->appKey->refresh()->last_used_date);
+    }
+
     public function testAnAccessTokenCannotReadKeys(): void
     {
         config(['kanvas.app_key.secret_readable' => true]);
