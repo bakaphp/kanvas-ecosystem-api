@@ -391,15 +391,26 @@ class Client
      * cross-host redirect — the followed request then arrives unauthenticated and Slack serves the HTML
      * login page. So we re-send the bot token to Slack's own hosts across each hop, follow non-Slack
      * (already-signed) redirects WITHOUT the token, and SSRF-guard every hop.
+     *
+     * The URL comes from the event payload, so the first hop has to be Slack's own host.
      */
     public function downloadFile(string $url): string
     {
+        if (! $this->isSlackHost($url)) {
+            throw new ValidationException('Slack file URL is not hosted by Slack.');
+        }
+
         $current = $url;
 
         for ($hop = 0; $hop <= self::MAX_DOWNLOAD_REDIRECTS; $hop++) {
-            SafeUrl::assertSafe($current);
+            if (! $this->isHttps($current)) {
+                throw new ValidationException('Slack file download needs an https URL.');
+            }
 
-            $request = Http::timeout(30)->withOptions(['allow_redirects' => false]);
+            $request = Http::timeout(30)->withOptions([
+                'allow_redirects' => false,
+                ...SafeUrl::pinnedOptions($current),
+            ]);
 
             // Forward the bot token only to Slack's own hosts; a redirect to a signed CDN/S3 URL must
             // not carry our credentials (it doesn't need them, and leaking them is the SSRF footgun).
@@ -442,6 +453,11 @@ class Client
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
 
         return $host === 'slack.com' || str_ends_with($host, '.slack.com');
+    }
+
+    private function isHttps(string $url): bool
+    {
+        return strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'https';
     }
 
     private function resolveRedirectUrl(string $from, string $location): string

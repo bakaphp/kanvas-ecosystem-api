@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Slack;
 
+use Baka\Http\Exceptions\SsrfException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\Slack\Client;
 use Kanvas\Exceptions\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ClientTest extends TestCase
@@ -67,5 +69,65 @@ class ClientTest extends TestCase
         $this->expectException(ValidationException::class);
 
         new Client('xoxb-test-token')->uploadFile('D123', 'invoice.pdf', 'bytes');
+    }
+
+    #[DataProvider('urlsNotHostedBySlack')]
+    public function test_download_file_only_starts_from_slack(string $url): void
+    {
+        Http::fake();
+
+        try {
+            new Client('xoxb-test-token')->downloadFile($url);
+            $this->fail('A URL outside Slack must be refused.');
+        } catch (ValidationException) {
+            Http::assertNothingSent();
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function urlsNotHostedBySlack(): array
+    {
+        return [
+            'another host' => ['https://8.8.8.8/file.pdf'],
+            'slack.com as a prefix' => ['https://slack.com.example.com/file.pdf'],
+            'slack.com as a suffix' => ['https://notslack.com/file.pdf'],
+            'slack.com as the user name' => ['https://files.slack.com@8.8.8.8/file.pdf'],
+            'plain http' => ['http://files.slack.com/file.pdf'],
+            'no url' => [''],
+        ];
+    }
+
+    public function test_download_file_refuses_a_redirect_to_a_private_address(): void
+    {
+        Http::fake(['files.slack.com/*' => Http::response('', 302, ['Location' => 'https://127.0.0.1:8000/'])]);
+
+        try {
+            new Client('xoxb-test-token')->downloadFile('https://files.slack.com/file.pdf');
+            $this->fail('A redirect to a private address must be refused.');
+        } catch (SsrfException) {
+            Http::assertSentCount(1);
+        }
+    }
+
+    public function test_download_file_connects_only_to_the_checked_address_and_keeps_the_token_with_slack(): void
+    {
+        $sent = [];
+        Http::fake(function (Request $request, array $options) use (&$sent) {
+            $sent[] = [
+                'resolve' => $options['curl'][CURLOPT_RESOLVE][0] ?? null,
+                'token' => $request->hasHeader('Authorization'),
+            ];
+
+            return count($sent) === 1
+                ? Http::response('', 302, ['Location' => 'https://8.8.8.8/signed'])
+                : Http::response('bytes', 200, ['Content-Type' => 'application/pdf']);
+        });
+
+        $this->assertSame('bytes', new Client('xoxb-test-token')->downloadFile('https://files.slack.com/file.pdf'));
+        $this->assertStringStartsWith('files.slack.com:443:', (string) $sent[0]['resolve']);
+        $this->assertTrue($sent[0]['token']);
+        $this->assertSame(['resolve' => '8.8.8.8:443:8.8.8.8', 'token' => false], $sent[1]);
     }
 }
