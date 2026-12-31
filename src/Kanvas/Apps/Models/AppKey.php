@@ -9,6 +9,7 @@ use Baka\Support\Str;
 use Baka\Traits\UuidTrait;
 use GeneaLabs\LaravelModelCaching\Traits\Cachable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Kanvas\Apps\Enums\AppKeyOperationsModeEnum;
 use Kanvas\Models\BaseModel;
 use Kanvas\Users\Models\Users;
 use Override;
@@ -27,6 +28,8 @@ use Symfony\Component\HttpFoundation\IpUtils;
  * @property ?string $expires_at = null
  * @property bool $alert_on_new_source
  * @property ?array<int, string> $allowed_ips IPs or CIDR ranges, none for anywhere
+ * @property ?AppKeyOperationsModeEnum $operations_mode
+ * @property ?array<string, bool> $allowed_operations operation => whether it needs a signed-in person
  * @property string $created_at
  * @property ?string $updated_at = null
  * @property int $is_deleted
@@ -56,6 +59,8 @@ class AppKey extends BaseModel
         return [
             'alert_on_new_source' => 'boolean',
             'allowed_ips' => Json::class,
+            'operations_mode' => AppKeyOperationsModeEnum::class,
+            'allowed_operations' => Json::class,
         ];
     }
 
@@ -104,5 +109,22 @@ class AppKey extends BaseModel
     public function allowsIp(string $ip): bool
     {
         return empty($this->allowed_ips) || IpUtils::checkIp($ip, $this->allowed_ips);
+    }
+
+    public function hasOpenOperations(): bool
+    {
+        return in_array($this->operations_mode, [null, AppKeyOperationsModeEnum::OPEN], true);
+    }
+
+    public function enforcesOperations(): bool
+    {
+        return $this->operations_mode === AppKeyOperationsModeEnum::ENFORCE;
+    }
+
+    public function allowsOperation(string $operation, bool $signedIn): bool
+    {
+        $needsSignIn = $this->allowed_operations[$operation] ?? null;
+
+        return $needsSignIn !== null && ($signedIn || ! $needsSignIn);
     }
 }
