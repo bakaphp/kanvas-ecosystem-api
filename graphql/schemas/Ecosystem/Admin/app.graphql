@@ -156,7 +156,7 @@ extend type Query @guard {
         )
 }
 
-extend type Mutation @guard {
+extend type Mutation @logsAdminAction @guard {
     "For a user who already has a key in this app: a short-lived token to send in the X-Kanvas-Key header."
     createAppAccessToken(app: ID!): AppAccessToken!
         @field(
@@ -187,7 +187,7 @@ extend type Query {
         )
 }
 
-extend type Mutation @guardByAppKey {
+extend type Mutation @logsAdminAction @guardByAppKey {
     createApp(input: AppInput!): App!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppManagementMutation@createApp"

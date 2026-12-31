@@ -1,4 +1,4 @@
-extend type Mutation @guardByAppKey {
+extend type Mutation @logsAdminAction @guardByAppKey {
     setUserSetting(input: ModuleConfigInput!): Boolean!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Config\\ConfigManagement@setUserSetting"

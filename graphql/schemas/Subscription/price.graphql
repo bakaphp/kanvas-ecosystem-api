@@ -24,7 +24,7 @@ input PriceUpdateInput {
     is_active: Boolean
 }
 
-extend type Mutation @guardByAppKey {
+extend type Mutation @logsAdminAction @guardByAppKey {
     createPrice(input: PriceInput!): Price!
         @requiresStripeConfiguration
         @field(

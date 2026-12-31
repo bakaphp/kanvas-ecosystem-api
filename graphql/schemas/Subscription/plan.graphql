@@ -28,7 +28,7 @@ input PlanUpdateInput {
     is_default: Boolean
 }
 
-extend type Mutation @guardByAppKey {
+extend type Mutation @logsAdminAction @guardByAppKey {
     createPlan(input: PlanInput!): Plan!
         @requiresStripeConfiguration
         @field(
@@ -51,12 +51,25 @@ extend type Query @guard {
         search: String @search
         where: _
             @whereConditions(
-                columns: ["id", "name", "description", "is_default", "is_active"]
+                columns: [
+                    "id"
+                    "name"
+                    "description"
+                    "is_default"
+                    "is_active"
+                ]
             )
         hasPrices: _
             @whereHasConditions(
                 relation: "prices"
-                columns: ["id", "stripe_id", "amount", "currency", "interval", "is_active"]
+                columns: [
+                    "id"
+                    "stripe_id"
+                    "amount"
+                    "currency"
+                    "interval"
+                    "is_active"
+                ]
             )
         orderBy: _ @orderBy(columns: ["id", "created_at", "updated_at", "name"])
     ): [Plan!]!

@@ -13,7 +13,7 @@ input CreateUserInput {
     company_id: ID
 }
 
-extend type Mutation @guardByAppKey {
+extend type Mutation @logsAdminAction @guardByAppKey {
     appCreateUser(data: CreateUserInput!): User!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppUserManagementMutation@createUser"
@@ -64,10 +64,7 @@ extend type Query @guardByAppKey {
         search: String @search
         where: _ @whereConditions(columnsEnum: UserAppEnumColumn)
         hasRoles: _
-            @whereHasConditions(
-                relation: "roles"
-                columns: ["id", "name"]
-            )
+            @whereHasConditions(relation: "roles", columns: ["id", "name"])
         orderBy: _
             @orderBy(
                 columns: [

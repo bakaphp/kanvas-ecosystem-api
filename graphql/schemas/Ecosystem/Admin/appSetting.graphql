@@ -1,4 +1,4 @@
-extend type Mutation @guardByAppKey {
+extend type Mutation @logsAdminAction @guardByAppKey {
     setAppSetting(input: ModuleConfigInput!): Boolean!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Config\\ConfigManagement@setAppSetting"
@@ -10,7 +10,8 @@ extend type Mutation @guardByAppKey {
 }
 
 extend type Query @guardByAppKey {
-    appSettings: [ModuleConfig!]! @deprecated(reason: "Use adminAppSettings instead")
+    appSettings: [ModuleConfig!]!
+        @deprecated(reason: "Use adminAppSettings instead")
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Queries\\Config\\ConfigManagement@getAppSetting"
         )

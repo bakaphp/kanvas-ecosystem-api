@@ -175,7 +175,7 @@ extend type Query @guardByAppKey {
         )
 }
 
-extend type Mutation @guardByAppKey {
+extend type Mutation @logsAdminAction @guardByAppKey {
     createDiscount(input: DiscountInput!): Discount!
         @field(
             resolver: "App\\GraphQL\\Souk\\Mutations\\Discounts\\DiscountManagementMutation@create"
