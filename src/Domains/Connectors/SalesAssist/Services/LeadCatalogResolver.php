@@ -91,6 +91,10 @@ final class LeadCatalogResolver
         return $status->getId();
     }
 
+    /**
+     * With a description the row must match it too, the key CreateLeadSourceAction uses: two sources of a
+     * CRM can share a name.
+     */
     public function sourceId(?string $name, ?int $currentId = null, ?string $description = null): int
     {
         if ($name === null) {
@@ -106,6 +110,7 @@ final class LeadCatalogResolver
                 'apps_id' => $this->app->getId(),
                 'companies_id' => $this->company->getId(),
                 'name' => $name,
+                ...($description === null ? [] : ['description' => $description]),
             ],
             [
                 'description' => $description ?? $name,

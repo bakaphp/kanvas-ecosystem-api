@@ -54,18 +54,12 @@ class SendDelayMessageCommand extends Command
         // Agent Reach Out uses 60 minutes as its fallback. Include companies
         // with pending delayed drafts even when they have no explicit legacy
         // delay setting, without changing how legacy first messages are found.
-        foreach ($this->companyIdsHolding($app, 'agent-reach-out-delayed') as $companyId) {
-            if (! $companies->has($companyId)) {
-                $companies->put($companyId, Companies::getById((int) $companyId));
-            }
-        }
-
-        // Here only for these messages: its other legacy first messages stay as they were, unsent.
+        // A company that is here only for a held first message gets nothing else sent.
         $onlyHeldFirstMessages = [];
-        foreach ($this->companyIdsHolding($app, AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG) as $companyId) {
-            if (! $companies->has($companyId)) {
+        foreach (['agent-reach-out-delayed', AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG] as $tag) {
+            foreach ($this->companyIdsHolding($app, $tag)->diff($companies->keys()) as $companyId) {
                 $companies->put($companyId, Companies::getById((int) $companyId));
-                $onlyHeldFirstMessages[$companyId] = true;
+                $onlyHeldFirstMessages[$companyId] = $tag === AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG;
             }
         }
 
@@ -78,7 +72,7 @@ class SendDelayMessageCommand extends Command
             $messages = $this->getLockedFirstMessages($app, $company, $delayMinutes);
 
             foreach ($messages as $message) {
-                if (isset($onlyHeldFirstMessages[$company->getId()])
+                if (($onlyHeldFirstMessages[$company->getId()] ?? false)
                     && ! $message->hasTag([AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG])
                 ) {
                     continue;

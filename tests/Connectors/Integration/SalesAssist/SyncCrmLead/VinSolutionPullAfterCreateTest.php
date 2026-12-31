@@ -13,7 +13,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Actions\SyncCrmLeadAction;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
@@ -225,9 +224,7 @@ final class VinSolutionPullAfterCreateTest extends TestCase
         $lead->company->set(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value, auth()->user()->getId());
         $lead->set('ai_mode', IntelligenceModeEnum::FULL_ON->value);
         $agent = $this->emailAgent($lead);
-        $lead->company->set(CompanyConfigurationEnum::CHANNEL_ORDER->value, ['email']);
         $result = new ReachOutToNewLeadAction($lead, $agent)->execute();
-        $lead->company->del(CompanyConfigurationEnum::CHANNEL_ORDER->value);
 
         $this->assertSame(AgentReachOutConfigEnum::STATUS_SCHEDULED, $result['status']);
         $held = Message::getById($result['message_ids_scheduled'][0], app(Apps::class));
@@ -258,6 +255,46 @@ final class VinSolutionPullAfterCreateTest extends TestCase
 
         $this->assertCount(1, $this->firedWith($this->created));
         Queue::assertPushed(PullLeadCreatedFromPageJob::class, 1);
+    }
+
+    public function testAnAiTriggerThatFailsDoesNotFireCreatedAgain(): void
+    {
+        $this->createFromPage();
+        $failed = false;
+        StoredWorkflow::updating(function (StoredWorkflow $workflow) use (&$failed): void {
+            if (isset($workflow->workflowArguments()[3]['trigger_type'])) {
+                $failed = true;
+
+                throw new RuntimeException('the workflow engine is down');
+            }
+        });
+
+        $this->pull();
+        $this->pull();
+
+        $this->assertTrue($failed);
+        $this->assertCount(1, $this->firedWith($this->created));
+    }
+
+    public function testASourceWithTheSameNameAndAnotherIdIsNotReused(): void
+    {
+        $other = LeadSource::query()->create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->company()->getId(),
+            'name' => $this->sourceName,
+            'description' => 'another id',
+            'is_active' => 1,
+        ]);
+
+        $lead = $this->createFromPage();
+        $this->pull();
+
+        $this->assertNotSame((int) $other->getId(), (int) $lead->leads_sources_id);
+        $this->assertSame(
+            (int) $lead->leads_sources_id,
+            (int) Lead::getById($lead->getId())->leads_sources_id
+        );
+        $this->assertSame(2, $this->sources()->count());
     }
 
     public function testTheFallbackDoesNothingOnceTheExtensionPulled(): void

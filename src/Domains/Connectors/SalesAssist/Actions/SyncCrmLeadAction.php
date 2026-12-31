@@ -394,12 +394,10 @@ class SyncCrmLeadAction
                 $contact->fireWorkflow(WorkflowEnum::CONTACT_SAVED->value, true, $params);
             }
 
-            if ($pull !== null) {
-                return;
+            if ($pull === null) {
+                $lead->enableWorkflows();
+                $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
             }
-
-            $lead->enableWorkflows();
-            $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
         } catch (Throwable $exception) {
             report($exception);
         }
