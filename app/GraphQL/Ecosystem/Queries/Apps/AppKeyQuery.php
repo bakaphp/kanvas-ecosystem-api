@@ -15,6 +15,6 @@ class AppKeyQuery
     {
         $this->refuseAccessToken();
 
-        return $appKey->client_secret_id;
+        return $appKey->readableSecret();
     }
 }

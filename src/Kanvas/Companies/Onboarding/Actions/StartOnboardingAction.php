@@ -137,7 +137,7 @@ final class StartOnboardingAction
     {
         return [
             'app' => $app,
-            'app_key' => (string) $app->keys()->orderBy('created_at')->firstOrFail()->client_secret_id,
+            'app_key' => (string) $app->keys()->orderBy('created_at')->firstOrFail()->readableSecret(),
             'company' => $company,
             'onboarding' => $onboarding,
         ];

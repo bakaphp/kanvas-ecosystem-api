@@ -74,6 +74,22 @@ final class AppAccessTokenTest extends TestCase
         $this->assertStringContainsString($this->appKey->client_secret_id, $response->getContent());
     }
 
+    public function testKeysAreNotAnsweredWhenTheyAreNotReadable(): void
+    {
+        config(['kanvas.app_key.secret_readable' => false]);
+        $secret = $this->appKey->client_secret_id;
+
+        foreach ([['Authorization' => 'Bearer ' . $this->session['token']], ['X-Kanvas-Key' => $secret]] as $headers) {
+            $response = $this->send(self::SECRETS, $headers)->assertJsonMissingPath('errors');
+
+            $this->assertStringNotContainsString($secret, $response->getContent());
+            $this->assertStringContainsString('****' . substr($secret, -4), $response->getContent());
+        }
+
+        $this->send(self::ADMIN_ONLY, ['X-Kanvas-Key' => $secret])->assertJsonMissingPath('errors');
+        $this->send(self::ADMIN_ONLY, ['X-Kanvas-Key' => $this->accessToken()])->assertJsonMissingPath('errors');
+    }
+
     public function testNeitherAKeyNorAnAccessTokenOpensAnApp(): void
     {
         foreach ([$this->appKey->client_secret_id, $this->accessToken()] as $credential) {
