@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Number;
 use Kanvas\Connectors\OpenCode\Actions\ReapOrphanCodingContainersAction;
+use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
@@ -63,8 +64,7 @@ class ReapCodingAgentRuntimeCommand extends Command
             try {
                 $result = new ReapOrphanCodingContainersAction($machine, $dryRun)->execute();
             } catch (Throwable $e) {
-                report($e);
-                $this->error($machine->name . ': ' . $e->getMessage());
+                $this->reportFailure($machine, $e);
 
                 continue;
             }
@@ -96,6 +96,21 @@ class ReapCodingAgentRuntimeCommand extends Command
         ));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * A runner that is switched off is a state, not a fault: it is swept on the first run after it reconnects.
+     */
+    private function reportFailure(AgentMachine $machine, Throwable $e): void
+    {
+        if ($machine->isRunner() && $e instanceof AgentRuntimeUnreachableException) {
+            $this->warn($machine->name . ': skipped. ' . $e->getMessage());
+
+            return;
+        }
+
+        report($e);
+        $this->error($machine->name . ': ' . $e->getMessage());
     }
 
     /**

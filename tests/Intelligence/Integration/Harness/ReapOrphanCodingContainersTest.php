@@ -6,14 +6,18 @@ namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Exceptions;
 use Kanvas\Connectors\OpenCode\Actions\ReapOrphanCodingContainersAction;
 use Kanvas\Connectors\OpenCode\Enums\MachineCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Runtime\CodingRuntimeDriverFactory;
+use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\CodingRuntimeDriver;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
 use Kanvas\Intelligence\AgentRuntime\SshClient;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
+use phpseclib4\Crypt\EC;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesAgentMachines;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesTaskSessions;
 use Tests\Intelligence\Integration\Harness\Fakes\FakeCodingSshClient;
@@ -132,6 +136,37 @@ class ReapOrphanCodingContainersTest extends TestCase
 
         $this->assertSame([], $result['containers']);
         $this->assertSame(['kanvas-coding-7'], $ssh->removedContainers());
+    }
+
+    public function testAnOfflineRunnerIsSkippedWithoutAnErrorReport(): void
+    {
+        $machine = $this->createAgentMachine();
+        $machine->network_mode = MachineNetworkModeEnum::RUNNER->value;
+        $machine->is_connected = true;
+        $machine->last_ping_at = Carbon::now()->subDays(2);
+        $machine->saveOrFail();
+        $this->sessionOn($machine, hoursAgo: 48);
+        Exceptions::fake();
+
+        $this->artisan('kanvas:coding:reap', ['--machine' => $machine->getId()])
+            ->expectsOutputToContain($machine->name . ': skipped.')
+            ->assertSuccessful();
+
+        Exceptions::assertNothingReported();
+    }
+
+    public function testAnUnreachableSshHostIsStillReported(): void
+    {
+        $machine = $this->createAgentMachine();
+        $machine->ssh_port = 1;
+        $machine->ssh_private_key = EC::createKey('Ed25519')->toString('OpenSSH');
+        $machine->saveOrFail();
+        $this->sessionOn($machine, hoursAgo: 48);
+        Exceptions::fake();
+
+        $this->artisan('kanvas:coding:reap', ['--machine' => $machine->getId()])->assertSuccessful();
+
+        Exceptions::assertReported(AgentRuntimeUnreachableException::class);
     }
 
     private function sessionOn(AgentMachine $machine, int $hoursAgo = 0): void
