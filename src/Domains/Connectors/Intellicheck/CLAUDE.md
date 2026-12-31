@@ -25,11 +25,16 @@ Two ways the result stays in one folder, both in use:
 
 Replaces the legacy Phalcon endpoint `/v2/webhooks/intellicheck`. We generate the bot's callback URL, so the query string kept the legacy shape and only the host and path changed.
 
-Three things that are not guessable:
+Four things that are not guessable:
 
 1. **The body is `base64(JSON)`**, posted raw. Query params still arrive in `$this->webhookRequest->payload` (`ProcessWebhookAttemptAction` uses `$request->input()`, and a raw body leaves the request bag empty while the query string still merges); the bytes are in `raw_payload`.
 2. **The payload we score lives under `private_data.result`.** `IdVerificationService` was written against the unwrapped shape because the legacy controller unwrapped it before forwarding. Unwrap before handing anything to it.
 3. **`facial.data.photoFace` is the selfie**, base64. Extract it and `unset()` the key before anything persists the payload — it must never end up inside a message's JSON. The receiver forwards it as `images.face`.
+4. **`images.{front,back,selfie}` is there only when `/start` sent `return_images: true`**, base64, with `null` for a
+   side Intellicheck did not photograph. `takeImages()` drops the key, uploads both license sides and forwards their
+   uuids: `executeIntegration` saves the workflow's params whole in the integration history, so base64 passed on
+   there would be kept. Intellicheck documents `images` for `get-results`; whether the postback carries it too is
+   not confirmed.
 
 `is_showroom` is **derived, never sent**: `! isset($verificationData['ipqs'])`, because an in-store scan carries no IPQS block. Intellicheck owns the body, so we cannot add a field to it.
 
@@ -68,7 +73,7 @@ The selfie is also linked to the verified person as `photo` (what `People.photo`
 
 | Caller | Source | Mechanism |
 |---|---|---|
-| `IdVerificationReceiverJob` | the engagement's own message | `resolveImageFields()` reads the parent message's `drivers_license_front` / `_back` and re-links those rows by uuid |
+| `IdVerificationReceiverJob` | the postback's `images`, else the engagement's own message | uploads the postback's sides and sends uuids; for a missing side `resolveImageFields()` reads the parent message's `drivers_license_front` / `_back` and re-links those rows by uuid |
 | Mobile | the `images` param | uploads first, sends uuids |
 
 Both are known at call time, which is the point: **`generate-id-verification` never reads
