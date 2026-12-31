@@ -337,7 +337,7 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
             ->exists();
     }
 
-    private static function readsCompanyOrders(Users $user): bool
+    public static function readsCompanyOrders(UserInterface $user): bool
     {
         return self::canViewAllOrders($user)
             || ($user->isAdmin() && ! LocationContext::isShopperOnly($user));

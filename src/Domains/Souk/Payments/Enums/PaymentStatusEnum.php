@@ -22,6 +22,15 @@ enum PaymentStatusEnum: string
         return in_array($this, [self::PAID, self::FAILED, self::REVERSED, self::CANCELLED], true);
     }
 
+    public static function awaitingPayer(): array
+    {
+        return [
+            self::PENDING->value,
+            self::WAITING_DEVICE_DATA->value,
+            self::PENDING_AUTHORIZATION->value,
+        ];
+    }
+
     public static function isFinalValue(mixed $status): bool
     {
         return is_string($status) && self::tryFrom($status)?->isFinal() === true;
