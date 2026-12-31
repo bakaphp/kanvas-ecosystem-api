@@ -7,6 +7,7 @@ namespace Kanvas\Guild\Leads\Support;
 use Baka\Support\AllowedClass;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
+use Kanvas\Communication\Support\PlaceholderGaps;
 use Kanvas\Guild\Customers\Exceptions\NothingToSendException;
 use Kanvas\Guild\Leads\Contracts\LeadEmailBlocks;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -99,22 +100,10 @@ final class LeadEmailPlaceholders
      */
     private static function remove(string $text, array $filled): string
     {
-        $unfilled = array_diff(self::provider()?->placeholders() ?? [], $filled);
-        $any = implode('|', array_map(fn (string $placeholder): string => preg_quote($placeholder, '/'), $unfilled));
-
-        if ($any === '' || preg_match("/{$any}/", $text) !== 1) {
-            return $text;
-        }
-
-        return trim((string) preg_replace_callback(
-            "/\\s*(?:(?:{$any})\\s*)+/",
-            fn (array $gap): string => match (preg_match_all('/\R/', $gap[0])) {
-                0 => ' ',
-                1 => "\n",
-                default => "\n\n",
-            },
-            $text
-        ));
+        return PlaceholderGaps::close(
+            $text,
+            array_values(array_diff(self::provider()?->placeholders() ?? [], $filled))
+        );
     }
 
     /**

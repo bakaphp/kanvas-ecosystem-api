@@ -126,6 +126,40 @@ final class HubSpotImportAndActivitiesTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_the_signature_token_is_not_sent_to_hubspot_and_a_token_only_note_is_skipped(): void
+    {
+        $person = $this->person('carla@example.test');
+        $this->links()->set($person, CustomFieldEnum::CONTACT_ID, '501');
+        $lead = $this->leadOf($person);
+        $this->links()->set($lead, CustomFieldEnum::DEAL_ID, '901');
+        $note = new RecordLeadNoteAction($lead)->execute(
+            body: "Called.\n\n[SIGNATURE]\n\nSee you soon.",
+            actingUser: auth()->user(),
+            fromIa: false,
+            isPublic: true,
+            messageTypeVerb: LeadMessageTypeEnum::NOTES->value,
+            runWorkflow: false,
+        );
+        $this->fakeHubSpot(['POST /crm/v3/objects/notes' => fn () => Http::response(['id' => '3002'])]);
+
+        $this->assertSame('3002', new PushNoteAction($note, $lead, $this->row)->execute()['created']);
+        Http::assertSent(fn (HttpRequest $request): bool => str_ends_with($request->url(), '/crm/v3/objects/notes')
+            && $request['properties']['hs_note_body'] === "Called.\n\nSee you soon.");
+
+        $silent = new RecordLeadNoteAction($lead)->execute(
+            body: '[SIGNATURE]',
+            actingUser: auth()->user(),
+            fromIa: false,
+            isPublic: true,
+            messageTypeVerb: LeadMessageTypeEnum::NOTES->value,
+            runWorkflow: false,
+        );
+        $this->fakeHubSpot([]);
+
+        $this->assertSame(['skipped' => 'Message has no text to note.'], new PushNoteAction($silent, $lead, $this->row)->execute());
+        Http::assertNothingSent();
+    }
+
     public function test_a_hubspot_call_becomes_a_note_on_its_lead_once_and_is_not_sent_back(): void
     {
         $lead = $this->leadOf($this->person('carla@example.test'));

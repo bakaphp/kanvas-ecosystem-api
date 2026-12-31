@@ -10,6 +10,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\EmailOptions;
 use Kanvas\Communication\Messages\DataTransferObject\InboundTurn;
 use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Communication\Support\PlaceholderGaps;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
@@ -51,6 +52,12 @@ final class EmailComposer
         self::REPLY_TEMPLATE => 'views/emails/communication/message.twig',
     ];
 
+    /**
+     * Where the sender's signature goes when the writer put it in the message. Case-sensitive. The first one
+     * takes the signature, any other is removed. Every channel but email removes it, and the clients hide it.
+     */
+    public const string SIGNATURE_PLACEHOLDER = '[SIGNATURE]';
+
     public readonly EmailOptions $options;
 
     private ?EmailSignature $signature = null;
@@ -75,7 +82,11 @@ final class EmailComposer
     public function subject(): string
     {
         if ($this->content->subject !== null && $this->content->subject !== '') {
-            return $this->content->subject;
+            $subject = self::withoutSignatureToken($this->content->subject);
+
+            if ($subject !== '') {
+                return $subject;
+            }
         }
 
         $replied = $this->repliedMessage();
@@ -163,7 +174,7 @@ final class EmailComposer
         $notification = new Blank(
             $this->template(),
             [
-                'content' => $this->htmlWithBlocks(MarkdownEmailRenderer::toEmailHtml($this->content->text)),
+                'content' => $this->textHtml(),
                 'lead' => $lead,
                 'people' => $people,
                 // Over the text and the person, under the sender's own keys: a campaign's
@@ -184,7 +195,8 @@ final class EmailComposer
         }
 
         $notification->setSubject($this->subject());
-        $notification->setUserSignature($signature);
+        // Placed in the body already, so a second copy here would sign the email twice.
+        $notification->setUserSignature($this->holdsSignaturePlaceholder() ? null : $signature);
         $notification->setCc($this->options->cc);
 
         if ($this->options->important) {
@@ -216,7 +228,9 @@ final class EmailComposer
     public function html(): string
     {
         if ($this->options->template === null) {
-            return $this->htmlWithBlocks(self::writtenHtml($this->content->text, $this->signature()));
+            $closing = $this->holdsSignaturePlaceholder() ? '' : ($this->signature()?->toHtml() ?? '');
+
+            return $this->textHtml() . $closing;
         }
 
         return self::rendered(
@@ -238,12 +252,64 @@ final class EmailComposer
         }
     }
 
+    private function textHtml(): string
+    {
+        $html = $this->htmlWithBlocks(self::writtenHtml($this->content->text));
+
+        if (! $this->holdsSignaturePlaceholder()) {
+            return $html;
+        }
+
+        // Inside `content`, which company templates run nl2br over: a line break in the signature would be a <br>.
+        $signature = $this->signature()?->toHtml();
+
+        return self::placeSignature(
+            str_replace('<p>' . self::SIGNATURE_PLACEHOLDER . '</p>', self::SIGNATURE_PLACEHOLDER, $html),
+            $signature === null ? null : str_replace(["\r", "\n"], '', $signature)
+        );
+    }
+
     public function plainText(): string
     {
-        return strtr(
-            self::writtenText($this->content->text, $this->signature()),
-            array_map(static fn (array $block): string => $block['text'], $this->options->blocks)
-        );
+        $text = str_contains($this->content->text, self::SIGNATURE_PLACEHOLDER)
+            ? self::placeSignature($this->content->text, $this->signature()?->toText())
+            : self::writtenText($this->content->text, $this->signature());
+
+        return strtr($text, array_map(static fn (array $block): string => $block['text'], $this->options->blocks));
+    }
+
+    private function holdsSignaturePlaceholder(): bool
+    {
+        return str_contains($this->content->text, self::SIGNATURE_PLACEHOLDER);
+    }
+
+    /**
+     * For a path that files or sends a body without composing an email (a CRM note, a WhatsApp group reply,
+     * a message to a teammate): the text with the token taken out and no signature put in its place.
+     */
+    public static function withoutSignatureToken(string $text): string
+    {
+        return PlaceholderGaps::close($text, [self::SIGNATURE_PLACEHOLDER]);
+    }
+
+    /**
+     * The first placeholder takes the signature and every other one is removed. A null signature removes them all.
+     */
+    private static function placeSignature(string $body, ?string $signature): string
+    {
+        $first = strpos($body, self::SIGNATURE_PLACEHOLDER);
+
+        if ($first === false) {
+            return $body;
+        }
+
+        if ($signature === null) {
+            return self::withoutSignatureToken($body);
+        }
+
+        return substr($body, 0, $first)
+            . $signature
+            . str_replace(self::SIGNATURE_PLACEHOLDER, '', substr($body, $first + strlen(self::SIGNATURE_PLACEHOLDER)));
     }
 
     /**
@@ -262,9 +328,9 @@ final class EmailComposer
         return strtr($html, $replacements);
     }
 
-    public static function writtenHtml(string $markdown, ?EmailSignature $signature = null): string
+    public static function writtenHtml(string $markdown): string
     {
-        return MarkdownEmailRenderer::toEmailHtml($markdown) . ($signature?->toHtml() ?? '');
+        return MarkdownEmailRenderer::toEmailHtml($markdown);
     }
 
     public static function writtenText(string $text, ?EmailSignature $signature = null): string
