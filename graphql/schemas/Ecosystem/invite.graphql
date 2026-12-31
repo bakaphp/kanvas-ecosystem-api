@@ -80,7 +80,15 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Users\\UserManagementMutation@insertUserInvite"
         )
-    inviteAdmin(input: AdminInviteInput!): AdminInvite!
+    """
+    Invites an admin to an app, the current one unless `app` names another by its key. A signed-in
+    person sends their password too; a request made with the app's own key doesn't need it.
+    """
+    inviteAdmin(
+        input: AdminInviteInput!
+        app: ID
+        password: String
+    ): AdminInvite!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Users\\UserManagementMutation@insertAdminInvite"
         )

@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\Users;
 
-use App\GraphQL\Concerns\ResolvesActingContext;
+use App\GraphQL\Concerns\ConfirmsPassword;
+use App\GraphQL\Concerns\ResolvesOwnAppKey;
 use App\GraphQL\Concerns\SyncsEntityRelatedInput;
 use Exception;
 use Illuminate\Support\Arr;
@@ -43,8 +44,9 @@ use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 
 class UserManagementMutation
 {
+    use ConfirmsPassword;
     use HasMutationUploadFiles;
-    use ResolvesActingContext;
+    use ResolvesOwnAppKey;
     use SyncsEntityRelatedInput;
 
     /**
@@ -171,13 +173,14 @@ class UserManagementMutation
      */
     public function insertAdminInvite(mixed $rootValue, array $request): AdminInvite
     {
+        $app = $this->appToInviteAnAdminTo($request);
         $request = $request['input'];
-        $app = app(Apps::class);
         $appDefault = Apps::getByUuid(config('kanvas.app.id'));
 
         $userAssociation = UsersAssociatedApps::where('email', $request['email'])
             ->fromApp($appDefault)
             ->notDeleted()
+            ->orderBy('companies_id') // the app-wide profile, the one with the password, is company 0
             ->first();
 
         $invite = new CreateAdminInviteAction(
@@ -200,7 +203,7 @@ class UserManagementMutation
             (new ProcessAdminInviteAction(
                 new CompleteInviteInput(
                     invite_hash: $invite->invite_hash,
-                    password: $userAssociation->password,
+                    password: (string) $userAssociation->password,
                     firstname: $invite->firstname
                 ),
                 $userAssociation->user
@@ -208,6 +211,23 @@ class UserManagementMutation
         }
 
         return $invite;
+    }
+
+    /**
+     * An invited admin gets a key of their own, so a person confirms their password first. A server
+     * that already holds the app's key has nothing to confirm.
+     */
+    private function appToInviteAnAdminTo(array $request): Apps
+    {
+        $this->refuseAccessToken();
+
+        $app = isset($request['app']) ? $this->ownAppKey((string) $request['app'])->app : app(Apps::class);
+
+        if (! empty(request()->bearerToken())) {
+            $this->confirmPassword((string) ($request['password'] ?? ''));
+        }
+
+        return $app;
     }
 
     /**
