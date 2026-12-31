@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Intellicheck\Jobs;
 
 use Illuminate\Http\Request;
+use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
+use Kanvas\Guild\Leads\Services\LeadFileCountService;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -88,9 +90,7 @@ final class IdVerificationReceiverJob extends ProcessWebhookJob
             return ['result' => false, 'message' => 'Invalid company'];
         }
 
-        // The selfie must never be persisted inside the message payload, so it travels separately.
-        $faceImage = $verificationData['facial']['data']['photoFace'] ?? null;
-        unset($verificationData['facial']['data']['photoFace']);
+        $images = $this->takeImages($verificationData, $lead);
 
         // No `company` param: the rules are scoped by the lead's own company, which can differ from the
         // webhook's.
@@ -100,7 +100,7 @@ final class IdVerificationReceiverJob extends ProcessWebhookJob
                 'app' => $app,
                 'eid' => $engagementId,
                 'intellicheck' => $verificationData,
-                'images' => ['face' => $faceImage],
+                'images' => $images,
             ]
         );
 
@@ -110,6 +110,50 @@ final class IdVerificationReceiverJob extends ProcessWebhookJob
             'lead_id' => $lead->getId(),
             'engagement' => $engagementId,
         ];
+    }
+
+    /**
+     * Pictures must never be persisted inside the verification payload, so they leave it here.
+     * `images` is there only when `/start` asked for it with `return_images`.
+     *
+     * @return array{front: ?string, back: ?string, face: ?string}
+     */
+    private function takeImages(array &$verificationData, Lead $lead): array
+    {
+        $returned = is_array($verificationData['images'] ?? null) ? $verificationData['images'] : [];
+        $face = $verificationData['facial']['data']['photoFace'] ?? $returned['selfie'] ?? null;
+        unset($verificationData['images'], $verificationData['facial']['data']['photoFace']);
+
+        return [
+            'front' => $this->storeLicenseSide($lead, 'drivers-license-front', $returned['front'] ?? null),
+            'back' => $this->storeLicenseSide($lead, 'drivers-license-back', $returned['back'] ?? null),
+            'face' => $face,
+        ];
+    }
+
+    /**
+     * Uploaded here and handed on as a uuid: the workflow's params are saved whole in the integration
+     * history, base64 included. A side that cannot be stored is skipped, so the report still arrives.
+     */
+    private function storeLicenseSide(Lead $lead, string $fileBase, mixed $image): ?string
+    {
+        if (! is_string($image) || $image === '') {
+            return null;
+        }
+
+        try {
+            $file = new FilesystemServices($lead->app, $lead->company)->createFileSystemFromBase64(
+                $image,
+                new LeadFileCountService($lead)->reserveName($fileBase, 'jpg'),
+                $lead->user
+            );
+
+            return (string) $file->uuid;
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
     }
 
     /**
