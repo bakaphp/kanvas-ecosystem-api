@@ -213,12 +213,30 @@ final class AdminActionLogTest extends TestCase
         $response = $this->send(
             'mutation ($input: runWorkflowEntityInput!) { runWorkflowFromEntity(input: $input) }',
             $this->keyHeader(),
-            ['input' => ['entity_namespace' => Users::class, 'entity_id' => $this->member->getId(), 'action' => 'no-such-action']]
+            [
+                'input' => [
+                    'entity_namespace' => Users::class,
+                    'entity_id' => $this->member->getId(),
+                    'action' => 'no-such-action',
+                ],
+            ]
         );
         $log = $this->log();
         $this->assertSame('runWorkflowFromEntity', $log->action);
         $this->assertFalse($log->succeeded, $response->getContent());
         $this->assertNotEmpty($log->error);
+    }
+
+    public function testAMutationAnsweringFalseIsKeptAsNotDone(): void
+    {
+        $response = $this->send(
+            'mutation ($key: String!) { deleteAppSetting(key: $key) }',
+            $this->keyHeader(),
+            ['key' => 'never-set-' . Str::random(20)]
+        );
+
+        $response->assertJsonPath('data.deleteAppSetting', false);
+        $this->assertFalse($this->log()->succeeded);
     }
 
     public function testARefusalKeepsItsReasonAndAnyOtherErrorOnlyItsClass(): void

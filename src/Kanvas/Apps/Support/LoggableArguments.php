@@ -12,8 +12,8 @@ final class LoggableArguments
 {
     public const string HIDDEN = '[hidden]';
 
-    private const string READABLE = '/^(id|uuid|key|name|email|app|role|permission|systemModule|template_name|amount|is_\w+)$'
-        . '|_(id|ids|uuid)$|[a-z]Ids?$/';
+    private const string READABLE = '/^(id|uuid|key|name|email|app|role|permission|systemModule|template_name|amount)$'
+        . '|^is_\w+$|_(id|ids|uuid)$|[a-z]Ids?$/';
 
     private const int MAX_ITEMS = 50;
     private const int MAX_LENGTH = 191;

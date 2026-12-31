@@ -88,7 +88,6 @@ GRAPHQL;
     {
         $request = request();
         $appKey = app()->bound(AppKey::class) ? app(AppKey::class) : null;
-        $userAgent = Str::trimToNull($request->userAgent());
 
         return [
             'apps_id' => app(Apps::class)->getId(),
@@ -102,7 +101,7 @@ GRAPHQL;
             'action' => $resolveInfo->fieldName,
             'arguments' => LoggableArguments::from($args, $this->inputsOf($resolveInfo)),
             'ip' => mb_substr(Str::trimToNull(IPInfo::getClientIp($request)) ?? 'unknown', 0, 45),
-            'user_agent' => $userAgent === null ? null : mb_substr($userAgent, 0, 255),
+            'user_agent' => Str::trimToNull(mb_substr((string) $request->userAgent(), 0, 255)),
             'created_at' => now(),
         ];
     }
@@ -139,7 +138,11 @@ GRAPHQL;
 
     private function reportsFailure(mixed $result): bool
     {
-        return is_array($result) && in_array(false, [$result['success'] ?? null, $result['sent'] ?? null], true);
+        if (! is_array($result)) {
+            return $result === false;
+        }
+
+        return in_array(false, [$result['success'] ?? null, $result['sent'] ?? null], true);
     }
 
     /**
