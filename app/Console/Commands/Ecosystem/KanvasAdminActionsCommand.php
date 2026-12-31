@@ -4,16 +4,12 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Ecosystem;
 
-use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\AdminActionLog;
-use Kanvas\Apps\Models\Apps;
 
 class KanvasAdminActionsCommand extends Command
 {
-    use KanvasJobsTrait;
-
     protected $signature = 'kanvas:admin-actions
                             {app_id? : only this app, every app when left out}
                             {--user= : id of the user it ran as}
@@ -28,15 +24,9 @@ class KanvasAdminActionsCommand extends Command
 
     public function handle(): int
     {
-        $app = $this->argument('app_id') === null ? null : Apps::getById((int) $this->argument('app_id'));
-
-        if ($app !== null) {
-            $this->overwriteAppService($app);
-        }
-
         $logs = AdminActionLog::query()
             ->where('created_at', '>=', Carbon::parse((string) $this->option('since')))
-            ->when($app, fn ($query) => $query->where('apps_id', $app->getId()))
+            ->when($this->argument('app_id'), fn ($query, $appId) => $query->where('apps_id', (int) $appId))
             ->when($this->option('user'), fn ($query, $user) => $query->where('users_id', (int) $user))
             ->when($this->option('key'), fn ($query, $key) => $query->where('client_id', $key))
             ->when($this->option('ip'), fn ($query, $ip) => $query->where('ip', $ip))

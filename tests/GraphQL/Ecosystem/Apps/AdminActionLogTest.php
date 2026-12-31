@@ -159,6 +159,7 @@ final class AdminActionLogTest extends TestCase
         $this->assertSame(
             [
                 'userId' => '7',
+                'systemModule' => 'Lead',
                 'roleIds' => ['1', '2'],
                 'password' => $hidden,
                 'invite_hash' => $hidden,
@@ -170,9 +171,11 @@ final class AdminActionLogTest extends TestCase
                     'custom_fields' => $hidden,
                     'role_ids' => [3, $hidden],
                 ],
+                'data' => $hidden,
             ],
             LoggableArguments::from([
                 'userId' => '7',
+                'systemModule' => 'Lead',
                 'roleIds' => ['1', '2'],
                 'password' => 'a',
                 'invite_hash' => 'b',
@@ -184,8 +187,48 @@ final class AdminActionLogTest extends TestCase
                     'custom_fields' => [['name' => 'x', 'data' => 'f']],
                     'role_ids' => [3, ['id' => 'g']],
                 ],
-            ])
+                'data' => ['key' => 'h'],
+            ], ['input'])
         );
+    }
+
+    public function testAFreeFormArgumentAndAnAnsweredFailureAreNotTakenAtTheirWord(): void
+    {
+        $secret = 'sent-' . Str::random(20);
+
+        $this->send(
+            'mutation ($data: Mixed!) {
+                sendNotificationAnonymousBaseOnTemplate(
+                    template_name: "no-such-template", data: $data, email: "someone@example.com", subject: "Hi"
+                )
+            }',
+            $this->keyHeader(),
+            ['data' => ['key' => $secret]]
+        );
+        $log = $this->log();
+        $this->assertSame('sendNotificationAnonymousBaseOnTemplate', $log->action);
+        $this->assertSame(LoggableArguments::HIDDEN, $log->arguments['data']);
+        $this->assertStringNotContainsString($secret, $log->toJson());
+
+        $response = $this->send(
+            'mutation ($input: runWorkflowEntityInput!) { runWorkflowFromEntity(input: $input) }',
+            $this->keyHeader(),
+            ['input' => ['entity_namespace' => Users::class, 'entity_id' => $this->member->getId(), 'action' => 'no-such-action']]
+        );
+        $log = $this->log();
+        $this->assertSame('runWorkflowFromEntity', $log->action);
+        $this->assertFalse($log->succeeded, $response->getContent());
+        $this->assertNotEmpty($log->error);
+    }
+
+    public function testARefusalKeepsItsReasonAndAnyOtherErrorOnlyItsClass(): void
+    {
+        $this->rotate('not-the-password');
+        $this->assertSame('Current password is incorrect', $this->log()->error);
+
+        $this->send('mutation { retryWebhookCall(id: 0) }', $this->keyHeader(), []);
+        $this->assertStringContainsString('Exception', $this->log()->error);
+        $this->assertStringNotContainsString(' ', $this->log()->error);
     }
 
     /**

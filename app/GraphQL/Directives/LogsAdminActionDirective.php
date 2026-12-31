@@ -6,14 +6,18 @@ namespace App\GraphQL\Directives;
 
 use Baka\Support\IPInfo;
 use Baka\Support\Str;
-use GraphQL\Error\ClientAware;
 use GraphQL\Language\AST\TypeExtensionNode;
+use GraphQL\Type\Definition\Argument;
+use GraphQL\Type\Definition\InputObjectType;
+use GraphQL\Type\Definition\NonNull;
 use Kanvas\Apps\Enums\AdminCredentialEnum;
 use Kanvas\Apps\Models\AdminActionLog;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Apps\Support\LoggableArguments;
 use Kanvas\Auth\AppAccessToken;
+use Kanvas\Auth\Exceptions\AuthenticationException;
+use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use Nuwave\Lighthouse\Execution\ResolveInfo;
 use Nuwave\Lighthouse\Schema\AST\ASTHelper;
 use Nuwave\Lighthouse\Schema\AST\DocumentAST;
@@ -63,12 +67,12 @@ GRAPHQL;
                 try {
                     $result = $resolver($root, $args, $context, $resolveInfo);
                 } catch (Throwable $e) {
-                    $this->save($entry, $e);
+                    $this->save($entry, $this->reason($e));
 
                     throw $e;
                 }
 
-                $this->save($entry);
+                $this->save($entry, $this->reportsFailure($result) ? 'Answered that it did not work' : null);
 
                 return $result;
             }
@@ -96,7 +100,7 @@ GRAPHQL;
                 default => AdminCredentialEnum::LOGIN,
             },
             'action' => $resolveInfo->fieldName,
-            'arguments' => LoggableArguments::from($args),
+            'arguments' => LoggableArguments::from($args, $this->inputsOf($resolveInfo)),
             'ip' => mb_substr(Str::trimToNull(IPInfo::getClientIp($request)) ?? 'unknown', 0, 45),
             'user_agent' => $userAgent === null ? null : mb_substr($userAgent, 0, 255),
             'created_at' => now(),
@@ -108,24 +112,43 @@ GRAPHQL;
      *
      * @param array<string, mixed> $entry
      */
-    private function save(array $entry, ?Throwable $error = null): void
+    private function save(array $entry, ?string $error): void
     {
         rescue(fn () => AdminActionLog::create([
             ...$entry,
             'succeeded' => $error === null,
-            'error' => $error === null ? null : $this->reason($error),
+            'error' => $error,
         ]));
     }
 
     /**
-     * Only a message the caller was shown anyway; any other can quote a query or a credential.
+     * @return array<int, string>
+     */
+    private function inputsOf(ResolveInfo $resolveInfo): array
+    {
+        return array_values(array_map(
+            fn (Argument $argument): string => $argument->name,
+            array_filter(
+                $resolveInfo->fieldDefinition->args,
+                fn (Argument $argument): bool => $argument->getType() instanceof InputObjectType
+                    || ($argument->getType() instanceof NonNull
+                        && $argument->getType()->getWrappedType() instanceof InputObjectType)
+            )
+        ));
+    }
+
+    private function reportsFailure(mixed $result): bool
+    {
+        return is_array($result) && in_array(false, [$result['success'] ?? null, $result['sent'] ?? null], true);
+    }
+
+    /**
+     * Other messages can quote what was sent, a line of a config file included, so only their class is kept.
      */
     private function reason(Throwable $error): string
     {
-        return mb_substr(
-            $error instanceof ClientAware && $error->isClientSafe() ? $error->getMessage() : $error::class,
-            0,
-            255
-        );
+        $quotesNothing = $error instanceof AuthorizationException || $error instanceof AuthenticationException;
+
+        return $quotesNothing ? mb_substr($error->getMessage(), 0, 255) : $error::class;
     }
 }

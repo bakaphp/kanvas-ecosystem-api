@@ -12,7 +12,7 @@ final class LoggableArguments
 {
     public const string HIDDEN = '[hidden]';
 
-    private const string READABLE = '/^(id|uuid|key|name|email|app|role|permission|template_name|amount|is_\w+)$'
+    private const string READABLE = '/^(id|uuid|key|name|email|app|role|permission|systemModule|template_name|amount|is_\w+)$'
         . '|_(id|ids|uuid)$|[a-z]Ids?$/';
 
     private const int MAX_ITEMS = 50;
@@ -20,16 +20,17 @@ final class LoggableArguments
 
     /**
      * @param array<string, mixed> $arguments
+     * @param array<int, string>   $inputs    the arguments with fields of their own; a free-form one is not opened
      *
      * @return array<string, mixed>
      */
-    public static function from(array $arguments): array
+    public static function from(array $arguments, array $inputs = []): array
     {
         $kept = [];
 
         foreach ($arguments as $name => $value) {
-            // The wrapper most mutations use. Nothing deeper is opened: a setting's value can hold anything.
-            $kept[$name] = in_array($name, ['input', 'data'], true) && is_array($value)
+            // Only one level is opened: a setting's value can hold anything.
+            $kept[$name] = in_array($name, $inputs, true) && is_array($value)
                 ? self::fields($value)
                 : self::value((string) $name, $value);
         }
