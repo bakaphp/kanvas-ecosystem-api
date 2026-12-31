@@ -38,13 +38,8 @@ final readonly class EmailVehicle
 
     public static function fromVariant(Variants $variant, ?string $link = null): self
     {
-        $attributes = $variant->attributes()->get()->mapWithKeys(
-            // Feeds write the same attribute as `stock_number` and as "Stock Number".
-            fn ($attribute): array => [str_replace('-', '_', (string) $attribute->slug) => $attribute->value]
-        );
-        $text = fn (string $slug): ?string => is_scalar($attributes->get($slug))
-            ? Str::trimToNull((string) $attributes->get($slug))
-            : null;
+        $attributes = self::textAttributes($variant);
+        $text = fn (string $slug): ?string => $attributes[$slug] ?? null;
         $name = implode(' ', array_filter([$text('year'), $text('make'), $text('model'), $text('series')]));
         $miles = (int) str_replace(',', '', (string) $text('odometer'));
 
@@ -59,6 +54,21 @@ final readonly class EmailVehicle
             comments: self::plainText((string) $variant->description),
             link: $link,
         );
+    }
+
+    /**
+     * @return array<string, string|null>
+     */
+    public static function textAttributes(Variants $variant): array
+    {
+        return $variant->attributes()->get()->mapWithKeys(
+            // Feeds write the same attribute as `stock_number` and as "Stock Number".
+            fn ($attribute): array => [
+                str_replace('-', '_', (string) $attribute->slug) => is_scalar($attribute->value)
+                    ? Str::trimToNull((string) $attribute->value)
+                    : null,
+            ]
+        )->all();
     }
 
     /**

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Connectors\ChromeData\Services\VehicleOptionsService;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\EmailVehicle;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadVehicleOfInterest;
+use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\PriceDisclosure\Services\VehiclePriceService;
 use Kanvas\Connectors\ShortIo\Services\ShortIoConfigurationService;
@@ -94,17 +95,52 @@ final class VehicleEmailBlocks implements LeadEmailBlocks
     }
 
     /**
-     * The car's page on the customer site. It reads the dealer's default channel, so a car that is
-     * not listed there has none.
+     * The car's page on the dealer's own site when the company has one set, else on our customer site.
+     * A car that is not listed on the dealer's default channel is gone, so it has no page on either.
      */
     private function pageOf(Variants $variant): ?string
     {
-        $site = ShortIoConfigurationService::linkPageBaseUrl($variant->app, $variant->company);
         $channel = $variant->publishedDefaultChannel();
 
-        return $site !== '' && $channel !== null && $variant->sku !== null
+        if ($channel === null || $variant->sku === null) {
+            return null;
+        }
+
+        $dealerPage = $this->dealerPageOf($variant);
+
+        if ($dealerPage !== null) {
+            return $dealerPage;
+        }
+
+        $site = ShortIoConfigurationService::linkPageBaseUrl($variant->app, $variant->company);
+
+        return $site !== ''
             ? $site . '/vehicle/' . rawurlencode($variant->sku) . '?dealer=' . $channel->uuid
             : null;
+    }
+
+    /**
+     * Null when the template is not usable or the car lacks one of its values: half a URL is a broken link.
+     */
+    private function dealerPageOf(Variants $variant): ?string
+    {
+        $template = trim((string) $variant->company->get(ConfigurationEnum::VEHICLE_PAGE_URL->value));
+
+        // With no placeholder every car would open the same page.
+        if (! str_starts_with($template, 'https://') || ! str_contains($template, '{')) {
+            return null;
+        }
+
+        $values = ['vin' => $variant->sku] + EmailVehicle::textAttributes($variant);
+        $url = preg_replace_callback(
+            '/\{([^{}]*)\}/',
+            fn (array $placeholder): string => isset($values[$placeholder[1]])
+                ? rawurlencode($values[$placeholder[1]])
+                : $placeholder[0],
+            $template
+        );
+
+        return str_contains((string) $url, '{') ? null : $url;
     }
 
     /**

@@ -71,4 +71,12 @@ enum ConfigurationEnum: string
     case LEGACY_CRM_CLIENT_ID = 'legacy-crm-client-id';
     case LEAD_DEALER_TAGS = 'lead-dealer-tags';
     case USER_DEALER_TAG = 'lead-dealer-tag';
+
+    /**
+     * Company setting: a vehicle's page on the dealer's own site, as an https template:
+     * `https://www.dealer.com/inventory/{vin}/`. `{stock_number}` and any other attribute of the vehicle
+     * work too, by slug with underscores. Without the setting, or for a vehicle missing one of its
+     * values, the link goes to our customer site.
+     */
+    case VEHICLE_PAGE_URL = 'vehicle-page-url';
 }

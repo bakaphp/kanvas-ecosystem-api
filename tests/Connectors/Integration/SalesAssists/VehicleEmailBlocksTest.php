@@ -16,6 +16,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\ChromeData\Enums\ConfigurationEnum;
+use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Services\VehicleEmailBlocks;
 use Kanvas\Connectors\ShortIo\Enums\ConfigurationEnum as ShortIoConfigurationEnum;
@@ -149,6 +150,57 @@ final class VehicleEmailBlocksTest extends TestCase
             $this->assertStringContainsString('2018 Mercedes-Benz C-Class C 300', $html);
             $this->assertStringNotContainsString($page($vehicle), $html, 'its page would say it is gone');
         } finally {
+            $this->company->del(ShortIoConfigurationEnum::LINK_PAGE_BASE_URL->value);
+        }
+    }
+
+    public function testADealerWithItsOwnSiteHasItsCarsLinkedThere(): void
+    {
+        $vehicle = $this->vehicle('C-Class', 12958);
+        $civic = $this->vehicle('Civic', 18998);
+        $lead = $this->lead($vehicle);
+        $page = fn (Variants $car): string => 'https://www.dealer.example.com/inventory/' . $car->sku . '/';
+
+        $this->company->set(ShortIoConfigurationEnum::LINK_PAGE_BASE_URL->value, 'https://cars.example.com');
+        $this->company->set(
+            SalesAssistConfigurationEnum::VEHICLE_PAGE_URL->value,
+            'https://www.dealer.example.com/inventory/{vin}/'
+        );
+
+        try {
+            $html = $this->emailTo($lead, self::LETTER);
+            $blocks = new VehicleEmailBlocks()->blocksFor($lead, self::LETTER);
+
+            $this->assertStringContainsString('href="' . $page($vehicle) . '"', $html);
+            $this->assertStringContainsString('href="' . $page($civic) . '"', $html);
+            $this->assertStringNotContainsString('cars.example.com', $html);
+            $this->assertStringEndsWith(': ' . $page($vehicle), $blocks['[REQUESTED VEHICLE]']['text']);
+
+            $this->company->set(
+                SalesAssistConfigurationEnum::VEHICLE_PAGE_URL->value,
+                'https://www.dealer.example.com/{color}/{stock_number}?vin={vin}'
+            );
+            $this->assertStringContainsString(
+                'href="https://www.dealer.example.com/Lunar%20Blue/A1234?vin=' . $vehicle->sku . '"',
+                $this->emailTo($lead, self::LETTER)
+            );
+
+            $unusable = [
+                'https://www.dealer.example.com' => 'every car would open the same page',
+                'https://www.dealer.example.com/{site_id}/{vin}' => 'the car has no such value',
+                'http://www.dealer.example.com/{vin}' => 'not https',
+            ];
+
+            foreach ($unusable as $template => $why) {
+                $this->company->set(SalesAssistConfigurationEnum::VEHICLE_PAGE_URL->value, $template);
+                $this->assertStringContainsString(
+                    ': https://cars.example.com/vehicle/' . $vehicle->sku,
+                    new VehicleEmailBlocks()->blocksFor($lead, self::LETTER)['[REQUESTED VEHICLE]']['text'],
+                    $why
+                );
+            }
+        } finally {
+            $this->company->del(SalesAssistConfigurationEnum::VEHICLE_PAGE_URL->value);
             $this->company->del(ShortIoConfigurationEnum::LINK_PAGE_BASE_URL->value);
         }
     }
