@@ -1,29 +1,47 @@
 type CompanyReviewType {
     id: ID!
-    user: User! @belongsTo
-    type: ReviewType! @belongsTo
-    branch: CompanyBranch! @belongsTo
+    user: User @belongsTo(relation: "user")
+    type: ReviewType! @belongsTo(relation: "type")
+    branch: CompanyBranch! @belongsTo(relation: "branch")
     link: String!
     config: Mixed
 }
 
 type ReviewType {
     id: ID!
-    user: User! @belongsTo
+    user: User! @belongsTo(relation: "user")
     name: String!
+}
+
+input UpsertCompanyReviewTypeInput {
+    companies_id: ID! @rules(apply: ["integer", "min:1"])
+    companies_branches_id: ID! @rules(apply: ["integer", "min:1"])
+    review_types_id: ID! @rules(apply: ["integer", "min:1"])
+    link: String! @rules(apply: ["required", "url:http,https"])
+    config: Mixed
+}
+
+extend type Mutation @guardByAdmin {
+    upsertCompanyReviewType(
+        input: UpsertCompanyReviewTypeInput!
+    ): CompanyReviewType!
+        @field(
+            resolver: "App\\GraphQL\\ContentEngine\\Mutations\\Reviews\\CompanyReviewTypeMutation@upsert"
+        )
+}
+
+enum QueryCompanyReviewTypesWhereColumn {
+    ID @enum(value: "id")
+    REVIEW_TYPES_ID @enum(value: "review_types_id")
+    COMPANIES_ID @enum(value: "companies_id")
+    COMPANY_BRANCHES_ID @enum(value: "companies_branches_id")
+    COMPANIES_BRANCHES_ID @enum(value: "companies_branches_id")
 }
 
 extend type Query @guard {
     companyReviewTypes(
         where: _
-            @whereConditions(
-                columns: [
-                    "id"
-                    "review_types_id"
-                    "companies_id"
-                    "company_branches_id"
-                ]
-            )
+            @whereConditions(columnsEnum: QueryCompanyReviewTypesWhereColumn)
         orderBy: _ @orderBy(columns: ["created_at", "updated_at", "id"])
     ): [CompanyReviewType!]!
         @paginate(
