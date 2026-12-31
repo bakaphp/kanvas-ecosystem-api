@@ -61,22 +61,25 @@ final class AppAccessTokenTest extends TestCase
 
     public function testAnAccessTokenCannotReadKeys(): void
     {
+        config(['kanvas.app_key.secret_readable' => true]);
+
         $response = $this->send(self::SECRETS, ['X-Kanvas-Key' => $this->accessToken()]);
 
         $this->assertNotEmpty($response->json('errors'));
         $this->assertStringNotContainsString($this->appKey->client_secret_id, $response->getContent());
     }
 
-    public function testAMemberStillReadsTheirKeyWithTheirLogin(): void
+    public function testAMemberReadsTheirKeyWhenKeysAreReadable(): void
     {
+        config(['kanvas.app_key.secret_readable' => true]);
+
         $response = $this->send(self::SECRETS, ['Authorization' => 'Bearer ' . $this->session['token']]);
 
         $this->assertStringContainsString($this->appKey->client_secret_id, $response->getContent());
     }
 
-    public function testKeysAreNotAnsweredWhenTheyAreNotReadable(): void
+    public function testKeysAreNotAnswered(): void
     {
-        config(['kanvas.app_key.secret_readable' => false]);
         $secret = $this->appKey->client_secret_id;
 
         foreach ([['Authorization' => 'Bearer ' . $this->session['token']], ['X-Kanvas-Key' => $secret]] as $headers) {

@@ -83,10 +83,8 @@ final class StartOnboardingTest extends TestCase
         $this->assertSame(app(Apps::class)->getId(), (int) $row->dataGet('platform_apps_id'));
     }
 
-    public function testTheKeyIsNotAnsweredWhenKeysAreNotReadable(): void
+    public function testTheKeyIsNotAnswered(): void
     {
-        config(['kanvas.app_key.secret_readable' => false]);
-
         $workspace = $this->graphQL(self::MUTATION, ['input' => ['app_name' => 'Acme Key ' . uniqid()]])
             ->json('data.startOnboarding');
         $secret = Apps::getById((int) $workspace['app']['id'])->keys()->firstOrFail()->client_secret_id;

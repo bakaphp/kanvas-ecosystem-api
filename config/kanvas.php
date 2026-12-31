@@ -25,9 +25,9 @@ return [
         // an app key plus another user's token is allowed through. Temporary: public apps forward
         // the end-user token on their admin client. Flip per app as they stop, then flip the default.
         'enforce_user_match' => env('APP_KEY_ENFORCE_USER_MATCH', false),
-        // When off, the API answers with the last characters of a key only. Temporary: apps that still
-        // read their key from the API stop working, so turn it off once they use access tokens.
-        'secret_readable' => env('APP_KEY_SECRET_READABLE', true),
+        // The API answers with the last characters of a key only. Turn on for a client that still reads
+        // its key from the API instead of asking for an access token.
+        'secret_readable' => env('APP_KEY_SECRET_READABLE', false),
         'access_token_seconds' => (int) env('APP_KEY_ACCESS_TOKEN_SECONDS', 3600),
     ],
     'jwt' => [
