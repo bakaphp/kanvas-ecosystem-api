@@ -6,9 +6,12 @@ namespace Kanvas\Connectors\SalesAssist\Contracts;
 
 use Baka\Contracts\CompanyInterface;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
+use Kanvas\Users\Models\Users;
 
 /**
  * What differs between CRMs in a lead sync. The tree, the people search, contacts, address,
@@ -43,7 +46,34 @@ interface CrmLeadDriver
      */
     public function resolveStatusName(?string $crmStatus): ?string;
 
-    public function resolveOwnerId(?string $salespersonName, Companies $company): ?int;
+    /**
+     * Whether a status is looked up among the shared rows too before the company gets one of its own.
+     * True for a CRM whose pull already files its leads under the shared rows.
+     */
+    public function usesSharedStatuses(): bool;
+
+    /**
+     * The type name the company's catalog uses for the CRM's type.
+     */
+    public function resolveTypeName(?CrmCatalogRef $type): ?string;
+
+    /**
+     * What a source this sync creates keeps as its description. Null keeps the default, its name.
+     */
+    public function sourceDescription(?CrmCatalogRef $source): ?string;
+
+    public function resolveOwnerId(?CrmSalesperson $salesperson, Companies $company): ?int;
+
+    /**
+     * Who owns a lead being created when no user matches its salesperson. Null refuses the create.
+     */
+    public function fallbackOwnerId(Users $user): ?int;
+
+    /**
+     * Whether a created lead is announced as new by the CRM's pull instead of by this sync. True for a
+     * CRM whose pull follows and brings what the first message is written from, such as the vehicle.
+     */
+    public function announcesOnPull(): bool;
 
     /**
      * @return array<string, mixed> custom fields to set on the people

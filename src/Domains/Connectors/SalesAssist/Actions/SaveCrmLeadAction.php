@@ -32,15 +32,21 @@ class SaveCrmLeadAction
         $lead = $this->lead ?? $this->newLead();
         $isNew = ! $lead->exists;
         $info = $this->data->lead;
-        $catalog = new LeadCatalogResolver($this->data->app, $this->data->company, $this->driver->canCreate());
+        $catalog = new LeadCatalogResolver(
+            $this->data->app,
+            $this->data->company,
+            $this->driver->canCreate(),
+            $this->driver->usesSharedStatuses()
+        );
 
         $lead->leads_types_id = $catalog->typeId(
-            Str::trimToNull($info?->type?->name),
+            Str::trimToNull($this->driver->resolveTypeName($info?->type)),
             $isNew ? null : (int) $lead->leads_types_id
         );
         $lead->leads_sources_id = $catalog->sourceId(
             Str::trimToNull($info?->source?->name),
-            $isNew ? null : (int) $lead->leads_sources_id
+            $isNew ? null : (int) $lead->leads_sources_id,
+            $this->driver->sourceDescription($info?->source)
         );
         $lead->leads_status_id = $catalog->statusId(
             $this->driver->resolveStatusName(Str::trimToNull($info?->status)),

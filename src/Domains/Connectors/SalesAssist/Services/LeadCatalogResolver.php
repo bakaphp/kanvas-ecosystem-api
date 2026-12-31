@@ -15,13 +15,15 @@ use Kanvas\Guild\Leads\Models\LeadType;
  * creating the row the first time a name is seen. A null name keeps the lead's current value:
  * CRMs that publish deltas omit what did not change, and overwriting it with nothing would wipe it.
  * Without `createMissing` an unknown name is treated like a null one and no row is created.
+ * With `sharedStatuses` a shared status row is used before the company gets its own with the same name.
  */
 final class LeadCatalogResolver
 {
     public function __construct(
         private readonly AppInterface $app,
         private readonly CompanyInterface $company,
-        private readonly bool $createMissing = true
+        private readonly bool $createMissing = true,
+        private readonly bool $sharedStatuses = false
     ) {
     }
 
@@ -69,6 +71,10 @@ final class LeadCatalogResolver
 
         if (! $this->createMissing) {
             return $this->existingId(LeadStatus::class, $name) ?? $this->statusId(null, $currentId);
+        }
+
+        if ($this->sharedStatuses) {
+            return LeadStatus::firstOrCreateVisible($name, $this->app, $this->company)->getId();
         }
 
         $status = LeadStatus::query()->notDeleted()->firstOrCreate(

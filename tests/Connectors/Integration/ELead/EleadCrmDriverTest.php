@@ -10,6 +10,7 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Elead\Services\EleadCrmDriver;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
@@ -28,7 +29,7 @@ final class EleadCrmDriverTest extends TestCase
         $this->assertSame(CustomFieldEnum::PERSON_ID->value, $driver->clientIdField());
         $this->assertSame(CustomFieldEnum::LEAD_ID->value, $driver->leadIdField());
         $this->assertFalse($driver->canCreate());
-        $this->assertNull($driver->resolveOwnerId('Perez, Ana', new Companies()));
+        $this->assertNull($driver->resolveOwnerId(new CrmSalesperson(name: 'Perez, Ana'), new Companies()));
         $this->assertSame([], $driver->customerCustomFields(new CrmCustomer(firstname: 'Ana')));
         $this->assertSame([], $driver->leadCustomFields(new CrmLeadInfo(status: 'Open')));
         $this->assertSame('Open', $driver->resolveStatusName('Open'));

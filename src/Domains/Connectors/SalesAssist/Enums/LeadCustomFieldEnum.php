@@ -19,4 +19,6 @@ enum LeadCustomFieldEnum: string
     case DEALER_TAG_STOCK_NUMBER = 'dealer_tag_stock_number';
     case DEALER_TAG_NOTED = 'dealer_tag_noted';
     case PREFILL_SIGN_DOCS = 'prefill-sign-docs';
+    /** Set on a lead the CRM page created and nobody was told about yet: the CRM's pull announces it. */
+    case ANNOUNCE_ON_PULL = 'announce_on_pull';
 }

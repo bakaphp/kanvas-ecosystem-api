@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\SalesAssist\Enums;
 use Kanvas\Connectors\Elead\Services\EleadCrmDriver;
 use Kanvas\Connectors\Reynolds\Services\ReynoldsCrmDriver;
 use Kanvas\Connectors\SalesAssist\Contracts\CrmLeadDriver;
+use Kanvas\Connectors\VinSolution\Services\VinSolutionCrmDriver;
 
 /**
  * The CRMs a lead sync can talk about. A new CRM is a case here, which is the value a request sends as
@@ -17,12 +18,14 @@ enum CrmTypeEnum: string
 {
     case REYNOLDS = 'reynolds';
     case ELEAD = 'elead';
+    case VINSOLUTIONS = 'vinsolutions';
 
     public function driver(): CrmLeadDriver
     {
         return match ($this) {
             self::REYNOLDS => new ReynoldsCrmDriver(),
             self::ELEAD => new EleadCrmDriver(),
+            self::VINSOLUTIONS => new VinSolutionCrmDriver(),
         };
     }
 }
