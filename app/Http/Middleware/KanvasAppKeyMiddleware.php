@@ -130,6 +130,13 @@ class KanvasAppKeyMiddleware
                     return response()->json(['message' => 'App Key not allowed from this address'], Response::HTTP_FORBIDDEN);
                 }
 
+                // A key held to a list of GraphQL operations opens nothing else, its owner's login included.
+                if ($accessToken === null && $kanvasAppKey->enforcesOperations() && ! $this->isGraphQL($request)) {
+                    $this->recordSource($request, $kanvasAppKey, $ip);
+
+                    return null;
+                }
+
                 $this->scopeAppKeyAndApp($kanvasAppKey, $kanvasApp);
 
                 // An access token is the console at work: the date says when the key itself was last sent.
@@ -147,6 +154,16 @@ class KanvasAppKeyMiddleware
         }
 
         return null;
+    }
+
+    private function isGraphQL(Request $request): bool
+    {
+        $endpoints = [
+            config('lighthouse.route.uri'),
+            ...array_column(config('lighthouse-multi-schema.multi_schemas', []), 'route_uri'),
+        ];
+
+        return $request->is(array_map(fn (string $uri): string => trim($uri, '/'), $endpoints));
     }
 
     private function recordSource(Request $request, AppKey $kanvasAppKey, string $ip): void
