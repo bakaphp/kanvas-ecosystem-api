@@ -55,9 +55,10 @@ class Contact
         Dealer $dealer,
         User $user,
         string $search,
-        array $params = []
+        array $params = [],
+        ?Client $client = null
     ): array {
-        $client = new Client($dealer->id, $user->id);
+        $client ??= new Client($dealer->id, $user->id);
         $client->useDigitalShowRoomKey();
 
         $data = [];
@@ -73,9 +74,15 @@ class Contact
         return $response;
     }
 
-    /**
-     * Get a contact by its ID.
-     */
+    public static function validId(mixed $id): ?int
+    {
+        if (! is_int($id) && ! is_string($id)) {
+            return null;
+        }
+
+        return filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
+    }
+
     public static function getById(
         Dealer $dealer,
         User $user,
@@ -83,6 +90,10 @@ class Contact
         ?Client $client = null,
         array $options = []
     ): Contact {
+        if ($contactId < 1) {
+            throw new ContactNotFoundException('Invalid VinSolutions contact');
+        }
+
         $client ??= new Client($dealer->id, $user->id);
         $response = $client->get(
             '/gateway/v1/contact/' . $contactId . '?dealerId=' . $dealer->id . '&userId=' . $user->id,
@@ -144,11 +155,19 @@ class Contact
         ?CreditAppVerificationService $verification = null,
         ?Client $client = null
     ): self {
+        if ($this->id < 1) {
+            throw new ContactNotFoundException('Invalid VinSolutions contact');
+        }
+
         $client ??= new Client($dealer->id, $user->id);
 
         $data = $this->buildUpdatePayload($dealer->id, $user->id);
 
-        $response = $client->put('/gateway/v1/contact/' . $this->id, json_encode($data));
+        $response = $client->put(
+            '/gateway/v1/contact/' . $this->id,
+            json_encode($data, JSON_THROW_ON_ERROR),
+            $verification ? ['vin_no_retry' => true, 'allow_redirects' => false] : []
+        );
 
         $data['ContactId'] = $this->id;
 

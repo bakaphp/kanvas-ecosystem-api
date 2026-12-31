@@ -7,7 +7,6 @@ namespace Kanvas\Connectors\VinSolution\Actions;
 use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\ClientCredential;
 use Kanvas\Connectors\VinSolution\DataTransferObject\CreditApp;
-use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Enums\AddressEnum;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\VinSolutionException;
@@ -31,10 +30,8 @@ class PushCreditAppAction
     ) {
     }
 
-    public function execute(): Contact
+    protected function contacts(): ContactService
     {
-        $vinCompany = Dealer::getById($this->people->company->get(ConfigurationEnum::COMPANY->value), $this->people->app);
-
         $vinUserId = $this->people->user->get(ConfigurationEnum::getUserKey($this->people->company, $this->people->user));
 
         if (! $vinUserId) {
@@ -49,22 +46,18 @@ class PushCreditAppAction
             $this->people->app
         );
 
-        $user = Dealer::getUser(
-            $vinCompany,
-            $vinUserId,
-            $this->people->app,
-        );
+        return new ContactService($vinCredential);
+    }
 
-        $vinContact = new ContactService(
-            vinCredential: $vinCredential,
-        );
+    public function execute(): ?Contact
+    {
+        if (ContactService::storedId($this->people) === null) {
+            return null;
+        }
 
+        $vinContact = $this->contacts();
         $contact = $vinContact->getContactByPeople($this->people);
         $creditApp = CreditApp::fromMessage($this->message, $this->people);
-
-        $contact->addresses = $creditApp->address;
-        $contact->personalInformation = $creditApp->personalInformation;
-        $contact->licenseData = $creditApp->licenseData;
 
         if ($creditApp->companyName !== null && empty($contact->information['CompanyName'])) {
             $contact->information['CompanyName'] = $creditApp->companyName;
@@ -113,7 +106,7 @@ class PushCreditAppAction
         );
 
         $verification = new CreditAppVerificationService($this->people->company);
-        $updated = $contact->update($vinCompany, $user, $verification);
+        $updated = $vinContact->updateCreditApp($contact, $creditApp, $verification);
         $this->verification = $verification->result;
 
         return $updated;

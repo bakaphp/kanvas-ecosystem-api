@@ -6,6 +6,8 @@ namespace Tests\Connectors\Integration\VinSolution;
 
 use Baka\Contracts\AppInterface;
 use Illuminate\Database\Eloquent\Model;
+use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
+use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
@@ -23,6 +25,25 @@ use Tests\TestCase;
 
 final class PushLeadNotesActivityTest extends TestCase
 {
+    public function testMissingBuyerSkipsWithoutExposingFormData(): void
+    {
+        $activity = $this->makeActivity();
+        $process = new ReflectionMethod($activity, 'processVinSolutionMessage');
+        $lead = new Lead()->setRelation('people', null);
+        foreach ([ActionEnum::CREDIT_APP, ActionEnum::BUSINESS_CREDIT_APP, ActionEnum::CO_SIGNER] as $verb) {
+            $message = $this->createStub(Message::class);
+            $message->method('getMessage')->willReturn([
+                'verb' => $verb->value,
+                'status' => ActionStatusEnum::SUBMITTED->value,
+                'data' => ['form' => ['personal' => ['email' => 'private@example.test']]],
+            ]);
+            $history = $process->invoke($activity, $message, $lead);
+            $key = $verb === ActionEnum::CO_SIGNER ? 'coBuyer' : 'creditApp';
+            $this->assertSame([$key => ['status' => 'skipped', 'reason' => 'missing_buyer']], $history['results']);
+            $this->assertStringNotContainsString('private', json_encode($history));
+        }
+    }
+
     public function testVerificationWarningsDoNotFailHistoryOrDisplaceNotes(): void
     {
         $activity = $this->makeActivity();

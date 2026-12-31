@@ -9,6 +9,7 @@ use DateTime;
 use Illuminate\Support\Arr;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Support\CreditAppMapper;
 use Kanvas\Connectors\VinSolution\Support\Phone;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Locations\Models\States;
@@ -18,7 +19,7 @@ use Throwable;
 
 class CreditApp extends Data
 {
-    public const string HOUSING_TYPE_OWNER = 'Homeowner';
+    public const string HOUSING_TYPE_OWNER = CreditAppMapper::OWNER;
 
     public function __construct(
         public readonly array $address,
@@ -84,18 +85,20 @@ class CreditApp extends Data
                     ? [['DateType' => 'DateOfBirth', 'DateValue' => $contactDOB->format('Y-m-d\TH:i:s\Z')]]
                     : [],
                 'HousingInformation' => [
-                    'HousingType' => static::homeTypeMapper($formData['housing']['residence_type'] ?? ''),
+                    'HousingType' => CreditAppMapper::residenceType($formData['housing']['residence_type'] ?? null),
                     'DurationYears' => (int) ($durationAtAddress[0] ?? 0),
                     'DurationMonths' => isset($durationAtAddress[1]) ? (int) $durationAtAddress[1] : 0,
                     'Expense' => (float) ($formData['housing']['rent'] ?? 0),
                 ],
                 'CurrentEmploymentInformation' => [
                     'JobTitle' => $formData['financial']['current_employment_title'] ?? '',
-                    'EmploymentStatusType' => static::employerStatusMapper($formData['financial']['employment_status'] ?? ''),
+                    'EmploymentStatusType' => CreditAppMapper::employmentStatus(
+                        $formData['financial']['employment_status'] ?? null
+                    ),
                     'DurationYears' => (int) ($durationAtJob[0] ?? 0),
                     'DurationMonths' => isset($durationAtJob[1]) ? (int) $durationAtJob[1] : 0,
                     'EmployerName' => $formData['financial']['current_employer'] ?? '',
-                    'IncomeType' => static::incomeTypeMapper($formData['financial']['income_interval'] ?? ''),
+                    'IncomeType' => CreditAppMapper::incomeInterval($formData['financial']['income_interval'] ?? null),
                     'Income' => (float) ($formData['financial']['gross_income'] ?? 0),
                     'EmployerContactPhone' => $currentEmployerPhoneNumber ?? '',
                     'EmployerAddress' => [
@@ -241,50 +244,5 @@ class CreditApp extends Data
         }
 
         return $note;
-    }
-
-    /**
-    * Get the employ status from vin solution.
-    */
-    protected static function employerStatusMapper(string $status): string
-    {
-        return match (strtolower(trim($status))) {
-            'part time', 'full time', 'seasonal', 'temporary', 'employed',
-            'self employed', 'self-employed', 'contract', 'contractor' => 'Employed',
-            'not applicable' => 'Unemployed',
-            'unemployed' => 'Unemployed',
-            'military', 'active military' => 'Active Military',
-            'retired' => 'Retired',
-            default => 'Other',
-        };
-    }
-
-    protected static function homeTypeMapper(string $type): string
-    {
-        return match (strtolower(trim($type))) {
-            'own', 'mortgage', 'own free & clear' => self::HOUSING_TYPE_OWNER,
-            'rent', 'renting' => 'Rent',
-            'relative', 'with relatives' => 'Family',
-            default => 'Other',
-        };
-    }
-
-    /**
-     * Map income type to vin solutions values.
-     */
-    protected static function incomeTypeMapper(string $type): string
-    {
-        switch (strtolower(trim($type))) {
-            case 'weekly':
-                return 'Weekly';
-            case 'bi-weekly':
-                return 'BiWeekly';
-            case 'monthly':
-                return 'Monthly';
-            case 'yearly':
-                return 'Annual';
-            default:
-                return 'Monthly';
-        }
     }
 }

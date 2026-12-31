@@ -89,6 +89,25 @@ class PushLeadNotesActivity extends KanvasActivity
                     user: $message->user,
                 )->execute();
 
+                $credit = in_array($message->getMessage()['verb'] ?? '', [
+                    ActionEnum::CREDIT_APP->value, ActionEnum::BUSINESS_CREDIT_APP->value, ActionEnum::CO_SIGNER->value,
+                ], true);
+                if ($credit) {
+                    try {
+                        $results = $this->processVinSolutionMessage($message, $lead);
+                    } catch (Throwable) {
+                        return $this->failWorkflow(['message' => 'Credit App synchronization failed']);
+                    }
+
+                    // Both note and task responses can contain the original form.
+                    $note = rescue(fn () => $leadNoteAction->execute(), report: false);
+
+                    return [
+                        'note' => ['status' => $note === null ? 'failed' : ($note ? 'sent' : 'skipped')],
+                        'results' => $results,
+                        'message' => $results['message'],
+                    ];
+                }
                 $results = $this->processVinSolutionMessage($message, $lead);
 
                 return [
@@ -123,7 +142,9 @@ class PushLeadNotesActivity extends KanvasActivity
             case ActionEnum::CO_SIGNER->value:
                 if ($status === ActionStatusEnum::SUBMITTED->value) {
                     $coBuyerAction = new PushCoBuyerAction($lead, $message);
-                    $results['coBuyer'] = $coBuyerAction->execute()?->getId();
+                    $results['coBuyer'] = $coBuyerAction->execute()
+                        ? ['status' => 'synced']
+                        : ['status' => 'skipped', 'reason' => $coBuyerAction->skipReason];
                     $results['creditAppVerification'] = $coBuyerAction->verification;
                 }
 
@@ -131,8 +152,15 @@ class PushLeadNotesActivity extends KanvasActivity
             case ActionEnum::CREDIT_APP->value:
             case ActionEnum::BUSINESS_CREDIT_APP->value:
                 if ($status === ActionStatusEnum::SUBMITTED->value) {
+                    if (! $lead->people) {
+                        $results['creditApp'] = ['status' => 'skipped', 'reason' => 'missing_buyer'];
+
+                        break;
+                    }
                     $creditAppAction = new PushCreditAppAction($lead->people, $message);
-                    $results['creditApp'] = ['id' => $creditAppAction->execute()->id];
+                    $results['creditApp'] = $creditAppAction->execute()
+                        ? ['status' => 'synced']
+                        : ['status' => 'skipped', 'reason' => 'missing_contact_id'];
                     $results['creditAppVerification'] = $creditAppAction->verification;
 
                     if ($verb === ActionEnum::BUSINESS_CREDIT_APP->value) {
@@ -194,18 +222,16 @@ class PushLeadNotesActivity extends KanvasActivity
      */
     protected function pushBusinessNote(Lead $lead, Message $message): array
     {
-        $businessNote = CreditApp::fromMessage($message, $lead->people)->businessNote;
-
-        if ($businessNote === null) {
-            return [];
-        }
-
         try {
-            return new PushNoteToLeadAction(lead: $lead, message: $message)->execute($businessNote);
-        } catch (Throwable $e) {
-            report($e);
+            $businessNote = CreditApp::fromMessage($message, $lead->people)->businessNote;
+            if ($businessNote === null) {
+                return [];
+            }
+            $note = new PushNoteToLeadAction(lead: $lead, message: $message)->execute($businessNote);
 
-            return ['error' => $e->getMessage()];
+            return ['status' => $note ? 'sent' : 'skipped'];
+        } catch (Throwable) {
+            return ['status' => 'failed'];
         }
     }
 
