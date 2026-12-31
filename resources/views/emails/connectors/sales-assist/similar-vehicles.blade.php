@@ -7,7 +7,7 @@
         <td width="50%" valign="top" style="padding:0 {{ $loop->first ? 6 : 0 }}px 14px {{ $loop->first ? 0 : 6 }}px">
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #dddddd;border-radius:8px;overflow:hidden">
                 <tr>
-                    <td><img src="{{ EmailVehicle::thumbnail($vehicle->photos[0]) }}" alt="{{ $vehicle->title }}" width="100%" style="display:block;border:0"></td>
+                    <td>@if ($vehicle->link !== null)<a href="{{ $vehicle->link }}" target="_blank" style="display:block;border:0;text-decoration:none"><img src="{{ EmailVehicle::thumbnail($vehicle->photos[0]) }}" alt="{{ $vehicle->title }}" width="100%" style="display:block;border:0"></a>@else<img src="{{ EmailVehicle::thumbnail($vehicle->photos[0]) }}" alt="{{ $vehicle->title }}" width="100%" style="display:block;border:0">@endif</td>
                 </tr>
                 <tr>
                     <td style="font-family:Arial,Helvetica,sans-serif;padding:10px 12px 12px">

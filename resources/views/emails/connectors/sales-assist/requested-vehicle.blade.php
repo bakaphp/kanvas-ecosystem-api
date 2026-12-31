@@ -5,7 +5,7 @@
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;border:1px solid #dddddd;border-radius:8px;overflow:hidden;margin:4px 0 20px">
 @if (isset($photos[0]))
     <tr>
-        <td><a href="{{ $photos[0] }}" target="_blank" style="display:block;border:0;text-decoration:none"><img src="{{ $photos[0] }}" alt="{{ $vehicle->title }}" width="100%" style="display:block;border:0"></a></td>
+        <td><a href="{{ $vehicle->link ?? $photos[0] }}" target="_blank" style="display:block;border:0;text-decoration:none"><img src="{{ $photos[0] }}" alt="{{ $vehicle->title }}" width="100%" style="display:block;border:0"></a></td>
     </tr>
 @endif
     <tr>
@@ -41,7 +41,7 @@
             @foreach (array_chunk(array_slice($photos, 1), 3) as $row)
                 <tr>
                 @foreach (array_pad($row, 3, null) as $photo)
-                    <td width="33%" style="padding:1px">@if ($photo !== null)<a href="{{ $photo }}" target="_blank" style="display:block;border:0;text-decoration:none"><img src="{{ EmailVehicle::thumbnail($photo) }}" alt="{{ $vehicle->title }}, photo {{ $loop->parent->index * 3 + $loop->iteration + 1 }}" width="191" style="display:block;border:0;width:100%"></a>@endif</td>
+                    <td width="33%" style="padding:1px">@if ($photo !== null)<a href="{{ $vehicle->link ?? $photo }}" target="_blank" style="display:block;border:0;text-decoration:none"><img src="{{ EmailVehicle::thumbnail($photo) }}" alt="{{ $vehicle->title }}, photo {{ $loop->parent->index * 3 + $loop->iteration + 1 }}" width="191" style="display:block;border:0;width:100%"></a>@endif</td>
                 @endforeach
                 </tr>
             @endforeach
