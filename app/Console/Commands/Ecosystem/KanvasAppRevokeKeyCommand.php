@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Console\Commands\Ecosystem;
 
 use App\Console\Commands\Ecosystem\Concerns\ResolvesAppKey;
-use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
+use Kanvas\Apps\Actions\RotateAppKeyAction;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 
@@ -98,8 +98,7 @@ class KanvasAppRevokeKeyCommand extends Command
             return self::SUCCESS;
         }
 
-        $key->client_secret_id = Str::random(128);
-        $key->saveOrFail();
+        new RotateAppKeyAction($key)->execute();
 
         $this->info('App key ' . $this->label($key) . ' rotated, the previous secret no longer authenticates.');
         $this->newLine();

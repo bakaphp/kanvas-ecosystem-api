@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Ecosystem\Apps;
 
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Actions\CreateAppKeyAction;
 use Kanvas\Apps\DataTransferObject\AppKeyInput;
@@ -13,12 +14,14 @@ use Kanvas\Auth\AppAccessToken;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Users\Models\Users;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 final class AppAccessTokenTest extends TestCase
 {
     private const string CREATE = 'mutation ($app: ID!) { createAppAccessToken(app: $app) { token expires_in } }';
     private const string SECRETS = '{ apps(first: 100) { data { key secrets { client_id client_secret_id } } } }';
+    private const string PASSWORD = 'Current-2026!';
     private const string ADMIN_ONLY = '{ appUsers(first: 1) { data { id } } }';
 
     private Apps $currentApp;
@@ -29,6 +32,7 @@ final class AppAccessTokenTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['kanvas.app_key.access_token_seconds' => 3600]);
 
         $this->currentApp = app(Apps::class);
         $this->member = $this->createUser();
@@ -57,19 +61,47 @@ final class AppAccessTokenTest extends TestCase
             ->assertJsonPath('data.me.id', (string) $this->member->getId());
     }
 
+    public function testOnlyTheKeyItselfCountsAsUse(): void
+    {
+        $this->send('{ me { id } }', ['X-Kanvas-Key' => $this->accessToken()])->assertJsonMissingPath('errors');
+        $this->assertNull($this->appKey->refresh()->last_used_date);
+
+        $this->send('{ me { id } }', ['X-Kanvas-Key' => $this->appKey->client_secret_id]);
+        $this->assertNotNull($this->appKey->refresh()->last_used_date);
+    }
+
     public function testAnAccessTokenCannotReadKeys(): void
     {
+        config(['kanvas.app_key.secret_readable' => true]);
+
         $response = $this->send(self::SECRETS, ['X-Kanvas-Key' => $this->accessToken()]);
 
         $this->assertNotEmpty($response->json('errors'));
         $this->assertStringNotContainsString($this->appKey->client_secret_id, $response->getContent());
     }
 
-    public function testAMemberStillReadsTheirKeyWithTheirLogin(): void
+    public function testAMemberReadsTheirKeyWhenKeysAreReadable(): void
     {
+        config(['kanvas.app_key.secret_readable' => true]);
+
         $response = $this->send(self::SECRETS, ['Authorization' => 'Bearer ' . $this->session['token']]);
 
         $this->assertStringContainsString($this->appKey->client_secret_id, $response->getContent());
+    }
+
+    public function testKeysAreNotAnswered(): void
+    {
+        $secret = $this->appKey->client_secret_id;
+
+        foreach ([['Authorization' => 'Bearer ' . $this->session['token']], ['X-Kanvas-Key' => $secret]] as $headers) {
+            $response = $this->send(self::SECRETS, $headers)->assertJsonMissingPath('errors');
+
+            $this->assertStringNotContainsString($secret, $response->getContent());
+            $this->assertStringContainsString('****' . substr($secret, -4), $response->getContent());
+        }
+
+        $this->send(self::ADMIN_ONLY, ['X-Kanvas-Key' => $secret])->assertJsonMissingPath('errors');
+        $this->send(self::ADMIN_ONLY, ['X-Kanvas-Key' => $this->accessToken()])->assertJsonMissingPath('errors');
     }
 
     public function testNeitherAKeyNorAnAccessTokenOpensAnApp(): void
@@ -141,6 +173,17 @@ final class AppAccessTokenTest extends TestCase
         $this->assertLessThanOrEqual(300, $expiresIn);
     }
 
+    public function testItEndsWithTheKey(): void
+    {
+        $this->appKey->expires_at = now()->addMinutes(5)->toDateTimeString();
+        $this->appKey->saveOrFail();
+
+        $expiresIn = $this->createAccessToken()->json('data.createAppAccessToken.expires_in');
+
+        $this->assertGreaterThan(0, $expiresIn);
+        $this->assertLessThanOrEqual(300, $expiresIn);
+    }
+
     public function testItNamesTheAppItOpens(): void
     {
         $claims = json_decode(base64_decode(strtr(explode('.', $this->accessToken())[1], '-_', '+/')), true);
@@ -157,6 +200,60 @@ final class AppAccessTokenTest extends TestCase
 
         $this->assertNotEmpty($response->json('errors'));
         $this->assertNull($response->json('data.startOnboarding'));
+    }
+
+    #[DataProvider('signInDetailMutations')]
+    public function testAnAccessTokenCannotChangeSignInDetails(string $mutation, string $input): void
+    {
+        $profile = $this->member->getAppProfile($this->currentApp);
+        $profile->password = Hash::make(self::PASSWORD);
+        $profile->saveOrFail();
+        $before = $this->signInDetails();
+        $query = 'mutation { ' . $mutation . '(' . str_replace('UUID', $this->member->uuid, $input) . ') }';
+
+        $response = $this->send($query, ['X-Kanvas-Key' => $this->accessToken()]);
+
+        $this->assertStringContainsString('Not available with an access token', $response->getContent());
+        $this->assertNull($response->json('data.' . $mutation));
+        $this->assertSame($before, $this->signInDetails());
+    }
+
+    public static function signInDetailMutations(): array
+    {
+        return [
+            'own password' => [
+                'changePassword',
+                'current_password: "' . self::PASSWORD . '", new_password: "Changed-2026!", '
+                    . 'new_password_confirmation: "Changed-2026!"',
+            ],
+            'password by uuid' => ['appUserUpdatePassword', 'uuid: "UUID", password: "Changed-2026!"'],
+            'password reset' => ['appResetUserPassword', 'user_id: "UUID", password: "Changed-2026!"'],
+            'another email' => ['appUserUpdateEmail', 'uuid: "UUID", email: "changed@example.com"'],
+            'own email' => ['updateEmail', 'email: "changed@example.com"'],
+        ];
+    }
+
+    public function testThePermanentKeyStillChangesAPassword(): void
+    {
+        $before = $this->signInDetails();
+
+        $this->send(
+            'mutation { appUserUpdatePassword(uuid: "' . $this->member->uuid . '", password: "Changed-2026!") }',
+            ['X-Kanvas-Key' => $this->appKey->client_secret_id]
+        )->assertJsonPath('data.appUserUpdatePassword', true);
+
+        $this->assertNotSame($before, $this->signInDetails());
+    }
+
+    public function testAnAccessTokenCannotEnrollAMachine(): void
+    {
+        $token = $this->accessToken();
+        $this->startAsNewVisitor();
+
+        $this->withHeaders([AppEnums::KANVAS_APP_HEADER->getValue() => $this->currentApp->key, 'X-Kanvas-Key' => $token])
+            ->postJson('/v1/runner/enroll', ['hostname' => 'access-token-test', 'os' => 'linux'])
+            ->assertForbidden()
+            ->assertJsonMissingPath('token');
     }
 
     public function testATamperedTokenIsRefused(): void
@@ -205,17 +302,30 @@ final class AppAccessTokenTest extends TestCase
         );
     }
 
+    private function signInDetails(): array
+    {
+        $profile = $this->member->getAppProfile($this->currentApp)->refresh();
+
+        return [$this->member->refresh()->email, $profile->email, $profile->password];
+    }
+
     /**
-     * Every call starts as a new visitor: the suite's signed-in user, and what the last request
-     * bound to the container, would otherwise answer for the credential being tested.
+     * The suite's signed-in user, and what the last request bound to the container, would otherwise
+     * answer for the credential being tested.
      */
-    private function send(string $query, array $headers, array $variables = []): TestResponse
+    private function startAsNewVisitor(): void
     {
         $this->app['auth']->forgetGuards();
         app()->offsetUnset(AppKey::class);
         app()->offsetUnset(AppAccessToken::class);
+        $this->flushHeaders();
+    }
 
-        return $this->flushHeaders()
+    private function send(string $query, array $headers, array $variables = []): TestResponse
+    {
+        $this->startAsNewVisitor();
+
+        return $this
             ->withHeaders([AppEnums::KANVAS_APP_HEADER->getValue() => $this->currentApp->key, ...$headers])
             ->postJson('/graphql', ['query' => $query, 'variables' => $variables]);
     }

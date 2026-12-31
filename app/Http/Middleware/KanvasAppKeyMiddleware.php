@@ -123,12 +123,14 @@ class KanvasAppKeyMiddleware
 
                 $this->scopeAppKeyAndApp($kanvasAppKey, $kanvasApp);
 
+                // An access token is the console at work: the date says when the key itself was last sent.
                 if ($accessToken !== null) {
                     app()->scoped(AppAccessToken::class, fn () => $accessToken);
+                } else {
+                    $this->updateLastUsedDate($kanvasAppKey);
                 }
 
                 $this->setUserIfNoBearerToken($request, $kanvasAppKey);
-                $this->updateLastUsedDate($kanvasAppKey);
                 new RecordAppKeySourceAction(
                     $kanvasAppKey,
                     IPInfo::getClientIp($request),
