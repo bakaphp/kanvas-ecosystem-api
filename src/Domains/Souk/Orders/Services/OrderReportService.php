@@ -17,6 +17,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Social\Tags\Models\Tag;
 use Kanvas\Souk\Orders\Actions\GetOrderPaymentStatsAction;
 use Kanvas\Souk\Orders\DataTransferObject\OrderReportScope;
+use Kanvas\Souk\Orders\Enums\DateGroupByEnum;
 use Kanvas\Souk\Orders\Enums\OrderFulfillmentStatusEnum;
 use Kanvas\Souk\Orders\Enums\OrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order;
@@ -466,8 +467,12 @@ class OrderReportService
         return $this->withinLocalDates($query, 'payments.created_at', $since, $until, $timezone);
     }
 
-    private function monthsInRange(Builder $paidPayments, ?string $since, ?string $until, string $timezone): int
-    {
+    private function monthsInRange(
+        Builder $paidPayments,
+        ?string $since,
+        ?string $until,
+        string $timezone
+    ): int {
         $firstPayment = $since !== null && $since !== ''
             ? Carbon::parse($since, $timezone)
             : $this->firstPaymentDate($paidPayments, $timezone);
@@ -840,11 +845,7 @@ class OrderReportService
      */
     private function periodExpression(string $interval, string $column): string
     {
-        return match ($interval) {
-            'day' => "DATE({$column})",
-            'week' => "DATE(DATE_SUB({$column}, INTERVAL WEEKDAY({$column}) DAY))",
-            default => "DATE_FORMAT({$column}, '%Y-%m-01')",
-        };
+        return (DateGroupByEnum::tryFrom($interval) ?? DateGroupByEnum::MONTH)->periodStartSql($column);
     }
 
     /**

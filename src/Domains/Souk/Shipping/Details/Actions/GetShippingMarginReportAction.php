@@ -8,8 +8,6 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
-use Kanvas\Souk\Orders\Actions\CancelOrderAction;
-use Kanvas\Souk\Orders\Enums\OrderStatusEnum;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 
 class GetShippingMarginReportAction
@@ -27,7 +25,7 @@ class GetShippingMarginReportAction
         return $this->query()
             ->selectRaw(
                 "DATE_FORMAT(order_shipping_details.created_at, '%Y-%m') AS month,"
-                . " SUBSTRING_INDEX(order_shipping_details.shipping_service, ':', 1) AS provider,"
+                . ' ' . OrderShippingDetail::CARRIER_SQL . ' AS provider,'
                 . ' shipping_tiers.code AS tier,'
                 . ' order_shipping_details.free_shipping_rules_id AS free_shipping_rule_id,'
                 . ' free_shipping_rules.name AS free_shipping_rule_name,'
@@ -64,18 +62,6 @@ class GetShippingMarginReportAction
             ->all();
     }
 
-    private function onlyCancelled(Builder $order): Builder
-    {
-        return $order->where(
-            fn (Builder $query): Builder => $query
-                ->whereIn('status', [OrderStatusEnum::CANCELED->value, CancelOrderAction::CANCELLED_STATUS_SLUG])
-                ->orWhereHas(
-                    'orderStatus',
-                    fn (Builder $status): Builder => $status->where('slug', CancelOrderAction::CANCELLED_STATUS_SLUG)
-                )
-        );
-    }
-
     private function query(): Builder
     {
         return OrderShippingDetail::query()
@@ -83,11 +69,7 @@ class GetShippingMarginReportAction
             ->fromCompany($this->company->getId())
             ->notDeleted()
             ->whereNotNull('order_shipping_details.carrier_amount')
-            ->where(
-                fn (Builder $query): Builder => $query
-                    ->whereNotNull('order_shipping_details.carrier_charge')
-                    ->orWhereDoesntHave('order', $this->onlyCancelled(...))
-            )
+            ->owedToCarrier()
             ->leftJoin(
                 'shipping_tiers',
                 'shipping_tiers.id',
