@@ -492,7 +492,7 @@ extend type Query @guard {
         @paginate(
             defaultCount: 25
             model: "Kanvas\\Souk\\Payments\\Models\\Payments"
-            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            scopes: ["fromApp", "fromCompany", "notDeleted", "readableByUser"]
         )
 
     providerPayments(
