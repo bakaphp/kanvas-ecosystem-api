@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Dhl\Actions;
 
+use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
 use Kanvas\Connectors\Dhl\DataTransferObject\Consignee;
 use Kanvas\Connectors\Dhl\Enums\ConfigurationEnum;
@@ -20,7 +21,7 @@ class BuildDhlShipmentPayloadAction
         protected Order $order,
         protected Consignee $consignee,
         protected array $quoteMeta,
-        protected bool $nextBusinessDay = false,
+        protected Carbon $plannedAt,
     ) {
     }
 
@@ -32,7 +33,7 @@ class BuildDhlShipmentPayloadAction
         $international = BuildDhlRatesPayloadAction::crossesBorder($company, $this->consignee->countryCode);
 
         return array_filter([
-            'plannedShippingDateAndTime' => $this->plannedShippingDate()->format(BuildDhlRatesPayloadAction::PLANNED_TIME_FORMAT),
+            'plannedShippingDateAndTime' => $this->plannedAt->format(BuildDhlRatesPayloadAction::PLANNED_TIME_FORMAT),
             'pickup' => $this->pickupPayload($pickupRequested),
             'productCode' => $this->quoteMeta['product_code'],
             'localProductCode' => $this->quoteMeta['local_product_code'] ?? null,
@@ -109,17 +110,18 @@ class BuildDhlShipmentPayloadAction
         ], fn (mixed $value): bool => $value !== null);
     }
 
-    private function plannedShippingDate(): Carbon
+    public static function firstPickup(CompanyInterface $company): Carbon
     {
-        $now = BuildDhlRatesPayloadAction::localNow($this->order->company);
+        $now = BuildDhlRatesPayloadAction::localNow($company);
         $planned = $now->copy()->addHour();
-        $closesAt = $planned->copy()->setTimeFromTimeString(ConfigurationEnum::PICKUP_CLOSE_TIME->valueFor($this->order->company));
+        $closesAt = $planned->copy()->setTimeFromTimeString(ConfigurationEnum::PICKUP_CLOSE_TIME->valueFor($company));
 
-        if ($this->nextBusinessDay || $planned->isWeekend() || $planned->gt($closesAt)) {
-            return $now->addWeekday()->setTime(9, 0);
-        }
+        return $planned->isWeekend() || $planned->gt($closesAt) ? self::nextWeekdayPickup($now) : $planned;
+    }
 
-        return $planned;
+    public static function nextWeekdayPickup(Carbon $date): Carbon
+    {
+        return $date->copy()->addWeekday()->setTime(9, 0);
     }
 
     private function pickupPayload(bool $requested): array

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Dhl;
 
+use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
@@ -428,7 +429,7 @@ final class CreateDhlShipmentTest extends TestCase
             && $request['plannedShippingDateAndTime'] === $expected);
     }
 
-    public function testAPickupPastTheLocationCutoffIsRebookedForTheNextBusinessDayOnce(): void
+    public function testAPickupPastTheLocationCutoffIsRebookedForTheNextBusinessDay(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-11-12 17:06:00', 'UTC'));
         $this->company->timezone = 'America/Santo_Domingo';
@@ -458,6 +459,46 @@ final class CreateDhlShipmentTest extends TestCase
             return true;
         });
         $this->assertSame(['2026-11-12T14:06:00 GMT-04:00', '2026-11-13T09:00:00 GMT-04:00'], $planned);
+    }
+
+    public function testAPickupOnAHolidayIsRebookedForTheDateDhlOffersSkippingWeekends(): void
+    {
+        $order = $this->orderBookedOnNewYearsEve([
+            $this->pickupUnavailable('2027-01-02'),
+            $this->pickupUnavailable('2027-01-05'),
+            Http::response($this->dhlShipmentResponse(), 201),
+        ]);
+
+        $result = new CreateDhlShipmentAction($order)->execute();
+
+        $this->assertSame('success', $result['status']);
+        $this->assertSame('dispatched', $this->statusSlugOf($order->refresh()));
+        $this->assertSame([
+            '2026-12-31T16:37:00 GMT-04:00',
+            '2027-01-04T09:00:00 GMT-04:00',
+            '2027-01-05T09:00:00 GMT-04:00',
+        ], $this->plannedPickups());
+    }
+
+    public function testAPickupDateThatIsNotLaterIsNotRetried(): void
+    {
+        $order = $this->orderBookedOnNewYearsEve([$this->pickupUnavailable('2026-12-31')]);
+
+        $this->assertBookingIsRejected($order);
+        $this->assertCount(1, $this->plannedPickups());
+    }
+
+    public function testTheBookingStopsAfterTheLastAttempt(): void
+    {
+        $order = $this->orderBookedOnNewYearsEve([
+            $this->pickupUnavailable('2027-01-04'),
+            $this->pickupUnavailable('2027-01-05'),
+            $this->pickupUnavailable('2027-01-06'),
+            $this->pickupUnavailable('2027-01-07'),
+        ]);
+
+        $this->assertBookingIsRejected($order);
+        $this->assertCount(CreateDhlShipmentAction::MAX_BOOKING_ATTEMPTS, $this->plannedPickups());
     }
 
     public function testAnyOtherRejectionIsNotRetried(): void
@@ -670,5 +711,43 @@ final class CreateDhlShipmentTest extends TestCase
         $item->setRelation('variant', $variant);
 
         return $item;
+    }
+
+    private function orderBookedOnNewYearsEve(array $responses): Order
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-31 19:37:00', 'UTC'));
+        $this->company->timezone = 'America/Santo_Domingo';
+        $this->company->saveQuietly();
+        $this->fakeDhlDocuments();
+        $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::sequence($responses)]);
+
+        return $this->dhlOrder($this->company, 'ready-for-dispatch');
+    }
+
+    private function pickupUnavailable(string $nextDate): PromiseInterface
+    {
+        return Http::response([
+            'detail' => '7013: Pickup is unavailable for the requested date and time due to local daily cutoff times'
+                . " or non-operating hours. The next earliest available pickup is {$nextDate} between 00:00 to 09:00.",
+        ], 422);
+    }
+
+    private function plannedPickups(): array
+    {
+        return Http::recorded()
+            ->map(fn (array $exchange): string => $exchange[0]['plannedShippingDateAndTime'])
+            ->all();
+    }
+
+    private function assertBookingIsRejected(Order $order): void
+    {
+        try {
+            new CreateDhlShipmentAction($order)->execute();
+            $this->fail('Expected a booking exception');
+        } catch (DhlBookingException $exception) {
+            $this->assertStringContainsString('7013', $exception->getMessage());
+        }
+
+        $this->assertNull($order->get(CustomFieldEnum::BOOKING_STATE->value));
     }
 }

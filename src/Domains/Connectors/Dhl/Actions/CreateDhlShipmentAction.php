@@ -8,6 +8,7 @@ use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Kanvas\Connectors\Dhl\Client;
 use Kanvas\Connectors\Dhl\DataTransferObject\Consignee;
 use Kanvas\Connectors\Dhl\Enums\BookingStateEnum;
@@ -32,9 +33,11 @@ class CreateDhlShipmentAction
         'label' => self::LABEL_FIELD,
         'invoice' => self::INVOICE_FIELD,
     ];
-    public const string PAST_PICKUP_CUTOFF = '5001:';
+    public const array PICKUP_DATE_REJECTIONS = ['5001:', '7013:'];
+    public const int MAX_BOOKING_ATTEMPTS = 4;
     public const string LOCK_PREFIX = 'dhl-booking:';
     public const int LOCK_SECONDS = 300;
+    private const string NEXT_PICKUP_PATTERN = '/next earliest available pickup is (\d{4}-\d{2}-\d{2})/i';
 
     public static function bookingLock(Order $order): Lock
     {
@@ -110,38 +113,61 @@ class CreateDhlShipmentAction
     {
         $this->order->set(CustomFieldEnum::BOOKING_STATE->value, BookingStateEnum::PENDING->value);
 
-        try {
-            return $this->sendShipment($consignee, $meta);
-        } catch (RequestException $exception) {
-            if (! $this->isPastPickupCutoff($exception)) {
-                $this->failBooking($exception);
-            }
-        }
+        $plannedAt = BuildDhlShipmentPayloadAction::firstPickup($this->order->company);
 
-        try {
-            return $this->sendShipment($consignee, $meta, nextBusinessDay: true);
-        } catch (RequestException $exception) {
-            $this->failBooking($exception);
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $this->sendShipment($consignee, $meta, $plannedAt);
+            } catch (RequestException $exception) {
+                $nextPickup = $this->nextPickup($exception, $plannedAt);
+
+                if ($nextPickup === null || $attempt === self::MAX_BOOKING_ATTEMPTS) {
+                    $this->failBooking($exception);
+                }
+
+                $plannedAt = $nextPickup;
+            }
         }
     }
 
-    private function sendShipment(Consignee $consignee, array $meta, bool $nextBusinessDay = false): array
+    private function sendShipment(Consignee $consignee, array $meta, Carbon $plannedAt): array
     {
         $payload = new BuildDhlShipmentPayloadAction(
             $this->order,
             $consignee,
             $meta,
-            $nextBusinessDay
+            $plannedAt
         )->execute();
 
         return new Client($this->order->company)->createShipment($payload, (string) $this->order->uuid);
     }
 
-    private function isPastPickupCutoff(RequestException $exception): bool
+    private function nextPickup(RequestException $exception, Carbon $plannedAt): ?Carbon
     {
-        return $exception->response->clientError()
-            && collect((array) $exception->response->json('additionalDetails', []))
-                ->contains(fn (mixed $detail): bool => is_string($detail) && str_starts_with($detail, self::PAST_PICKUP_CUTOFF));
+        if (! $exception->response->clientError()) {
+            return null;
+        }
+
+        $rejection = collect([
+            $exception->response->json('detail'),
+            ...(array) $exception->response->json('additionalDetails', []),
+        ])->first(
+            fn (mixed $detail): bool => is_string($detail)
+                && Str::startsWith($detail, self::PICKUP_DATE_REJECTIONS)
+        );
+
+        if ($rejection === null) {
+            return null;
+        }
+
+        if (preg_match(self::NEXT_PICKUP_PATTERN, $rejection, $matches) !== 1) {
+            return BuildDhlShipmentPayloadAction::nextWeekdayPickup($plannedAt);
+        }
+
+        $offered = Carbon::parse($matches[1], $plannedAt->getTimezone())->setTime(9, 0);
+        $offered = $offered->isWeekend() ? BuildDhlShipmentPayloadAction::nextWeekdayPickup($offered) : $offered;
+
+        return $offered->gt($plannedAt) ? $offered : null;
     }
 
     private function failBooking(RequestException $exception): never
