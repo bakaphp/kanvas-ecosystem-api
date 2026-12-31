@@ -108,6 +108,7 @@ type Order {
         @builder(
             method: "App\\GraphQL\\Souk\\Builders\\Order\\OrderBuilder@filterByItems"
         )
+    billing_address: Address @belongsTo(relation: "billingAddress")
     shipping_address: Address @belongsTo(relation: "shippingAddress")
     affiliate_conversion: [AffiliateConversion!]
         @hasMany(relation: "affiliateConversion")
