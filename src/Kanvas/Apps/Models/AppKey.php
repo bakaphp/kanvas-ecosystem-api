@@ -21,7 +21,7 @@ use Override;
  * @property int $apps_id
  * @property int $users_id
  * @property string $scope
- * @property string $last_used_date
+ * @property string|null $last_used_date
  * @property ?string $expires_at = null
  * @property bool $alert_on_new_source
  * @property string $created_at

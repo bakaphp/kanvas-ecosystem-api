@@ -30,8 +30,14 @@ type AppKey {
         )
     name: String!
     user: User! @belongsTo
+    last_used_at: String @rename(attribute: "last_used_date")
     created_at: String!
     updated_at: String!
+}
+
+type RotatedAppKey {
+    "The full key. It is answered this one time only."
+    secret: String!
 }
 
 type AppAccessToken {
@@ -155,6 +161,11 @@ extend type Mutation @guard {
     createAppAccessToken(app: ID!): AppAccessToken!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppAccessTokenMutation@create"
+        )
+    "Replaces the signed-in user's own key in this app. The previous key stops working right away."
+    rotateAppKey(app: ID!, password: String!): RotatedAppKey!
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppKeyMutation@rotate"
         )
 }
 
