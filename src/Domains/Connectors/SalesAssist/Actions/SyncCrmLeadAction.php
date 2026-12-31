@@ -379,19 +379,22 @@ class SyncCrmLeadAction
     private function fireWorkflows(Lead $lead): void
     {
         try {
+            $pull = $this->driver->pullThatAnnounces($lead, $this->data->user);
+
+            // Before the contacts: a workflow of theirs that fails must not leave the lead unannounced.
+            if ($pull !== null) {
+                $lead->set(LeadConfigurationEnum::HOLD_FIRST_MESSAGE->value, true);
+                $lead->set(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value, true);
+                dispatch($pull);
+            }
+
             $params = ['company' => $this->data->company, 'app' => $this->data->app];
 
             foreach ($lead->people->contacts as $contact) {
                 $contact->fireWorkflow(WorkflowEnum::CONTACT_SAVED->value, true, $params);
             }
 
-            $pull = $this->driver->pullThatAnnounces($lead, $this->data->user);
-
             if ($pull !== null) {
-                $lead->set(LeadConfigurationEnum::HOLD_FIRST_MESSAGE->value, true);
-                $lead->set(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value, true);
-                dispatch($pull);
-
                 return;
             }
 

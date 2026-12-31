@@ -23,6 +23,7 @@ use Kanvas\Connectors\VinSolution\Client;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Jobs\PullLeadCreatedFromPageJob;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -35,6 +36,7 @@ use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\WorkflowEnum;
+use Kanvas\Workflow\Models\StoredWorkflow;
 use Kanvas\Workflow\Rules\Models\Rule;
 use Mockery;
 use Override;
@@ -235,6 +237,27 @@ final class VinSolutionPullAfterCreateTest extends TestCase
 
         $this->assertTrue($held->refresh()->isPublic());
         $this->assertFalse($held->isLocked());
+    }
+
+    public function testAContactWorkflowThatFailsDoesNotLeaveTheLeadUnannounced(): void
+    {
+        $this->watchWorkflowEvent(WorkflowEnum::CONTACT_SAVED->value, Contact::class);
+        $failed = false;
+        StoredWorkflow::creating(function () use (&$failed): void {
+            if (! $failed) {
+                $failed = true;
+
+                throw new RuntimeException('the workflow engine is down');
+            }
+        });
+
+        $this->createFromPage();
+        $this->assertTrue($failed);
+
+        $this->pull();
+
+        $this->assertCount(1, $this->firedWith($this->created));
+        Queue::assertPushed(PullLeadCreatedFromPageJob::class, 1);
     }
 
     public function testTheFallbackDoesNothingOnceTheExtensionPulled(): void
