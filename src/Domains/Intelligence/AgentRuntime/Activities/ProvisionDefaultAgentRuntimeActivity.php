@@ -148,7 +148,7 @@ class ProvisionDefaultAgentRuntimeActivity extends KanvasActivity implements Wor
         } catch (Throwable $e) {
             return $this->failWorkflow([
                 'error' => $e->getMessage(),
-                'trace' => $e->getTrace(),
+                'trace' => $e->getTraceAsString(),
             ]);
         }
     }

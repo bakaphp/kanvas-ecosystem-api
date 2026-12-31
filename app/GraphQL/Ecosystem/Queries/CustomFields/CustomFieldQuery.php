@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Queries\CustomFields;
 
+use App\GraphQL\Ecosystem\Concerns\HidesCredentialFields;
 use Baka\Enums\StateEnums;
 use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Database\Eloquent\Model;
@@ -23,6 +24,8 @@ use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class CustomFieldQuery
 {
+    use HidesCredentialFields;
+
     /**
      * Get all file from a entity tied to the graph
      */
@@ -84,6 +87,20 @@ class CustomFieldQuery
     }
 
     /**
+     * The settings of a user or a company are listed as its custom fields.
+     */
+    public function value(array|Model $root): mixed
+    {
+        $value = $root['value'] ?? null;
+
+        return match (true) {
+            $root instanceof UserConfig => Users::isHiddenSetting($root->name, $value, true) ? null : $value,
+            $root instanceof CompaniesSettings => Companies::isHiddenSetting($root->name, $value, true) ? null : $value,
+            default => $this->visibleField((string) ($root['model_name'] ?? ''), (string) $root['name'], $value),
+        };
+    }
+
+    /**
     * Get custom field
     */
     public function get(mixed $rootValue, array $request): mixed
@@ -96,13 +113,7 @@ class CustomFieldQuery
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        if (method_exists($entity, 'get')) {
-            return $entity->get(
-                $customFieldInput->name
-            );
-        }
-
-        return null;
+        return $this->readableField($entity, $customFieldInput->name);
     }
 
     /**
@@ -117,10 +128,6 @@ class CustomFieldQuery
         );
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        if (method_exists($entity, 'getAll')) {
-            return $entity->getAll();
-        }
-
-        return [];
+        return $this->readableFields($entity);
     }
 }

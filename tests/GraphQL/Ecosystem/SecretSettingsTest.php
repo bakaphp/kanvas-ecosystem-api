@@ -103,6 +103,7 @@ class SecretSettingsTest extends TestCase
 
     public function testWithoutSecretFlagTheValueIsStoredAndReturnedInPlain(): void
     {
+        $this->key = 'TEST_PLAIN_' . Str::random(12);
         $this->setSetting('setAppSetting', ['secret' => false]);
 
         $this->assertFalse(app(Apps::class)->isSecret($this->key));

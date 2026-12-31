@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\CustomFields;
 
+use App\GraphQL\Ecosystem\Concerns\HidesCredentialFields;
 use App\GraphQL\Ecosystem\Concerns\ProtectsSettings;
 use Kanvas\CustomFields\DataTransferObject\CustomFieldInput;
 use Kanvas\CustomFields\Models\AppsCustomFields;
@@ -11,6 +12,7 @@ use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 
 class CustomFieldMutation
 {
+    use HidesCredentialFields;
     use ProtectsSettings;
 
     /**
@@ -45,13 +47,7 @@ class CustomFieldMutation
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        if (method_exists($entity, 'get')) {
-            return $entity->get(
-                $customFieldInput->name
-            );
-        }
-
-        return null;
+        return $this->readableField($entity, $customFieldInput->name);
     }
 
     /**
@@ -63,11 +59,7 @@ class CustomFieldMutation
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        if (method_exists($entity, 'getAll')) {
-            return $entity->getAll();
-        }
-
-        return [];
+        return $this->readableFields($entity);
     }
 
     /**
