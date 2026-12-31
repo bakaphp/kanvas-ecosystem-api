@@ -220,6 +220,18 @@ when the company has no default connection for email — a connected provider al
   the map, else the one built from the company's own address, phone and website, and only for a
   company with neither, the one the person saved for themselves (`UserEmailSignature`). The
   SalesAssist clients preview the built signature, so the cascade must not drift from theirs.
+- **`[SIGNATURE]` in the text puts the signature where it is written** (`EmailComposer::SIGNATURE_PLACEHOLDER`,
+  case-sensitive). The first one takes the signature and any other is removed; with no signature to show
+  every one is removed. Without a token the signature closes the email as above, so no token means the same
+  email as before. It works in the template path, the no-template HTML, the campaign HTML and plain text, and
+  never in the subject. The signature is in the body already, so the template gets no `user_signature`
+  (a template's own `{{ user_signature|raw }}` would sign twice). Every non-email channel removes the token
+  in `DispatchDeliveryAction`, so an SMS or WhatsApp text never shows it; a message that held nothing but the
+  token is skipped (`nothing_to_send`), never sent empty. The ledger files the message with the token as
+  written, and the clients hide it when they draw it. `LeadEmailPlaceholders` does not know the token: the
+  campaign's HTML source goes through `remove()` before composing, which would drop it from the HTML only.
+  Campaign variables do not list it: it is not a `{{ }}` name, and `LeadCampaignSendTest` checks every
+  listed name against the render data.
 - The two template names every email falls back to (`EmailComposer::DEFAULT_TEMPLATE`,
   `REPLY_TEMPLATE`) also exist as global rows (apps_id 0, `EmailComposer::GLOBAL_TEMPLATES`,
   `views/emails/communication/message.twig`), so an app or company with none of its own sends instead of
