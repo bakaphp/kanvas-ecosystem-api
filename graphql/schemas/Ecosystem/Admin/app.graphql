@@ -25,10 +25,19 @@ type App {
 type AppKey {
     client_id: ID!
     client_secret_id: ID!
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Queries\\Apps\\AppKeyQuery@secret"
+        )
     name: String!
     user: User! @belongsTo
     created_at: String!
     updated_at: String!
+}
+
+type AppAccessToken {
+    token: String!
+    "Seconds until the token stops working."
+    expires_in: Int!
 }
 
 type AppTemplate {
@@ -138,6 +147,14 @@ extend type Query @guard {
         @paginate(
             model: "Kanvas\\Apps\\Models\\Apps"
             scopes: ["userAssociated", "notDeleted"]
+        )
+}
+
+extend type Mutation @guard {
+    "For a user who already has a key in this app: a short-lived token to send in the X-Kanvas-Key header."
+    createAppAccessToken(app: ID!): AppAccessToken!
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Apps\\AppAccessTokenMutation@create"
         )
 }
 

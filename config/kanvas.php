@@ -25,6 +25,7 @@ return [
         // an app key plus another user's token is allowed through. Temporary: public apps forward
         // the end-user token on their admin client. Flip per app as they stop, then flip the default.
         'enforce_user_match' => env('APP_KEY_ENFORCE_USER_MATCH', false),
+        'access_token_seconds' => (int) env('APP_KEY_ACCESS_TOKEN_SECONDS', 3600),
     ],
     'jwt' => [
         'secretKey' => env('APP_JWT_TOKEN'),
