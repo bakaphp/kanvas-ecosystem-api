@@ -15,6 +15,7 @@ use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Apps\Repositories\AppsRepository;
 use Kanvas\Apps\Support\MountedAppProvider;
+use Kanvas\Auth\AppAccessToken;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Companies\Repositories\CompaniesRepository;
 use Kanvas\Enums\AppEnums;
@@ -104,8 +105,16 @@ class KanvasAppKeyMiddleware
         $appKeyHeader = AppEnums::KANVAS_APP_KEY_HEADER->getValue();
 
         if (! empty($appKey = $request->header($appKeyHeader))) {
+            $isAccessToken = AppAccessToken::isAccessToken($appKey);
+            $accessToken = $isAccessToken ? AppAccessToken::resolve($appKey) : null;
+
+            if ($isAccessToken && $accessToken === null) {
+                return response()->json(['message' => 'Access token expired'], Response::HTTP_UNAUTHORIZED);
+            }
+
             try {
-                $kanvasAppKey = AppKey::notDeleted()->where('client_secret_id', $appKey)->firstOrFail();
+                $kanvasAppKey = $accessToken?->appKey
+                    ?? AppKey::notDeleted()->where('client_secret_id', $appKey)->firstOrFail();
                 $kanvasApp = $kanvasAppKey->app()->firstOrFail();
 
                 if ($kanvasAppKey->hasExpired()) {
@@ -113,8 +122,15 @@ class KanvasAppKeyMiddleware
                 }
 
                 $this->scopeAppKeyAndApp($kanvasAppKey, $kanvasApp);
+
+                // An access token is the console at work: the date says when the key itself was last sent.
+                if ($accessToken !== null) {
+                    app()->scoped(AppAccessToken::class, fn () => $accessToken);
+                } else {
+                    $this->updateLastUsedDate($kanvasAppKey);
+                }
+
                 $this->setUserIfNoBearerToken($request, $kanvasAppKey);
-                $this->updateLastUsedDate($kanvasAppKey);
                 new RecordAppKeySourceAction(
                     $kanvasAppKey,
                     IPInfo::getClientIp($request),

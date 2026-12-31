@@ -23,6 +23,9 @@ final class OnboardingMutation
      */
     public function start(mixed $root, array $request): array
     {
+        // The answer carries the workspace's key, which an access token may not read.
+        $this->refuseAccessToken();
+
         $ctx = $this->actingContext();
         $input = (array) $request['input'];
 

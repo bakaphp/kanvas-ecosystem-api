@@ -83,6 +83,15 @@ final class StartOnboardingTest extends TestCase
         $this->assertSame(app(Apps::class)->getId(), (int) $row->dataGet('platform_apps_id'));
     }
 
+    public function testTheKeyIsNotAnswered(): void
+    {
+        $workspace = $this->graphQL(self::MUTATION, ['input' => ['app_name' => 'Acme Key ' . uniqid()]])
+            ->json('data.startOnboarding');
+        $secret = Apps::getById((int) $workspace['app']['id'])->keys()->firstOrFail()->client_secret_id;
+
+        $this->assertSame('****' . substr($secret, -4), $workspace['app_key']);
+    }
+
     public function testSecondCallReturnsTheSameWorkspace(): void
     {
         $name = 'Acme Twice ' . uniqid();
