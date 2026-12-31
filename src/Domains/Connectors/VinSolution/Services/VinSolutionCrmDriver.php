@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Services;
 
 use Baka\Contracts\CompanyInterface;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Contracts\CrmLeadDriver;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
@@ -14,6 +15,8 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
 use Kanvas\Connectors\VinSolution\DataTransferObject\Lead;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Jobs\PullLeadCreatedFromPageJob;
+use Kanvas\Guild\Leads\Models\Lead as LeadModel;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -111,9 +114,9 @@ class VinSolutionCrmDriver implements CrmLeadDriver
         return $user->getId();
     }
 
-    public function announcesOnPull(): bool
+    public function pullThatAnnounces(LeadModel $lead, Users $user): ShouldQueue
     {
-        return true;
+        return new PullLeadCreatedFromPageJob($lead, $user);
     }
 
     public function customerCustomFields(CrmCustomer $customer): array

@@ -19,6 +19,9 @@ enum AgentReachOutConfigEnum: string
     public const string STATUS_SKIPPED = 'skipped';
     public const string STATUS_MUTED = 'muted';
 
+    /** On a message held by LeadConfigurationService::holdsFirstMessage(), so the delay command finds it. */
+    public const string HELD_FIRST_MESSAGE_TAG = 'first-message-held';
+
     /** Signs as the persona unconditionally; a company without it falls back to first-time-agent-engagement. */
     public const string EMAIL_TEMPLATE = 'first-time-agent-reach-out';
 

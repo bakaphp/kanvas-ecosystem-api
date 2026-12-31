@@ -163,6 +163,11 @@ when anything but a `first-message` was the first answer, when the CRM says cont
 an upcoming appointment. A rep's text through an agent is saved with that agent's id and never writes
 `guild_lead_contacted`, so that field alone does not show it.
 
+`guild_hold_first_message` on the lead gives it that same wait in any AI mode and at any hour
+(`LeadConfigurationService::holdsFirstMessage()`); the CRM page sync sets it on a lead a rep opened. An email
+a person approves first keeps waiting for the approval, not for the timer. Nothing in this repo schedules
+`SendDelayMessageCommand`, and without it a held message never goes out.
+
 ## Contacted is two fields
 
 `guild_lead_contacted` (`waiting` / `contacted`) mixed two facts and is deprecated: still written by

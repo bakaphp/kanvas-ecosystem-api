@@ -155,7 +155,8 @@ class PullLeadAction
         array $currentLead,
         bool $triggerFirstMessage
     ): void {
-        $pulledAt = Carbon::now();
+        // A lead created from the page was new when the rep opened it, however late this pull runs.
+        $pulledAt = $lead->get(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value) ? $lead->created_at : Carbon::now();
 
         $this->addCoBuyerParticipant(
             $vinCompany,
