@@ -13,7 +13,6 @@ use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Support\EligibilityResolver;
-use Kanvas\Communication\Support\PlaceholderGaps;
 use Kanvas\Communication\Support\TransportManager;
 use Throwable;
 
@@ -119,7 +118,7 @@ final class DispatchDeliveryAction
             return $content;
         }
 
-        return $content->withText(PlaceholderGaps::close($content->text, [EmailComposer::SIGNATURE_PLACEHOLDER]));
+        return $content->withText(EmailComposer::withoutSignatureToken($content->text));
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\RespondIO\Actions;
 
 use Baka\Support\Str;
 use Illuminate\Support\Collection;
+use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Connectors\RespondIO\Client;
 use Kanvas\Connectors\RespondIO\Enums\CustomFieldEnum;
 use Kanvas\Connectors\RespondIO\Exceptions\ContactNotReadyException;
@@ -192,7 +193,7 @@ class PushLeadAction
             }
 
             foreach ($this->notesAfter($progress) as $note) {
-                $pushed += $this->pushComment($note->contentText());
+                $pushed += $this->pushComment(EmailComposer::withoutSignatureToken($note->contentText()));
                 $progress = $note->getId();
             }
         } finally {

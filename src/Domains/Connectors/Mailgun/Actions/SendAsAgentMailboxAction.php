@@ -49,7 +49,10 @@ class SendAsAgentMailboxAction
             throw new ValidationException('Agent ' . (int) $this->agent->getId() . ' has no mailbox to send from.');
         }
 
-        if (trim($this->markdownBody) === '') {
+        // No signature is placed on this path, so the token is taken out rather than sent as written.
+        $body = EmailComposer::withoutSignatureToken($this->markdownBody);
+
+        if (trim($body) === '') {
             throw new ValidationException('Cannot send an empty email');
         }
 
@@ -62,9 +65,9 @@ class SendAsAgentMailboxAction
                 domain: $mailboxService->domainFor($this->agent),
                 from: $this->agent->name . ' <' . $address . '>',
                 to: $this->to,
-                subject: $this->subject,
-                text: EmailComposer::writtenText($this->markdownBody),
-                html: EmailComposer::writtenHtml($this->markdownBody),
+                subject: EmailComposer::withoutSignatureToken($this->subject),
+                text: EmailComposer::writtenText($body),
+                html: EmailComposer::writtenHtml($body),
                 // An answer that lands anywhere but the agent's own inbox never reaches the agent,
                 // which is the entire point of giving it an address.
                 headers: ['Reply-To' => $address],

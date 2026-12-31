@@ -308,6 +308,24 @@ final class PushLeadActionTest extends TestCase
         $this->assertSame(1, $result['follow_up']['notes']);
     }
 
+    public function testTheSignatureTokenIsNotPostedAsAComment(): void
+    {
+        $lead = $this->leadWithContacts();
+        $this->addNote($lead, 'email', "Thanks for writing.\n\n[SIGNATURE]\n\nSee you soon.");
+        $this->addNote($lead, 'comment', '[SIGNATURE]');
+
+        $this->fakeRespondIO();
+
+        new PushLeadAction($lead)->execute();
+
+        $comments = $this->postedComments();
+        $this->assertContains(PushLeadAction::COMMENT_PREFIX . "Thanks for writing.\n\nSee you soon.", $comments);
+
+        foreach ($comments as $comment) {
+            $this->assertStringNotContainsString('[SIGNATURE]', $comment);
+        }
+    }
+
     public function testTheLeadDescriptionAndNotesBecomeCommentsOnce(): void
     {
         $lead = $this->leadWithContacts();
