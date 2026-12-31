@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Apps\Models;
 
+use Baka\Casts\Json;
 use Baka\Support\Str;
 use Baka\Traits\UuidTrait;
 use GeneaLabs\LaravelModelCaching\Traits\Cachable;
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Kanvas\Models\BaseModel;
 use Kanvas\Users\Models\Users;
 use Override;
+use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
  * AppPlan Model.
@@ -24,6 +26,7 @@ use Override;
  * @property string|null $last_used_date
  * @property ?string $expires_at = null
  * @property bool $alert_on_new_source
+ * @property ?array<int, string> $allowed_ips IPs or CIDR ranges, none for anywhere
  * @property string $created_at
  * @property ?string $updated_at = null
  * @property int $is_deleted
@@ -52,6 +55,7 @@ class AppKey extends BaseModel
     {
         return [
             'alert_on_new_source' => 'boolean',
+            'allowed_ips' => Json::class,
         ];
     }
 
@@ -95,5 +99,10 @@ class AppKey extends BaseModel
     public function hasExpired(): bool
     {
         return ! empty($this->expires_at) && $this->expires_at < date('Y-m-d H:i:s');
+    }
+
+    public function allowsIp(string $ip): bool
+    {
+        return empty($this->allowed_ips) || IpUtils::checkIp($ip, $this->allowed_ips);
     }
 }

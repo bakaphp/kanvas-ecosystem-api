@@ -121,6 +121,15 @@ class KanvasAppKeyMiddleware
                     return response()->json(['message' => 'App Key has expired'], 500);
                 }
 
+                $ip = IPInfo::getClientIp($request);
+
+                // An access token travels with the person's browser, so only the key itself is held to its list.
+                if ($accessToken === null && ! $kanvasAppKey->allowsIp($ip)) {
+                    $this->recordSource($request, $kanvasAppKey, $ip);
+
+                    return response()->json(['message' => 'App Key not allowed from this address'], Response::HTTP_FORBIDDEN);
+                }
+
                 $this->scopeAppKeyAndApp($kanvasAppKey, $kanvasApp);
 
                 // An access token is the console at work: the date says when the key itself was last sent.
@@ -131,17 +140,18 @@ class KanvasAppKeyMiddleware
                 }
 
                 $this->setUserIfNoBearerToken($request, $kanvasAppKey);
-                new RecordAppKeySourceAction(
-                    $kanvasAppKey,
-                    IPInfo::getClientIp($request),
-                    $request->userAgent(),
-                )->execute();
+                $this->recordSource($request, $kanvasAppKey, $ip);
             } catch (Throwable $e) {
                 return response()->json(['message' => 'No App Key configured with this key: ' . $appKey], 500);
             }
         }
 
         return null;
+    }
+
+    private function recordSource(Request $request, AppKey $kanvasAppKey, string $ip): void
+    {
+        new RecordAppKeySourceAction($kanvasAppKey, $ip, $request->userAgent())->execute();
     }
 
     private function scopeAppKeyAndApp(AppKey $kanvasAppKey, Apps $kanvasApp): void
