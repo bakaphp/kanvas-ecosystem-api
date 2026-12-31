@@ -86,6 +86,14 @@ final class AppAccessTokenTest extends TestCase
         $this->assertRefused($this->createAccessToken(['Authorization' => 'Bearer ' . $token]));
     }
 
+    public function testAMemberWithALockedKeyIsRefused(): void
+    {
+        $this->appKey->expires_at = now()->subDay()->toDateTimeString();
+        $this->appKey->saveOrFail();
+
+        $this->assertRefused($this->createAccessToken());
+    }
+
     public function testAnUnknownAppIsRefused(): void
     {
         $this->assertRefused($this->createAccessToken(app: fake()->uuid()));

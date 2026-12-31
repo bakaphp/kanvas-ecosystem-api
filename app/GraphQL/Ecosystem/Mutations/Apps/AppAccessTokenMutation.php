@@ -37,9 +37,9 @@ class AppAccessTokenMutation
     {
         /** @var Apps|null $app */
         $app = Apps::query()->userAssociated()->where('apps.key', $appUuid)->first();
-        $appKey = $app?->getUserKeys()->first();
+        $appKey = $app?->getUserKeys()->first(fn (AppKey $key): bool => ! $key->hasExpired());
 
-        if ($appKey === null || $appKey->hasExpired()) {
+        if ($appKey === null) {
             throw new AuthorizationException('You do not have access to this app.');
         }
 
