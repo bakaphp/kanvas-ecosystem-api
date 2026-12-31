@@ -173,9 +173,10 @@ class GenerateTimeSlotsJobTest extends TestCase
         }
     }
 
-    #[DataProvider('rulesWithoutAStart')]
-    public function testARuleWithoutItsOwnStartUsesTheScheduleStart(string $rrule, array $days): void
+    #[DataProvider('repeatRules')]
+    public function testEachKindOfRepeatRuleKeepsTheScheduleTime(string $rrule, array $days): void
     {
+        Carbon::setTestNow('2030-01-01 12:00:00');
         $startDate = Carbon::now()->addDay()->setTime(9, 0, 0);
         $endDate = $startDate->copy()->addDays(3);
         $scheduleRule = ScheduleRules::create([
@@ -185,11 +186,7 @@ class GenerateTimeSlotsJobTest extends TestCase
             'resources_type' => Variants::class,
             'start_at' => $startDate,
             'end_at' => $endDate,
-            'rrule' => str_replace(
-                ['{second}', '{third}'],
-                [$startDate->copy()->addDay()->format('Ymd\THis\Z'), $startDate->copy()->addDays(2)->format('Ymd')],
-                $rrule
-            ),
+            'rrule' => $rrule,
             'slot_duration_min' => 60,
             'lead_time_min' => 0,
             'cutoff_time_min' => 0,
@@ -206,12 +203,15 @@ class GenerateTimeSlotsJobTest extends TestCase
         $this->assertSame($this->dailyStarts($startDate, $days), $this->slotStarts($scheduleRule));
     }
 
-    public static function rulesWithoutAStart(): array
+    public static function repeatRules(): array
     {
         return [
             'every other day' => ['RRULE:FREQ=DAILY;INTERVAL=2', [0, 2]],
-            'until a plain date' => ['RRULE:FREQ=DAILY;UNTIL={third}', [0, 1]],
-            'with an excluded day' => ["RRULE:FREQ=DAILY\nEXDATE:{second}", [0, 2, 3]],
+            'until a plain date' => ['RRULE:FREQ=DAILY;UNTIL=20300104', [0, 1]],
+            'with an excluded day' => ["RRULE:FREQ=DAILY\nEXDATE:20300103T090000Z", [0, 2, 3]],
+            'until a plain date, with an excluded day' => ["RRULE:FREQ=DAILY;UNTIL=20300105\nEXDATE:20300103T090000Z", [0, 2]],
+            'only listed dates' => ['RDATE:20300102T090000Z,20300104T090000Z', [0, 2]],
+            'listed dates next to a start' => ["DTSTART:20300102T090000Z\nRDATE:20300102T090000Z,20300104T090000Z", [0, 2]],
         ];
     }
 

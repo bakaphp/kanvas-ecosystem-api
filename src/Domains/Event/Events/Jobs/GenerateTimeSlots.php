@@ -83,9 +83,6 @@ class GenerateTimeSlots implements ShouldQueue
         $tz = ResourceTimezoneService::resolve($resource);
 
         $rrule = $this->recurrence($rule, $tz);
-        if ($rule->end_at) {
-            $rrule->getOccurrencesBefore($rule->end_at->setTimezone($tz));
-        }
         // Expand from the start of the day, not from `now`: a day occurrence carries DTSTART's
         // time-of-day, so a rule that opens at 09:00 would drop today entirely once it's past 09:00
         // — even though the rest of the day is still bookable. Slots already in the past are
@@ -111,22 +108,39 @@ class GenerateTimeSlots implements ShouldQueue
 
     /**
      * Without a DTSTART the library starts the series at the current time, so every run would write
-     * its own set of slots. Setting it on the parsed parts, not in the string, keeps UNTIL formats the
-     * parser refuses next to a DTSTART working.
+     * its own set of slots. The start goes on the parsed rules, not in the string: next to a DTSTART
+     * the parser refuses UNTIL formats it accepts alone.
      */
-    protected function recurrence(ScheduleRules $rule, string $tz): RRule|RSet
+    protected function recurrence(ScheduleRules $rule, string $tz): RSet
     {
-        $recurrence = RRule::createFromRfcString($rule->rrule);
+        // Always a set: read as a single rule, a string with only RDATE lines is refused.
+        $parsed = RRule::createFromRfcString($rule->rrule, true);
 
         if (stripos($rule->rrule, 'DTSTART') !== false) {
-            return $recurrence;
+            return $parsed;
         }
 
         $start = $rule->start_at->setTimezone($tz);
+        $anchor = fn (RRule $rrule): RRule => new RRule([...$rrule->getRule(), 'DTSTART' => $start]);
+        $recurrence = new RSet();
 
-        return $recurrence instanceof RSet
-            ? new RSet($rule->rrule, $start)
-            : new RRule([...$recurrence->getRule(), 'DTSTART' => $start]);
+        foreach ($parsed->getRRules() as $rrule) {
+            $recurrence->addRRule($anchor($rrule));
+        }
+
+        foreach ($parsed->getExRules() as $rrule) {
+            $recurrence->addExRule($anchor($rrule));
+        }
+
+        foreach ($parsed->getDates() as $date) {
+            $recurrence->addDate($date);
+        }
+
+        foreach ($parsed->getExDates() as $date) {
+            $recurrence->addExDate($date);
+        }
+
+        return $recurrence;
     }
 
     protected function generateSlotsForDayWithRRule(
