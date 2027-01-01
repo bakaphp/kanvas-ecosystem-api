@@ -319,6 +319,7 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
                                         $this->resolveOutreachAgent($params, $app)?->smsPhoneNumber() ?? ($params['from'] ?? null)
                                     );
                                     $createMessage->set('title', $firstLeadMessage['title'] ?? null);
+                                    $createMessage->set('agent_id', $params['agent_id'] ?? null);
 
                                     $stopTheClock = false;
                                     $this->addMessageToChannel($createMessage, $channel ?? null, $lead);
@@ -375,8 +376,7 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
                     );
 
                     if ($delayMinutes > 0) {
-                        LeadVoiceFollowUpJob::dispatch($lead, $app)
-                            ->delay(now()->addMinutes($delayMinutes));
+                        $this->scheduleVoiceFollowUp($lead, $createMessage, $delayMinutes);
                     }
                 }
 
@@ -418,6 +418,21 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /**
+     * The call follows a message nobody answered, so for a held one the delay command starts the count
+     * when it sends it, and a dropped one gets no call.
+     */
+    private function scheduleVoiceFollowUp(Lead $lead, Message $message, int $delayMinutes): void
+    {
+        if (new LeadConfigurationService()->holdsFirstMessage($lead)) {
+            $message->set(AgentReachOutConfigEnum::VOICE_FOLLOW_UP_MINUTES, $delayMinutes);
+
+            return;
+        }
+
+        LeadVoiceFollowUpJob::dispatch($lead)->delay(now()->addMinutes($delayMinutes));
     }
 
     private function shouldSendFirstMessageNow(Lead $lead): bool

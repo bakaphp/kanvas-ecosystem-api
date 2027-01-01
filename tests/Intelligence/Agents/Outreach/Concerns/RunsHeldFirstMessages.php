@@ -42,20 +42,25 @@ trait RunsHeldFirstMessages
             ]);
     }
 
-    private function runDueMessage(Lead $lead, Message $held): void
-    {
-        $this->runCommandStep(
-            'processMessage',
+    private function runDueMessage(
+        Lead $lead,
+        Message $held,
+        SendDelayMessageCommand $command = new SendDelayMessageCommand()
+    ): void {
+        $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
+        new ReflectionMethod(SendDelayMessageCommand::class, 'processMessage')->invoke(
+            $command,
             $lead->company,
             $held->refresh(),
             60
         );
     }
 
-    private function runCommandStep(string $step, mixed ...$arguments): void
+    private function runCommandStep(string $step, mixed ...$arguments): mixed
     {
         $command = new SendDelayMessageCommand();
         $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
-        new ReflectionMethod($command, $step)->invoke($command, ...$arguments);
+
+        return new ReflectionMethod($command, $step)->invoke($command, ...$arguments);
     }
 }

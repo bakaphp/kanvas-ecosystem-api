@@ -124,11 +124,12 @@ class LeadConfigurationService
 
     /**
      * A lead a person just opened in their CRM: they get the wait to write first, whatever the AI mode
-     * and the hour.
+     * and the hour. It ends once that message is sent.
      */
     public function holdsFirstMessage(Lead $lead): bool
     {
-        return (bool) $lead->get(LeadConfigurationEnum::HOLD_FIRST_MESSAGE->value);
+        return $lead->get(LeadConfigurationEnum::HOLD_FIRST_MESSAGE->value)
+            && ! $lead->get(LeadConfigurationEnum::SENT_FIRST_MESSAGE_AT->value);
     }
 
     public function getFirstMessageDefaultKey(Lead $lead): string

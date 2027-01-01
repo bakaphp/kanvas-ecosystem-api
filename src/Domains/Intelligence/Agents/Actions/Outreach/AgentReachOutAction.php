@@ -263,7 +263,9 @@ class AgentReachOutAction
             $messages
         ));
 
-        if (array_filter($reached, $defersOn) !== []) {
+        $scheduled = array_filter($outbounds, $defersOn, ARRAY_FILTER_USE_KEY);
+
+        if ($scheduled !== []) {
             $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SCHEDULED);
             $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, []);
 
@@ -271,8 +273,8 @@ class AgentReachOutAction
                 'message' => 'Reach-out scheduled for support mode',
                 'status' => AgentReachOutConfigEnum::STATUS_SCHEDULED,
                 'agent_id' => $agentId,
-                'channels_scheduled' => $reached,
-                'message_ids_scheduled' => $idsOf($outbounds),
+                'channels_scheduled' => array_keys($scheduled),
+                'message_ids_scheduled' => $idsOf($scheduled),
                 'message_ids_sent' => [],
                 'delay_minutes' => (int) ($this->lead->company->get(
                     CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value

@@ -30,8 +30,10 @@ class PullLeadCreatedFromPageJob implements ShouldQueue
     /** Long enough for the extension's own pull to finish. */
     private const int DELAY_MINUTES = 2;
 
+    private const int RETRY_SECONDS = 300;
+
     public int $tries = 3;
-    public array $backoff = [60, 300];
+    public int $backoff = self::RETRY_SECONDS;
     public bool $deleteWhenMissingModels = true;
 
     public function __construct(
@@ -50,5 +52,10 @@ class PullLeadCreatedFromPageJob implements ShouldQueue
         }
 
         new PullLeadAction($this->lead->app, $this->lead->company, $this->user)->execute(lead: $this->lead);
+
+        // The pull reports a failed announcement instead of throwing it.
+        if ($this->lead->get(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value)) {
+            $this->release(self::RETRY_SECONDS);
+        }
     }
 }

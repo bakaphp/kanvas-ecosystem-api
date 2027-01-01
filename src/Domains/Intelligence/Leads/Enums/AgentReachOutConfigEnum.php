@@ -22,6 +22,9 @@ enum AgentReachOutConfigEnum: string
     /** On a message held by LeadConfigurationService::holdsFirstMessage(), so the delay command finds it. */
     public const string HELD_FIRST_MESSAGE_TAG = 'first-message-held';
 
+    /** On a held message: how long after it is sent the voice agent calls. */
+    public const string VOICE_FOLLOW_UP_MINUTES = 'voice_follow_up_minutes';
+
     /** Signs as the persona unconditionally; a company without it falls back to first-time-agent-engagement. */
     public const string EMAIL_TEMPLATE = 'first-time-agent-reach-out';
 

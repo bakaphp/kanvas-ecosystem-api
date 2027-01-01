@@ -8,9 +8,11 @@ use App\Console\Commands\Intelligence\Messaging\SendDelayMessageCommand;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VoiceBridge\Jobs\LeadVoiceFollowUpJob;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
@@ -18,6 +20,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Intelligence\Agents\Actions\Outreach\ReachOutToNewLeadAction;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
@@ -149,6 +152,8 @@ final class HeldForThePersonWhoOpenedTheLeadTest extends TestCase
         }
 
         $this->assertSame($status, $result['status'], 'only the text waits for the timer');
+        $this->assertSame($hasPhone ? ['sms'] : [], $result['channels_scheduled'] ?? []);
+        $this->assertCount($hasPhone ? 1 : 0, $result['message_ids_scheduled']);
         $draft = Message::fromApp($lead->app)
             ->fromCompany($lead->company)
             ->whereRelation('messageType', 'verb', 'mailgun-email')
@@ -210,15 +215,118 @@ final class HeldForThePersonWhoOpenedTheLeadTest extends TestCase
         $this->assertNotContains((int) $other->getId(), $command->processed, 'unsent before, unsent now');
     }
 
-    private function olderFirstMessage(Lead $lead): Message
+    public function testAResendAfterItWasSentDoesNotWaitAgain(): void
+    {
+        $lead = $this->lead(held: true);
+        $agent = $this->emailAgent($lead);
+        $result = new ReachOutToNewLeadAction($lead, $agent)->execute();
+        $this->runDueMessage($lead, $this->message($result['message_ids_scheduled'][0]));
+
+        $resent = new AgentReachOutAction($lead->fresh(), ['allow_resend' => true], agent: $agent)->execute();
+
+        $this->assertSame(AgentReachOutConfigEnum::STATUS_SENT, $resent['status']);
+    }
+
+    public function testItLeavesAsTheAgentThatWroteIt(): void
+    {
+        $lead = $this->lead(held: true);
+        $agent = $this->emailAgent($lead);
+        $result = new ReachOutToNewLeadAction($lead, $agent)->execute();
+        $older = $this->olderFirstMessage($lead);
+        $older->set('agent_id', $agent->getId());
+        $other = $this->lead(held: false);
+
+        $this->assertSame(
+            $agent->getId(),
+            $this->senderOf($lead, $this->message($result['message_ids_scheduled'][0]))?->getId()
+        );
+        $this->assertSame($agent->getId(), $this->senderOf($lead, $older)?->getId());
+        $this->assertNull($this->senderOf($other, $older), 'as before for any other lead');
+    }
+
+    public function testEachOlderMessageIsSentWithItsOwnText(): void
+    {
+        $lead = $this->lead(held: true);
+        $text = $this->olderFirstMessage($lead, 'The text');
+        $email = $this->olderFirstMessage($lead, 'The email');
+        $lead->set(LeadConfigurationEnum::FIRST_MESSAGE->value, 'The email');
+
+        $command = new class () extends SendDelayMessageCommand {
+            /** @var list<string> */
+            public array $sent = [];
+
+            #[Override]
+            protected function sendDelayedMessage(Lead $lead, Message $message, string $messageContent): void
+            {
+                $this->sent[] = $messageContent;
+            }
+        };
+
+        $this->runDueMessage($lead, $text, $command);
+        $this->runDueMessage($lead, $email, $command);
+
+        $this->assertSame(['The text', 'The email'], $command->sent);
+    }
+
+    public function testTheVoiceCallCountsFromWhenTheMessageIsSent(): void
+    {
+        Queue::fake([LeadVoiceFollowUpJob::class]);
+        $lead = $this->lead(held: true);
+        $held = $this->olderFirstMessage($lead);
+
+        $this->olderRoute('scheduleVoiceFollowUp', $lead, $held, 15);
+        Queue::assertNothingPushed();
+
+        $this->runCommandStep('scheduleVoiceFollowUp', $lead, $held);
+        Queue::assertPushed(
+            LeadVoiceFollowUpJob::class,
+            fn (LeadVoiceFollowUpJob $job): bool => $job->delay->isFuture()
+        );
+    }
+
+    public function testADroppedMessageGetsNoVoiceCall(): void
+    {
+        Queue::fake([LeadVoiceFollowUpJob::class]);
+        $lead = $this->lead(held: true);
+        $held = $this->olderFirstMessage($lead);
+        $this->olderRoute('scheduleVoiceFollowUp', $lead, $held, 15);
+        $lead->markFirstAnswered(new FirstAnswer(messageId: 1, userId: (int) auth()->user()->getId()));
+
+        $this->runDueMessage($lead, $held);
+
+        $this->assertFalse($held->refresh()->isLocked());
+        Queue::assertNothingPushed();
+    }
+
+    public function testTheVoiceCallOfAnyOtherLeadIsScheduledAtOnce(): void
+    {
+        Queue::fake([LeadVoiceFollowUpJob::class]);
+        $lead = $this->lead(held: false);
+
+        $this->olderRoute('scheduleVoiceFollowUp', $lead, $this->olderFirstMessage($lead), 15);
+
+        Queue::assertPushed(LeadVoiceFollowUpJob::class, 1);
+    }
+
+    private function senderOf(Lead $lead, Message $message): ?Agent
+    {
+        return $this->runCommandStep('agentHeldFor', $lead, $message);
+    }
+
+    private function olderRoute(string $method, mixed ...$arguments): mixed
     {
         $activity = new ReflectionClass(LeadAgentFirstMessageOutreachActivity::class);
 
+        return $activity->getMethod($method)->invoke($activity->newInstanceWithoutConstructor(), ...$arguments);
+    }
+
+    private function olderFirstMessage(Lead $lead, string $text = 'Hi, thanks for your interest'): Message
+    {
         /** @var Message $message */
-        $message = $activity->getMethod('createMessage')->invoke(
-            $activity->newInstanceWithoutConstructor(),
+        $message = $this->olderRoute(
+            'createMessage',
             $lead,
-            'Hi, thanks for your interest',
+            $text,
             'prospect@kanvas.dev',
             'mailgun-email',
             false

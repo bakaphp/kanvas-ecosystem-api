@@ -297,6 +297,26 @@ final class VinSolutionPullAfterCreateTest extends TestCase
         $this->assertSame(2, $this->sources()->count());
     }
 
+    public function testTheFallbackTriesAgainWhenTheAnnouncementFailed(): void
+    {
+        $this->createFromPage();
+        $isDown = true;
+        StoredWorkflow::creating(function () use (&$isDown): void {
+            if ($isDown) {
+                throw new RuntimeException('the workflow engine is down');
+            }
+        });
+        $job = Queue::pushed(PullLeadCreatedFromPageJob::class)->sole()->withFakeQueueInteractions();
+
+        $job->handle();
+        $job->assertReleased();
+
+        $isDown = false;
+        $job->handle();
+
+        $this->assertCount(1, $this->firedWith($this->created));
+    }
+
     public function testTheFallbackDoesNothingOnceTheExtensionPulled(): void
     {
         $this->createFromPage();

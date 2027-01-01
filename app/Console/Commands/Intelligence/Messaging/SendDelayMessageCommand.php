@@ -23,11 +23,13 @@ use Kanvas\Connectors\Elead\Entities\SalesActivities;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Actions\PushNoteToLeadAction;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as EnumsCustomFieldEnum;
+use Kanvas\Connectors\VoiceBridge\Jobs\LeadVoiceFollowUpJob;
 use Kanvas\Event\Events\Services\ResourceAppointmentService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Services\DailyReportService;
 use Kanvas\Social\Messages\Models\Message;
@@ -190,7 +192,8 @@ class SendDelayMessageCommand extends Command
             return;
         }
 
-        $messageContent = $isDelayedAgentReachOut
+        // FIRST_MESSAGE holds one text for the whole lead: with a text and an email held, the last one's.
+        $messageContent = $isDelayedAgentReachOut || $this->isHeldForARep($lead)
             ? (string) ($message->message['content'] ?? '')
             : (string) ($lead->get(LeadsEnumsConfigurationEnum::FIRST_MESSAGE->value) ?? '');
         if (empty($messageContent)) {
@@ -324,6 +327,7 @@ class SendDelayMessageCommand extends Command
                 $messageContent,
                 $fromNumber,
                 $title,
+                fromAgent: $this->agentHeldFor($lead, $message),
             );
             new LinkDeliveryMessageAction($message)->execute($providerResponse);
 
@@ -352,6 +356,7 @@ class SendDelayMessageCommand extends Command
             // A refused send (no address, opted out) is reported in the response, not thrown.
             if (($providerResponse['success'] ?? true) !== false) {
                 $message->announceOnChannels();
+                $this->scheduleVoiceFollowUp($lead, $message);
             }
 
             $this->info('Sent delayed message for Lead ID ' . $lead->getId() . ' for message ID ' . $message->getId());
@@ -359,6 +364,36 @@ class SendDelayMessageCommand extends Command
             DailyReportService::track($lead->app, $lead->company, 'ai_delayed_message_sent');
         } catch (Exception $e) {
             $this->error('Error sending message for Lead ID ' . $lead->getId() . ': ' . $e->getMessage());
+        }
+    }
+
+    private function isHeldForARep(Lead $lead): bool
+    {
+        return (bool) $lead->get(LeadsEnumsConfigurationEnum::HOLD_FIRST_MESSAGE->value);
+    }
+
+    /**
+     * Sent at once, this message leaves as its agent, from the agent's own mailbox; the wait does not
+     * change who wrote it. Any other delayed message leaves as the company.
+     */
+    private function agentHeldFor(Lead $lead, Message $message): ?Agent
+    {
+        if (! $this->isHeldForARep($lead)) {
+            return null;
+        }
+
+        return Agent::query()
+            ->fromApp($lead->app)
+            ->notDeleted()
+            ->find((int) ($message->message['agent_id'] ?? $message->get('agent_id')));
+    }
+
+    private function scheduleVoiceFollowUp(Lead $lead, Message $message): void
+    {
+        $minutes = (int) $message->get(AgentReachOutConfigEnum::VOICE_FOLLOW_UP_MINUTES);
+
+        if ($minutes > 0) {
+            LeadVoiceFollowUpJob::dispatch($lead)->delay(now()->addMinutes($minutes));
         }
     }
 
