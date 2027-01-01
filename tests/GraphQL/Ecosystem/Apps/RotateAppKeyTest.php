@@ -217,7 +217,7 @@ final class RotateAppKeyTest extends TestCase
     {
         $this->assertSame(
             $this->appKey->client_secret_id,
-            AppKey::query()->disableCache()->where('client_id', $this->appKey->client_id)->value('client_secret_id')
+            AppKey::query()->where('client_id', $this->appKey->client_id)->value('client_secret_id')
         );
     }
 }

@@ -163,7 +163,7 @@ final class AppKeyAllowedIpsTest extends TestCase
 
     private function storedKey(): AppKey
     {
-        return AppKey::query()->disableCache()->where('client_id', $this->appKey->client_id)->sole();
+        return AppKey::query()->where('client_id', $this->appKey->client_id)->sole();
     }
 
     private function statusFrom(string $forwardedFor, ?string $credential = null): int
