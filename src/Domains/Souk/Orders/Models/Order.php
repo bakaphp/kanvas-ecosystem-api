@@ -331,10 +331,24 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
             return true;
         }
 
-        return OrderProvider::query()
-            ->where('order_id', $this->getId())
-            ->where('company_id', $user->currentCompanyId())
-            ->exists();
+        $companyId = $user->currentCompanyId();
+
+        return ! $this->isOnlyBoughtBy($companyId)
+            && OrderProvider::query()
+                ->where('order_id', $this->getId())
+                ->where('company_id', $companyId)
+                ->exists();
+    }
+
+    private function isOnlyBoughtBy(int $companyId): bool
+    {
+        $buyers = [$this->metadata['user_company_id'] ?? null, $this->metadata['data']['user_company_id'] ?? null];
+
+        return in_array($companyId, array_map(intval(...), $buyers), true)
+            && ! $this->items()
+                ->with('variant.product')
+                ->get()
+                ->contains(fn (OrderItem $item): bool => (int) $item->variant?->product?->companies_id === $companyId);
     }
 
     public static function readsCompanyOrders(UserInterface $user): bool

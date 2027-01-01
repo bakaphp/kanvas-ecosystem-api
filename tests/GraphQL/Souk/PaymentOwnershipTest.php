@@ -12,6 +12,7 @@ use Kanvas\Enums\AppEnums;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Payments\Models\PaymentMethods;
 use Kanvas\Souk\Enums\ConfigurationEnum;
+use Kanvas\Souk\Orders\Actions\SyncOrderProvidersAction;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderStatus;
 use Kanvas\Souk\Orders\Models\OrderStatusTransitions;
@@ -147,17 +148,7 @@ class PaymentOwnershipTest extends OrderBase
     {
         $owner = auth()->user();
         $order = $this->unpaidOrder();
-        $payment = $order->payments()->create([
-            'apps_id' => $order->apps_id,
-            'companies_id' => $order->companies_id,
-            'users_id' => $owner->getId(),
-            'payment_methods_id' => $withCard ? $this->cardOf($owner)->getId() : null,
-            'amount' => 10,
-            'currency' => 'USD',
-            'payment_date' => now(),
-            'concept' => 'test',
-            'status' => $status,
-        ]);
+        $payment = $this->paymentOn($order, $status, $withCard ? $this->cardOf($owner) : null);
         $customer = $this->customerOf($order->company);
 
         $this->assertSame($reachable, $this->reaches($payment, $customer));
@@ -177,19 +168,33 @@ class PaymentOwnershipTest extends OrderBase
         ];
     }
 
+    public function testACustomerListsOnlyTheirPayments(): void
+    {
+        $order = $this->unpaidOrder();
+        $payment = $this->paymentOn($order, PaymentStatusEnum::PAID->value);
+        $this->assertContains((string) $payment->getId(), $this->listedPayments($order));
+
+        $customer = $this->customerOf($order->company);
+        $this->actingAs($customer, 'api');
+        $this->assertSame([], $this->listedPayments($order));
+
+        $payment->update(['users_id' => $customer->getId()]);
+        $this->assertSame([(string) $payment->getId()], $this->listedPayments($order));
+
+        $payment->update(['users_id' => $order->users_id]);
+        $order->updateQuietly(['users_id' => $customer->getId()]);
+        $this->assertSame([(string) $payment->getId()], $this->listedPayments($order));
+
+        $order->updateQuietly(['users_id' => $payment->users_id]);
+        Bouncer::allow($customer)->to('order-reports');
+        Bouncer::refreshFor($customer);
+        $this->assertSame([(string) $payment->getId()], $this->listedPayments($order));
+    }
+
     public function testVerifyingAPaymentWithoutAProcessorIsAnError(): void
     {
         $order = $this->unpaidOrder();
-        $payment = $order->payments()->create([
-            'apps_id' => $order->apps_id,
-            'companies_id' => $order->companies_id,
-            'users_id' => auth()->user()->getId(),
-            'amount' => 10,
-            'currency' => 'USD',
-            'payment_date' => now(),
-            'concept' => 'test',
-            'status' => PaymentStatusEnum::PAID->value,
-        ]);
+        $payment = $this->paymentOn($order, PaymentStatusEnum::PAID->value);
 
         $response = $this->graphQL(
             'mutation ($id: ID) { verifyPayment(paymentId: $id) { status message } }',
@@ -277,16 +282,7 @@ class PaymentOwnershipTest extends OrderBase
     public function testAKeyAloneCannotOperatePaymentsWhenAUserIsRequired(string $operation): void
     {
         $order = $this->unpaidOrder();
-        $payment = $order->payments()->create([
-            'apps_id' => $order->apps_id,
-            'companies_id' => $order->companies_id,
-            'users_id' => auth()->user()->getId(),
-            'amount' => 10,
-            'currency' => 'USD',
-            'payment_date' => now(),
-            'concept' => 'test',
-            'status' => PaymentStatusEnum::PAID->value,
-        ]);
+        $payment = $this->paymentOn($order, PaymentStatusEnum::PAID->value);
         $key = [AppEnums::KANVAS_APP_KEY_HEADER->getValue() => $this->apps->keys()->firstOrFail()->client_secret_id];
         $message = fn (array $headers): string => (string) $this->graphQL(
             "mutation (\$id: ID!) { {$operation}(paymentId: \$id) { status message } }",
@@ -311,6 +307,56 @@ class PaymentOwnershipTest extends OrderBase
             'void' => ['voidPayment'],
             'reverse' => ['reversePayment'],
         ];
+    }
+
+    public function testABuyerIsNotTheProviderOfTheirOwnOrder(): void
+    {
+        $order = $this->unpaidOrder();
+        $buyer = $this->createUser();
+        $company = $buyer->getCurrentCompany();
+        Bouncer::sync($buyer)->roles([RolesEnums::USER->value]);
+        Bouncer::refreshFor($buyer);
+        $buyer->set(Companies::cacheKey(), $company->getId());
+        app()->offsetUnset(CompaniesBranches::class);
+        $order->updateQuietly([
+            'users_id' => $buyer->getId(),
+            'metadata' => ['data' => ['user_company_id' => $company->getId()]],
+        ]);
+        new SyncOrderProvidersAction($order)->execute();
+
+        $this->assertSame([$company->getId()], $order->providerCompanies()->pluck('company_id')->all());
+        $this->assertFalse($order->acceptsOfflinePaymentFrom($buyer));
+
+        $order->items()->firstOrFail()->variant->product->updateQuietly(['companies_id' => $company->getId()]);
+        $this->assertTrue($order->fresh()->acceptsOfflinePaymentFrom($buyer));
+    }
+
+    private function listedPayments(Order $order): array
+    {
+        $response = $this->graphQL(
+            'query ($id: Mixed) { payments(where: { column: PAYABLE_ID, operator: EQ, value: $id }) { data { id } } }',
+            ['id' => $order->getId()]
+        );
+
+        $payments = $response->json('data.payments.data');
+        $this->assertIsArray($payments, (string) $response->getContent());
+
+        return array_column($payments, 'id');
+    }
+
+    private function paymentOn(Order $order, string $status, ?PaymentMethods $card = null): Payments
+    {
+        return $order->payments()->create([
+            'apps_id' => $order->apps_id,
+            'companies_id' => $order->companies_id,
+            'users_id' => auth()->user()->getId(),
+            'payment_methods_id' => $card?->getId(),
+            'amount' => 10,
+            'currency' => 'USD',
+            'payment_date' => now(),
+            'concept' => 'test',
+            'status' => $status,
+        ]);
     }
 
     private function transition(Order $order, string $status): TestResponse

@@ -7,6 +7,7 @@ use Baka\Contracts\AppInterface;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -21,6 +22,7 @@ use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
 use Kanvas\Souk\Payments\Enums\RefundStatusEnum;
 use Kanvas\Souk\Payments\Jobs\RetryPaymentCaptureJob;
 use Kanvas\Souk\Payments\Observers\PaymentObserver;
+use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Throwable;
 
@@ -285,6 +287,28 @@ class Payments extends BaseModel
         }
     }
 
+    public function scopeReadableByUser(Builder $query, mixed $user = null): Builder
+    {
+        $user = $user instanceof Users ? $user : auth()->user();
+
+        if (Order::readsCompanyOrders($user) || $user->can('update-orders') || $user->can('order-reports')) {
+            return $query;
+        }
+
+        return $query->where(
+            fn (Builder $query) => $query
+                ->where($this->qualifyColumn('users_id'), $user->getId())
+                ->orWhere(
+                    fn (Builder $query) => $query
+                        ->where($this->qualifyColumn('payable_type'), Order::class)
+                        ->whereIn(
+                            $this->qualifyColumn('payable_id'),
+                            Order::query()->readableBy($user)->select('orders.id')
+                        )
+                )
+        );
+    }
+
     public function scopePending($query)
     {
         return $query->whereIn('status', [PaymentStatusEnum::PENDING->value, PaymentStatusEnum::PENDING_AUTHORIZATION->value]);
@@ -295,11 +319,7 @@ class Payments extends BaseModel
      */
     public static function getLatestForEntity(Model $entity, ?array $statuses = null, ?int $appId = null): ?self
     {
-        $statuses = $statuses ?? [
-            PaymentStatusEnum::WAITING_DEVICE_DATA->value,
-            PaymentStatusEnum::PENDING_AUTHORIZATION->value,
-            PaymentStatusEnum::PENDING->value,
-        ];
+        $statuses ??= PaymentStatusEnum::awaitingPayer();
 
         return self::where([
             'apps_id' => $entity->apps_id ?? $appId,
