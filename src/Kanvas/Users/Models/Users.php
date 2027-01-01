@@ -736,6 +736,9 @@ class Users extends Authenticatable implements UserInterface, ContractsAuthentic
         $user = $this->getAppProfile($app);
         $user->password = Hash::make($newPassword);
         $user->user_activation_forgot = null;
+        // Wrong tries at the old password would otherwise keep the new one locked out.
+        $user->user_login_tries = 0;
+        $user->user_last_login_try = 0;
 
         /**
          * Update the legacy user model with the new password and activation hash.
