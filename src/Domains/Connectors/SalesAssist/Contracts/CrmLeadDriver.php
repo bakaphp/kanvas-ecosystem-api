@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Contracts;
 
 use Baka\Contracts\CompanyInterface;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -70,10 +72,11 @@ interface CrmLeadDriver
     public function fallbackOwnerId(Users $user): ?int;
 
     /**
-     * Whether a created lead is announced as new by the CRM's pull instead of by this sync. True for a
-     * CRM whose pull follows and brings what the first message is written from, such as the vehicle.
+     * The pull that announces a created lead as new, for a CRM whose pull brings what the first message
+     * is written from, such as the vehicle. It is queued as a fallback: whichever pull runs first
+     * announces. Null when this sync announces the lead itself.
      */
-    public function announcesOnPull(): bool;
+    public function pullThatAnnounces(Lead $lead, Users $user): ?ShouldQueue;
 
     /**
      * @return array<string, mixed> custom fields to set on the people

@@ -11,6 +11,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Actions\SyncCrmLeadAction;
@@ -20,12 +21,21 @@ use Kanvas\Connectors\VinSolution\Actions\PullLeadAction;
 use Kanvas\Connectors\VinSolution\Client;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Jobs\PullLeadCreatedFromPageJob;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadSource;
+use Kanvas\Intelligence\Agents\Actions\Outreach\ReachOutToNewLeadAction;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
+use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
+use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\WorkflowEnum;
+use Kanvas\Workflow\Models\StoredWorkflow;
 use Kanvas\Workflow\Rules\Models\Rule;
 use Mockery;
 use Override;
@@ -33,6 +43,7 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use RuntimeException;
+use Tests\Intelligence\Agents\Outreach\Concerns\RunsHeldFirstMessages;
 use Tests\TestCase;
 use Tests\Workflow\Support\WatchesWorkflowEvents;
 
@@ -49,11 +60,12 @@ use Tests\Workflow\Support\WatchesWorkflowEvents;
 final class VinSolutionPullAfterCreateTest extends TestCase
 {
     use DatabaseTransactions;
+    use RunsHeldFirstMessages;
     use WatchesWorkflowEvents;
 
     private const int VIN_USER_ID = 777;
 
-    protected $connectionsToTransact = [null, 'workflow'];
+    protected $connectionsToTransact = [null, 'workflow', 'social', 'intelligence'];
 
     private Rule $created;
     private Rule $aiTrigger;
@@ -65,12 +77,16 @@ final class VinSolutionPullAfterCreateTest extends TestCase
     private string $leadId;
     private string $sourceId;
     private string $sourceName;
+    private string $leadCreatedAt;
+    private int $typeId = 9;
 
     #[Override]
     protected function setUp(): void
     {
         parent::setUp();
         Notification::fake();
+        Queue::fake([PullLeadCreatedFromPageJob::class]);
+        $this->leadCreatedAt = now('UTC')->toIso8601String();
 
         $this->clientId = (string) random_int(100000000, 999999999);
         $this->leadId = (string) random_int(100000000, 999999999);
@@ -135,6 +151,7 @@ final class VinSolutionPullAfterCreateTest extends TestCase
         $lead = $this->createFromPage();
 
         $this->vinSolutionsIsDown = true;
+
         try {
             $this->pull();
             $this->fail('the pull should have failed');
@@ -189,6 +206,149 @@ final class VinSolutionPullAfterCreateTest extends TestCase
         $this->assertNull($lead->get(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value));
     }
 
+    public function testALeadTheRepLeftIsPulledHeldAndSentOnceWithItsVehicle(): void
+    {
+        $lead = $this->createFromPage();
+        $job = Queue::pushed(PullLeadCreatedFromPageJob::class)->sole();
+        $this->assertTrue($job->lead->is($lead));
+        $this->assertTrue($job->delay->isFuture(), 'the extension gets to pull first');
+
+        $job->handle();
+        $job->handle();
+
+        $this->assertCount(1, $this->firedWith($this->created));
+        $this->assertCount(1, $this->firedWith($this->aiTrigger));
+        $lead = Lead::getById($lead->getId());
+        $this->assertNotEmpty($lead->get(CustomFieldEnum::VEHICLE_OF_INTEREST->value));
+
+        $lead->company->set(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value, auth()->user()->getId());
+        $lead->set('ai_mode', IntelligenceModeEnum::FULL_ON->value);
+        $agent = $this->emailAgent($lead);
+        $result = new ReachOutToNewLeadAction($lead, $agent)->execute();
+
+        $this->assertSame(AgentReachOutConfigEnum::STATUS_SCHEDULED, $result['status']);
+        $held = Message::getById($result['message_ids_scheduled'][0], app(Apps::class));
+        $this->assertFalse($held->isPublic());
+
+        $this->runDueMessage($lead, $held);
+
+        $this->assertTrue($held->refresh()->isPublic());
+        $this->assertFalse($held->isLocked());
+    }
+
+    public function testAContactWorkflowThatFailsDoesNotLeaveTheLeadUnannounced(): void
+    {
+        $this->watchWorkflowEvent(WorkflowEnum::CONTACT_SAVED->value, Contact::class);
+        $failed = false;
+        StoredWorkflow::creating(function () use (&$failed): void {
+            if (! $failed) {
+                $failed = true;
+
+                throw new RuntimeException('the workflow engine is down');
+            }
+        });
+
+        $this->createFromPage();
+        $this->assertTrue($failed);
+
+        $this->pull();
+
+        $this->assertCount(1, $this->firedWith($this->created));
+        Queue::assertPushed(PullLeadCreatedFromPageJob::class, 1);
+    }
+
+    public function testAnAiTriggerThatFailsDoesNotFireCreatedAgain(): void
+    {
+        $this->createFromPage();
+        $failed = false;
+        StoredWorkflow::updating(function (StoredWorkflow $workflow) use (&$failed): void {
+            if (isset($workflow->workflowArguments()[3]['trigger_type'])) {
+                $failed = true;
+
+                throw new RuntimeException('the workflow engine is down');
+            }
+        });
+
+        $this->pull();
+        $this->pull();
+
+        $this->assertTrue($failed);
+        $this->assertCount(1, $this->firedWith($this->created));
+    }
+
+    public function testASourceWithTheSameNameAndAnotherIdIsNotReused(): void
+    {
+        $other = LeadSource::query()->create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->company()->getId(),
+            'name' => $this->sourceName,
+            'description' => 'another id',
+            'is_active' => 1,
+        ]);
+
+        $lead = $this->createFromPage();
+        $this->pull();
+
+        $this->assertNotSame((int) $other->getId(), (int) $lead->leads_sources_id);
+        $this->assertSame(
+            (int) $lead->leads_sources_id,
+            (int) Lead::getById($lead->getId())->leads_sources_id
+        );
+        $this->assertSame(2, $this->sources()->count());
+    }
+
+    public function testTheFallbackTriesAgainWhenTheAnnouncementFailed(): void
+    {
+        $this->createFromPage();
+        $isDown = true;
+        StoredWorkflow::creating(function () use (&$isDown): void {
+            if ($isDown) {
+                throw new RuntimeException('the workflow engine is down');
+            }
+        });
+        $job = Queue::pushed(PullLeadCreatedFromPageJob::class)->sole()->withFakeQueueInteractions();
+
+        $job->handle();
+        $job->assertReleased();
+
+        $isDown = false;
+        $job->handle();
+
+        $this->assertCount(1, $this->firedWith($this->created));
+    }
+
+    public function testTheFallbackDoesNothingOnceTheExtensionPulled(): void
+    {
+        $this->createFromPage();
+        $this->pull();
+        $this->vinSolutionsIsDown = true;
+
+        Queue::pushed(PullLeadCreatedFromPageJob::class)->sole()->handle();
+
+        $this->assertCount(1, $this->firedWith($this->created));
+    }
+
+    public function testTheOlderFirstMessageRouteStartsHoweverLateThePullRuns(): void
+    {
+        $this->typeId = 1;
+        $olderRoute = $this->watchWorkflowEvent(WorkflowEnum::FAKE_CONTEXT->value, Lead::class);
+        $previous = $this->company()->get('ai');
+        $this->company()->set('ai', true);
+
+        try {
+            $lead = $this->createFromPage();
+            $this->travel(20)->minutes();
+            $job = Queue::pushed(PullLeadCreatedFromPageJob::class)->sole();
+            $job->handle();
+            $job->handle();
+        } finally {
+            $previous === null ? $this->company()->del('ai') : $this->company()->set('ai', $previous);
+        }
+
+        $this->assertCount(1, $this->firedWith($olderRoute));
+        $this->assertTrue(new LeadConfigurationService()->holdsFirstMessage($lead));
+    }
+
     private function createFromPage(): Lead
     {
         $result = new SyncCrmLeadAction(
@@ -213,7 +373,7 @@ final class VinSolutionPullAfterCreateTest extends TestCase
                         'consent' => ['opt_out' => ['email' => false, 'phone' => false]],
                     ],
                     'lead' => [
-                        'type' => ['id' => '9', 'name' => 'Referral'],
+                        'type' => ['id' => (string) $this->typeId, 'name' => 'Type'],
                         'source' => ['id' => $this->sourceId, 'name' => $this->sourceName],
                         'status' => 'ACTIVE',
                         'salesperson' => ['id' => '1', 'name' => null],
@@ -239,6 +399,7 @@ final class VinSolutionPullAfterCreateTest extends TestCase
     {
         $client = Mockery::mock('overload:' . Client::class);
         $client->shouldReceive('useDigitalShowRoomKey');
+        $client->shouldReceive('put')->andReturn([]);
         $client->shouldReceive('get')->andReturnUsing(fn (string $path): array => match (true) {
             $this->vinSolutionsIsDown => throw new RuntimeException('VinSolutions is down'),
             str_starts_with($path, '/gateway/v1/organization/dealers') => [
@@ -254,15 +415,15 @@ final class VinSolutionPullAfterCreateTest extends TestCase
                 'LastName' => 'Rep',
                 'IlmAccess' => 'Rep',
             ],
-            str_starts_with($path, '/gateway/v1/lead?') => [
+            str_starts_with($path, '/gateway/v1/lead') => [
                 'Leads' => [[
                     'LeadId' => (int) $this->leadId,
                     'CustomerId' => (int) $this->clientId,
                     'LeadSource' => $this->sourceId,
-                    'LeadType' => 9,
+                    'LeadType' => $this->typeId,
                     'LeadStatusType' => 'Active',
                     'GroupCategory' => 'Waiting',
-                    'CreatedUtc' => now('UTC')->toIso8601String(),
+                    'CreatedUtc' => $this->leadCreatedAt,
                     'IsOnShowroom' => false,
                 ]],
             ],
@@ -276,7 +437,10 @@ final class VinSolutionPullAfterCreateTest extends TestCase
                 ],
                 'DealerTeam' => [],
             ]],
-            str_starts_with($path, '/leads/id/') => ['leadId' => (int) $this->leadId, 'leadType' => 'REFERRAL'],
+            str_starts_with($path, '/leads/id/') => [
+                'leadId' => (int) $this->leadId,
+                'leadType' => $this->typeId === 1 ? 'INTERNET' : 'REFERRAL',
+            ],
             str_starts_with($path, '/leadSources/id/') => [
                 'leadSourceId' => (int) $this->sourceId,
                 'href' => '',

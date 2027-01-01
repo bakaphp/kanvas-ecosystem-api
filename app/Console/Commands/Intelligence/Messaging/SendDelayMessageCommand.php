@@ -9,6 +9,7 @@ use Baka\Traits\KanvasJobsTrait;
 use Exception;
 use GuzzleHttp\Exception\ClientException;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
@@ -22,11 +23,13 @@ use Kanvas\Connectors\Elead\Entities\SalesActivities;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Actions\PushNoteToLeadAction;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as EnumsCustomFieldEnum;
+use Kanvas\Connectors\VoiceBridge\Jobs\LeadVoiceFollowUpJob;
 use Kanvas\Event\Events\Services\ResourceAppointmentService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Services\DailyReportService;
 use Kanvas\Social\Messages\Models\Message;
@@ -53,15 +56,12 @@ class SendDelayMessageCommand extends Command
         // Agent Reach Out uses 60 minutes as its fallback. Include companies
         // with pending delayed drafts even when they have no explicit legacy
         // delay setting, without changing how legacy first messages are found.
-        $pendingCompanyIds = Message::fromApp($app)
-            ->where('is_locked', 1)
-            ->whereHas('tags', fn ($query) => $query->where('name', 'agent-reach-out-delayed'))
-            ->distinct()
-            ->pluck('companies_id');
-
-        foreach ($pendingCompanyIds as $companyId) {
-            if (! $companies->has($companyId)) {
+        // A company that is here only for a held first message gets nothing else sent.
+        $onlyHeldFirstMessages = [];
+        foreach (['agent-reach-out-delayed', AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG] as $tag) {
+            foreach ($this->companyIdsHolding($app, $tag)->diff($companies->keys()) as $companyId) {
                 $companies->put($companyId, Companies::getById((int) $companyId));
+                $onlyHeldFirstMessages[$companyId] = $tag === AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG;
             }
         }
 
@@ -74,11 +74,29 @@ class SendDelayMessageCommand extends Command
             $messages = $this->getLockedFirstMessages($app, $company, $delayMinutes);
 
             foreach ($messages as $message) {
+                if (($onlyHeldFirstMessages[$company->getId()] ?? false)
+                    && ! $message->hasTag([AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG])
+                ) {
+                    continue;
+                }
+
                 $this->processMessage($company, $message, $delayMinutes);
             }
 
             $this->info('Processed messages for company: ' . $company->name);
         }
+    }
+
+    /**
+     * @return Collection<int, int>
+     */
+    private function companyIdsHolding(Apps $app, string $tag): Collection
+    {
+        return Message::fromApp($app)
+            ->where('is_locked', 1)
+            ->whereHas('tags', fn ($query) => $query->where('name', $tag))
+            ->distinct()
+            ->pluck('companies_id');
     }
 
     protected function getLockedFirstMessages(Apps $app, Companies $company, int $delayMinutes): iterable
@@ -174,7 +192,8 @@ class SendDelayMessageCommand extends Command
             return;
         }
 
-        $messageContent = $isDelayedAgentReachOut
+        // FIRST_MESSAGE holds one text for the whole lead: with a text and an email held, the last one's.
+        $messageContent = $isDelayedAgentReachOut || $this->isHeldForARep($lead)
             ? (string) ($message->message['content'] ?? '')
             : (string) ($lead->get(LeadsEnumsConfigurationEnum::FIRST_MESSAGE->value) ?? '');
         if (empty($messageContent)) {
@@ -308,6 +327,7 @@ class SendDelayMessageCommand extends Command
                 $messageContent,
                 $fromNumber,
                 $title,
+                fromAgent: $this->agentHeldFor($lead, $message),
             );
             new LinkDeliveryMessageAction($message)->execute($providerResponse);
 
@@ -336,6 +356,7 @@ class SendDelayMessageCommand extends Command
             // A refused send (no address, opted out) is reported in the response, not thrown.
             if (($providerResponse['success'] ?? true) !== false) {
                 $message->announceOnChannels();
+                $this->scheduleVoiceFollowUp($lead, $message);
             }
 
             $this->info('Sent delayed message for Lead ID ' . $lead->getId() . ' for message ID ' . $message->getId());
@@ -343,6 +364,36 @@ class SendDelayMessageCommand extends Command
             DailyReportService::track($lead->app, $lead->company, 'ai_delayed_message_sent');
         } catch (Exception $e) {
             $this->error('Error sending message for Lead ID ' . $lead->getId() . ': ' . $e->getMessage());
+        }
+    }
+
+    private function isHeldForARep(Lead $lead): bool
+    {
+        return (bool) $lead->get(LeadsEnumsConfigurationEnum::HOLD_FIRST_MESSAGE->value);
+    }
+
+    /**
+     * Sent at once, this message leaves as its agent, from the agent's own mailbox; the wait does not
+     * change who wrote it. Any other delayed message leaves as the company.
+     */
+    private function agentHeldFor(Lead $lead, Message $message): ?Agent
+    {
+        if (! $this->isHeldForARep($lead)) {
+            return null;
+        }
+
+        return Agent::query()
+            ->fromApp($lead->app)
+            ->notDeleted()
+            ->find((int) ($message->message['agent_id'] ?? $message->get('agent_id')));
+    }
+
+    private function scheduleVoiceFollowUp(Lead $lead, Message $message): void
+    {
+        $minutes = (int) $message->get(AgentReachOutConfigEnum::VOICE_FOLLOW_UP_MINUTES);
+
+        if ($minutes > 0) {
+            LeadVoiceFollowUpJob::dispatch($lead)->delay(now()->addMinutes($minutes));
         }
     }
 

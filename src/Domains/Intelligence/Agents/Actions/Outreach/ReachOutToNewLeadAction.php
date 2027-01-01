@@ -60,6 +60,10 @@ final class ReachOutToNewLeadAction
      */
     public static function defersDelivery(Lead $lead): bool
     {
+        if (new LeadConfigurationService()->holdsFirstMessage($lead)) {
+            return true;
+        }
+
         if (! $lead->isAiSupport()) {
             return false;
         }

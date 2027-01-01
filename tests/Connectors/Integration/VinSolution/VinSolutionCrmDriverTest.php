@@ -78,7 +78,9 @@ final class VinSolutionCrmDriverTest extends TestCase
     #[DataProvider('types')]
     public function testTypeAndStatusUseThePullNames(string $id, string $pageName, string $expected): void
     {
-        $this->assertSame($expected, new VinSolutionCrmDriver()->resolveTypeName(new CrmCatalogRef($id, $pageName)));
+        $type = new CrmCatalogRef($id, $pageName);
+
+        $this->assertSame($expected, new VinSolutionCrmDriver()->resolveTypeName($type));
     }
 
     /**

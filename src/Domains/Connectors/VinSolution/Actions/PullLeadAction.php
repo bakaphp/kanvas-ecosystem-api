@@ -155,7 +155,8 @@ class PullLeadAction
         array $currentLead,
         bool $triggerFirstMessage
     ): void {
-        $pulledAt = Carbon::now();
+        // A lead created from the page was new when the rep opened it, however late this pull runs.
+        $pulledAt = $lead->get(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value) ? $lead->created_at : Carbon::now();
 
         $this->addCoBuyerParticipant(
             $vinCompany,
@@ -192,8 +193,8 @@ class PullLeadAction
     /**
      * A lead created from the VinSolutions page is told to the rules here, once, with its vehicle read,
      * as a lead this pull creates itself is. The creation webhook and the panel can pull it at the same
-     * time, hence the lock. The mark goes last, so a failure leaves it for the next pull. One we already
-     * wrote to is not announced: the first message would reach the customer after ours.
+     * time, hence the lock. One we already wrote to is not announced: the first message would reach the
+     * customer after ours.
      */
     protected function announceLeadCreatedFromPage(ModelsLead $lead): void
     {
@@ -210,16 +211,21 @@ class PullLeadAction
                     return;
                 }
 
-                if (! $lead->get(LeadsEnumsConfigurationEnum::FIRST_ANSWER->value)) {
-                    $lead->withWorkflows(fn () => $lead->fireWorkflow(
-                        WorkflowEnum::CREATED->value,
-                        true,
-                        ['app' => $lead->app, 'company' => $lead->company]
-                    ));
-                    $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value, reachOutAppliesMode: true);
+                if ($lead->get(LeadsEnumsConfigurationEnum::FIRST_ANSWER->value)) {
+                    $lead->del($mark);
+
+                    return;
                 }
 
+                $lead->withWorkflows(fn () => $lead->fireWorkflow(
+                    WorkflowEnum::CREATED->value,
+                    true,
+                    ['app' => $lead->app, 'company' => $lead->company]
+                ));
+                // Between the two: a failed `created` is tried again by the next pull, and a failed trigger
+                // does not repeat `created`, which a company's own rules may write to the customer from.
                 $lead->del($mark);
+                $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value, reachOutAppliesMode: true);
             });
         } catch (Throwable $e) {
             report($e);

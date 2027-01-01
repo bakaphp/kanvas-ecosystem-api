@@ -8,6 +8,7 @@ use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Actions\SyncCrmLeadAction;
@@ -15,6 +16,7 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSyncResult;
 use Kanvas\Connectors\SalesAssist\Enums\CrmLeadSyncOutcomeEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Jobs\PullLeadCreatedFromPageJob;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadStatus;
@@ -38,6 +40,7 @@ final class VinSolutionSyncCrmLeadTest extends TestCase
     {
         parent::setUp();
         Notification::fake();
+        Queue::fake([PullLeadCreatedFromPageJob::class]);
 
         $this->previousDealer = $this->company()->get(CustomFieldEnum::COMPANY->value);
         $this->company()->set(CustomFieldEnum::COMPANY->value, '1');
