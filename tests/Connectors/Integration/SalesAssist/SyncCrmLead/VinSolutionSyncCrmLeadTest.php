@@ -7,7 +7,11 @@ namespace Tests\Connectors\Integration\SalesAssist\SyncCrmLead;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
@@ -20,6 +24,7 @@ use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Jobs\PullLeadCreatedFromPageJob;
+use Kanvas\Guild\Customers\Actions\SyncPeopleByThirdPartyCustomFieldAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadParticipant;
@@ -27,8 +32,10 @@ use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Users\Models\UserConfig;
 use Kanvas\Users\Models\Users;
+use Kanvas\Workflow\Enums\WorkflowEnum;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
+use Tests\Workflow\Support\WatchesWorkflowEvents;
 
 /**
  * Serial: it sets and restores a company setting, which is Redis-backed and shared by every parallel process.
@@ -37,8 +44,9 @@ use Tests\TestCase;
 final class VinSolutionSyncCrmLeadTest extends TestCase
 {
     use DatabaseTransactions;
+    use WatchesWorkflowEvents;
 
-    protected $connectionsToTransact = [null, 'crm', 'ecosystem', 'intelligence', 'social'];
+    protected $connectionsToTransact = [null, 'crm', 'ecosystem', 'intelligence', 'social', 'workflow'];
 
     private mixed $previousDealer = null;
 
@@ -291,6 +299,85 @@ final class VinSolutionSyncCrmLeadTest extends TestCase
         $this->assertSame((int) $lead->leads_sources_id, (int) $opened->leads_sources_id);
         $this->assertFalse($opened->isConnectedOnCrm());
         $this->assertSame('Pulled Name', $opened->get(CustomFieldEnum::LEAD_MANAGER->value));
+    }
+
+    public function testAnotherRepOpeningAKnownLeadWritesNothing(): void
+    {
+        $this->linkedUser(501);
+        $this->linkedUser(502);
+        $input = $this->withDetails();
+        $input['customer']['consent'] = ['opt_out' => ['email' => true, 'phone' => true]];
+        $this->sync($input);
+        $onPeople = $this->watchWorkflowEvent(WorkflowEnum::CREATE_CUSTOM_FIELD->value, People::class);
+        $onLead = $this->watchWorkflowEvent(WorkflowEnum::CREATE_CUSTOM_FIELD->value, Lead::class);
+        $company = $this->company();
+        $rep = $this->linkedUser(503);
+        $this->actingAs($rep);
+        $rep->getCurrentBranch();
+        $this->travel(5)->minutes();
+
+        $writes = [];
+        DB::listen(function (QueryExecuted $query) use (&$writes): void {
+            if (! str_starts_with(strtolower(ltrim($query->sql)), 'select')) {
+                $writes[] = $query->sql;
+            }
+        });
+        $request = CrmLeadSync::from(
+            app(Apps::class),
+            $rep,
+            $company,
+            [...$input, 'request_id' => 'req-' . uniqid()]
+        );
+        $result = new SyncCrmLeadAction($request)->execute();
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::OPENED, $result->outcome);
+        $this->assertSame([], $writes);
+        $this->assertCount(0, $this->firedWith($onPeople));
+        $this->assertCount(0, $this->firedWith($onLead));
+    }
+
+    public function testACoBuyerAPullIsSavingIsLeftToItAndNotReported(): void
+    {
+        Exceptions::fake();
+        $input = $this->withDetails();
+        $lock = Cache::lock(
+            SyncPeopleByThirdPartyCustomFieldAction::lockKey(
+                app(Apps::class),
+                $this->company(),
+                CustomFieldEnum::CONTACT->value,
+                $input['co_buyer']['client_id']
+            ),
+            30
+        );
+        $lock->get();
+
+        try {
+            $first = $this->sync($input);
+            $lock->release();
+            $second = $this->sync([...$input, 'request_id' => 'req-' . uniqid()]);
+            $lock->get();
+            $third = $this->sync([...$input, 'request_id' => 'req-' . uniqid()]);
+        } finally {
+            $lock->release();
+        }
+
+        $this->assertTrue($first->leadCreated);
+        $this->assertSame(['co_buyer'], array_column($first->warnings, 'field'));
+        $this->assertSame([], $second->warnings);
+        $this->assertSame([], $third->warnings, 'one already in Kanvas needs no lock');
+        Exceptions::assertNothingReported();
+    }
+
+    public function testAnIncompleteCoBuyerIsNotReportedOnEveryOpening(): void
+    {
+        Exceptions::fake();
+        $input = $this->withDetails();
+        $input['co_buyer']['lastname'] = null;
+
+        $result = $this->sync($input);
+
+        $this->assertSame([['code' => 'detail_not_saved', 'field' => 'co_buyer']], $result->warnings);
+        Exceptions::assertNothingReported();
     }
 
     public function testAnAgentKanvasRefusesIsReportedOnceAndNotOnEveryOpening(): void

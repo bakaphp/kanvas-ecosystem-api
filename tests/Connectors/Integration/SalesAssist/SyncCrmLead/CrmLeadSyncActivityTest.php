@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\SalesAssist\SyncCrmLead;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -100,6 +101,20 @@ final class CrmLeadSyncActivityTest extends TestCase
 
         $this->assertSame('validation_failed', $response->json('errors.0.extensions.reason'));
         $this->assertSame('lead.source.name', $response->json('errors.0.extensions.field'));
+    }
+
+    public function testAMergedCustomerIsRefusedWithoutReportingIt(): void
+    {
+        $params = $this->params();
+        $this->callActivity($params);
+        Exceptions::fake();
+        $merged = [...$params, 'request_id' => 'req-' . uniqid()];
+        $merged['identity']['client_id'] = (string) random_int(1000000, 9999999);
+
+        $response = $this->callActivity($merged);
+
+        $this->assertSame('client_lead_mismatch', $response->json('errors.0.extensions.reason'));
+        Exceptions::assertNothingReported();
     }
 
     public function testARequestWithoutAClientIdIsRefused(): void

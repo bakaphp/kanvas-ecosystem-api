@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Actions;
 
 use Baka\Support\Str;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
@@ -22,6 +23,7 @@ use Kanvas\Connectors\SalesAssist\Enums\LeadVehicleNoteEnum;
 use Kanvas\Connectors\SalesAssist\Services\VehicleVinService;
 use Kanvas\Connectors\VinSolution\DataTransferObject\Lead as VinLead;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Guild\Customers\Actions\SyncPeopleByThirdPartyCustomFieldAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
@@ -109,7 +111,11 @@ class ApplyPageDetailsAction
         try {
             $step($value);
         } catch (Throwable $exception) {
-            report($exception);
+            // Incomplete data or a pull saving the same co-buyer is no fault, and would repeat on every opening.
+            if (! $exception instanceof InvalidArgumentException && ! $exception instanceof LockTimeoutException) {
+                report($exception);
+            }
+
             $this->warnings[] = ['code' => 'detail_not_saved', 'field' => $field];
         }
     }
@@ -218,7 +224,8 @@ class ApplyPageDetailsAction
             throw new InvalidArgumentException('A co-buyer needs its own VinSolutions id, a first and a last name');
         }
 
-        $people = $this->findOrCreateCoBuyer($clientId, $customer);
+        $finder = new FindCrmPeopleAction($this->data, $this->driver);
+        $people = $finder->withClientId($clientId) ?? $this->createCoBuyer($finder, $clientId, $customer);
 
         foreach (new ApplyCrmCustomerAction($people, $customer, $this->data->app)->execute() as $warning) {
             $this->warnings[] = [...$warning, 'field' => Str::replaceStart('customer', 'co_buyer', $warning['field'])];
@@ -229,18 +236,21 @@ class ApplyPageDetailsAction
     }
 
     /**
-     * Under the lock SyncPeopleByThirdPartyCustomFieldAction takes for this id, so a pull at the same moment
-     * does not create them too. The wait is short because the lead's own lock is held meanwhile; past it the
-     * co-buyer is left to that pull.
+     * Under the pull's own lock for this id, so a pull at the same moment does not create them too. The wait is
+     * short because the lead's lock is held meanwhile; past it the co-buyer is left to that pull.
      */
-    private function findOrCreateCoBuyer(string $clientId, CrmCustomer $customer): People
+    private function createCoBuyer(FindCrmPeopleAction $finder, string $clientId, CrmCustomer $customer): People
     {
         $field = CustomFieldEnum::CONTACT->value;
-        $tenant = $this->data->app->getId() . $this->data->company->getId();
-        $lock = "people_sync:{$tenant}:{$field}:{$clientId}";
+        $lock = SyncPeopleByThirdPartyCustomFieldAction::lockKey(
+            $this->data->app,
+            $this->data->company,
+            $field,
+            $clientId
+        );
 
-        return Cache::lock($lock, 10)->block(3, function () use ($clientId, $customer, $field): People {
-            $people = new FindCrmPeopleAction($this->data, $this->driver)->withClientId($clientId);
+        return Cache::lock($lock, 10)->block(3, function () use ($finder, $clientId, $customer, $field): People {
+            $people = $finder->withClientId($clientId);
 
             if ($people instanceof People) {
                 return $people;

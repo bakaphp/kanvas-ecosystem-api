@@ -285,11 +285,11 @@ class SyncCrmLeadAction
         $clientField = $this->driver->clientIdField();
 
         if ($clientField !== null) {
-            $people->set($clientField, $this->data->identity->client_id);
+            $this->link($people, $clientField, $this->data->identity->client_id);
         }
 
         if ($lead instanceof Lead && $this->data->identity->lead_id !== null) {
-            $lead->set($this->driver->leadIdField(), $this->data->identity->lead_id);
+            $this->link($lead, $this->driver->leadIdField(), $this->data->identity->lead_id);
         }
 
         foreach ($customerFields as $name => $value) {
@@ -298,6 +298,17 @@ class SyncCrmLeadAction
 
         foreach ($leadFields as $name => $value) {
             $lead?->set($name, $value);
+        }
+    }
+
+    /**
+     * Only when it is not linked yet: `set()` writes the row and fires `create-custom-field` for a value that
+     * did not change, and a rep opening a known lead is no change.
+     */
+    private function link(People|Lead $model, string $field, string $crmId): void
+    {
+        if ((string) $model->get($field) !== $crmId) {
+            $model->set($field, $crmId);
         }
     }
 
