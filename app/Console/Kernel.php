@@ -24,6 +24,7 @@ use App\Console\Commands\Connectors\WebPos\PullWebPosReceivedEcfsCommand;
 use App\Console\Commands\CustomerSuccess\Schedules\CustomerSuccessSchedule;
 use App\Console\Commands\Ecosystem\Companies\FlagOverdueCorporateApplicationsCommand;
 use App\Console\Commands\Ecosystem\Imports\RunImportSourcesCommand;
+use App\Console\Commands\Ecosystem\KanvasAppKeyAlertExpiringCommand;
 use App\Console\Commands\Ecosystem\KanvasAppKeyAlertPendingSourcesCommand;
 use App\Console\Commands\Ecosystem\PruneModelCacheTagsCommand;
 use App\Console\Commands\Ecosystem\Users\DeleteUsersRequestedCommand;
@@ -94,6 +95,8 @@ class Kernel extends ConsoleKernel
         ])->dailyAt('03:45')->withoutOverlapping(120)->onOneServer();
         $schedule->command(KanvasAppKeyAlertPendingSourcesCommand::class)->everyTenMinutes()
             ->withoutOverlapping(20)->onOneServer();
+        $schedule->command(KanvasAppKeyAlertExpiringCommand::class)->dailyAt('13:00')
+            ->withoutOverlapping(60)->onOneServer();
         $schedule->command(DetectSignupAnomalyCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(AlertUnverifiedDeliveryOrdersCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(PollDhlTrackingCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
