@@ -186,7 +186,7 @@ final class PasswordResetCodeTest extends TestCase
         foreach (['phone' => '+13055550199', 'to' => 'someone@example.com'] as $field => $value) {
             $this->send(
                 'mutation ($data: RequestPasswordResetCodeInput!) { requestPasswordResetCode(data: $data) }',
-                ['email' => $this->user->email, 'option_id' => $id, $field => $value]
+                ['identifier' => $this->user->email, 'option_id' => $id, $field => $value]
             )->assertJsonStructure(['errors']);
         }
 
@@ -474,8 +474,8 @@ final class PasswordResetCodeTest extends TestCase
                 b: verifyPasswordResetCode(data: $b)
             }',
             [
-                'a' => ['email' => $this->user->email, 'code' => $code],
-                'b' => ['email' => $this->user->email, 'code' => 'wrong'],
+                'a' => ['identifier' => $this->user->email, 'code' => $code],
+                'b' => ['identifier' => $this->user->email, 'code' => 'wrong'],
             ],
             [],
             ['X-Forwarded-For' => $this->ip]
@@ -543,14 +543,14 @@ final class PasswordResetCodeTest extends TestCase
         $this->askOptions($this->user->email)->assertExactJson($empty);
     }
 
-    public function testTheOptionsAreLimitedPerUsernameKnownOrNotAndPerAddress(): void
+    public function testTheOptionsAreLimitedPerAccountKnownOrNotAndPerAddress(): void
     {
-        foreach ([$this->user->email, uniqid('nobody-', true) . '@example.com'] as $username) {
+        foreach ([$this->user->email, uniqid('nobody-', true) . '@example.com'] as $identifier) {
             for ($i = 0; $i < 10; $i++) {
-                $this->askOptions($username)->assertGraphQLErrorFree();
+                $this->askOptions($identifier)->assertGraphQLErrorFree();
             }
 
-            $this->assertTooMany($this->askOptions($username));
+            $this->assertTooMany($this->askOptions($identifier));
         }
 
         // The 22 above count too.
@@ -583,13 +583,13 @@ final class PasswordResetCodeTest extends TestCase
         );
     }
 
-    private function askOptions(string $username): TestResponse
+    private function askOptions(string $identifier): TestResponse
     {
         $this->nextRequest();
 
         return $this->graphQL(
-            'query ($username: String!) { passwordResetOptions(username: $username) { id channel hint } }',
-            ['username' => $username],
+            'query ($identifier: String!) { passwordResetOptions(identifier: $identifier) { id channel hint } }',
+            ['identifier' => $identifier],
             [],
             ['X-Forwarded-For' => $this->ip]
         );
@@ -638,7 +638,7 @@ final class PasswordResetCodeTest extends TestCase
     {
         return $this->send(
             'mutation ($data: RequestPasswordResetCodeInput!) { requestPasswordResetCode(data: $data) }',
-            ['email' => $email, 'option_id' => $optionId]
+            ['identifier' => $email, 'option_id' => $optionId]
         );
     }
 
@@ -656,7 +656,7 @@ final class PasswordResetCodeTest extends TestCase
     {
         return $this->send(
             'mutation ($data: VerifyPasswordResetCodeInput!) { verifyPasswordResetCode(data: $data) }',
-            ['email' => $email, 'code' => $code]
+            ['identifier' => $email, 'code' => $code]
         );
     }
 

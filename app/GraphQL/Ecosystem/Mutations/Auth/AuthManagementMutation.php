@@ -51,7 +51,7 @@ class AuthManagementMutation
     private const int RESET_EMAILS_PER_HOUR = 5;
     private const int RESET_CODE_SENDS_PER_HOUR = 5;
     private const int RESET_CODE_CHECKS_PER_HOUR = 25;
-    // A whole dealership shares one address.
+    // A whole office can share one IP.
     private const int RESET_CODE_SENDS_PER_HOUR_AND_IP = 30;
     private const int RESET_CODE_CHECKS_PER_HOUR_AND_IP = 100;
 
@@ -295,17 +295,17 @@ class AuthManagementMutation
         $this->assertFirstCallInRequest('requestPasswordResetCode');
 
         $app = app(Apps::class);
-        $email = $request['data']['email'];
+        $identifier = $request['data']['identifier'];
 
         $this->limitPasswordReset(
             app: $app,
             action: 'send',
-            identifier: $email,
+            identifier: $identifier,
             perAccount: self::RESET_CODE_SENDS_PER_HOUR,
             perIp: self::RESET_CODE_SENDS_PER_HOUR_AND_IP
         );
 
-        SendPasswordResetCodeJob::dispatch($app, $email, $request['data']['option_id']);
+        SendPasswordResetCodeJob::dispatch($app, $identifier, $request['data']['option_id']);
 
         return true;
     }
@@ -318,17 +318,17 @@ class AuthManagementMutation
         $this->assertFirstCallInRequest('verifyPasswordResetCode');
 
         $app = app(Apps::class);
-        $email = $request['data']['email'];
+        $identifier = $request['data']['identifier'];
 
         $this->limitPasswordReset(
             app: $app,
             action: 'check',
-            identifier: $email,
+            identifier: $identifier,
             perAccount: self::RESET_CODE_CHECKS_PER_HOUR,
             perIp: self::RESET_CODE_CHECKS_PER_HOUR_AND_IP
         );
 
-        return app(PasswordResetCode::class, ['app' => $app])->verify($email, $request['data']['code']);
+        return app(PasswordResetCode::class, ['app' => $app])->verify($identifier, $request['data']['code']);
     }
 
     public function verifyEmail(mixed $rootValue, array $request): bool

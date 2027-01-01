@@ -28,11 +28,11 @@ class PasswordResetOptionsQuery
         $this->limitPasswordReset(
             app: $app,
             action: 'options',
-            identifier: $request['username'],
+            identifier: $request['identifier'],
             perAccount: self::PER_HOUR,
             perIp: self::PER_HOUR_AND_IP
         );
 
-        return app(PasswordResetCode::class, ['app' => $app])->options($request['username']);
+        return app(PasswordResetCode::class, ['app' => $app])->options($request['identifier']);
     }
 }

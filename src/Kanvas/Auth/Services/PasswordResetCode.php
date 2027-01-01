@@ -210,7 +210,7 @@ class PasswordResetCode
     }
 
     /**
-     * Two checks at once would otherwise read the same number of tries.
+     * Two calls at once would otherwise read the same number of tries or sends.
      */
     private function locked(Users $user, Closure $callback): mixed
     {

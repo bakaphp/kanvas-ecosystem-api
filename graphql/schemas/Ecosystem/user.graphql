@@ -147,13 +147,14 @@ type PasswordResetOption {
 
 input RequestPasswordResetCodeInput {
     "The email or, where the app allows it, the username."
-    email: String! @rules(apply: ["required"])
+    identifier: String! @rules(apply: ["required"])
     "An id from passwordResetOptions."
     option_id: ID! @rules(apply: ["required"])
 }
 
 input VerifyPasswordResetCodeInput {
-    email: String! @rules(apply: ["required"])
+    "The same one the code was requested with."
+    identifier: String! @rules(apply: ["required"])
     code: String! @rules(apply: ["required"])
 }
 
@@ -384,10 +385,10 @@ type Query @guard {
 }
 
 extend type Query {
-    "Every contact a signed-out user can get a reset code on. Empty for an unknown username."
+    "Every contact a signed-out user can get a reset code on. Empty for an unknown account."
     passwordResetOptions(
-        "The username or the email."
-        username: String! @rules(apply: ["required"])
+        "The email or, where the app allows it, the username."
+        identifier: String! @rules(apply: ["required"])
     ): [PasswordResetOption!]!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Queries\\Auth\\PasswordResetOptionsQuery@options"
