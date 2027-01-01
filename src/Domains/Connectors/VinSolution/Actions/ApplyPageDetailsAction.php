@@ -29,7 +29,8 @@ use Throwable;
 
 /**
  * Shows on the lead at once what its VinSolutions page already has, until the pull brings the full record.
- * Everything is saved where the pull saves it, so the pull updates it instead of adding another.
+ * Everything is saved where the pull saves it, so the pull updates it instead of adding another. It runs each
+ * time a rep opens the lead, so what the pull already wrote is left as it is.
  */
 class ApplyPageDetailsAction
 {
@@ -72,7 +73,8 @@ class ApplyPageDetailsAction
     public function __construct(
         protected readonly Lead $lead,
         protected readonly CrmLeadSync $data,
-        protected readonly CrmLeadDriver $driver
+        protected readonly CrmLeadDriver $driver,
+        protected readonly bool $isNewLead
     ) {
     }
 
@@ -87,7 +89,12 @@ class ApplyPageDetailsAction
         $this->save('lead.trade_in', $info?->trade_in, $this->saveTradeIn(...));
         $this->save('lead.bd_agent', $info?->bd_agent, $this->saveBdAgent(...));
         $this->save('lead.manager', $info?->manager, $this->saveManager(...));
-        $this->save('lead.contacted_at', $info?->contacted_at, $this->saveContacted(...));
+
+        // On a lead the pull already read, its answer stands.
+        if ($this->isNewLead) {
+            $this->save('lead.contacted_at', $info?->contacted_at, $this->saveContacted(...));
+        }
+
         $this->save('co_buyer', $this->data->coBuyer, $this->saveCoBuyer(...));
 
         return $this->warnings;
@@ -153,12 +160,13 @@ class ApplyPageDetailsAction
     private function saveBdAgent(array $agent): void
     {
         $user = $this->linkedUser($agent);
+        $field = CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value;
 
-        if ($user === null) {
+        if ($user === null || $user->getId() === (int) $this->lead->get($field)) {
             return;
         }
 
-        $this->lead->set(CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value, $user->getId());
+        $this->lead->set($field, $user->getId());
 
         if ($user->getId() !== (int) $this->lead->leads_owner_id) {
             $user->follow($this->lead);
@@ -167,10 +175,14 @@ class ApplyPageDetailsAction
 
     /**
      * Saved as the name, since documents print it. The page has only the id; with no user linked to it the
-     * pull brings the name.
+     * pull brings the name, and one already there is VinSolutions' own.
      */
     private function saveManager(array $manager): void
     {
+        if (! empty($this->lead->get(CustomFieldEnum::LEAD_MANAGER->value))) {
+            return;
+        }
+
         $name = Str::trimToNull($this->linkedUser($manager)?->fullName());
 
         if ($name !== null) {

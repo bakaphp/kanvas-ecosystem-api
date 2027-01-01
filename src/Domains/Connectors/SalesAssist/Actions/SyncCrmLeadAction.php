@@ -203,7 +203,7 @@ class SyncCrmLeadAction
             $warnings = [
                 ...$warnings,
                 ...new OpenCrmLeadChannelsAction($this->data, $lead)->execute(),
-                ...$this->driver->applyDetails($lead, $this->data),
+                ...$this->driver->applyDetails($lead, $this->data, $plan->createsLead()),
             ];
         }
 

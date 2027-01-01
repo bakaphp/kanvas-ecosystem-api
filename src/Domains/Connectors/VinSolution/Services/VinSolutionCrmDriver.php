@@ -83,6 +83,11 @@ class VinSolutionCrmDriver implements CrmLeadDriver
         return true;
     }
 
+    public function keepsPulledTypeAndSource(): bool
+    {
+        return true;
+    }
+
     public function resolveTypeName(?CrmCatalogRef $type): ?string
     {
         if ($type === null) {
@@ -121,9 +126,14 @@ class VinSolutionCrmDriver implements CrmLeadDriver
         return new PullLeadCreatedFromPageJob($lead, $user);
     }
 
-    public function applyDetails(LeadModel $lead, CrmLeadSync $data): array
+    public function applyDetails(LeadModel $lead, CrmLeadSync $data, bool $isNewLead): array
     {
-        return new ApplyPageDetailsAction($lead, $data, $this)->execute();
+        return new ApplyPageDetailsAction(
+            $lead,
+            $data,
+            $this,
+            $isNewLead
+        )->execute();
     }
 
     public function customerCustomFields(CrmCustomer $customer): array

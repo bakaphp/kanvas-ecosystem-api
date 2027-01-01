@@ -16,12 +16,14 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Actions\SyncCrmLeadAction;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSyncResult;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Actions\PullLeadAction;
 use Kanvas\Connectors\VinSolution\Client;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Jobs\PullLeadCreatedFromPageJob;
+use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
@@ -391,6 +393,65 @@ final class VinSolutionPullAfterCreateTest extends TestCase
         $this->assertCount(1, $this->firedWith($this->aiTrigger));
     }
 
+    public function testOpeningAPulledLeadAgainAndAgainChangesNothing(): void
+    {
+        $this->hasDetails = true;
+        $lead = $this->createFromPage();
+        $this->pull();
+        $events = [
+            $this->watchWorkflowEvent(WorkflowEnum::UPDATED->value, Lead::class),
+            $this->watchWorkflowEvent(WorkflowEnum::CREATED->value, People::class),
+            $this->created,
+            $this->aiTrigger,
+        ];
+        $before = $this->stateOf($lead);
+        $firedBefore = array_map(fn (Rule $event): int => $this->firedWith($event)->count(), $events);
+
+        foreach ([1, 2] as $opening) {
+            $result = $this->syncPage();
+            $this->assertFalse($result->leadCreated);
+            $this->assertSame([], $result->warnings);
+            $this->assertSame($before, $this->stateOf($lead), 'opening ' . $opening);
+        }
+
+        $this->assertSame($firedBefore, array_map(fn (Rule $event): int => $this->firedWith($event)->count(), $events));
+        Queue::assertPushed(PullLeadCreatedFromPageJob::class, 1);
+    }
+
+    /**
+     * Everything an opening could touch: the lead, its custom fields, its messages and its people.
+     *
+     * @return array<string, mixed>
+     */
+    private function stateOf(Lead $lead): array
+    {
+        $lead = Lead::getById($lead->getId());
+        $people = [...$this->people()->all(), ...$this->people($this->coBuyerId)->all()];
+        $fields = AppsCustomFields::query()
+            ->where('model_name', Lead::class)
+            ->where('entity_id', $lead->getId())
+            ->orderBy('name')
+            ->pluck('value', 'name')
+            ->all();
+
+        return [
+            'lead' => array_diff_key($lead->getAttributes(), ['updated_at' => true]),
+            'fields' => $fields,
+            'messages' => Message::fromApp($lead->app)
+                ->fromCompany($lead->company)
+                ->whereHas('channels', fn ($query) => $query->where('entity_id', $lead->getId()))
+                ->count(),
+            'participants' => LeadParticipant::query()->where('leads_id', $lead->getId())->pluck('peoples_id')->all(),
+            'contacts' => array_map(
+                fn (People $person): array => $person->contacts()
+                    ->orderBy('id')
+                    ->get(['id', 'value', 'contacts_types_id', 'is_opt_out'])
+                    ->toArray(),
+                $people
+            ),
+        ];
+    }
+
     private function notes(Lead $lead, string $title): int
     {
         return Message::fromApp($lead->app)
@@ -420,7 +481,16 @@ final class VinSolutionPullAfterCreateTest extends TestCase
 
     private function createFromPage(): Lead
     {
-        $result = new SyncCrmLeadAction(
+        $result = $this->syncPage();
+
+        $this->assertTrue($result->leadCreated);
+
+        return Lead::getById($result->lead->getId());
+    }
+
+    private function syncPage(): CrmLeadSyncResult
+    {
+        return new SyncCrmLeadAction(
             CrmLeadSync::from(
                 app(Apps::class),
                 auth()->user(),
@@ -459,10 +529,6 @@ final class VinSolutionPullAfterCreateTest extends TestCase
                 ]
             )
         )->execute();
-
-        $this->assertTrue($result->leadCreated);
-
-        return Lead::getById($result->lead->getId());
     }
 
     private function pull(): array

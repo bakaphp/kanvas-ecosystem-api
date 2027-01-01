@@ -196,6 +196,10 @@ Vehicle and trade-in only fill a lead that has none, since the pulled ones hold 
 left to the pull, whose VIN would read as another vehicle. The co-buyer is matched by VinSolutions id alone: couples
 share phones. The page gives members as VinSolutions user ids, never names.
 
+The extension sends the page on **every** opening of a lead, known or not, so the sync leaves what the pull wrote: type
+and source (`keepsPulledTypeAndSource()`; the pull refines "internet"), the manager's name, and whether the CRM says
+contacted, which the page only answers for a lead it creates. Status and owner do follow the page.
+
 A created VinSolutions lead is not announced by the page sync: it leaves the `announce_on_pull` mark, and
 `VinSolution/Actions/PullLeadAction` fires `created` and `trigger-ai` once, after the vehicle and the other reads,
 whichever pull gets there first. Announced by the page sync, the agent would write the first message without the

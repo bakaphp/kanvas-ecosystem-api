@@ -61,6 +61,11 @@ class EleadCrmDriver implements CrmLeadDriver
         return false;
     }
 
+    public function keepsPulledTypeAndSource(): bool
+    {
+        return false;
+    }
+
     public function resolveTypeName(?CrmCatalogRef $type): ?string
     {
         return $type?->name;
@@ -90,7 +95,7 @@ class EleadCrmDriver implements CrmLeadDriver
         return null;
     }
 
-    public function applyDetails(Lead $lead, CrmLeadSync $data): array
+    public function applyDetails(Lead $lead, CrmLeadSync $data, bool $isNewLead): array
     {
         return [];
     }

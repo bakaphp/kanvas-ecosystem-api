@@ -24,6 +24,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadParticipant;
 use Kanvas\Guild\Leads\Models\LeadStatus;
+use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Users\Models\UserConfig;
 use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\Group;
@@ -263,6 +264,47 @@ final class VinSolutionSyncCrmLeadTest extends TestCase
         $this->assertSame($pulledTrade, $lead->get(LeadCustomFieldEnum::TRADE_IN->value));
     }
 
+    public function testOpeningALeadAgainKeepsWhatThePullWrote(): void
+    {
+        $this->linkedUser(502);
+        $input = $this->withDetails();
+        $lead = $this->sync($input)->lead;
+        $type = LeadType::query()->create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->company()->getId(),
+            'name' => 'WEBSITE_CHAT',
+            'description' => 'WEBSITE_CHAT',
+            'is_active' => 1,
+        ]);
+        $lead->forceFill(['leads_types_id' => $type->getId()])->saveOrFail();
+        $lead->setConnectedOnCrm(false);
+        $lead->set(CustomFieldEnum::LEAD_MANAGER->value, 'Pulled Name');
+
+        $this->sync([
+            ...$input,
+            'request_id' => 'req-' . uniqid(),
+            'lead' => [...$input['lead'], 'source' => ['id' => '1', 'name' => 'Another ' . uniqid()]],
+        ]);
+
+        $opened = Lead::getById($lead->getId());
+        $this->assertSame((int) $type->getId(), (int) $opened->leads_types_id);
+        $this->assertSame((int) $lead->leads_sources_id, (int) $opened->leads_sources_id);
+        $this->assertFalse($opened->isConnectedOnCrm());
+        $this->assertSame('Pulled Name', $opened->get(CustomFieldEnum::LEAD_MANAGER->value));
+    }
+
+    public function testAnAgentKanvasRefusesIsReportedOnceAndNotOnEveryOpening(): void
+    {
+        $this->linkedUser(501, isInTheApp: false);
+        $input = $this->withDetails();
+
+        $first = $this->sync($input);
+        $second = $this->sync([...$input, 'request_id' => 'req-' . uniqid()]);
+
+        $this->assertSame(['lead.bd_agent'], array_column($first->warnings, 'field'));
+        $this->assertSame([], $second->warnings);
+    }
+
     public function testACoBuyerWithNoLeadToJoinIsSkippedWithAWarning(): void
     {
         $input = $this->withDetails();
@@ -378,11 +420,15 @@ final class VinSolutionSyncCrmLeadTest extends TestCase
         return $input;
     }
 
-    private function linkedUser(int $vinUserId): Users
+    private function linkedUser(int $vinUserId, bool $isInTheApp = true): Users
     {
         $user = Users::factory()->create();
-        $this->company()->associateUser($user, 1, $this->company()->defaultBranch);
-        $this->company()->associateUserApp($user, app(Apps::class), 1);
+
+        if ($isInTheApp) {
+            $this->company()->associateUser($user, 1, $this->company()->defaultBranch);
+            $this->company()->associateUserApp($user, app(Apps::class), 1);
+        }
+
         UserConfig::insert([
             'users_id' => $user->getId(),
             'name' => ConfigurationEnum::getUserKey($this->company(), $user),

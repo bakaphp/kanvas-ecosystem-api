@@ -56,6 +56,12 @@ interface CrmLeadDriver
     public function usesSharedStatuses(): bool;
 
     /**
+     * Whether a lead already linked to this CRM keeps its type and source. True for a CRM whose pull files them
+     * from more than the page shows, so each opening of the page would take that back.
+     */
+    public function keepsPulledTypeAndSource(): bool;
+
+    /**
      * The type name the company's catalog uses for the CRM's type.
      */
     public function resolveTypeName(?CrmCatalogRef $type): ?string;
@@ -85,7 +91,7 @@ interface CrmLeadDriver
      *
      * @return list<array{code: string, field: string}> warnings
      */
-    public function applyDetails(Lead $lead, CrmLeadSync $data): array;
+    public function applyDetails(Lead $lead, CrmLeadSync $data, bool $isNewLead): array;
 
     /**
      * @return array<string, mixed> custom fields to set on the people
