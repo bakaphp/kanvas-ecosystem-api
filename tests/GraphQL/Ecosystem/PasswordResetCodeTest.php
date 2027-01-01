@@ -16,12 +16,13 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter as RateLimiterFacade;
 use Illuminate\Support\Sleep;
 use Illuminate\Testing\TestResponse;
-use Kanvas\Apps\Actions\SyncEmailTemplateAction;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\Contracts\PhoneVerificationProvider;
 use Kanvas\Auth\Jobs\SendPasswordResetCodeJob;
 use Kanvas\Auth\Services\PasswordResetCode;
 use Kanvas\Notifications\Templates\ResetPasswordCode;
+use Kanvas\Templates\Enums\EmailTemplateEnum;
+use Kanvas\Templates\Models\Templates;
 use Kanvas\Templates\Support\TemplateSandbox;
 use Kanvas\Users\Models\Users;
 use Override;
@@ -501,6 +502,19 @@ final class PasswordResetCodeTest extends TestCase
         $this->assertStringNotContainsString($code, (string) $mail->getSubject());
     }
 
+    public function testTheFirstSendInstallsTheTemplateEveryAppFallsBackTo(): void
+    {
+        $this->codeSentBy('EMAIL');
+
+        $this->assertTrue(
+            Templates::query()
+                ->notDeleted()
+                ->where('name', EmailTemplateEnum::RESET_PASSWORD_CODE->value)
+                ->where('apps_id', 0)
+                ->exists()
+        );
+    }
+
     public function testTheCodeIsNeitherStoredNorQueuedInTheClear(): void
     {
         $code = $this->codeSentBy('EMAIL');
@@ -613,9 +627,6 @@ final class PasswordResetCodeTest extends TestCase
      */
     private function emailedTo(): array
     {
-        // Building the mail renders the app's own copy of the template.
-        new SyncEmailTemplateAction($this->currentApp, $this->user)->createEmailTemplate(overWrite: false);
-
         return Notification::sent($this->user, ResetPasswordCode::class)
             ->flatMap(fn (ResetPasswordCode $mail): array => array_column($mail->toMail($this->user)->to, 'address'))
             ->all();
