@@ -1024,7 +1024,7 @@ class People extends BaseModel implements ExposesTemplateData
                 ->values()
                 ->all(),
             'dob' => $this->dob,
-            'apps_id' => $this->apps_id,
+            'apps_id' => (int) $this->appOrCurrent()->getId(),
             'users_id' => $this->users_id,
             'created_at' => $this->created_at->getTimestamp(),
             'updated_at' => $this->updated_at->getTimestamp(),
