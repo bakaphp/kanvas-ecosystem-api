@@ -6,12 +6,14 @@ namespace Tests\GraphQL\Ecosystem;
 
 use Baka\Contracts\AppInterface;
 use Baka\Support\Str;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter as RateLimiterFacade;
 use Illuminate\Support\Sleep;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Actions\SyncEmailTemplateAction;
@@ -390,6 +392,47 @@ final class PasswordResetCodeTest extends TestCase
         }
 
         Notification::assertSentToTimes($this->user, ResetPasswordCode::class, 5);
+    }
+
+    public function testAUserGetsTenCodesADay(): void
+    {
+        // Redis expires its keys in real time; the array store follows travel().
+        $this->app->instance(RateLimiter::class, new RateLimiter(Cache::store('array')));
+        RateLimiterFacade::clearResolvedInstance(RateLimiter::class);
+        $codes = app(PasswordResetCode::class, ['app' => $this->currentApp]);
+        $id = $this->optionId($this->user->email, 'EMAIL');
+        $send = fn () => $codes->send($this->user->email, $id);
+
+        // The sixth is refused by the hour and must not count for the day.
+        foreach (range(1, 6) as $i) {
+            $send();
+        }
+
+        $this->travel(61)->minutes();
+
+        foreach (range(1, 4) as $i) {
+            $send();
+        }
+
+        $this->travel(61)->minutes();
+        $send();
+        Notification::assertSentToTimes($this->user, ResetPasswordCode::class, 10);
+
+        // 23h32 after the first: refused by the day, and must not count for the hour.
+        $this->travel(1290)->minutes();
+
+        foreach (range(1, 5) as $i) {
+            $send();
+        }
+
+        Notification::assertSentToTimes($this->user, ResetPasswordCode::class, 10);
+        $this->travel(30)->minutes();
+
+        foreach (range(1, 5) as $i) {
+            $send();
+        }
+
+        Notification::assertSentToTimes($this->user, ResetPasswordCode::class, 15);
     }
 
     public function testChecksAreLimitedPerAccountKnownOrNot(): void

@@ -31,6 +31,7 @@ class PasswordResetCode
     private const int MAX_TRIES = 5;
     // A user has up to four contacts and may need to try them all.
     private const int SENDS_PER_HOUR = 5;
+    private const int SENDS_PER_DAY = 10;
     // Longer than a usual Twilio check, so a wrong code takes the same time for every account.
     private const int FAILED_CHECK_MICROSECONDS = 1_000_000;
 
@@ -75,19 +76,11 @@ class PasswordResetCode
             return;
         }
 
-        // The request is limited by what was typed, and an email and a username can be the same user.
-        $maySend = RateLimiter::attempt(
-            $this->key($user) . ':sends',
-            self::SENDS_PER_HOUR,
-            static fn (): bool => true,
-            3600
-        );
-
-        if (! $maySend) {
-            return;
-        }
-
-        $this->locked($user, fn () => $this->replaceCode($user, $contact));
+        $this->locked($user, function () use ($user, $contact): void {
+            if ($this->countSend($user)) {
+                $this->replaceCode($user, $contact);
+            }
+        });
     }
 
     /**
@@ -107,6 +100,28 @@ class PasswordResetCode
 
             return $user->generateForgotHash($this->app);
         }, self::FAILED_CHECK_MICROSECONDS);
+    }
+
+    /**
+     * The request is limited by what was typed, and an email and a username can be the same user.
+     *
+     * @return bool false, with nothing counted, once either limit is reached
+     */
+    private function countSend(Users $user): bool
+    {
+        $hourly = $this->key($user) . ':sends';
+        $daily = $this->key($user) . ':sends:day';
+
+        if (RateLimiter::tooManyAttempts($hourly, self::SENDS_PER_HOUR)
+            || RateLimiter::tooManyAttempts($daily, self::SENDS_PER_DAY)
+        ) {
+            return false;
+        }
+
+        RateLimiter::hit($hourly, 3600);
+        RateLimiter::hit($daily, 86400);
+
+        return true;
     }
 
     /**
