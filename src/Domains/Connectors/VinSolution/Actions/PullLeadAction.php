@@ -42,6 +42,7 @@ use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadGroupStatusEnum;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
 use Kanvas\Guild\Leads\Models\LeadType;
+use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Throwable;
 
@@ -180,8 +181,48 @@ class PullLeadAction
         $this->bestEffort(fn () => new PullAppointmentsAction($lead)->execute());
         $this->bestEffort(fn () => new PullLeadPayloadAction($lead)->execute());
 
+        // After commit: a pull rolled back leaves the lead for the next one to announce.
+        DB::afterCommit(fn () => $this->announceLeadCreatedFromPage($lead));
+
         if ($lead->company->get('ai', false) || $triggerFirstMessage) {
             $this->setCommunicationChannel($lead, $currentLead, $pulledAt);
+        }
+    }
+
+    /**
+     * A lead created from the VinSolutions page is told to the rules here, once, with its vehicle read,
+     * as a lead this pull creates itself is. The creation webhook and the panel can pull it at the same
+     * time, hence the lock. The mark goes last, so a failure leaves it for the next pull. One we already
+     * wrote to is not announced: the first message would reach the customer after ours.
+     */
+    protected function announceLeadCreatedFromPage(ModelsLead $lead): void
+    {
+        $mark = LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value;
+
+        if (! $lead->get($mark)) {
+            return;
+        }
+
+        try {
+            $lock = Cache::lock('vinsolution:announce-lead-' . $lead->getId(), 10);
+            $lock->block(5, function () use ($lead, $mark): void {
+                if (! $lead->get($mark)) {
+                    return;
+                }
+
+                if (! $lead->get(LeadsEnumsConfigurationEnum::FIRST_ANSWER->value)) {
+                    $lead->withWorkflows(fn () => $lead->fireWorkflow(
+                        WorkflowEnum::CREATED->value,
+                        true,
+                        ['app' => $lead->app, 'company' => $lead->company]
+                    ));
+                    $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value, reachOutAppliesMode: true);
+                }
+
+                $lead->del($mark);
+            });
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 

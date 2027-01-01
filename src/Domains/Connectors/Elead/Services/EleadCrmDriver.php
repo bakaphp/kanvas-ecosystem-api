@@ -8,9 +8,12 @@ use Baka\Contracts\CompanyInterface;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Contracts\CrmLeadDriver;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
+use Kanvas\Users\Models\Users;
 
 /**
  * eLead only links: it finds the people and lead the page's ids (lPID, lDID) or the customer's name and
@@ -50,13 +53,38 @@ class EleadCrmDriver implements CrmLeadDriver
         return $crmStatus;
     }
 
+    public function usesSharedStatuses(): bool
+    {
+        return false;
+    }
+
+    public function resolveTypeName(?CrmCatalogRef $type): ?string
+    {
+        return $type?->name;
+    }
+
+    public function sourceDescription(?CrmCatalogRef $source): ?string
+    {
+        return null;
+    }
+
     /**
      * shortcut: the page's salesperson is not read yet, so the owner is never changed; resolve it once its
      * format on the page is known.
      */
-    public function resolveOwnerId(?string $salespersonName, Companies $company): ?int
+    public function resolveOwnerId(?CrmSalesperson $salesperson, Companies $company): ?int
     {
         return null;
+    }
+
+    public function fallbackOwnerId(Users $user): ?int
+    {
+        return null;
+    }
+
+    public function announcesOnPull(): bool
+    {
+        return false;
     }
 
     public function customerCustomFields(CrmCustomer $customer): array

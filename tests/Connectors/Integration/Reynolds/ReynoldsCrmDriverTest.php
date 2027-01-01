@@ -12,6 +12,7 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmConsent;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmOptOut;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
@@ -63,8 +64,11 @@ final class ReynoldsCrmDriverTest extends TestCase
         $user = auth()->user();
         $company = $user->getCurrentCompany();
 
-        $this->assertNotNull($driver->resolveOwnerId($user->lastname . ', ' . $user->firstname, $company));
-        $this->assertNull($driver->resolveOwnerId('Nobody, Atall ' . uniqid(), $company));
+        $known = new CrmSalesperson(name: $user->lastname . ', ' . $user->firstname);
+        $unknown = new CrmSalesperson(name: 'Nobody, Atall ' . uniqid());
+
+        $this->assertNotNull($driver->resolveOwnerId($known, $company));
+        $this->assertNull($driver->resolveOwnerId($unknown, $company));
         $this->assertNull($driver->resolveOwnerId(null, $company));
     }
 

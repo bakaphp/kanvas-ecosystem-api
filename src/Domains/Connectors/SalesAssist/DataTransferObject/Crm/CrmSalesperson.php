@@ -7,7 +7,7 @@ namespace Kanvas\Connectors\SalesAssist\DataTransferObject\Crm;
 use Spatie\LaravelData\Data;
 
 /**
- * The CRM's id is kept for the record only: the owner is resolved by name.
+ * Each CRM's driver resolves the owner by the one its page gives: Reynolds by name, VinSolutions by id.
  */
 class CrmSalesperson extends Data
 {
