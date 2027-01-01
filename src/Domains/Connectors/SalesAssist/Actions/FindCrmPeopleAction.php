@@ -33,6 +33,13 @@ class FindCrmPeopleAction
 
     private function byClientId(): ?CrmPeopleMatch
     {
+        $people = $this->withClientId($this->data->identity->client_id);
+
+        return $people === null ? null : new CrmPeopleMatch($people, CrmPeopleMatchEnum::CLIENT_ID);
+    }
+
+    public function withClientId(string $clientId): ?People
+    {
         $field = $this->driver->clientIdField();
 
         if ($field === null) {
@@ -40,14 +47,14 @@ class FindCrmPeopleAction
         }
 
         /** @var People|null $people */
-        $people = People::getByCustomFieldBuilderTransactionSafe($field, $this->data->identity->client_id, $this->data->company)
+        $people = People::getByCustomFieldBuilderTransactionSafe($field, $clientId, $this->data->company)
             ->fromApp($this->data->app)
             ->fromCompany($this->data->company)
             ->notDeleted()
             ->orderBy('id')
             ->first();
 
-        return $people === null ? null : new CrmPeopleMatch($people, CrmPeopleMatchEnum::CLIENT_ID);
+        return $people;
     }
 
     /**

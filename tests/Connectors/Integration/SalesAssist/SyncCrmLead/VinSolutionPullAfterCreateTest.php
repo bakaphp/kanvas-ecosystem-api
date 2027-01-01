@@ -26,6 +26,7 @@ use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadParticipant;
 use Kanvas\Guild\Leads\Models\LeadSource;
 use Kanvas\Intelligence\Agents\Actions\Outreach\ReachOutToNewLeadAction;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
@@ -79,6 +80,8 @@ final class VinSolutionPullAfterCreateTest extends TestCase
     private string $sourceName;
     private string $leadCreatedAt;
     private int $typeId = 9;
+    private string $coBuyerId;
+    private bool $hasDetails = false;
 
     #[Override]
     protected function setUp(): void
@@ -90,6 +93,7 @@ final class VinSolutionPullAfterCreateTest extends TestCase
 
         $this->clientId = (string) random_int(100000000, 999999999);
         $this->leadId = (string) random_int(100000000, 999999999);
+        $this->coBuyerId = (string) random_int(100000000, 999999999);
         $this->sourceId = (string) random_int(100000, 999999);
         $this->sourceName = 'Source ' . uniqid();
 
@@ -110,6 +114,7 @@ final class VinSolutionPullAfterCreateTest extends TestCase
     {
         $this->leads()->each(fn (Lead $lead) => $lead->softDelete());
         $this->people()->each(fn (People $people) => $people->softDelete());
+        $this->people($this->coBuyerId)->each(fn (People $people) => $people->softDelete());
         $this->sources()->delete();
 
         $key = CustomFieldEnum::COMPANY->value;
@@ -349,6 +354,70 @@ final class VinSolutionPullAfterCreateTest extends TestCase
         $this->assertTrue(new LeadConfigurationService()->holdsFirstMessage($lead));
     }
 
+    /**
+     * The couple shares one phone and has no email: matched by phone or name, they would become one person.
+     */
+    public function testThePullAddsNothingTwiceToAPageWithItsDetails(): void
+    {
+        $this->hasDetails = true;
+
+        $lead = $this->createFromPage();
+
+        $this->assertSame(1, $this->notes($lead, 'Vehicle of Interest Added'));
+        $this->assertSame(0, $this->notes($lead, 'Trade In Added'), 'no VIN on the page: the pull announces it');
+        $this->assertNotEmpty($lead->get(LeadCustomFieldEnum::TRADE_IN->value));
+        $this->assertCount(0, $this->firedWith($this->created));
+        $this->assertCount(0, $this->firedWith($this->aiTrigger));
+        $coBuyer = $this->people($this->coBuyerId)->sole();
+
+        $this->pull();
+        $this->pull();
+
+        $lead = Lead::getById($lead->getId());
+        $this->assertSame(1, $this->notes($lead, 'Vehicle of Interest Added'));
+        $this->assertSame(1, $this->notes($lead, 'Trade In Added'));
+        $this->assertSame('3HGCM82633A004354', $lead->get(LeadCustomFieldEnum::TRADE_IN->value)['vin']);
+        $this->assertTrue($this->people($this->coBuyerId)->sole()->is($coBuyer));
+        $this->assertFalse($this->people()->sole()->is($coBuyer));
+        $this->assertSame(
+            [(int) $coBuyer->getId()],
+            LeadParticipant::query()
+                ->where('leads_id', $lead->getId())
+                ->pluck('peoples_id')
+                ->map(intval(...))
+                ->all()
+        );
+        $this->assertCount(1, $this->firedWith($this->created));
+        $this->assertCount(1, $this->firedWith($this->aiTrigger));
+    }
+
+    private function notes(Lead $lead, string $title): int
+    {
+        return Message::fromApp($lead->app)
+            ->fromCompany($lead->company)
+            ->whereHas('channels', fn ($query) => $query->where('entity_id', $lead->getId()))
+            ->get()
+            ->filter(fn (Message $message): bool => str_contains((string) json_encode($message->message), $title))
+            ->count();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pageDetails(): array
+    {
+        return ! $this->hasDetails ? [] : [
+            'vehicle' => [
+                'vin' => '1HGCM82633A004352',
+                'year' => 2024,
+                'make' => 'Make',
+                'model' => 'Model',
+                'condition' => 'N',
+            ],
+            'trade_in' => ['year' => 2018, 'make' => 'Old', 'model' => 'Car', 'mileage' => 0],
+        ];
+    }
+
     private function createFromPage(): Lead
     {
         $result = new SyncCrmLeadAction(
@@ -368,7 +437,7 @@ final class VinSolutionPullAfterCreateTest extends TestCase
                         'firstname' => 'Test',
                         'lastname' => 'Customer',
                         'phones' => ['cell' => '5550100101', 'home' => null, 'work' => null],
-                        'emails' => [$this->email()],
+                        'emails' => $this->hasDetails ? [] : [$this->email()],
                         'address' => null,
                         'consent' => ['opt_out' => ['email' => false, 'phone' => false]],
                     ],
@@ -378,6 +447,14 @@ final class VinSolutionPullAfterCreateTest extends TestCase
                         'status' => 'ACTIVE',
                         'salesperson' => ['id' => '1', 'name' => null],
                         'created_at' => now('UTC')->format('Y-m-d\TH:i:s'),
+                        ...$this->pageDetails(),
+                    ],
+                    'co_buyer' => ! $this->hasDetails ? null : [
+                        'client_id' => $this->coBuyerId,
+                        'firstname' => 'Co',
+                        'lastname' => 'Buyer',
+                        'phones' => ['cell' => '5550100101', 'home' => null, 'work' => null],
+                        'emails' => [],
                     ],
                 ]
             )
@@ -427,12 +504,24 @@ final class VinSolutionPullAfterCreateTest extends TestCase
                     'IsOnShowroom' => false,
                 ]],
             ],
+            str_starts_with($path, '/gateway/v1/contact/') && str_contains($path, $this->coBuyerId) => [[
+                'ContactId' => (int) $this->coBuyerId,
+                'ContactInformation' => [
+                    'FirstName' => 'Co',
+                    'LastName' => 'Buyer',
+                    'Emails' => [],
+                    'Phones' => [['Number' => '5550100101', 'PhoneType' => 'Cell', 'PhoneId' => 1]],
+                ],
+                'DealerTeam' => [],
+            ]],
             str_starts_with($path, '/gateway/v1/contact/') => [[
                 'ContactId' => (int) $this->clientId,
                 'ContactInformation' => [
                     'FirstName' => 'Test',
                     'LastName' => 'Customer',
-                    'Emails' => [['EmailAddress' => $this->email(), 'EmailType' => 'Primary']],
+                    'Emails' => $this->hasDetails
+                        ? []
+                        : [['EmailAddress' => $this->email(), 'EmailType' => 'Primary']],
                     'Phones' => [['Number' => '5550100101', 'PhoneType' => 'Cell', 'PhoneId' => 1]],
                 ],
                 'DealerTeam' => [],
@@ -440,6 +529,9 @@ final class VinSolutionPullAfterCreateTest extends TestCase
             str_starts_with($path, '/leads/id/') => [
                 'leadId' => (int) $this->leadId,
                 'leadType' => $this->typeId === 1 ? 'INTERNET' : 'REFERRAL',
+                'coBuyerContact' => $this->hasDetails
+                    ? 'https://api.vinsolutions.com/contacts/id/' . $this->coBuyerId
+                    : null,
             ],
             str_starts_with($path, '/leadSources/id/') => [
                 'leadSourceId' => (int) $this->sourceId,
@@ -458,7 +550,9 @@ final class VinSolutionPullAfterCreateTest extends TestCase
                 'REFERRAL',
             ],
             str_starts_with($path, '/vehicles/interest') => $this->vehicleOfInterest(),
-            str_starts_with($path, '/vehicles/trade') => ['href' => '', 'items' => []],
+            str_starts_with($path, '/vehicles/trade') => ['href' => '', 'items' => ! $this->hasDetails ? [] : [
+                ['vin' => '3HGCM82633A004354', 'year' => 2018, 'make' => 'Old', 'model' => 'Car', 'payOff' => 900],
+            ]],
         });
     }
 
@@ -468,7 +562,13 @@ final class VinSolutionPullAfterCreateTest extends TestCase
 
         return [
             'href' => '',
-            'items' => [['year' => 2024, 'make' => 'Make', 'model' => 'Model', 'inventoryType' => 'New']],
+            'items' => [[
+                'year' => 2024,
+                'make' => 'Make',
+                'model' => 'Model',
+                'inventoryType' => 'New',
+                'autoEntity' => $this->hasDetails ? ['vin' => '1HGCM82633A004352'] : [],
+            ]],
         ];
     }
 
@@ -487,11 +587,11 @@ final class VinSolutionPullAfterCreateTest extends TestCase
     /**
      * @return Collection<int, People>
      */
-    private function people(): Collection
+    private function people(?string $clientId = null): Collection
     {
         return People::getByCustomFieldBuilderTransactionSafe(
             CustomFieldEnum::CONTACT->value,
-            $this->clientId,
+            $clientId ?? $this->clientId,
             $this->company()
         )->get();
     }

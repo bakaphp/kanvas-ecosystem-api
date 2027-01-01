@@ -122,8 +122,7 @@ class Lead extends DataTransferObjectLead
     ): array {
         $ownerId = self::resolveDealerTeamUserId($company, self::getSalesRep($dealerTeam)['UserId'] ?? null)
             ?? $user->getId();
-        $agentId = self::resolveDealerTeamUserId($company, self::getBdAgent($dealerTeam)['UserId'] ?? null);
-        $agent = $agentId ? Users::query()->notDeleted()->find($agentId) : null;
+        $agent = self::findDealerTeamUser($company, self::getBdAgent($dealerTeam)['UserId'] ?? null);
 
         return [
             'leads_owner_id' => $ownerId,
@@ -136,6 +135,13 @@ class Lead extends DataTransferObjectLead
                 CustomFieldEnum::LEAD_BD_AGENT_USER_ID->value => $agent?->getId(),
             ],
         ];
+    }
+
+    public static function findDealerTeamUser(Companies $company, int|string|null $vinUserId): ?Users
+    {
+        $userId = self::resolveDealerTeamUserId($company, $vinUserId);
+
+        return $userId === null ? null : Users::query()->notDeleted()->find($userId);
     }
 
     public static function resolveDealerTeamUserId(Companies $company, int|string|null $vinUserId): ?int

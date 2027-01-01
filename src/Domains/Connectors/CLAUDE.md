@@ -181,13 +181,20 @@ sync may create what it does not find (people, lead, a participant's people, cat
 create; eLead only links and updates, and answers `not_found` when nothing matches.
 `Reynolds/Activities/SyncCrmLeadActivity` is a deprecated alias for extension builds that still send the old name.
 
-A VinSolutions lead is created from the page and then updated by the normal pull, which brings vehicle, trade-in,
-co-buyer and appointments. The two must agree or the pull adds rows instead of updating: the ids are the pull's own
-custom fields, type names come from the VinSolutions type id (`TYPE_NAMES`), a status uses the shared row before the
+A VinSolutions lead is created from the page and then updated by the normal pull, which has the last word and brings
+what the page lacks (appointments, the full vehicle and trade-in). The two must agree or the pull adds rows instead
+of updating: the ids are the pull's own custom fields, type names come from the VinSolutions type id (`TYPE_NAMES`), a status uses the shared row before the
 company gets one (`usesSharedStatuses()`), and a new source keeps its VinSolutions id as `description`, which
 `PushLeadAction` sends back as the source. The owner is matched by VinSolutions user id; with no match, a lead being
 created goes to the rep who opened it (`fallbackOwnerId()`) and an existing one keeps its owner. Reynolds matches by
 name and refuses the create.
+
+What the page shows beyond the customer and the lead (vehicle, trade-in, co-buyer, BD agent, manager, first contact)
+goes through the driver's `applyDetails()`, which only VinSolutions implements (`ApplyPageDetailsAction`). Each one is
+saved where the pull saves it and is best effort: one that fails is a `detail_not_saved` warning and the lead stays.
+Vehicle and trade-in only fill a lead that has none, since the pulled ones hold more, and without a VIN their note is
+left to the pull, whose VIN would read as another vehicle. The co-buyer is matched by VinSolutions id alone: couples
+share phones. The page gives members as VinSolutions user ids, never names.
 
 A created VinSolutions lead is not announced by the page sync: it leaves the `announce_on_pull` mark, and
 `VinSolution/Actions/PullLeadAction` fires `created` and `trigger-ai` once, after the vehicle and the other reads,

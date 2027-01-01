@@ -11,6 +11,7 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
@@ -77,6 +78,14 @@ interface CrmLeadDriver
      * announces. Null when this sync announces the lead itself.
      */
     public function pullThatAnnounces(Lead $lead, Users $user): ?ShouldQueue;
+
+    /**
+     * Saves what the CRM's page shows beyond the customer and the lead itself (vehicle, trade-in, co-buyer).
+     * The lead is already saved: a detail that fails is a warning, never an exception.
+     *
+     * @return list<array{code: string, field: string}> warnings
+     */
+    public function applyDetails(Lead $lead, CrmLeadSync $data): array;
 
     /**
      * @return array<string, mixed> custom fields to set on the people

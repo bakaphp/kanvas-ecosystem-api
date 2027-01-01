@@ -29,11 +29,18 @@ use Override;
  *   branch_id    Kanvas branch id, optional; the caller's current branch otherwise.
  *   customer     { firstname, middlename, lastname, language, phones{cell,home,work}, emails[],
  *                  address{address,address_2,city,state,zip}, consent{opt_out{email,phone}} }
- *   lead         { type{id,name}, source{id,name}, status, salesperson{id,name}, description }
+ *   lead         { type{id,name}, source{id,name}, status, salesperson{id,name}, description, created_at,
+ *                  vehicle{vin,stock_number,year,make,model,trim,mileage,condition,price,exterior_color,
+ *                  interior_color,engine,transmission,drivetrain,body_style,doors},
+ *                  trade_in{year,make,model,trim,mileage,transmission,value,condition},
+ *                  bd_agent{id,name}, manager{id,name}, contacted_at }
+ *   co_buyer     { client_id, firstname, lastname, phones{cell,home,work}, emails[], address, consent }
  *   participants { add[{firstname,lastname,phone,email,relationship_id}], remove[{people_id,relationship_id}] }
  *   followers    { attach[email], detach[email] }
  *
- * Every section is optional and a null means "the CRM did not give it": nothing is cleared.
+ * Every section is optional and a null means "the CRM did not give it": nothing is cleared. From `vehicle` to
+ * `contacted_at`, and `co_buyer`, only VinSolutions saves them, and one that cannot be saved is a warning
+ * (detail_not_saved), not a refusal.
  *
  * The answer is `outcome` (opened, adopted, created_lead, created_all, people_only), `people` and `lead`
  * (null for people_only) as `{id, uuid}`, `people_created`, `lead_created`, `replayed` and `warnings[{code, field}]`. A refusal

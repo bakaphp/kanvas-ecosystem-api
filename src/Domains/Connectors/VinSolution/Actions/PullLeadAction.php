@@ -542,30 +542,11 @@ class PullLeadAction
                 continue;
             }
 
-            if ($this->isTradeInPopulated($candidate)) {
+            if (! LeadTradeIn::fromCrm($candidate)->isEmpty()) {
                 return $candidate;
             }
         }
 
         return null;
-    }
-
-    private function isTradeInPopulated(array $tradeIn): bool
-    {
-        if (! empty($tradeIn['vin'])) {
-            return true;
-        }
-
-        if (isset($tradeIn['year']) && (int) $tradeIn['year'] > 0) {
-            return true;
-        }
-
-        foreach (['make', 'model', 'trim'] as $field) {
-            if (! empty($tradeIn[$field])) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

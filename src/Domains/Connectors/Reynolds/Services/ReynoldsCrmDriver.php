@@ -14,6 +14,7 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
@@ -81,6 +82,11 @@ class ReynoldsCrmDriver implements CrmLeadDriver
     public function pullThatAnnounces(Lead $lead, Users $user): ?ShouldQueue
     {
         return null;
+    }
+
+    public function applyDetails(Lead $lead, CrmLeadSync $data): array
+    {
+        return [];
     }
 
     /**
