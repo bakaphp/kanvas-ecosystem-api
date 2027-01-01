@@ -3,11 +3,14 @@ input ModuleConfigInput {
     value: Mixed!
     entity_uuid: String
     public: Boolean
+    "Encrypts the value, which is never returned again. A setting that is already secret stays secret."
     secret: Boolean
 }
 
 type ModuleConfig {
     key: String!
+    "Empty for a secret, and for a credential the caller may not read."
     value: Mixed
     public: Boolean!
+    secret: Boolean!
 }

@@ -59,8 +59,11 @@ type WorkflowIntegrationsHistory {
     workflow: Workflow
     action: WorkflowAction @belongsTo(relation: "action")
     input: Mixed
+        @field(resolver: "App\\GraphQL\\Workflow\\Queries\\VisibleValuesQuery")
     response: Mixed
+        @field(resolver: "App\\GraphQL\\Workflow\\Queries\\VisibleValuesQuery")
     exception: Mixed
+        @field(resolver: "App\\GraphQL\\Workflow\\Queries\\VisibleValuesQuery")
     trigger: String @method(name: "getTrigger")
     created_at: DateTime
 }

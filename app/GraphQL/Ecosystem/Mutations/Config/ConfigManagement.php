@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\Config;
 
-use Baka\Contracts\HashTableInterface;
+use App\GraphQL\Ecosystem\Concerns\ProtectsSettings;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Repositories\CompaniesRepository;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
 
 class ConfigManagement
 {
+    use ProtectsSettings;
+
     public function setAppSetting(mixed $root, array $request): bool
     {
         $this->store(app(Apps::class), $request['input']);
@@ -22,6 +25,7 @@ class ConfigManagement
     public function deleteAppSetting(mixed $root, array $request): bool
     {
         $app = app(Apps::class);
+        $this->assertMayChangeSecrets($app, $request['key']);
 
         return $app->del($request['key']);
     }
@@ -37,6 +41,7 @@ class ConfigManagement
     public function deleteCompanySetting(mixed $root, array $request): bool
     {
         $companies = CompaniesRepository::getByUuid($request['input']['entity_uuid'], app(Apps::class));
+        $this->assertMayChangeSecrets($companies, $request['input']['key']);
         $companies->del($request['input']['key']);
 
         return true;
@@ -57,14 +62,17 @@ class ConfigManagement
         $user = Users::getByUuid($request['input']['entity_uuid']);
 
         UsersRepository::belongsToThisApp($user, app(Apps::class));
+        $this->assertMayChangeSecrets($user, $request['input']['key']);
         $user->set($request['input']['key'], $request['input']['value']);
         $user->del($request['input']['key']);
 
         return true;
     }
 
-    private function store(HashTableInterface $entity, array $input): void
+    private function store(Apps|Companies|Users $entity, array $input): void
     {
+        $this->assertMaySaveSecrets($entity, [$input['key'] => $input['value']]);
+
         if (! empty($input['secret'])) {
             $entity->setEncrypted($input['key'], $input['value']);
 

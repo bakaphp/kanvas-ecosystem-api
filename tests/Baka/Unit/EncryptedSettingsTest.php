@@ -52,6 +52,7 @@ class EncryptedSettingsTest extends TestCase
         $app->setEncrypted(self::KEY, 'hidden');
         $this->assertTrue($app->isSecret(self::KEY));
 
+        $app->del(self::KEY);
         $app->set(self::KEY, 'visible');
         $this->assertFalse($app->isSecret(self::KEY));
     }

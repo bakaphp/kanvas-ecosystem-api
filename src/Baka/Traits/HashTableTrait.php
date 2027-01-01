@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Baka\Traits;
 
 use Baka\Contracts\HashTableInterface;
+use Baka\Support\SecretSetting;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -58,15 +59,22 @@ trait HashTableTrait
     }
 
     /**
-     * Set the settings.
+     * A secret stays one: whoever writes over it does not have to know that it is.
      */
     public function set(string $key, mixed $value, bool|int $isPublic = 0): bool
     {
-        $this->createSettingsModel();
-
         if ($value === null) {
             return false;
         }
+
+        return ! self::isEncryptedValue($value) && $this->isSecret($key)
+            ? $this->setEncrypted($key, $value)
+            : $this->writeSetting($key, $value, $isPublic);
+    }
+
+    private function writeSetting(string $key, mixed $value, bool|int $isPublic = 0): bool
+    {
+        $this->createSettingsModel();
 
         if (! is_object($this->settingsModel)) {
             throw new ConfigurationException(
@@ -81,6 +89,7 @@ trait HashTableTrait
         $primaryKey = $this->getSettingsPrimaryKey();
 
         $value = Str::jsonToArray($value);
+        $isPublic = $isPublic && ! self::isEncryptedValue($value) && ! SecretSetting::isCredential($key, $value);
 
         // Use upsert for atomic insert/update
         $settingsModelClass::upsert(
@@ -112,12 +121,42 @@ trait HashTableTrait
 
         $plain = is_array($value) ? json_encode($value) : (string) $value;
 
-        return $this->set($key, HashTableInterface::SECRET_PREFIX . Crypt::encryptString($plain));
+        return $this->writeSetting($key, HashTableInterface::SECRET_PREFIX . Crypt::encryptString($plain));
     }
 
+    /**
+     * Encrypts the value a setting already has. False when there is nothing to encrypt.
+     * Goes by the row, because the cached value can differ from it after a rolled-back write.
+     */
+    public function markAsSecret(string $key): bool
+    {
+        $this->createSettingsModel();
+        $value = $this->getSettingsByKey($key)?->value;
+
+        return ! self::isEncryptedValue($value) && $this->setEncrypted($key, $value);
+    }
+
+    /**
+     * The way back from markAsSecret(). The setting stays private.
+     */
+    public function unmarkAsSecret(string $key): bool
+    {
+        return $this->isSecret($key) && $this->writeSetting($key, $this->decrypt($this->getRawValue($key)));
+    }
+
+    /**
+     * Unlike get(), it does not cache that a setting is missing: del() would then report it as deleted.
+     */
     public function isSecret(string $key): bool
     {
-        return self::isEncryptedValue($this->getRawValue($key));
+        $value = Redis::hGet($this->getSettingsRedisPrimaryKey(), $key);
+
+        if ($value === false) {
+            $this->createSettingsModel();
+            $value = $this->getSettingsByKey($key)?->value;
+        }
+
+        return self::isEncryptedValue($value);
     }
 
     public static function isEncryptedValue(mixed $value): bool
@@ -161,8 +200,11 @@ trait HashTableTrait
     /**
      * Get all the setting of a given record.
      */
-    public function getAllSettings(bool $onlyPublicSettings = false, bool $publicFormat = false, bool $fromRedis = true): array
-    {
+    public function getAllSettings(
+        bool $onlyPublicSettings = false,
+        bool $publicFormat = false,
+        bool $fromRedis = true
+    ): array {
         if ($fromRedis && ! empty($listOfSettings = $this->getAllFromRedis())) {
             return $this->formatSettingsOutput($listOfSettings, $onlyPublicSettings, $publicFormat);
         }
@@ -179,6 +221,11 @@ trait HashTableTrait
         }
 
         foreach ($settings as $setting) {
+            // A row keeps the flag it was saved with.
+            if ($onlyPublicSettings && self::isHiddenSetting($setting->name, $setting->value, true)) {
+                continue;
+            }
+
             if (! $publicFormat) {
                 $allSettings[$setting->name] = $setting->value;
             } else {
@@ -195,6 +242,40 @@ trait HashTableTrait
     public function getAll(bool $onlyPublicSettings = false, bool $publicFormat = false, bool $fromRedis = true): array
     {
         return $this->getAllSettings($onlyPublicSettings, $publicFormat, $fromRedis);
+    }
+
+    /**
+     * The settings a signed-in user may read: everything that is not a credential.
+     */
+    public function getReadableSettings(): array
+    {
+        $settings = array_filter(
+            $this->getAllSettings(publicFormat: true, fromRedis: false),
+            static fn (array $setting, string|int $name): bool => ! self::isHiddenSetting(
+                (string) $name,
+                $setting['value'],
+                $setting['public']
+            ),
+            ARRAY_FILTER_USE_BOTH
+        );
+
+        return array_map(static fn (array $setting): mixed => $setting['value'], $settings);
+    }
+
+    public function getReadableSetting(string $key): mixed
+    {
+        $value = $this->get($key);
+
+        if (! $this->isSecret($key) && ! SecretSetting::isHidden($key, $value, isPublic: false)) {
+            return $value;
+        }
+
+        return $this->getReadableSettings()[$key] ?? null;
+    }
+
+    public static function isHiddenSetting(string $name, mixed $value, bool $isPublic): bool
+    {
+        return self::isEncryptedValue($value) || SecretSetting::isHidden($name, $value, $isPublic);
     }
 
     /**
@@ -265,8 +346,11 @@ trait HashTableTrait
     /**
      * Format settings output based on requirements.
      */
-    protected function formatSettingsOutput(array $settings, bool $onlyPublicSettings = false, bool $publicFormat = false): array
-    {
+    protected function formatSettingsOutput(
+        array $settings,
+        bool $onlyPublicSettings = false,
+        bool $publicFormat = false
+    ): array {
         // If no filtering or formatting is needed, return as-is
         if (! $onlyPublicSettings && ! $publicFormat) {
             return $settings;
@@ -315,11 +399,12 @@ trait HashTableTrait
 
     private function decodeSettingValue(mixed $value): mixed
     {
-        if (self::isEncryptedValue($value)) {
-            $value = Crypt::decryptString(substr($value, strlen(HashTableInterface::SECRET_PREFIX)));
-        }
+        return Str::jsonToArray(self::isEncryptedValue($value) ? $this->decrypt($value) : $value);
+    }
 
-        return Str::jsonToArray($value);
+    private function decrypt(string $value): string
+    {
+        return Crypt::decryptString(substr($value, strlen(HashTableInterface::SECRET_PREFIX)));
     }
 
     /**

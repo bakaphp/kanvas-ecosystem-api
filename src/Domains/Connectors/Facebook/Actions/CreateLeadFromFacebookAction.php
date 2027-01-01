@@ -300,12 +300,12 @@ class CreateLeadFromFacebookAction
         $setting = CompaniesSettings::where('name', 'LIKE', $baseKey . '%-' . $pageId)
             ->first();
 
-        if (! $setting) {
+        if (! $setting?->company) {
             return ['token' => '', 'company' => null];
         }
 
         /** @var array<string, mixed>|string|null $pageConfig */
-        $pageConfig = $setting->value;
+        $pageConfig = $setting->company->get($setting->name);
         $token = '';
 
         if (is_array($pageConfig) && isset($pageConfig['access_token'])) {
