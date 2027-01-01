@@ -7,7 +7,6 @@ namespace Kanvas\Apps\Models;
 use Baka\Casts\Json;
 use Baka\Support\Str;
 use Baka\Traits\UuidTrait;
-use GeneaLabs\LaravelModelCaching\Traits\Cachable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Kanvas\Apps\Enums\AppKeyOperationsModeEnum;
 use Kanvas\Models\BaseModel;
@@ -16,7 +15,7 @@ use Override;
 use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
- * AppPlan Model.
+ * Not model-cached: every request reads the current row.
  *
  * @property string $client_id
  * @property string $name
@@ -36,7 +35,6 @@ use Symfony\Component\HttpFoundation\IpUtils;
  */
 class AppKey extends BaseModel
 {
-    use Cachable;
     use UuidTrait;
 
     /**

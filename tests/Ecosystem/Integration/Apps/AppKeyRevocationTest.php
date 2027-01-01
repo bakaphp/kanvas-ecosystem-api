@@ -6,6 +6,7 @@ namespace Tests\Ecosystem\Integration\Apps;
 
 use App\Http\Middleware\KanvasAppKeyMiddleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Actions\CreateAppKeyAction;
 use Kanvas\Apps\DataTransferObject\AppKeyInput;
 use Kanvas\Apps\Models\AppKey;
@@ -75,6 +76,22 @@ final class AppKeyRevocationTest extends TestCase
         $this->appKey->softDelete();
 
         $this->runMiddleware($this->appKey->client_secret_id);
+
+        $this->assertFalse(app()->bound(AppKey::class));
+    }
+
+    public function testTheMiddlewareReadsTheCurrentRow(): void
+    {
+        config(['laravel-model-caching.enabled' => true, 'laravel-model-caching.store' => 'array']);
+        $oldSecret = $this->appKey->client_secret_id;
+
+        AppKey::notDeleted()->where('client_secret_id', $oldSecret)->firstOrFail();
+
+        DB::connection('ecosystem')->table('apps_keys')
+            ->where('client_id', $this->appKey->client_id)
+            ->update(['client_secret_id' => 'replaced-' . fake()->unique()->uuid()]);
+
+        $this->runMiddleware($oldSecret);
 
         $this->assertFalse(app()->bound(AppKey::class));
     }
