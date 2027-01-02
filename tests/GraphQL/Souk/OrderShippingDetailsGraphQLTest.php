@@ -171,6 +171,41 @@ final class OrderShippingDetailsGraphQLTest extends TestCase
         $this->assertSame('2026-12', $rows[0]['month']);
     }
 
+    public function testTheCarrierPayablesAnswerForTheUserCompanyOnly(): void
+    {
+        $order = $this->orderOfTheUserCompany();
+        $this->shipment($order);
+        $this->shipment($this->deliveryOrder(Companies::factory()->create(), 'verifying', ['currency' => 'DOP']));
+
+        $response = $this->graphQL('
+            query {
+                carrierPayables(from: "2026-12-01", to: "2026-12-31", groupBy: WEEK) {
+                    period_start carrier currency shipments billed_shipments quoted_total
+                    billed_total billing_difference payable_total margin
+                }
+                carrierPayableShipments(from: "2026-12-01", to: "2026-12-01", carrier: "FAKE-A") {
+                    data { tracking_number carrier_charge order { id } }
+                }
+                otherCarrier: carrierPayableShipments(carrier: "fake") { data { id } }
+                before: carrierPayableShipments(to: "2026-11-30") { data { id } }
+                pendingCarrierShipments { carrier shipments }
+            }');
+
+        $rows = $this->graphQLData($response, 'carrierPayables');
+        $this->assertCount(1, $rows);
+        $this->assertSame('2026-11-30', $rows[0]['period_start']);
+        $this->assertSame(95.5, (float) $rows[0]['payable_total']);
+        $this->assertSame(-4.5, (float) $rows[0]['billing_difference']);
+        $this->assertSame(14.5, (float) $rows[0]['margin']);
+        $shipments = $this->graphQLData($response, 'carrierPayableShipments')['data'];
+        $this->assertCount(1, $shipments);
+        $this->assertSame('AWB1', $shipments[0]['tracking_number']);
+        $this->assertSame((string) $order->getId(), $shipments[0]['order']['id']);
+        $this->assertSame([], $this->graphQLData($response, 'otherCarrier')['data']);
+        $this->assertSame([], $this->graphQLData($response, 'before')['data']);
+        $this->assertSame([], $this->graphQLData($response, 'pendingCarrierShipments'));
+    }
+
     private function freeWithARule(OrderShippingDetail $detail): FreeShippingRule
     {
         $rule = $this->createFreeShippingRule($detail->order->company);

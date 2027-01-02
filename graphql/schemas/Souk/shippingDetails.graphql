@@ -21,6 +21,7 @@ type OrderShippingEvent {
 type OrderShippingDetail {
     id: ID!
     uuid: String!
+    order: Order @belongsTo(relation: "order")
     carrier: String!
     service: String! @rename(attribute: "shipping_service")
     tier: ShippingTier @belongsTo(relation: "tier")
@@ -60,7 +61,58 @@ type ShippingMarginRow {
     margin: Float!
 }
 
+type CarrierPayableRow {
+    period_start: Date!
+    carrier: String!
+    currency: String!
+    shipments: Int!
+    billed_shipments: Int!
+    unknown_cost_shipments: Int!
+    customer_total: Float!
+    quoted_total: Float!
+    billed_total: Float!
+    billing_difference: Float!
+    payable_total: Float!
+    margin: Float!
+}
+
+type PendingCarrierShipmentsRow {
+    carrier: String!
+    currency: String!
+    shipments: Int!
+    quoted_total: Float!
+}
+
 extend type Query @guardByAdmin {
+    carrierPayables(
+        from: Date
+        to: Date
+        groupBy: DateGroupBy = MONTH
+    ): [CarrierPayableRow!]!
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Queries\\CarrierPayablesQuery@payables"
+        )
+    pendingCarrierShipments: [PendingCarrierShipmentsRow!]!
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Queries\\CarrierPayablesQuery@pending"
+        )
+    carrierPayableShipments(
+        from: Date @scope(name: "shippedFrom")
+        to: Date @scope(name: "shippedTo")
+        carrier: String @scope(name: "ofCarrier")
+        orderBy: _ @orderBy(columns: ["id", "booked_at", "delivered_at"])
+    ): [OrderShippingDetail!]!
+        @paginate(
+            model: "Kanvas\\Souk\\Shipping\\Details\\Models\\OrderShippingDetail"
+            scopes: [
+                "fromApp"
+                "fromCompany"
+                "notDeleted"
+                "shipped"
+                "owedToCarrier"
+            ]
+            defaultCount: 25
+        )
     shippingMarginReport(from: Date, to: Date): [ShippingMarginRow!]!
         @field(
             resolver: "App\\GraphQL\\Souk\\Queries\\ShippingMarginQuery@report"
