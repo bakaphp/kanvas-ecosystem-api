@@ -14,6 +14,7 @@ use Kanvas\NervousSystem\Capability\Exceptions\DuplicateSkillNameException;
 use Kanvas\NervousSystem\Capability\Models\Skill;
 use Laravel\Ai\Skills\Skill as SkillFolder;
 use Symfony\Component\Finder\SplFileInfo;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * One released skill (a folder under `nervous-system.skills.released_path`) into one app, app-wide.
@@ -111,16 +112,37 @@ class InstallReleasedSkillAction
             throw new ValidationException(sprintf('Released skill folder "%s" names itself "%s"; they must match.', $this->name, $folder->name));
         }
 
+        $definition = [
+            'instructions' => (string) $folder->instructions,
+            'files' => $this->bundledFiles($directory),
+        ];
+        $frontMatter = $this->frontMatter($directory);
+        if (array_key_exists('tools', $frontMatter)) {
+            $definition['tools'] = $frontMatter['tools'];
+        }
+
         return new SkillData(
             app: $this->app,
             name: $this->name,
             frameworks: [CapabilityFrameworkEnum::NEURON->value, CapabilityFrameworkEnum::LARAVEL->value],
             description: (string) $folder->description,
-            definition: [
-                'instructions' => (string) $folder->instructions,
-                'files' => $this->bundledFiles($directory),
-            ],
+            definition: $definition,
         );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function frontMatter(string $directory): array
+    {
+        $contents = File::get($directory . '/SKILL.md');
+        if (preg_match('/\\A---\\R(.*?)\\R---(?:\\R|$)/s', $contents, $matches) !== 1) {
+            return [];
+        }
+
+        $metadata = Yaml::parse($matches[1]);
+
+        return is_array($metadata) ? $metadata : [];
     }
 
     /**
@@ -159,6 +181,7 @@ class InstallReleasedSkillAction
         return $skill->description === $data->description
             && $skill->instructions() === trim((string) ($data->definition['instructions'] ?? ''))
             && $skill->bundledFiles() === $data->definition['files']
+            && $skill->declaredTools() === array_values(array_map('strval', (array) ($data->definition['tools'] ?? [])))
             && $skill->frameworks === $data->frameworks;
     }
 }

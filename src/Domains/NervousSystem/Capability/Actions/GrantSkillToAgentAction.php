@@ -6,10 +6,13 @@ namespace Kanvas\NervousSystem\Capability\Actions;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Capability\Models\AgentSkill;
 use Kanvas\NervousSystem\Capability\Models\Skill;
+use Kanvas\NervousSystem\Capability\Models\Tool;
+use Kanvas\Users\Models\Users;
 
 /**
  * Invariants: the skill's `frameworks` include the agent's `agent_type.provider`; the skill is
@@ -31,7 +34,7 @@ class GrantSkillToAgentAction
         $this->validateProviderCompatibility();
         $this->validateAvailability();
 
-        return DB::connection('intelligence')->transaction(function (): AgentSkill {
+        $grant = DB::connection('intelligence')->transaction(function (): AgentSkill {
             // The cap is a count, and two grants counting at once would both see room; the agent row
             // serializes them. Agents live on this connection too.
             Agent::query()->whereKey($this->agent->getId())->lockForUpdate()->first();
@@ -67,6 +70,10 @@ class GrantSkillToAgentAction
 
             return $grant;
         });
+
+        $this->enableDeclaredTools();
+
+        return $grant;
     }
 
     private function validateProviderCompatibility(): void
@@ -115,6 +122,53 @@ class GrantSkillToAgentAction
                 AgentSkill::MAX_ACTIVE_PER_AGENT,
                 $this->skill->name,
             ));
+        }
+    }
+
+    private function enableDeclaredTools(): void
+    {
+        $names = $this->skill->declaredTools();
+        if ($names === []) {
+            return;
+        }
+
+        $tools = Tool::query()
+            ->fromAppOrGlobal($this->agent->app)
+            ->active()
+            ->whereIn('name', $names)
+            ->orderByDesc('apps_id')
+            ->get()
+            ->unique('name')
+            ->keyBy('name');
+
+        $unavailable = array_values(array_diff($names, $tools->keys()->all()));
+        foreach ($tools as $tool) {
+            try {
+                new SetAgentToolAction(
+                    agent: $this->agent,
+                    tool: $tool,
+                    enabled: true,
+                    actor: $this->grantedByUserId === null
+                        ? null
+                        : Users::query()->find($this->grantedByUserId),
+                )->execute();
+            } catch (ValidationException $exception) {
+                $unavailable[] = $tool->name;
+                Log::warning('A skill tool could not be enabled for its agent.', [
+                    'agent_id' => $this->agent->getId(),
+                    'skill_name' => $this->skill->name,
+                    'tool_name' => $tool->name,
+                    'reason' => $exception->getMessage(),
+                ]);
+            }
+        }
+
+        if ($unavailable !== []) {
+            Log::warning('A skill declares tools that are unavailable to its agent.', [
+                'agent_id' => $this->agent->getId(),
+                'skill_name' => $this->skill->name,
+                'tool_names' => $unavailable,
+            ]);
         }
     }
 }
