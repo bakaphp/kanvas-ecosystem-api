@@ -5,16 +5,19 @@ declare(strict_types=1);
 namespace Kanvas\Insurance\Services;
 
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Insurance\DataTransferObject\QuoteResult;
+use Kanvas\Insurance\Enums\InsurancePaymentTermEnum;
 
 class InsuranceQuoteBinding
 {
     public static function bind(
         int $appId,
         int $userId,
-        string $quoteNumber,
+        QuoteResult $quote,
         int $planId,
         ?int $vehicleVariantId = null
     ): void {
+        $quoteNumber = $quote->quoteNumber;
         $ttl = (int) config('insurance.quote_binding_ttl', 1800);
 
         if ($vehicleVariantId === null) {
@@ -30,6 +33,11 @@ class InsuranceQuoteBinding
         Cache::put(
             self::key($appId, $userId, $quoteNumber),
             $planId,
+            $ttl
+        );
+        Cache::put(
+            self::pricesKey($appId, $userId, $quoteNumber),
+            self::pricesOf($quote),
             $ttl
         );
         Cache::put(
@@ -56,6 +64,34 @@ class InsuranceQuoteBinding
         $variantId = Cache::get(self::vehicleKey($appId, $userId, $quoteNumber));
 
         return $variantId === null ? null : (int) $variantId;
+    }
+
+    public static function priceFor(
+        int $appId,
+        int $userId,
+        string $quoteNumber,
+        ?InsurancePaymentTermEnum $term
+    ): ?float {
+        $prices = Cache::get(self::pricesKey($appId, $userId, $quoteNumber), []);
+        $price = (float) ($prices[($term ?? InsurancePaymentTermEnum::ANNUAL)->value] ?? 0);
+
+        return $price > 0 ? $price : null;
+    }
+
+    private static function pricesOf(QuoteResult $quote): array
+    {
+        $prices = [InsurancePaymentTermEnum::ANNUAL->value => $quote->total];
+
+        foreach ($quote->paymentOptions as $option) {
+            $prices[$option->term->value] = $option->amount;
+        }
+
+        return $prices;
+    }
+
+    private static function pricesKey(int $appId, int $userId, string $quoteNumber): string
+    {
+        return sprintf('insuranceQuoteBindingPrices-%d-%d-%s', $appId, $userId, md5($quoteNumber));
     }
 
     private static function vehicleKey(int $appId, int $userId, string $quoteNumber): string

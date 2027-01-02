@@ -17,6 +17,7 @@ use Kanvas\Connectors\UniversalSeguros\Handlers\UniversalSegurosHandler;
 use Kanvas\Connectors\UniversalSeguros\Providers\UniversalSegurosProvider;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Insurance\Actions\SetupInsuranceOrderPipelineAction;
 use Kanvas\Insurance\Actions\SyncInsuranceProductsAction;
@@ -45,6 +46,7 @@ use Kanvas\Insurance\Services\InsuranceQuoteSignature;
 use Kanvas\Insurance\Services\InsuranceStatus;
 use Kanvas\Insurance\Services\VehicleKeyNormalizer;
 use Kanvas\Inventory\Products\Models\Products;
+use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Payments\Models\PaymentMethods;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Orders\Models\Order;
@@ -66,6 +68,8 @@ use Kanvas\Workflow\Rules\Models\RuleCondition;
 use Kanvas\Workflow\Rules\Models\RuleType;
 use Kanvas\Workflow\Rules\Models\RuleWorkflowAction;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\CreatesOtherApp;
 use Tests\Connectors\Traits\HasIntegrationCompany;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 use Tests\GraphQL\Souk\Traits\PaymentCases;
@@ -79,6 +83,7 @@ use Throwable;
 final class InsuranceJourneyTest extends TestCase
 {
     use BuildsSearchCatalog;
+    use CreatesOtherApp;
     use CreatesVehicleProducts;
     use DatabaseTransactions;
     use HasIntegrationCompany;
@@ -302,6 +307,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertEqualsWithDelta($options['ANNUAL']['amount'], $entry['total'], 0.001);
         $monthly = (float) $options['MONTHLY']['amount'];
 
+        $this->letTheClientPricePlans($entry);
         $underpriced = $this->createFromCart($entry, ['term' => 'monthly', 'planPrice' => (float) $entry['total']]);
         $this->assertOrderFailed($underpriced);
 
@@ -360,6 +366,71 @@ final class InsuranceJourneyTest extends TestCase
                 vehicleVariantId: (int) $lead->get(InsuranceCustomFieldEnum::VEHICLE_VARIANT_ID->value),
                 paymentTerm: 'annual',
             )
+        );
+    }
+
+    #[DataProvider('cartTerms')]
+    public function testTheCartPathChargesTheInsurerPriceOfTheChosenTerm(?string $term, string $period): void
+    {
+        $order = $this->createFromCart($this->directQuoteEntry(), ['term' => $term, 'planPrice' => 1.0]);
+        $expected = FakeUniversalServer::PERIODS[$period][2];
+
+        $this->assertSame(
+            InsuranceOrderStatusEnum::QUOTED->value,
+            $order->orderStatus?->slug,
+            (string) $order->get(InsuranceCustomFieldEnum::FAILURE_REASON->value)
+        );
+        $this->assertEqualsWithDelta($expected, (float) $order->total_gross_amount, 0.001);
+        $this->assertEqualsWithDelta($expected, (float) $order->total_net_amount, 0.001);
+
+        $prices = $order->items()
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($item): float => (float) $item->unit_price_net_amount);
+        $this->assertEqualsWithDelta([0.0, $expected], $prices->all(), 0.001);
+    }
+
+    public static function cartTerms(): array
+    {
+        return [
+            'no term means annual' => [null, 'A'],
+            'annual' => ['annual', 'A'],
+            'monthly' => ['monthly', 'M'],
+            'four monthly' => ['four_monthly', 'T'],
+        ];
+    }
+
+    public function testACartWithoutATermIsAnnualEvenWhenTheQuoteWasMonthly(): void
+    {
+        $order = $this->createFromCart($this->directQuoteEntry(['fraccionamientoPago' => 'M']));
+
+        $this->assertSame(
+            InsuranceOrderStatusEnum::QUOTED->value,
+            $order->orderStatus?->slug,
+            (string) $order->get(InsuranceCustomFieldEnum::FAILURE_REASON->value)
+        );
+        $this->assertEqualsWithDelta(
+            FakeUniversalServer::PERIODS['A'][2],
+            (float) $order->total_gross_amount,
+            0.001
+        );
+    }
+
+    public function testACartOrderIsNeverPricedWhenTheTermOrTheQuotedPriceDoesNotHold(): void
+    {
+        $notOffered = $this->createFromCart($this->directQuoteEntry(), ['term' => 'quarterly']);
+        $this->assertOrderFailed($notOffered);
+        $this->assertSame(0.0, (float) $notOffered->total_gross_amount);
+
+        $entry = $this->directQuoteEntry();
+        $this->universal->periods['A'] = [6034.48, 965.52, 7000.0];
+        $repriced = $this->createFromCart($entry);
+
+        $this->assertOrderFailed($repriced);
+        $this->assertSame(0.0, (float) $repriced->total_gross_amount);
+        $this->assertSame(
+            'The price of the plan changed, please search again',
+            $repriced->get(InsuranceCustomFieldEnum::FAILURE_REASON->value)
         );
     }
 
@@ -466,6 +537,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame(0, $this->universal->callCount('updateQuote'));
         $this->assertSame(1, $this->universal->callCount('quote'));
 
+        $this->letTheClientPricePlans($entry);
         $underpriced = $this->createFromCart($entry, ['planPrice' => 1.0]);
         $this->assertOrderFailed($underpriced);
         $this->assertSame(0, $underpriced->payments()->count());
@@ -599,7 +671,7 @@ final class InsuranceJourneyTest extends TestCase
         $metadata['data']['end_at'] = $today->copy()->addDays(14)->toDateString();
         $seven->metadata = $metadata;
         $seven->saveQuietly();
-        app()->instance(Apps::class, Apps::query()->where('id', '!=', $this->kanvasApp->getId())->firstOrFail());
+        app()->instance(Apps::class, $this->otherApp());
         $run($today->copy()->addDays(7));
 
         $this->assertSame($this->kanvasApp->getId(), app(Apps::class)->getId());
@@ -665,7 +737,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame((string) $orderId, $repeated->json('data.registerInsurancePolicy.id'));
         $this->assertSame(1, Order::query()->where('reference', $order->reference)->count());
 
-        $foreignVehicle = $this->createVehicleProduct(Users::query()->where('id', '>', 0)->where('id', '!=', $this->kanvasUser->getId())->firstOrFail());
+        $foreignVehicle = $this->createVehicleProduct($this->createUser());
         $foreign = $this->graphQL($mutation, ['input' => [
             ...$input,
             'vehicle_variant_id' => (string) $foreignVehicle->variants()->firstOrFail()->getId(),
@@ -783,6 +855,10 @@ final class InsuranceJourneyTest extends TestCase
 
     private function assertCarnetIsGeneratedAndMailed(Order $order): void
     {
+        if (! is_executable(PdfService::BINARY_PATH)) {
+            return;
+        }
+
         Notification::fake();
         Storage::partialMock()->shouldReceive('build')->andReturn(Storage::fake('carnets'));
         $mutation = 'mutation($id: ID!) { sendInsurancePolicyEmail(order_id: $id) }';
@@ -884,7 +960,7 @@ final class InsuranceJourneyTest extends TestCase
         return $search;
     }
 
-    private function directQuoteEntry(): array
+    private function directQuoteEntry(array $terms = []): array
     {
         $response = $this->graphQL(
             'query($product: String!, $input: Mixed!, $provider: String) {
@@ -893,15 +969,18 @@ final class InsuranceJourneyTest extends TestCase
             [
                 'product' => (string) $this->plan->external_code,
                 'provider' => UniversalSegurosProvider::NAME,
-                'input' => ['vehiculo' => [
-                    'idModelo' => 1059,
-                    'anio' => 2022,
-                    'combustible' => 'G',
-                    'valor' => 2000000,
-                    'esCeroKm' => false,
-                    'cumpleRequisitos' => true,
-                    'esUsoParticularNoDeportivoNoPublico' => true,
-                ]],
+                'input' => [
+                    'vehiculo' => [
+                        'idModelo' => 1059,
+                        'anio' => 2022,
+                        'combustible' => 'G',
+                        'valor' => 2000000,
+                        'esCeroKm' => false,
+                        'cumpleRequisitos' => true,
+                        'esUsoParticularNoDeportivoNoPublico' => true,
+                    ],
+                    'terminos' => $terms,
+                ],
             ]
         );
 
@@ -916,6 +995,14 @@ final class InsuranceJourneyTest extends TestCase
             'quote_number' => $quote['quote_number'],
             'total' => $quote['total'],
         ];
+    }
+
+    private function letTheClientPricePlans(array $entry): void
+    {
+        Variants::findOrFail($entry['plan']['variant_id'])->addAttributes(
+            $this->kanvasUser,
+            [['name' => 'Open Amount', 'value' => '1']]
+        );
     }
 
     private function createFromCart(array $entry, array $tamper = []): Order

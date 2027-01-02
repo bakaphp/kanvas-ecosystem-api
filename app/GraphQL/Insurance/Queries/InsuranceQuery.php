@@ -86,7 +86,7 @@ class InsuranceQuery
             InsuranceQuoteBinding::bind(
                 $ctx->app->getId(),
                 $ctx->user->getId(),
-                $entry->quote->quoteNumber,
+                $entry->quote,
                 $entry->planId,
                 $canonicalInput->vehicleVariantId
             );
@@ -126,7 +126,7 @@ class InsuranceQuery
         InsuranceQuoteBinding::bind(
             $ctx->app->getId(),
             $ctx->user->getId(),
-            $quote->quoteNumber,
+            $quote,
             $plan->getId()
         );
     }

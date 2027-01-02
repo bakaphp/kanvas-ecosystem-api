@@ -56,13 +56,14 @@ class ValidateInsuranceOrderAction
             throw new InsuranceValidationException('An insurance order takes one vehicle and one plan');
         }
 
-        $planPrice = (float) $planItems->first()->unit_price_gross_amount;
-        $this->assertChargedAmounts($vehicleItems->first(), $planPrice);
+        $planItem = $planItems->first();
+        $this->assertChargedAmounts($vehicleItems->first(), $planItem);
         $this->assertOwnsVehicle($vehicleItems->first());
 
         $plan = $this->activePlan();
         $this->assertQuoteBoundToPlan($plan);
         $this->assertQuoteNotContracted();
+        $planPrice = $this->planPrice($planItem);
 
         $provider = InsuranceProviderFactory::make($plan->insurer->provider, $this->order->app, $this->order->company);
 
@@ -76,7 +77,12 @@ class ValidateInsuranceOrderAction
             $this->data->customer->assertHas($provider->requiredCustomerFields($this->data->customer));
         }
 
-        return new VerifiedInsuranceOrder($plan, $provider, $planPrice);
+        return new VerifiedInsuranceOrder(
+            $plan,
+            $provider,
+            $planPrice,
+            $planItem
+        );
     }
 
     private function isTyped(OrderItem $item, InsuranceProductTypeEnum $type): bool
@@ -84,7 +90,7 @@ class ValidateInsuranceOrderAction
         return $type->isTypeOf($item->variant?->product);
     }
 
-    private function assertChargedAmounts(OrderItem $vehicleItem, float $planPrice): void
+    private function assertChargedAmounts(OrderItem $vehicleItem, OrderItem $planItem): void
     {
         $tolerance = VerifiedInsuranceOrder::PRICE_TOLERANCE;
 
@@ -92,7 +98,7 @@ class ValidateInsuranceOrderAction
             throw new InsuranceValidationException('The vehicle line cannot carry a price');
         }
 
-        if (abs((float) $this->order->total_gross_amount - $planPrice) > $tolerance) {
+        if (abs((float) $this->order->total_gross_amount - (float) $planItem->unit_price_gross_amount) > $tolerance) {
             throw new InsuranceValidationException('The order total does not match the plan price');
         }
 
@@ -101,6 +107,22 @@ class ValidateInsuranceOrderAction
                 throw new InsuranceValidationException('An insurance order cannot carry tax, shipping or discounts');
             }
         }
+    }
+
+    private function planPrice(OrderItem $planItem): float
+    {
+        $charged = (float) $planItem->unit_price_gross_amount;
+
+        if (abs($charged) > VerifiedInsuranceOrder::PRICE_TOLERANCE) {
+            return $charged;
+        }
+
+        return InsuranceQuoteBinding::priceFor(
+            $this->order->app->getId(),
+            $this->buyerId(),
+            (string) $this->data->quoteNumber,
+            $this->data->paymentTerm
+        ) ?? throw new InsuranceValidationException('This payment term is not available for this plan');
     }
 
     private function assertOwnsVehicle(OrderItem $item): void

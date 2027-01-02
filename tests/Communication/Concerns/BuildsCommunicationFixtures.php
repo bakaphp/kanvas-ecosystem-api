@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Communication\Concerns;
 
-use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Support\Facades\Queue;
-use Kanvas\Apps\Actions\CreateAppsAction;
-use Kanvas\Apps\DataTransferObject\AppInput;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Communication;
 use Kanvas\Communication\Connections\Actions\EnsureCommunicationSetupAction;
@@ -46,10 +43,11 @@ use Tests\Communication\Fixtures\FakeInbound;
 use Tests\Communication\Fixtures\FakeProvider;
 use Tests\Communication\Fixtures\FakeProvisioner;
 use Tests\Communication\Fixtures\FakeTransport;
+use Tests\Concerns\CreatesOtherApp;
 
 trait BuildsCommunicationFixtures
 {
-    use KanvasJobsTrait;
+    use CreatesOtherApp;
 
     protected function currentApp(): Apps
     {
@@ -64,34 +62,6 @@ trait BuildsCommunicationFixtures
     protected function otherCompany(): Companies
     {
         return Companies::factory()->create();
-    }
-
-    /**
-     * Creating an app leaves it, and its permission scope, as the current one; the test, and its
-     * tearDown, still run as the app they started on.
-     */
-    protected function otherApp(): Apps
-    {
-        $app = $this->currentApp();
-
-        try {
-            return new CreateAppsAction(
-                AppInput::from([
-                    'url' => 'communication.test',
-                    'is_actived' => '1',
-                    'ecosystem_auth' => '1',
-                    'payments_active' => '1',
-                    'is_public' => '1',
-                    'domain_based' => '1',
-                    'name' => 'Communication app ' . uniqid(),
-                    'description' => 'Second app for another tenant',
-                    'domain' => 'communication.test',
-                ]),
-                auth()->user()
-            )->execute();
-        } finally {
-            $this->overwriteAppService($app);
-        }
     }
 
     protected function communication(): Communication
@@ -278,8 +248,11 @@ trait BuildsCommunicationFixtures
     /**
      * @param list<string|array<string, mixed>> $numbers
      */
-    private function integrationData(Integrations $integration, array $numbers, ?Companies $company): IntegrationsCompanyData
-    {
+    private function integrationData(
+        Integrations $integration,
+        array $numbers,
+        ?Companies $company
+    ): IntegrationsCompanyData {
         $selection = array_map(
             fn (string|array $number): array => is_string($number) ? ['phone_number' => $number] : $number,
             $numbers

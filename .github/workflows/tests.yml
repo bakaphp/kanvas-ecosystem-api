@@ -191,6 +191,7 @@ jobs:
           - Event
           - ActionEngine
           - Scribe
+          - Insurance
           - Unit
         include:
           - testsuite: Inventory
@@ -208,6 +209,8 @@ jobs:
           - testsuite: Intelligence-Other
             processes: 3
           - testsuite: Scribe
+            processes: 1
+          - testsuite: Insurance
             processes: 1
           - testsuite: GraphQL-HumanResources
             processes: 1

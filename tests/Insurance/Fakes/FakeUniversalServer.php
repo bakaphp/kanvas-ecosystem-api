@@ -54,6 +54,8 @@ class FakeUniversalServer extends UniversalSegurosService
         'PU' => [5239.67, 838.33, 6078.0],
     ];
 
+    public array $periods = self::PERIODS;
+
     private int $sequence = 355000;
 
     public function __construct()
@@ -217,7 +219,7 @@ class FakeUniversalServer extends UniversalSegurosService
         $data['numeroCotizacion'] = $number;
         $data['producto'] = $quote['producto'];
         $data['pago'] = ['pagado' => $quote['paid']];
-        $periods = self::PERIODS;
+        $periods = $this->periods;
         $term = $data['terminos']['fraccionamientoPago'] ?? 'A';
         $selected = $periods[$term === 'CP' ? 'T' : $term] ?? $periods['A'];
         $data['terminos'] = ($data['terminos'] ?? []) + [
