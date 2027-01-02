@@ -127,11 +127,6 @@ class People extends BaseModel implements ExposesTemplateData
         'last_message_at' => 'datetime',
     ];
 
-    public function trashed()
-    {
-        return (bool) $this->{$this->getDeletedAtColumn()};
-    }
-
     /**
      * People is gated explicitly by RequestPeopleApprovalActivity, never by its own lifecycle —
      * same reasoning as Message: a hot table, saved constantly, that would otherwise pay an

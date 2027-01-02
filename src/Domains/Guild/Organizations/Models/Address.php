@@ -54,11 +54,6 @@ class Address extends BaseModel
         'longitude' => 'float',
     ];
 
-    public function trashed(): bool
-    {
-        return (bool) $this->{$this->getDeletedAtColumn()};
-    }
-
     public function organization(): BelongsTo
     {
         return $this->belongsTo(Organization::class, 'organizations_id', 'id');

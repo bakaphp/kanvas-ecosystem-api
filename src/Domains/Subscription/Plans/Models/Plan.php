@@ -44,12 +44,4 @@ class Plan extends BaseModel
     {
         return $this->hasMany(Price::class, 'apps_plans_id');
     }
-
-    /**
-     * Determine if the model instance has been soft-deleted.
-     */
-    public function trashed(): bool
-    {
-        return $this->{$this->getDeletedAtColumn()};
-    }
 }
