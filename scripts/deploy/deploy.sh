@@ -1,0 +1,91 @@
+#!/bin/bash
+# Everything a 1.x deploy runs on a production host once the new code is in place.
+#
+#   bash scripts/deploy/deploy.sh <main|secondary|queues>
+#
+# Run as the user that owns the code, from any directory.
+#
+# No migrations: on 1.x they are run by hand after review.
+set -uo pipefail
+
+ROLE=${1:-}
+case "$ROLE" in
+    main | secondary | queues) ;;
+    *)
+        echo "Usage: $0 <main|secondary|queues>" >&2
+        exit 2
+        ;;
+esac
+
+cd "$(dirname "$0")/../.." || exit 1
+
+COMPOSE="docker-compose -f docker-compose.1.x.yml"
+APP=phpkanvas-ecosystem
+
+# A step that fails is reported and the deploy goes on, so one bad sync command never leaves a host
+# with new code and old workers.
+step() {
+    echo "==> $*"
+    "$@" || echo "WARNING: failed: $*" >&2
+}
+
+artisan() {
+    step docker exec "$APP" php artisan "$@"
+}
+
+step $COMPOSE up -d --remove-orphans
+
+echo "==> composer install"
+if ! docker exec "$APP" composer install --no-dev --optimize-autoloader --no-interaction; then
+    echo "composer install failed: nothing was restarted." >&2
+    exit 1
+fi
+
+step sh scripts/deploy/prune-stopped-containers.sh
+
+artisan lighthouse:cache
+artisan lighthouse:clear-cache all
+artisan config:cache
+# bootstrap/cache is not synced, so a route list cached on the host hides every route added since.
+artisan route:clear
+
+artisan kanvas:workflow-sync-actions
+if [ "$ROLE" = main ]; then
+    artisan kanvas:workflow-ensure-app-default-rules
+fi
+artisan kanvas:intelligence:sync-agent-types
+artisan kanvas:nervous-system:sync-tools
+artisan kanvas:nervous-system:sync-skills
+
+WORKERS_FAILED=0
+
+if [ "$ROLE" = queues ]; then
+    step docker stop nginxkanvas-ecosystem rediskanvas-ecosystem
+    # In parallel: agent workers have a 300s stop grace, so one by one outlasts the time limit.
+    docker ps --format '{{.Names}}' | grep -E 'queue|scheduler' | xargs -r -P 0 -n 1 docker restart ||
+        WORKERS_FAILED=1
+else
+    COMPOSE="$COMPOSE" sh scripts/deploy/recreate-workers.sh || WORKERS_FAILED=1
+    step docker stop rediskanvas-ecosystem
+fi
+
+# These queues belong to the other hosts, and compose has just started them here.
+if [ "$ROLE" = secondary ]; then
+    step docker stop \
+        queue-scrapper-worker-{1..4} \
+        queue-sync-shopify-queue \
+        queue-sync-shopify-queue-worker-{1..2}
+fi
+
+echo "==> octane:reload"
+if ! docker exec "$APP" php artisan octane:reload; then
+    echo "The API was not reloaded and still runs the old code." >&2
+    exit 1
+fi
+
+if [ "$WORKERS_FAILED" -ne 0 ]; then
+    echo "Not every queue worker is running on this host." >&2
+    exit 1
+fi
+
+echo "Deploy finished on $ROLE."

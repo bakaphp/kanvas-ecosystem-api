@@ -1,6 +1,14 @@
 # Deploy host scripts
 
-Run on the compose hosts, from the repo directory. The deploy workflows live in `.github/workflows/*-deploy.yaml`.
+Run on the compose hosts, from the repo directory.
+
+## How 1.x is deployed — `deploy-production.yml` → `deploy.sh`
+
+A push to `1.x` deploys the hosts one after the other; a failure stops the ones after it. To change a
+deploy step, edit `deploy.sh`: it ships with the code, so it takes effect on the same deploy.
+Migrations stay out of it, they are run by hand. To undo a release, revert on `1.x`.
+
+`development` still deploys through `ec2-deploy.yaml`.
 
 ## Updating nginx and the PHP base image — `update-images.sh`
 
@@ -46,7 +54,7 @@ Run it by hand on a host whose workers are missing.
   at its end, after `octane:reload`, so a worker problem fails the run without skipping the API reload.
 - **One container per service on docker-compose 1.29**, which ignores `deploy.replicas` without
   `--compatibility`. The script does not change that.
-- The queues host still uses `docker restart` (`queues-ec2-deploy.yaml`), which never recreates.
+- The queues host still uses `docker restart` (in `deploy.sh`), which never recreates.
 
 ## `prune-stopped-containers.sh`
 
