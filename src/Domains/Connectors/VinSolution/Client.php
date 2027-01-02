@@ -13,6 +13,7 @@ use GuzzleHttp\Psr7\Request;
 use Illuminate\Support\Facades\Redis;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Exceptions\ApiPausedException;
 use Kanvas\Exceptions\ValidationException;
 use Psr\Http\Message\ResponseInterface;
 use Throwable;
@@ -37,6 +38,11 @@ class Client
     public function __construct(int $dealerId, int $userId, ?AppInterface $app = null)
     {
         $app = $app ?? app(Apps::class);
+
+        if (ConfigurationEnum::isApiPaused($app, $dealerId)) {
+            throw ApiPausedException::forDealer($dealerId);
+        }
+
         $this->dealerId = $dealerId;
         $this->userId = $userId;
 

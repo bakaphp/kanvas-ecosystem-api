@@ -7,10 +7,12 @@ namespace App\Console\Commands\Connectors\VinSolution;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VinSolution\Actions\DownloadLeadsFromSessionAction;
 use Kanvas\Connectors\VinSolution\Actions\ImportLeadAction;
 use Kanvas\Connectors\VinSolution\Actions\PullLeadAction;
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
@@ -18,6 +20,8 @@ use Kanvas\Connectors\VinSolution\Dealers\User;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Leads\Lead;
+use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Integrations\Imports\Enums\ImportOutcomeEnum;
@@ -26,6 +30,9 @@ use Throwable;
 class DownloadAllLeadsCommand extends Command
 {
     use KanvasJobsTrait;
+
+    private const int SESSION_INTERVAL_MINUTES = 15;
+    private const int SESSION_DAILY_DAYS = 30;
 
     /**
      * The name and signature of the console command.
@@ -181,6 +188,12 @@ class DownloadAllLeadsCommand extends Command
             return;
         }
 
+        if (ConfigurationEnum::isApiPausedFor($app, $company)) {
+            $this->downloadFromSession($app, $company, $user);
+
+            return;
+        }
+
         // Check if user has VinSolution configuration
         $vinUserId = $user->get(ConfigurationEnum::getUserKey($company, $user));
         if (! $vinUserId) {
@@ -312,6 +325,59 @@ class DownloadAllLeadsCommand extends Command
         } catch (Throwable $e) {
             $this->error('Failed to download leads: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * The schedule runs this every few minutes for the API; the dealer's own session is asked less often.
+     */
+    protected function downloadFromSession(Apps $app, Companies $company, Users $user): void
+    {
+        if (! SessionTokenService::isStored($company)) {
+            $this->warn('The VinSolutions API is paused and this company has no session stored.');
+
+            return;
+        }
+
+        $key = "vinsolution-session-download:{$company->getId()}";
+
+        if (! Cache::add($key, true, now()->addMinutes(self::SESSION_INTERVAL_MINUTES)->subMinute())) {
+            $this->info('The VinSolutions API is paused; this company was read through its session minutes ago.');
+
+            return;
+        }
+
+        // Claimed before the read: a long one is still running when the next one starts.
+        $dailyKey = $key . ':' . now()->toDateString();
+        $isFirstToday = Cache::add($dailyKey, true, now()->addDay());
+
+        try {
+            $counts = $this->sessionDownload($app, $company, $user)->execute(
+                startConversation: (bool) $this->option('start-conversation'),
+                days: $isFirstToday ? self::SESSION_DAILY_DAYS : 1
+            );
+        } catch (Throwable $e) {
+            if ($isFirstToday) {
+                Cache::forget($dailyKey);
+            }
+
+            if (! $e instanceof ValidationException) {
+                throw $e;
+            }
+
+            $this->error('The VinSolutions session of this company needs a new sign-in: ' . $e->getMessage());
+
+            return;
+        }
+
+        $this->info(
+            "Read through the session: {$counts['created']} created, {$counts['updated']} updated, "
+            . "{$counts['skipped']} skipped, {$counts['failed']} failed"
+        );
+    }
+
+    protected function sessionDownload(Apps $app, Companies $company, Users $user): DownloadLeadsFromSessionAction
+    {
+        return new DownloadLeadsFromSessionAction($app, $company, $user);
     }
 
     /**

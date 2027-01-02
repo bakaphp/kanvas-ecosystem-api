@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\VinSolution\Enums;
 
+use Baka\Contracts\AppInterface;
 use Baka\Users\Contracts\UserInterface;
 use Kanvas\Companies\Models\Companies;
 
@@ -13,6 +14,10 @@ enum ConfigurationEnum: string
     case CLIENT_SECRET = 'VINSOLUTIONS_CLIENT_SECRET';
     case API_KEY = 'VINSOLUTIONS_API_KEY';
     case API_KEY_DIGITAL_SHOWROOM = 'VINSOLUTIONS_API_KEY_DIGITAL_SHOWROOM';
+    /** On the app: no call is made to the API; leads and credit apps go through the dealer's session. */
+    case API_PAUSED = 'VINSOLUTIONS_API_PAUSED';
+    /** On the app: VinSolutions dealer ids, comma separated, that are back on the API during a pause. */
+    case API_RECONNECTED_DEALERS = 'VINSOLUTIONS_API_RECONNECTED_DEALERS';
     case COMPANY = 'VIN_SOLUTION_COMPANY';
     case USER = 'VIN_SOLUTION_USER';
     case LEADS = 'VIN_SOLUTION_LEADS';
@@ -31,6 +36,26 @@ enum ConfigurationEnum: string
     public static function getUserKey(Companies $company, UserInterface $user): string
     {
         return self::USER->value . '_' . $company->getId() . '_' . $user->getId();
+    }
+
+    /**
+     * Dealer 0 stands for the calls made for no dealer in particular; they work while any dealer does.
+     */
+    public static function isApiPaused(AppInterface $app, int $dealerId): bool
+    {
+        if (! filter_var($app->get(self::API_PAUSED->value), FILTER_VALIDATE_BOOL)) {
+            return false;
+        }
+
+        $dealers = $app->get(self::API_RECONNECTED_DEALERS->value) ?? [];
+        $dealers = array_filter(array_map(intval(...), is_array($dealers) ? $dealers : explode(',', (string) $dealers)));
+
+        return $dealerId === 0 ? $dealers === [] : ! in_array($dealerId, $dealers, true);
+    }
+
+    public static function isApiPausedFor(AppInterface $app, Companies $company): bool
+    {
+        return self::isApiPaused($app, (int) $company->get(self::COMPANY->value));
     }
 
     public static function appointmentDurationMinutes(Companies $company): int

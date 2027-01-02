@@ -43,6 +43,12 @@ class PullUserInformationActivity extends KanvasActivity
             ];
         }
 
+        if (ConfigurationEnum::isApiPausedFor($app, $company)) {
+            return [
+                'error' => 'The VinSolutions API is paused',
+            ];
+        }
+
         $dealer = Dealer::getById($company->get(ConfigurationEnum::COMPANY->value), $app);
         $vinUsers = $dealer->getUsers($dealer, $app);
         $match = false;

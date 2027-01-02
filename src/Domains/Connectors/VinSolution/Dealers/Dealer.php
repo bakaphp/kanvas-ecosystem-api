@@ -6,6 +6,8 @@ namespace Kanvas\Connectors\VinSolution\Dealers;
 
 use Baka\Contracts\AppInterface;
 use Kanvas\Connectors\VinSolution\Client;
+use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Exceptions\ApiPausedException;
 use Kanvas\Exceptions\ModelNotFoundException;
 
 class Dealer
@@ -18,8 +20,12 @@ class Dealer
     /**
      * Initialize a dealer.
      */
-    public function __construct(int $id, string $name, string $city, string $state)
-    {
+    public function __construct(
+        int $id,
+        string $name,
+        string $city,
+        string $state
+    ) {
         $this->id = $id;
         $this->name = $name;
         $this->city = $city;
@@ -51,6 +57,11 @@ class Dealer
 
     public static function getById(int $id, AppInterface $app): Dealer
     {
+        // A dealer taken off the API is missing from the list, which would read as a wrong dealer id.
+        if (ConfigurationEnum::isApiPaused($app, $id)) {
+            throw ApiPausedException::forDealer($id);
+        }
+
         return self::getAll($app)[$id]
             ?? throw new ModelNotFoundException("VinSolution dealer {$id} not found or not accessible for app {$app->getId()}");
     }

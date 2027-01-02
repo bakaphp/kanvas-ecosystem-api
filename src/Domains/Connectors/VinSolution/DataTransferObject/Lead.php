@@ -24,7 +24,6 @@ use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\LeadSources\Actions\CreateLeadSourceAction;
 use Kanvas\Guild\LeadSources\DataTransferObject\LeadSource as DataTransferObjectLeadSource;
 use Kanvas\Guild\LeadSources\Models\LeadSource;
-use Kanvas\Locations\Models\Countries;
 use Kanvas\Users\Models\UserConfig;
 use Kanvas\Users\Models\Users;
 use Throwable;
@@ -44,8 +43,6 @@ class Lead extends DataTransferObjectLead
         UserInterface $user
     ): self {
         $customer = Contact::getById($dealer, $dealerUser, $data['CustomerId']);
-        $country = Countries::getByCode('US');
-        $people = People::fromContact($customer, $app, $company, $user);
         $leadV2 = LeadsLead::getByIdV2(
             $dealer,
             $dealerUser,
@@ -88,6 +85,53 @@ class Lead extends DataTransferObjectLead
             $vinLeadsTypeId = $leadV2->leadTypeName;
         }
         //double check leadType with v2
+
+        return self::build(
+            $data,
+            $customer,
+            (string) $vinLeadsTypeId,
+            $localLeadSource,
+            $app,
+            $company,
+            $user
+        );
+    }
+
+    /**
+     * The same lead read through the dealer's session: everything is already in hand, so nothing is asked.
+     */
+    public static function fromSessionLead(
+        SessionLead $lead,
+        AppInterface $app,
+        Companies $company,
+        UserInterface $user
+    ): self {
+        $sourceId = (int) $lead->lead['LeadSource'];
+        $sourceName = Str::trimToNull((string) $lead->lead['LeadSourceName']);
+
+        return self::build(
+            $lead->lead,
+            $lead->contact,
+            $lead->lead['newLeadType'],
+            $sourceId > 0 && $sourceName !== null
+                ? self::storeLeadSource($app, $company, $sourceId, $sourceName)
+                : null,
+            $app,
+            $company,
+            $user
+        );
+    }
+
+    private static function build(
+        array $data,
+        Contact $customer,
+        string $vinLeadsTypeId,
+        ?ModelsLeadSource $localLeadSource,
+        AppInterface $app,
+        Companies $company,
+        UserInterface $user
+    ): self {
+        $people = People::fromContact($customer, $app, $company, $user);
 
         $localLeadType = $localLeadSource?->type ?? LeadType::fromApp($app)->fromCompany($company)->where('name', strtoupper($vinLeadsTypeId))->first();
 
@@ -172,17 +216,12 @@ class Lead extends DataTransferObjectLead
                 (int) $data['LeadSource']
             );
 
-            $localLeadSource = new CreateLeadSourceAction(
-                new DataTransferObjectLeadSource(
-                    app: $app,
-                    company: $company,
-                    leads_types_id: null,
-                    name: $source->name,
-                    is_active: true,
-                    description: $data['LeadSource']
-                )
-            )->execute();
-            $localLeadSource->set(CustomFieldEnum::LEADS_SOURCE_ID->value, (int) $data['LeadSource']);
+            $localLeadSource = self::storeLeadSource(
+                $app,
+                $company,
+                (int) $data['LeadSource'],
+                $source->name
+            );
         } catch (ClientException $e) {
             if ($e->getResponse()?->getStatusCode() !== 404) {
                 report($e);
@@ -195,6 +234,27 @@ class Lead extends DataTransferObjectLead
         }
 
         return $localLeadSource;
+    }
+
+    private static function storeLeadSource(
+        AppInterface $app,
+        Companies $company,
+        int $vinSourceId,
+        string $name
+    ): ModelsLeadSource {
+        $source = new CreateLeadSourceAction(
+            new DataTransferObjectLeadSource(
+                app: $app,
+                company: $company,
+                leads_types_id: null,
+                name: $name,
+                is_active: true,
+                description: (string) $vinSourceId
+            )
+        )->execute();
+        $source->set(CustomFieldEnum::LEADS_SOURCE_ID->value, $vinSourceId);
+
+        return $source;
     }
 
     public static function getSalesRep(array $dealerTeam): array

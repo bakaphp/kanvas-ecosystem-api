@@ -18,6 +18,7 @@ use Kanvas\Connectors\VinSolution\DataTransferObject\Lead as DataTransferObjectL
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as EnumsCustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Exceptions\ApiPausedException;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
 use Kanvas\Connectors\VinSolution\Leads\Lead;
 use Kanvas\Exceptions\ModelNotFoundException;
@@ -166,8 +167,8 @@ class PullPeopleLeadFromSearchActivity extends KanvasActivity
 
         try {
             $vinCompany = Dealer::getById((int) $dealerId, $this->app);
-        } catch (ModelNotFoundException $e) {
-            // Company points at a dealer this app key can't see — nothing to search.
+        } catch (ModelNotFoundException | ApiPausedException) {
+            // Company points at a dealer this app key can't see, or the API is paused — nothing to search.
             return [];
         }
 
