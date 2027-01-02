@@ -1,18 +1,18 @@
 #!/bin/bash
-# Everything a 1.x deploy runs on a production host once the new code is in place.
+# Everything a deploy runs on a host once the new code is in place.
 #
-#   bash scripts/deploy/deploy.sh <main|secondary|queues>
+#   bash scripts/deploy/deploy.sh <main|secondary|queues|development>
 #
 # Run as the user that owns the code, from any directory.
 #
-# No migrations: on 1.x they are run by hand after review.
+# Migrations run on development only: on 1.x they are run by hand after review.
 set -uo pipefail
 
 ROLE=${1:-}
 case "$ROLE" in
-    main | secondary | queues) ;;
+    main | secondary | queues | development) ;;
     *)
-        echo "Usage: $0 <main|secondary|queues>" >&2
+        echo "Usage: $0 <main|secondary|queues|development>" >&2
         exit 2
         ;;
 esac
@@ -20,6 +20,11 @@ esac
 cd "$(dirname "$0")/../.." || exit 1
 
 COMPOSE="docker-compose -f docker-compose.1.x.yml"
+COMPOSER_FLAGS="--no-dev"
+if [ "$ROLE" = development ]; then
+    COMPOSE="docker compose -f docker-compose.development.yml"
+    COMPOSER_FLAGS=""
+fi
 APP=phpkanvas-ecosystem
 
 STEPS_FAILED=0
@@ -61,7 +66,7 @@ artisan() {
 step $COMPOSE up -d --remove-orphans
 
 echo "==> composer install"
-if ! docker exec "$APP" composer install --no-dev --optimize-autoloader --no-interaction; then
+if ! docker exec "$APP" composer install $COMPOSER_FLAGS --optimize-autoloader --no-interaction; then
     stop_services_of_other_hosts
     echo "composer install failed: workers and API were not restarted." >&2
     exit 1
@@ -75,8 +80,12 @@ artisan config:cache
 # bootstrap/cache is not synced, so a route list cached on the host hides every route added since.
 artisan route:clear
 
+if [ "$ROLE" = development ]; then
+    step docker exec "$APP" composer migrate-all-kanvas --no-interaction
+fi
+
 artisan kanvas:workflow-sync-actions
-if [ "$ROLE" = main ]; then
+if [ "$ROLE" = main ] || [ "$ROLE" = development ]; then
     artisan kanvas:workflow-ensure-app-default-rules
 fi
 artisan kanvas:intelligence:sync-agent-types

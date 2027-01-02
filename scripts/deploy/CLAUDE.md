@@ -2,13 +2,12 @@
 
 Run on the compose hosts, from the repo directory.
 
-## How 1.x is deployed — `deploy-production.yml` → `deploy.sh`
+## How a deploy runs — `deploy-servers.yml` → `deploy.sh`
 
-A push to `1.x` deploys the hosts one after the other; a failure stops the ones after it. To change a
-deploy step, edit `deploy.sh`: it ships with the code, so it takes effect on the same deploy.
-Migrations stay out of it, they are run by hand. To undo a release, revert on `1.x`.
-
-`development` still deploys through `ec2-deploy.yaml`.
+A push to `1.x` or `development` deploys that branch's own hosts. On `1.x` they go one after the other;
+a failure stops the ones after it. To change a deploy step, edit `deploy.sh`: it ships with the code, so it takes effect on the same deploy.
+Migrations run on `development` only; on `1.x` they are run by hand. To undo a release, revert on the
+branch.
 
 ## Updating nginx and the PHP base image — `update-images.sh`
 
@@ -41,7 +40,7 @@ containers whose image changed. Nothing changed means nothing restarts.
 COMPOSE="docker-compose -f docker-compose.1.x.yml" sh scripts/deploy/recreate-workers.sh
 ```
 
-Called by the 1.x deploys of the main and secondary hosts for every `queue` and `scheduler` service.
+Called by the deploys of every host except queues for every `queue` and `scheduler` service.
 Run it by hand on a host whose workers are missing.
 
 - **Remove then create, for the same reason as above.** With `up --force-recreate` the failed
