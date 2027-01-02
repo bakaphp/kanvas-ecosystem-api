@@ -15,13 +15,15 @@ use Kanvas\Guild\Leads\Models\LeadType;
  * creating the row the first time a name is seen. A null name keeps the lead's current value:
  * CRMs that publish deltas omit what did not change, and overwriting it with nothing would wipe it.
  * Without `createMissing` an unknown name is treated like a null one and no row is created.
+ * With `sharedStatuses` a shared status row is used before the company gets its own with the same name.
  */
 final class LeadCatalogResolver
 {
     public function __construct(
         private readonly AppInterface $app,
         private readonly CompanyInterface $company,
-        private readonly bool $createMissing = true
+        private readonly bool $createMissing = true,
+        private readonly bool $sharedStatuses = false
     ) {
     }
 
@@ -71,6 +73,10 @@ final class LeadCatalogResolver
             return $this->existingId(LeadStatus::class, $name) ?? $this->statusId(null, $currentId);
         }
 
+        if ($this->sharedStatuses) {
+            return LeadStatus::firstOrCreateVisible($name, $this->app, $this->company)->getId();
+        }
+
         $status = LeadStatus::query()->notDeleted()->firstOrCreate(
             [
                 'apps_id' => $this->app->getId(),
@@ -85,6 +91,10 @@ final class LeadCatalogResolver
         return $status->getId();
     }
 
+    /**
+     * With a description the row must match it too, the key CreateLeadSourceAction uses: two sources of a
+     * CRM can share a name.
+     */
     public function sourceId(?string $name, ?int $currentId = null, ?string $description = null): int
     {
         if ($name === null) {
@@ -100,6 +110,7 @@ final class LeadCatalogResolver
                 'apps_id' => $this->app->getId(),
                 'companies_id' => $this->company->getId(),
                 'name' => $name,
+                ...($description === null ? [] : ['description' => $description]),
             ],
             [
                 'description' => $description ?? $name,

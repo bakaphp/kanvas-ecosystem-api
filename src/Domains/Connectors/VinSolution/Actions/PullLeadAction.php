@@ -42,6 +42,7 @@ use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadGroupStatusEnum;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
 use Kanvas\Guild\Leads\Models\LeadType;
+use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Throwable;
 
@@ -154,7 +155,8 @@ class PullLeadAction
         array $currentLead,
         bool $triggerFirstMessage
     ): void {
-        $pulledAt = Carbon::now();
+        // A lead created from the page was new when the rep opened it, however late this pull runs.
+        $pulledAt = $lead->get(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value) ? $lead->created_at : Carbon::now();
 
         $this->addCoBuyerParticipant(
             $vinCompany,
@@ -180,8 +182,53 @@ class PullLeadAction
         $this->bestEffort(fn () => new PullAppointmentsAction($lead)->execute());
         $this->bestEffort(fn () => new PullLeadPayloadAction($lead)->execute());
 
+        // After commit: a pull rolled back leaves the lead for the next one to announce.
+        DB::afterCommit(fn () => $this->announceLeadCreatedFromPage($lead));
+
         if ($lead->company->get('ai', false) || $triggerFirstMessage) {
             $this->setCommunicationChannel($lead, $currentLead, $pulledAt);
+        }
+    }
+
+    /**
+     * A lead created from the VinSolutions page is told to the rules here, once, with its vehicle read,
+     * as a lead this pull creates itself is. The creation webhook and the panel can pull it at the same
+     * time, hence the lock. One we already wrote to is not announced: the first message would reach the
+     * customer after ours.
+     */
+    protected function announceLeadCreatedFromPage(ModelsLead $lead): void
+    {
+        $mark = LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value;
+
+        if (! $lead->get($mark)) {
+            return;
+        }
+
+        try {
+            $lock = Cache::lock('vinsolution:announce-lead-' . $lead->getId(), 10);
+            $lock->block(5, function () use ($lead, $mark): void {
+                if (! $lead->get($mark)) {
+                    return;
+                }
+
+                if ($lead->get(LeadsEnumsConfigurationEnum::FIRST_ANSWER->value)) {
+                    $lead->del($mark);
+
+                    return;
+                }
+
+                $lead->withWorkflows(fn () => $lead->fireWorkflow(
+                    WorkflowEnum::CREATED->value,
+                    true,
+                    ['app' => $lead->app, 'company' => $lead->company]
+                ));
+                // Between the two: a failed `created` is tried again by the next pull, and a failed trigger
+                // does not repeat `created`, which a company's own rules may write to the customer from.
+                $lead->del($mark);
+                $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value, reachOutAppliesMode: true);
+            });
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 
@@ -495,30 +542,11 @@ class PullLeadAction
                 continue;
             }
 
-            if ($this->isTradeInPopulated($candidate)) {
+            if (! LeadTradeIn::fromCrm($candidate)->isEmpty()) {
                 return $candidate;
             }
         }
 
         return null;
-    }
-
-    private function isTradeInPopulated(array $tradeIn): bool
-    {
-        if (! empty($tradeIn['vin'])) {
-            return true;
-        }
-
-        if (isset($tradeIn['year']) && (int) $tradeIn['year'] > 0) {
-            return true;
-        }
-
-        foreach (['make', 'model', 'trim'] as $field) {
-            if (! empty($tradeIn[$field])) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

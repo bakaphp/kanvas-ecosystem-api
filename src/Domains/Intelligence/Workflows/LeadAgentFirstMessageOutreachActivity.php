@@ -29,6 +29,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Intelligence\Leads\Actions\CreateLeadContextInfoAction;
 use Kanvas\Intelligence\Leads\Actions\CreateLeadFirstEngagementMessageAction;
+use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Sessions\Actions\CreateSessionAction;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session;
@@ -318,6 +319,7 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
                                         $this->resolveOutreachAgent($params, $app)?->smsPhoneNumber() ?? ($params['from'] ?? null)
                                     );
                                     $createMessage->set('title', $firstLeadMessage['title'] ?? null);
+                                    $createMessage->set('agent_id', $params['agent_id'] ?? null);
 
                                     $stopTheClock = false;
                                     $this->addMessageToChannel($createMessage, $channel ?? null, $lead);
@@ -374,8 +376,7 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
                     );
 
                     if ($delayMinutes > 0) {
-                        LeadVoiceFollowUpJob::dispatch($lead, $app)
-                            ->delay(now()->addMinutes($delayMinutes));
+                        $this->scheduleVoiceFollowUp($lead, $createMessage, $delayMinutes);
                     }
                 }
 
@@ -419,10 +420,29 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
         }
     }
 
+    /**
+     * The call follows a message nobody answered, so for a held one the delay command starts the count
+     * when it sends it, and a dropped one gets no call.
+     */
+    private function scheduleVoiceFollowUp(Lead $lead, Message $message, int $delayMinutes): void
+    {
+        if (new LeadConfigurationService()->holdsFirstMessage($lead)) {
+            $message->set(AgentReachOutConfigEnum::VOICE_FOLLOW_UP_MINUTES, $delayMinutes);
+
+            return;
+        }
+
+        LeadVoiceFollowUpJob::dispatch($lead)->delay(now()->addMinutes($delayMinutes));
+    }
+
     private function shouldSendFirstMessageNow(Lead $lead): bool
     {
         $aiMode = $lead->resolveAiMode();
         if ($aiMode?->isOff()) {
+            return false;
+        }
+
+        if (new LeadConfigurationService()->holdsFirstMessage($lead)) {
             return false;
         }
 
@@ -513,7 +533,13 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
                     'from_me' => true,
             ],
             is_public: 1,
-            tags: [$to,'first-message'],
+            tags: [
+                $to,
+                'first-message',
+                ...(new LeadConfigurationService()->holdsFirstMessage($lead)
+                    ? [AgentReachOutConfigEnum::HELD_FIRST_MESSAGE_TAG]
+                    : []),
+            ],
         );
 
         $leadSystemModule = SystemModulesRepository::getByModelName(get_class($lead), $lead->app);

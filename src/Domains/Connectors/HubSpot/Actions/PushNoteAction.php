@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\HubSpot\Actions;
 
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Connectors\HubSpot\Enums\CustomFieldEnum;
 use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
 use Kanvas\Connectors\HubSpot\Mapping\DealProperties;
@@ -57,6 +58,12 @@ final class PushNoteAction
             return ['skipped' => 'Already in HubSpot.'];
         }
 
+        $body = mb_substr(EmailComposer::withoutSignatureToken($this->message->contentText()), 0, self::MAX_BODY);
+
+        if ($body === '') {
+            return ['skipped' => 'Message has no text to note.'];
+        }
+
         if ($this->dealId() === null) {
             new PushDealAction($this->lead, $this->integrationCompany)->execute();
         }
@@ -68,7 +75,7 @@ final class PushNoteAction
 
         $note = $this->client->post('/crm/v3/objects/notes', [
             'properties' => [
-                'hs_note_body' => mb_substr($this->message->contentText(), 0, self::MAX_BODY),
+                'hs_note_body' => $body,
                 'hs_timestamp' => DealProperties::dateTime($this->message->created_at ?? now()),
             ],
             'associations' => array_map(

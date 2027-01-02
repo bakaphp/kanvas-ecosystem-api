@@ -13,9 +13,10 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadPlan;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSyncResult;
 use Kanvas\Connectors\SalesAssist\Enums\CrmLeadSyncOutcomeEnum;
+use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Exceptions\CrmLeadSyncException;
-use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -112,17 +113,18 @@ class SyncCrmLeadAction
             $this->requireValue($customer?->normalizedLastname(), 'customer.lastname');
         }
 
-        $salesperson = Str::trimToNull($info?->salesperson?->name);
-        $ownerId = $salesperson === null || ! $plan->hasLead()
-            ? null
-            : $this->driver->resolveOwnerId($salesperson, $this->data->companyModel());
+        $ownerId = $plan->hasLead()
+            ? $this->driver->resolveOwnerId($info?->salesperson, $this->data->companyModel())
+            : null;
 
         if ($plan->createsLead()) {
             $this->requireValue(Str::trimToNull($info?->type?->name), 'lead.type.name');
             $this->requireValue(Str::trimToNull($info?->source?->name), 'lead.source.name');
 
+            $ownerId ??= $this->driver->fallbackOwnerId($this->data->user);
+
             if ($ownerId === null) {
-                $this->refuse(CrmLeadSyncException::ownerNotFound($salesperson));
+                $this->refuse(CrmLeadSyncException::ownerNotFound(Str::trimToNull($info?->salesperson?->name)));
             }
         }
 
@@ -190,7 +192,7 @@ class SyncCrmLeadAction
                 $followers?->execute($lead);
             }
 
-            $this->applyChannelOptOuts($people);
+            new ApplyCrmChannelOptOutsAction($people, $this->data->customer?->consent)->execute();
         } catch (Throwable $exception) {
             $this->compensate($plan, $people, $lead);
 
@@ -198,7 +200,11 @@ class SyncCrmLeadAction
         }
 
         if ($lead instanceof Lead) {
-            $warnings = [...$warnings, ...new OpenCrmLeadChannelsAction($this->data, $lead)->execute()];
+            $warnings = [
+                ...$warnings,
+                ...new OpenCrmLeadChannelsAction($this->data, $lead)->execute(),
+                ...$this->driver->applyDetails($lead, $this->data, $plan->createsLead()),
+            ];
         }
 
         if ($plan->createsLead() && $lead instanceof Lead) {
@@ -213,33 +219,6 @@ class SyncCrmLeadAction
             $plan->createsLead(),
             false,
             $warnings
-        );
-    }
-
-    /**
-     * A channel the CRM says the customer declined opts out that channel's contacts and nothing else:
-     * not the person, not their leads. It runs after the contacts exist so one this same request added
-     * is covered, and it only ever opts out: a channel the CRM does not flag is left as it is. A
-     * failure is not swallowed, since a missed opt-out leaves that channel contactable; the request
-     * can be sent again.
-     */
-    private function applyChannelOptOuts(People $people): void
-    {
-        $optOut = $this->data->customer?->consent?->opt_out;
-
-        if ($optOut?->email && $people->optOutEmailContacts() > 0) {
-            $this->recordChannelOptOut($people, 'email', 'email');
-        }
-
-        if ($optOut?->phone && $people->optOutPhoneContacts() > 0) {
-            $this->recordChannelOptOut($people, 'text messages', 'phone');
-        }
-    }
-
-    private function recordChannelOptOut(People $people, string $declined, string $contacts): void
-    {
-        new RecordPeopleNoteAction($people)->recordAiControl(
-            sprintf('The CRM reports the customer declined %s: their %s contacts were opted out.', $declined, $contacts),
         );
     }
 
@@ -287,6 +266,10 @@ class SyncCrmLeadAction
             $skipped[] = ['code' => 'lead_required', 'field' => 'followers'];
         }
 
+        if ($this->data->coBuyer !== null) {
+            $skipped[] = ['code' => 'lead_required', 'field' => 'co_buyer'];
+        }
+
         return $skipped;
     }
 
@@ -302,11 +285,11 @@ class SyncCrmLeadAction
         $clientField = $this->driver->clientIdField();
 
         if ($clientField !== null) {
-            $people->set($clientField, $this->data->identity->client_id);
+            $this->link($people, $clientField, $this->data->identity->client_id);
         }
 
         if ($lead instanceof Lead && $this->data->identity->lead_id !== null) {
-            $lead->set($this->driver->leadIdField(), $this->data->identity->lead_id);
+            $this->link($lead, $this->driver->leadIdField(), $this->data->identity->lead_id);
         }
 
         foreach ($customerFields as $name => $value) {
@@ -315,6 +298,17 @@ class SyncCrmLeadAction
 
         foreach ($leadFields as $name => $value) {
             $lead?->set($name, $value);
+        }
+    }
+
+    /**
+     * Only when it is not linked yet: `set()` writes the row and fires `create-custom-field` for a value that
+     * did not change, and a rep opening a known lead is no change.
+     */
+    private function link(People|Lead $model, string $field, string $crmId): void
+    {
+        if ((string) $model->get($field) !== $crmId) {
+            $model->set($field, $crmId);
         }
     }
 
@@ -370,20 +364,31 @@ class SyncCrmLeadAction
 
     /**
      * Only what a lead made by hand would trigger, and only for a lead created here: the contacts are
-     * saved so its channels open, and the AI is told it is new. A failure here must not undo a sync
-     * that already succeeded.
+     * saved so its channels open, and the AI is told it is new, here or by the pull that follows. A
+     * failure here must not undo a sync that already succeeded.
      */
     private function fireWorkflows(Lead $lead): void
     {
         try {
+            $pull = $this->driver->pullThatAnnounces($lead, $this->data->user);
+
+            // Before the contacts: a workflow of theirs that fails must not leave the lead unannounced.
+            if ($pull !== null) {
+                $lead->set(LeadConfigurationEnum::HOLD_FIRST_MESSAGE->value, true);
+                $lead->set(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value, true);
+                dispatch($pull);
+            }
+
             $params = ['company' => $this->data->company, 'app' => $this->data->app];
 
             foreach ($lead->people->contacts as $contact) {
                 $contact->fireWorkflow(WorkflowEnum::CONTACT_SAVED->value, true, $params);
             }
 
-            $lead->enableWorkflows();
-            $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
+            if ($pull === null) {
+                $lead->enableWorkflows();
+                $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
+            }
         } catch (Throwable $exception) {
             report($exception);
         }

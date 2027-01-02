@@ -22,6 +22,7 @@ use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\Users\Models\Users;
 use Tests\Stubs\Intelligence\MultiRecordNeuronAgentStub;
 use Tests\Stubs\Intelligence\PartlessNeuronAgentStub;
+use Tests\Stubs\Intelligence\SignatureTokenNeuronAgentStub;
 use Tests\Stubs\Intelligence\StructuredNeuronAgentStub;
 use Tests\TestCase;
 
@@ -79,6 +80,16 @@ final class AgentBurstResponderActionTest extends TestCase
 
         $this->assertNotNull($agentMessage);
         $this->assertFalse($agentMessage->tags()->where('name', 'not-delivered')->exists());
+    }
+
+    public function testTheSignatureTokenNeverReachesTheGroup(): void
+    {
+        $result = $this->runBurst(shouldReply: true, handler: SignatureTokenNeuronAgentStub::class);
+
+        $this->assertTrue($result['replied']);
+        $this->assertCount(1, self::$sent);
+        $this->assertSame("Thanks for writing.\n\nSee you soon.", self::$sent[0]['text']);
+        $this->assertStringContainsString('[SIGNATURE]', (string) $result['response']);
     }
 
     /**

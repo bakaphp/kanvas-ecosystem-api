@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Outreach;
 
-use App\Console\Commands\Intelligence\Messaging\SendDelayMessageCommand;
-use Illuminate\Console\OutputStyle;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
@@ -15,25 +13,21 @@ use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutOnChannelAction;
 use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
-use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Leads\Enums\UnsentFirstMessageReasonEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Messages\Models\Message;
-use ReflectionMethod;
-use Symfony\Component\Console\Input\ArrayInput;
-use Symfony\Component\Console\Output\NullOutput;
 use Tests\Connectors\Traits\CreatesVinSolutionAppointmentLead;
-use Tests\Stubs\Intelligence\SalesEmailEnvelopeNeuronAgentStub;
+use Tests\Intelligence\Agents\Outreach\Concerns\RunsHeldFirstMessages;
 use Tests\TestCase;
 
 final class HeldFirstMessageBroadcastTest extends TestCase
 {
     use CreatesVinSolutionAppointmentLead;
     use DatabaseTransactions;
+    use RunsHeldFirstMessages;
 
     protected $connectionsToTransact = [null, 'crm', 'social', 'intelligence', 'ecosystem', 'event'];
 
@@ -208,16 +202,6 @@ final class HeldFirstMessageBroadcastTest extends TestCase
         $this->assertWasSent($lead, $held);
     }
 
-    private function runDueMessage(Lead $lead, Message $held): void
-    {
-        $this->runCommandStep(
-            'processMessage',
-            $lead->company,
-            $held->refresh(),
-            60
-        );
-    }
-
     private function assertWasSent(Lead $lead, Message $held): void
     {
         $this->assertTrue($held->refresh()->isPublic());
@@ -256,13 +240,6 @@ final class HeldFirstMessageBroadcastTest extends TestCase
         );
     }
 
-    private function runCommandStep(string $step, mixed ...$arguments): void
-    {
-        $command = new SendDelayMessageCommand();
-        $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
-        new ReflectionMethod($command, $step)->invoke($command, ...$arguments);
-    }
-
     private function lead(): Lead
     {
         $app = app(Apps::class);
@@ -287,27 +264,9 @@ final class HeldFirstMessageBroadcastTest extends TestCase
         bool $deferDelivery,
         array $tags = ['agent-reach-out', 'first-message']
     ): Message {
-        $agentType = AgentType::factory()
-            ->withAppId($lead->app->getId())
-            ->create([
-                'name' => 'Held First Message (Neuron Test)',
-                'provider' => 'neuron',
-                'handler' => SalesEmailEnvelopeNeuronAgentStub::class,
-            ]);
-        $agent = Agent::factory()
-            ->withAppId($lead->app->getId())
-            ->withCompanyId($lead->company->getId())
-            ->create([
-                'name' => 'Held First Message Agent',
-                'agent_type_id' => $agentType->getId(),
-                'soul' => 'Test',
-                'instructions' => 'Return the structured email envelope',
-                'output_format' => 'json',
-            ]);
-
         return new AgentReachOutOnChannelAction(
             lead: $lead,
-            agent: $agent,
+            agent: $this->emailAgent($lead),
             channelType: 'email',
             recipient: 'prospect@kanvas.dev',
             deferDelivery: $deferDelivery,

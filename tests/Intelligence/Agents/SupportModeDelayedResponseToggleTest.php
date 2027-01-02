@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Traits\HandlesSupportModeDelayedResponseTrait;
@@ -122,13 +123,15 @@ class SupportModeDelayedResponseToggleTest extends TestCase
         ?string $hours,
         IntelligenceModeEnum $mode,
         bool $holdsAfterHours,
-        bool $sendsNow
+        bool $sendsNow,
+        bool $openedFromTheCrm = false
     ): void {
         // A Wednesday that is no holiday: on one the company is closed whatever its hours say.
         $this->travelTo(Carbon::parse('2026-12-09 12:00:00', 'UTC'));
 
         [, $company, $lead] = $this->setUpSupportModeScenario(hours: $hours, withHumanMessage: false);
         $lead->set('ai_mode', $mode->value);
+        $lead->set(LeadConfigurationEnum::HOLD_FIRST_MESSAGE->value, $openedFromTheCrm);
         $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, $holdsAfterHours);
 
         $activity = new ReflectionClass(LeadAgentFirstMessageOutreachActivity::class);
@@ -156,6 +159,9 @@ class SupportModeDelayedResponseToggleTest extends TestCase
             'full on, open' => [$open, IntelligenceModeEnum::FULL_ON, false, true],
             'full on, closed, night staff' => [null, IntelligenceModeEnum::FULL_ON, true, true],
             'off, closed' => [null, IntelligenceModeEnum::IDLE, false, false],
+            'full on, open, opened from the CRM' => [$open, IntelligenceModeEnum::FULL_ON, false, false, true],
+            'full on, closed, opened from the CRM' => [null, IntelligenceModeEnum::FULL_ON, false, false, true],
+            'support, closed, opened from the CRM' => [null, IntelligenceModeEnum::SUPPORT, false, false, true],
         ];
     }
 

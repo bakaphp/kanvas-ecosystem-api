@@ -5,13 +5,19 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Reynolds\Services;
 
 use Baka\Contracts\CompanyInterface;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Reynolds\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Reynolds\Enums\CustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Contracts\CrmLeadDriver;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Users\Models\Users;
 
 class ReynoldsCrmDriver implements CrmLeadDriver
 {
@@ -48,9 +54,44 @@ class ReynoldsCrmDriver implements CrmLeadDriver
         return $crmStatus === 'Open' ? 'Active' : $crmStatus;
     }
 
-    public function resolveOwnerId(?string $salespersonName, Companies $company): ?int
+    public function usesSharedStatuses(): bool
     {
-        return SalespersonResolver::resolveUserId($salespersonName, $company);
+        return false;
+    }
+
+    public function keepsPulledTypeAndSource(): bool
+    {
+        return false;
+    }
+
+    public function resolveTypeName(?CrmCatalogRef $type): ?string
+    {
+        return $type?->name;
+    }
+
+    public function sourceDescription(?CrmCatalogRef $source): ?string
+    {
+        return null;
+    }
+
+    public function resolveOwnerId(?CrmSalesperson $salesperson, Companies $company): ?int
+    {
+        return SalespersonResolver::resolveUserId($salesperson?->name, $company);
+    }
+
+    public function fallbackOwnerId(Users $user): ?int
+    {
+        return null;
+    }
+
+    public function pullThatAnnounces(Lead $lead, Users $user): ?ShouldQueue
+    {
+        return null;
+    }
+
+    public function applyDetails(Lead $lead, CrmLeadSync $data, bool $isNewLead): array
+    {
+        return [];
     }
 
     /**

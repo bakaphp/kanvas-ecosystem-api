@@ -175,11 +175,40 @@ New connectors put workflow activities in `src/Domains/Connectors/{ConnectorName
 `SalesAssist/Activities/SyncCrmLeadActivity` (called through `runWorkflowFromEntity` with `activity_class`) owns the
 lead sync for every dealer CRM. The request's `identity.type` picks the strategy: a `SalesAssist/Enums/CrmTypeEnum`
 case whose `driver()` builds a `SalesAssist/Contracts/CrmLeadDriver`, which lives in the CRM's own connector
-(`Reynolds/Services/ReynoldsCrmDriver`, `Elead/Services/EleadCrmDriver`). To add a CRM, add the enum case and the driver.
-Do not copy the sync actions. A driver's `canCreate()` says whether the sync may create what it does not find (people,
-lead, a participant's people, catalog rows): Reynolds creates; eLead only links and updates, and answers `not_found`
-when nothing matches.
+(`Reynolds/Services/ReynoldsCrmDriver`, `Elead/Services/EleadCrmDriver`, `VinSolution/Services/VinSolutionCrmDriver`).
+To add a CRM, add the enum case and the driver. Do not copy the sync actions. A driver's `canCreate()` says whether the
+sync may create what it does not find (people, lead, a participant's people, catalog rows): Reynolds and VinSolutions
+create; eLead only links and updates, and answers `not_found` when nothing matches.
 `Reynolds/Activities/SyncCrmLeadActivity` is a deprecated alias for extension builds that still send the old name.
+
+A VinSolutions lead is created from the page and then updated by the normal pull, which has the last word and brings
+what the page lacks (appointments, the full vehicle and trade-in). The two must agree or the pull adds rows instead
+of updating: the ids are the pull's own custom fields, type names come from the VinSolutions type id (`TYPE_NAMES`), a status uses the shared row before the
+company gets one (`usesSharedStatuses()`), and a new source keeps its VinSolutions id as `description`, which
+`PushLeadAction` sends back as the source. The owner is matched by VinSolutions user id; with no match, a lead being
+created goes to the rep who opened it (`fallbackOwnerId()`) and an existing one keeps its owner. Reynolds matches by
+name and refuses the create.
+
+What the page shows beyond the customer and the lead (vehicle, trade-in, co-buyer, BD agent, manager, first contact)
+goes through the driver's `applyDetails()`, which only VinSolutions implements (`ApplyPageDetailsAction`). Each one is
+saved where the pull saves it and is best effort: one that fails is a `detail_not_saved` warning and the lead stays.
+Vehicle and trade-in only fill a lead that has none, since the pulled ones hold more, and without a VIN their note is
+left to the pull, whose VIN would read as another vehicle. The co-buyer is matched by VinSolutions id alone: couples
+share phones. The page gives members as VinSolutions user ids, never names.
+
+The extension sends the page on **every** opening of a lead, known or not, so the sync leaves what the pull wrote: type
+and source (`keepsPulledTypeAndSource()`; the pull refines "internet"), the manager's name, and whether the CRM says
+contacted, which the page only answers for a lead it creates. Status and owner do follow the page.
+
+A created VinSolutions lead is not announced by the page sync: it leaves the `announce_on_pull` mark, and
+`VinSolution/Actions/PullLeadAction` fires `created` and `trigger-ai` once, after the vehicle and the other reads,
+whichever pull gets there first. Announced by the page sync, the agent would write the first message without the
+vehicle. The extension's pull is normally first; `pullThatAnnounces()` also queues `PullLeadCreatedFromPageJob` two
+minutes later for a rep who left before it, and it does nothing once the mark is gone. Until a pull succeeds the lead
+gets no first message, and one we already wrote to (`guild_first_answer`) is not announced.
+
+The page sync also sets `guild_hold_first_message`: the rep has the lead open, so the first message waits for them in
+any AI mode (see "First answer" in [`../Guild/Leads/CLAUDE.md`](../Guild/Leads/CLAUDE.md)).
 
 ### `executeIntegration` requires `additionalParams`
 

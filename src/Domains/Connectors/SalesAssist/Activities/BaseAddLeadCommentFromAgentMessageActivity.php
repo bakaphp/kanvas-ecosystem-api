@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
@@ -150,7 +151,7 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
 
                 // Not contentText(): with no text it returns the raw JSON, which would be filed as the note.
                 $body = $message->message;
-                $note = is_string($body) ? $body : ($body['content'] ?? '');
+                $note = EmailComposer::withoutSignatureToken(is_string($body) ? $body : ($body['content'] ?? ''));
 
                 if (empty($note)) {
                     return $this->failWorkflow([

@@ -64,6 +64,27 @@ final class AddLeadCommentExternalFailureTest extends TestCase
         $this->assertEquals($lead->getId(), $result['lead']);
     }
 
+    public function testTheSignatureTokenIsNotFiledOnTheCrmNote(): void
+    {
+        [$message] = $this->messageLinkedToLead('notes', "Thanks for writing.\n\n[SIGNATURE]\n\nSee you soon.");
+
+        $result = $this->activity()->execute($message, app(Apps::class), []);
+
+        $this->assertArrayNotHasKey('error', $result);
+        $this->assertStringNotContainsString('[SIGNATURE]', $result['note']);
+        $this->assertStringEndsWith(': Thanks for writing.' . "\n\nSee you soon.", $result['note']);
+    }
+
+    public function testATokenOnlyMessageIsSkippedLikeAnEmptyOne(): void
+    {
+        [$message] = $this->messageLinkedToLead('notes', '[SIGNATURE]');
+
+        $result = $this->activity()->execute($message, app(Apps::class), []);
+
+        $this->assertSame('Message content is empty', $result['error']);
+        $this->assertArrayNotHasKey('note', $result);
+    }
+
     public function testAMessageWithNoTextIsSkippedInsteadOfFilingItsJson(): void
     {
         [$message] = $this->messageLinkedToLead(

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\Auth;
 
+use App\GraphQL\Concerns\LimitsPasswordResets;
 use App\GraphQL\Concerns\RunsOncePerRequest;
 use Baka\Support\IPInfo;
 use Baka\Validations\PasswordValidation;
@@ -19,9 +20,11 @@ use Kanvas\Auth\Actions\RegisterUsersAction;
 use Kanvas\Auth\Actions\SocialLoginAction;
 use Kanvas\Auth\DataTransferObject\LoginInput;
 use Kanvas\Auth\DataTransferObject\RegisterInput;
+use Kanvas\Auth\Jobs\SendPasswordResetCodeJob;
 use Kanvas\Auth\Services\AuthenticationService;
 use Kanvas\Auth\Services\EmailVerification;
 use Kanvas\Auth\Services\ForgotPassword as ForgotPasswordService;
+use Kanvas\Auth\Services\PasswordResetCode;
 use Kanvas\Auth\Socialite\SocialManager;
 use Kanvas\Auth\Traits\AuthTrait;
 use Kanvas\Auth\Traits\TokenTrait;
@@ -42,9 +45,15 @@ class AuthManagementMutation
 {
     use TokenTrait;
     use AuthTrait;
+    use LimitsPasswordResets;
     use RunsOncePerRequest;
 
     private const int RESET_EMAILS_PER_HOUR = 5;
+    private const int RESET_CODE_SENDS_PER_HOUR = 5;
+    private const int RESET_CODE_CHECKS_PER_HOUR = 25;
+    // A whole office can share one IP.
+    private const int RESET_CODE_SENDS_PER_HOUR_AND_IP = 30;
+    private const int RESET_CODE_CHECKS_PER_HOUR_AND_IP = 100;
 
     public function loginMutation(
         mixed $rootValue,
@@ -276,6 +285,50 @@ class AuthManagementMutation
         $user->reset($request['data']['new_password'], $request['data']['hash_key']);
 
         return true;
+    }
+
+    /**
+     * True whether or not the account exists or the option is one of its own.
+     */
+    public function requestResetCode(mixed $rootValue, array $request): bool
+    {
+        $this->assertFirstCallInRequest('requestPasswordResetCode');
+
+        $app = app(Apps::class);
+        $identifier = $request['data']['identifier'];
+
+        $this->limitPasswordReset(
+            app: $app,
+            action: 'send',
+            identifier: $identifier,
+            perAccount: self::RESET_CODE_SENDS_PER_HOUR,
+            perIp: self::RESET_CODE_SENDS_PER_HOUR_AND_IP
+        );
+
+        SendPasswordResetCodeJob::dispatch($app, $identifier, $request['data']['option_id']);
+
+        return true;
+    }
+
+    /**
+     * Returns the hash_key resetPassword takes.
+     */
+    public function verifyResetCode(mixed $rootValue, array $request): string
+    {
+        $this->assertFirstCallInRequest('verifyPasswordResetCode');
+
+        $app = app(Apps::class);
+        $identifier = $request['data']['identifier'];
+
+        $this->limitPasswordReset(
+            app: $app,
+            action: 'check',
+            identifier: $identifier,
+            perAccount: self::RESET_CODE_CHECKS_PER_HOUR,
+            perIp: self::RESET_CODE_CHECKS_PER_HOUR_AND_IP
+        );
+
+        return app(PasswordResetCode::class, ['app' => $app])->verify($identifier, $request['data']['code']);
     }
 
     public function verifyEmail(mixed $rootValue, array $request): bool

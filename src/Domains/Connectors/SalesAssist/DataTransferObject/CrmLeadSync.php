@@ -39,7 +39,9 @@ class CrmLeadSync extends Data
         public readonly ?CrmCustomer $customer = null,
         public readonly ?CrmLeadInfo $lead = null,
         public readonly ?CrmParticipants $participants = null,
-        public readonly ?CrmFollowers $followers = null
+        public readonly ?CrmFollowers $followers = null,
+        /** Untyped for the same reason as the details of CrmLeadInfo. */
+        public readonly mixed $coBuyer = null
     ) {
     }
 
@@ -72,6 +74,7 @@ class CrmLeadSync extends Data
                 lead: isset($data['lead']) ? CrmLeadInfo::from($data['lead']) : null,
                 participants: isset($data['participants']) ? self::participants($data['participants']) : null,
                 followers: isset($data['followers']) ? self::followers($data['followers']) : null,
+                coBuyer: $data['co_buyer'] ?? null,
             );
         } catch (CannotCreateData|TypeError|ValueError $exception) {
             throw CrmLeadSyncException::validationFailed(

@@ -10,6 +10,7 @@ use Kanvas\Connectors\Reynolds\Activities\PushLeadNotesActivity;
 use Kanvas\Connectors\Reynolds\Enums\ConfigurationEnum;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Models\StoredWorkflow;
+use ReflectionMethod;
 use Tests\TestCase;
 
 final class PushLeadNotesActivityTest extends TestCase
@@ -30,6 +31,32 @@ final class PushLeadNotesActivityTest extends TestCase
         );
 
         $this->assertSame('Lead not found', $result['error']);
+    }
+
+    public function testTheSignatureTokenIsNotPushedAsAPlainNote(): void
+    {
+        $message = $this->makeMessageWithContent("Thanks for writing.\n\n[SIGNATURE]\n\nSee you soon.");
+
+        $this->assertSame("Thanks for writing.\n\nSee you soon.", $this->extractNoteContent($message));
+    }
+
+    public function testATokenOnlyMessageHasNoPlainNoteToPush(): void
+    {
+        $this->assertSame('', $this->extractNoteContent($this->makeMessageWithContent('[SIGNATURE]')));
+    }
+
+    private function extractNoteContent(Message $message): string
+    {
+        return new ReflectionMethod(PushLeadNotesActivity::class, 'extractNoteContent')
+            ->invoke($this->activity(), $message);
+    }
+
+    private function makeMessageWithContent(string $content): Message
+    {
+        return Message::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($this->company()->getId())
+            ->create(['message' => ['content' => $content]]);
     }
 
     private function activity(): PushLeadNotesActivity

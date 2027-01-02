@@ -108,6 +108,18 @@ class LeadTradeIn extends Data
     }
 
     /**
+     * A CRM keeps trade-in rows with no vehicle in them; the money or mileage alone is not one.
+     */
+    public function isEmpty(): bool
+    {
+        return $this->vin === null
+            && $this->year <= 0
+            && $this->make === null
+            && $this->model === null
+            && $this->trim === null;
+    }
+
+    /**
      * The CRM's own keys stay (DriveCentric reads back `_vehicle_crm_id` and its nested `vehicle`),
      * with the shared ones on top.
      */
