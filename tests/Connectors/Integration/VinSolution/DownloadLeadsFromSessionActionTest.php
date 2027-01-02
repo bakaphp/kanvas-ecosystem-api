@@ -38,6 +38,7 @@ final class DownloadLeadsFromSessionActionTest extends TestCase
     /** @var list<array{row: array, startConversation: bool}> */
     private array $imported = [];
     private bool $importFails = false;
+    private ImportOutcomeEnum $outcome = ImportOutcomeEnum::CREATED;
 
     #[Override]
     protected function setUp(): void
@@ -54,6 +55,7 @@ final class DownloadLeadsFromSessionActionTest extends TestCase
     protected function tearDown(): void
     {
         Cache::forget("vinsolution-desk-log:{$this->company->getId()}:{$this->vinLeadId}");
+        Cache::forget("vinsolution-desk-log:{$this->company->getId()}:{$this->vinLeadId}:failures");
         Carbon::setTestNow();
 
         parent::tearDown();
@@ -124,12 +126,39 @@ final class DownloadLeadsFromSessionActionTest extends TestCase
         $this->assertCount(1, $this->imported);
     }
 
-    public function testALeadThatFailsDoesNotStopTheRestNorRepeatEveryRun(): void
+    public function testALeadThatKeepsFailingIsNotRepeatedEveryRun(): void
     {
         $this->importFails = true;
 
-        $this->assertSame(1, $this->download([$this->row()])['failed']);
+        foreach (range(1, 3) as $run) {
+            $this->assertSame(1, $this->download([$this->row()])['failed'], "run {$run}");
+        }
+
         $this->assertSame(1, $this->download([$this->row()])['skipped']);
+    }
+
+    public function testALeadThatFailedOnceStillGetsItsFirstMessage(): void
+    {
+        $this->importFails = true;
+        $this->download([$this->row()]);
+
+        $this->importFails = false;
+        Carbon::setTestNow(Carbon::now()->addMinutes(15));
+
+        $this->assertSame(1, $this->download([$this->row()])['created']);
+        $this->assertTrue($this->imported[0]['startConversation']);
+    }
+
+    public function testALeadThatWasNotBroughtInIsReadAgainInAnHour(): void
+    {
+        $this->outcome = ImportOutcomeEnum::SKIPPED;
+        $this->download([$this->row()]);
+        $this->download([$this->row()]);
+        $this->assertCount(1, $this->imported);
+
+        Carbon::setTestNow(Carbon::now()->addMinutes(61));
+        $this->download([$this->row()]);
+        $this->assertCount(2, $this->imported);
     }
 
     public function testAnExpiredSessionIsNotAnEmptyDay(): void
@@ -153,11 +182,29 @@ final class DownloadLeadsFromSessionActionTest extends TestCase
         $this->action([new Response(429)])->execute(true);
     }
 
-    public function testACutListIsNotTakenAsTheWholeDay(): void
+    public function testACutListIsAFailureAndTheOtherDaysAreStillRead(): void
+    {
+        $counts = $this->action([
+            new Response(200, [], '{"entries":[],"isLimited":true}'),
+            new Response(200, [], (string) json_encode(['entries' => [$this->row()]])),
+        ])->execute(true);
+
+        $this->assertSame(1, $counts['failed']);
+        $this->assertSame(1, $counts['created']);
+    }
+
+    public function testAMaintenancePageIsNotAnExpiredSession(): void
     {
         $this->expectException(VinSolutionException::class);
 
-        $this->action([new Response(200, [], '{"entries":[],"isLimited":true}')])->execute(true);
+        $this->action([new Response(200, [], '<html>Back soon</html>')])->execute(true);
+    }
+
+    public function testASignInFormIsAnExpiredSession(): void
+    {
+        $this->expectException(SessionExpiredException::class);
+
+        $this->action([new Response(200, [], '<form><input type="password"></form>')])->execute(true);
     }
 
     private function download(array ...$days): array
@@ -184,7 +231,7 @@ final class DownloadLeadsFromSessionActionTest extends TestCase
 
                 $this->imported[] = ['row' => $row, 'startConversation' => $startConversation];
 
-                return ImportOutcomeEnum::CREATED;
+                return $this->outcome;
             }
         );
 

@@ -32,6 +32,8 @@ class PushCreditAppAction
 {
     private const int READS = 8;
     private const int SECONDS_BETWEEN_READS = 2;
+    private const array PROOF = ['m_Address', 'm_EmployerName', 'm_BirthDay'];
+    private const array PROOF_AMOUNTS = ['m_CurrentSalary', 'm_CurrentHousingExpense'];
 
     public function __construct(
         protected People $people,
@@ -127,22 +129,24 @@ class PushCreditAppAction
             throw new VinSolutionException("VinSolutions contact {$customerId} not found for this dealer");
         }
 
+        $page = $this->currentForm(
+            $form,
+            $session->cookies(),
+            $customerId,
+            $customer,
+            isset($changes[CustomerFormFields::PREFIX . 'm_SSN'])
+        );
         $form->save(
             $session->cookies(),
             $customerId,
-            $this->currentForm(
-                $form,
-                $session->cookies(),
-                $customerId,
-                $customer,
-                isset($changes[CustomerFormFields::PREFIX . 'm_SSN'])
-            ),
+            $page,
             $changes
         );
         $this->confirm(
             $form,
             $session->cookies(),
             $customerId,
+            $page,
             $changes
         );
 
@@ -164,24 +168,19 @@ class PushCreditAppAction
         bool $bringsSsn
     ): array {
         $withoutSsn = null;
-        $expected = array_filter([
-            'm_FirstName' => $customer['first'] ?? '',
-            'm_LastName' => $customer['last'] ?? '',
-            'm_Email' => $customer['emails']['Primary']['value'] ?? '',
-            'm_City' => $customer['addresses']['Primary']['city'] ?? '',
-            'm_Zipcode' => $customer['addresses']['Primary']['postalCode'] ?? '',
-            'm_CellPhone$PhoneTextBox' => Str::digitsOnly((string) ($customer['phones']['Cell']['value'] ?? '')),
-        ], fn (mixed $value): bool => Str::trimToNull((string) $value) !== null);
+        $expected = $this->expectedOnPage($customer);
 
         for ($try = 1; $try <= self::READS; $try++) {
             $fields = $form->read($cookies, $customerId);
             $isCurrent = array_all($expected, function (mixed $value, string $field) use ($fields): bool {
-                $there = $fields[CustomerFormFields::PREFIX . $field] ?? '';
+                $there = Str::squish($fields[CustomerFormFields::PREFIX . $field] ?? '');
 
-                return strcasecmp(
-                    trim($field === 'm_CellPhone$PhoneTextBox' ? Str::digitsOnly($there) : $there),
-                    trim((string) $value)
-                ) === 0;
+                return match (true) {
+                    $field === 'm_CellPhone$PhoneTextBox' => Str::digitsOnly($there) === Str::digitsOnly($value),
+                    // The page has both lines of the street in one box.
+                    $field === 'm_Address' && $value !== '' => stripos($there, $value) === 0,
+                    default => strcasecmp($there, $value) === 0,
+                };
             });
 
             if ($isCurrent && ($bringsSsn || ! empty($fields[CustomerFormFields::PREFIX . 'm_SSN']))) {
@@ -199,21 +198,63 @@ class PushCreditAppAction
     }
 
     /**
-     * The page answers 200 whether it saved or not. Any server showing what was sent is proof.
+     * A part the record leaves out says nothing; one it has with no value was cleared, and a page that
+     * still shows it is an old one.
+     *
+     * @return array<string, string>
+     */
+    private function expectedOnPage(array $customer): array
+    {
+        $expected = [];
+
+        foreach (['m_FirstName' => 'first', 'm_LastName' => 'last'] as $field => $key) {
+            if (array_key_exists($key, $customer)) {
+                $expected[$field] = $customer[$key];
+            }
+        }
+
+        if (isset($customer['emails']) && ($customer['emails'] === [] || isset($customer['emails']['Primary']))) {
+            $expected['m_Email'] = $customer['emails']['Primary']['value'] ?? '';
+        }
+
+        if (isset($customer['phones'])) {
+            $expected['m_CellPhone$PhoneTextBox'] = $customer['phones']['Cell']['value'] ?? '';
+        }
+
+        $address = $customer['addresses']['Primary'] ?? [];
+
+        foreach (['m_Address' => 'street1', 'm_City' => 'city', 'm_Zipcode' => 'postalCode'] as $field => $key) {
+            if (array_key_exists($key, $address)) {
+                $expected[$field] = $address[$key];
+            }
+        }
+
+        // The second line alone still fills the page's street box.
+        if (empty($address['street1']) && ! empty($address['street2'])) {
+            unset($expected['m_Address']);
+        }
+
+        return array_map(fn (mixed $value): string => Str::squish((string) $value), $expected);
+    }
+
+    /**
+     * The page answers 200 whether it saved or not. Any server showing what was sent is proof, but only of
+     * what was not there before.
      */
     private function confirm(
         CustomerFormClient $form,
         string $cookies,
         int $customerId,
+        array $page,
         array $changes
     ): void {
         $sent = array_filter(
-            [
-                'm_Address' => $changes[CustomerFormFields::PREFIX . 'm_Address'] ?? null,
-                'm_EmployerName' => $changes[CustomerFormFields::PREFIX . 'm_EmployerName'] ?? null,
-                'm_BirthDay' => $changes[CustomerFormFields::PREFIX . 'm_BirthDay'] ?? null,
-            ],
-            fn (?string $value): bool => $value !== null
+            array_intersect_key($changes, array_flip(array_map(
+                fn (string $field): string => CustomerFormFields::PREFIX . $field,
+                [...self::PROOF, ...self::PROOF_AMOUNTS]
+            ))),
+            fn (string $value, string $field): bool => ! $this->shows($page, $field, $value),
+            ARRAY_FILTER_USE_BOTH
         );
 
         if ($sent === []) {
@@ -223,14 +264,7 @@ class PushCreditAppAction
         for ($try = 1; $try <= self::READS; $try++) {
             $fields = $form->read($cookies, $customerId);
 
-            if (array_all(
-                $sent,
-                function (string $value, string $field) use ($fields): bool {
-                    $there = $fields[CustomerFormFields::PREFIX . $field] ?? '';
-
-                    return strcasecmp(Str::squish($there), Str::squish($value)) === 0;
-                }
-            )) {
+            if (array_all($sent, fn (string $value, string $field): bool => $this->shows($fields, $field, $value))) {
                 return;
             }
 
@@ -238,6 +272,20 @@ class PushCreditAppAction
         }
 
         throw new VinSolutionException("VinSolutions did not show the credit app of contact {$customerId} as saved");
+    }
+
+    private function shows(array $fields, string $field, string $value): bool
+    {
+        $there = $fields[$field] ?? '';
+
+        if (! in_array(substr($field, strlen(CustomerFormFields::PREFIX)), self::PROOF_AMOUNTS, true)) {
+            return strcasecmp(Str::squish($there), Str::squish($value)) === 0;
+        }
+
+        // Shown as "$5,000", to the dollar.
+        $amount = preg_replace('/[^\d.]/', '', $there);
+
+        return $amount !== '' && abs((float) $amount - (float) $value) <= 1;
     }
 
     private function savePerson(CreditApp $creditApp): void

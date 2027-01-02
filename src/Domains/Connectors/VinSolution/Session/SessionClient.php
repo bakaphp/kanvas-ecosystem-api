@@ -23,7 +23,7 @@ class SessionClient
 
     /**
      * A dead session answers 403, or a redirect to the login page; both surface as a SessionExpiredException
-     * so callers can tell "log in again" from a VinSolutions outage, which still throws Guzzle's own.
+     * so callers can tell "log in again" from an outage or a rate limit, which still throw Guzzle's own.
      *
      * @return array{accessToken: string, expiresIn: string, selectedILMUserID: string}
      */
@@ -40,11 +40,11 @@ class SessionClient
                     'allow_redirects' => false,
                 ]
             );
-        } catch (ClientException) {
-            $response = null;
+        } catch (ClientException $e) {
+            throw SessionExpiredException::isRefusal($e) ? new SessionExpiredException() : $e;
         }
 
-        $data = $response === null ? null : json_decode((string) $response->getBody(), true);
+        $data = json_decode((string) $response->getBody(), true);
 
         if (! is_array($data) || empty($data['accessToken'])) {
             throw new SessionExpiredException();

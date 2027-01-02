@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Unit\VinSolution;
 
 use GuzzleHttp\Client as GuzzleClient;
+use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -49,6 +50,14 @@ final class SessionClientTest extends TestCase
         $client = $this->clientReturning(new Response(503));
 
         $this->expectException(ServerException::class);
+        $client->getToken('live=cookie');
+    }
+
+    public function testBeingToldToSlowDownIsNotADeadSession(): void
+    {
+        $client = $this->clientReturning(new Response(429));
+
+        $this->expectException(ClientException::class);
         $client->getToken('live=cookie');
     }
 

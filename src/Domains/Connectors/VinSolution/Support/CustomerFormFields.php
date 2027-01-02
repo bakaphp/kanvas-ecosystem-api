@@ -60,23 +60,38 @@ class CustomerFormFields
         $current = $addresses[0] ?? [];
         $previous = $addresses[1] ?? [];
 
-        // One address, whole: a new street beside the old city would be neither.
-        if (! empty($current['StreetAddress'])) {
-            $this->text('m_Address', $this->street($current));
-            $this->text('m_City', $current['City'] ?? '');
-            $this->state('m_State', $current['State'] ?? '');
-            $this->text('m_Zipcode', $current['PostalCode'] ?? '');
-        }
+        $this->address('m_', $current);
 
-        if (! empty($previous['StreetAddress'])) {
+        if ($this->address('m_Previous', $previous)) {
             $duration = explode('.', (string) ($previous['Duration'] ?? ''));
 
-            $this->text('m_PreviousAddress', $this->street($previous));
-            $this->text('m_PreviousCity', $previous['City'] ?? '');
-            $this->state('m_PreviousState', $previous['State'] ?? '');
-            $this->text('m_PreviousZipcode', $previous['PostalCode'] ?? '');
             $this->duration('m_PreviousHousingDuration', (int) $duration[0], (int) ($duration[1] ?? 0));
         }
+    }
+
+    /**
+     * Whole or not at all: a new street beside the city the page already had would be neither address.
+     */
+    private function address(string $prefix, array $address): bool
+    {
+        $before = $this->fields;
+
+        $this->text($prefix . 'Address', $address['StreetAddress'] ?? '');
+        $this->text($prefix . 'City', $address['City'] ?? '');
+        $this->state($prefix . 'State', $address['State'] ?? '');
+        $this->text($prefix . 'Zipcode', $address['PostalCode'] ?? '');
+
+        foreach (['Address', 'City', 'State', 'Zipcode'] as $part) {
+            if (! isset($this->fields[self::PREFIX . $prefix . $part])) {
+                $this->fields = $before;
+
+                return false;
+            }
+        }
+
+        $this->text($prefix . 'Address', $this->street($address));
+
+        return true;
     }
 
     private function identity(array $personal, array $license): void

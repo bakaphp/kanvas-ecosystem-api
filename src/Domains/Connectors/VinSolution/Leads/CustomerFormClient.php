@@ -67,7 +67,7 @@ class CustomerFormClient
             ],
         ]);
 
-        if ($this->isSignIn($response)) {
+        if ($response->getStatusCode() >= 300 && SessionExpiredException::isSignInPage($response)) {
             throw new SessionExpiredException();
         }
     }
@@ -102,18 +102,16 @@ class CustomerFormClient
         ];
     }
 
-    private function isSignIn(ResponseInterface $response): bool
-    {
-        return $response->getStatusCode() >= 300
-            && preg_match('/login|signin|authorize/i', $response->getHeaderLine('Location')) === 1;
-    }
-
     private function fields(ResponseInterface $response): array
     {
         $html = (string) $response->getBody();
 
         if ($response->getStatusCode() !== 200 || ! str_contains($html, self::SAVE_BUTTON)) {
-            throw new SessionExpiredException();
+            throw SessionExpiredException::isSignInPage($response)
+                ? new SessionExpiredException()
+                : new VinSolutionException(
+                    "VinSolutions did not answer with the customer page ({$response->getStatusCode()})"
+                );
         }
 
         $document = new DOMDocument();

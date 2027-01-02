@@ -137,7 +137,8 @@ class SessionLeadReader
                 'Emails' => $this->emails($customer['emails'] ?? []),
                 'Phones' => $this->phones($customer['phones'] ?? []),
                 'Addresses' => $this->addresses($customer['addresses'] ?? []),
-                'DoNotEmail' => (bool) ($preferences['doNotEmail'] ?? false),
+                // Not said is not a yes: false would reopen an address that was closed.
+                'DoNotEmail' => isset($preferences['doNotEmail']) ? (bool) $preferences['doNotEmail'] : null,
                 'DoNotCall' => (bool) ($preferences['doNotCall'] ?? false),
             ],
             'SmsPreferences' => array_map(

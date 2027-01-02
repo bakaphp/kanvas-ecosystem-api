@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Exceptions\DeskLogCutShortException;
 use Kanvas\Connectors\VinSolution\Exceptions\SessionExpiredException;
 use Kanvas\Connectors\VinSolution\Leads\DeskLogClient;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
@@ -26,6 +27,9 @@ class DownloadLeadsFromSessionAction
 {
     private const int ACTIVE = 1;
     private const int FINGERPRINT_DAYS = 3;
+
+    // Retried on every run at first, while the lead is still new enough for its first message.
+    private const int QUICK_RETRIES = 3;
 
     // The first run and the one after an outage find leads hours old; those get no first message.
     private const int CONVERSATION_MINUTES = 60;
@@ -52,7 +56,16 @@ class DownloadLeadsFromSessionAction
         $counts = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'failed' => 0];
 
         for ($ago = 0; $ago <= $days; $ago++) {
-            foreach ($this->client->entries($cookies, $dealerId, $today->copy()->subDays($ago)) as $row) {
+            try {
+                $rows = $this->client->entries($cookies, $dealerId, $today->copy()->subDays($ago));
+            } catch (DeskLogCutShortException $e) {
+                report($e);
+                $counts['failed']++;
+
+                continue;
+            }
+
+            foreach ($rows as $row) {
                 try {
                     $outcome = $this->import($row, $startConversation, isRecent: $ago <= 1);
                 } catch (SessionExpiredException $e) {
@@ -60,8 +73,7 @@ class DownloadLeadsFromSessionAction
                 } catch (Throwable $e) {
                     report($e);
                     $counts['failed']++;
-                    // One that always fails is tried again in an hour, not on every run.
-                    Cache::put($this->fingerprintKey($row), $this->fingerprint($row), now()->addHour());
+                    $this->postpone($row);
 
                     continue;
                 }
@@ -93,8 +105,9 @@ class DownloadLeadsFromSessionAction
         }
 
         $outcome = ImportOutcomeEnum::SKIPPED;
+        $needsReading = $this->needsReading($row, $vinLeadId, $isRecent);
 
-        if ($this->needsReading($row, $vinLeadId, $isRecent)) {
+        if ($needsReading) {
             $createdAt = $this->createdAt($row);
             $outcome = $this->importAction()->execute(
                 [
@@ -111,9 +124,26 @@ class DownloadLeadsFromSessionAction
             );
         }
 
-        Cache::put($fingerprintKey, $fingerprint, now()->addDays(self::FINGERPRINT_DAYS));
+        // A lead that was read and not brought in can be: its type is turned on, or the lead shows up.
+        $wasRefused = $needsReading && $outcome === ImportOutcomeEnum::SKIPPED;
+        Cache::put(
+            $fingerprintKey,
+            $fingerprint,
+            $wasRefused ? now()->addHour() : now()->addDays(self::FINGERPRINT_DAYS)
+        );
+        Cache::forget($this->failuresKey($row));
 
         return $outcome;
+    }
+
+    private function postpone(array $row): void
+    {
+        $failures = (int) Cache::get($this->failuresKey($row)) + 1;
+        Cache::put($this->failuresKey($row), $failures, now()->addDay());
+
+        if ($failures >= self::QUICK_RETRIES) {
+            Cache::put($this->fingerprintKey($row), $this->fingerprint($row), now()->addHour());
+        }
     }
 
     /**
@@ -147,6 +177,11 @@ class DownloadLeadsFromSessionAction
     private function fingerprintKey(array $row): string
     {
         return "vinsolution-desk-log:{$this->company->getId()}:" . (int) ($row['autoLeadId'] ?? 0);
+    }
+
+    private function failuresKey(array $row): string
+    {
+        return $this->fingerprintKey($row) . ':failures';
     }
 
     private function fingerprint(array $row): string

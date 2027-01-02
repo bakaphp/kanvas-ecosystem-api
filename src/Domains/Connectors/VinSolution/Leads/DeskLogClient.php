@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\VinSolution\Leads;
 use Carbon\CarbonInterface;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Exception\ClientException;
+use Kanvas\Connectors\VinSolution\Exceptions\DeskLogCutShortException;
 use Kanvas\Connectors\VinSolution\Exceptions\SessionExpiredException;
 use Kanvas\Connectors\VinSolution\Exceptions\VinSolutionException;
 
@@ -57,11 +58,17 @@ class DeskLogClient
         $data = json_decode((string) $response->getBody(), true);
 
         if (! is_array($data) || ! is_array($data['entries'] ?? null)) {
-            throw new SessionExpiredException();
+            throw SessionExpiredException::isSignInPage($response)
+                ? new SessionExpiredException()
+                : new VinSolutionException(
+                    "VinSolutions did not answer with a desk log ({$response->getStatusCode()})"
+                );
         }
 
         if ((bool) ($data['isLimited'] ?? false)) {
-            throw new VinSolutionException('VinSolutions cut the desk log of ' . $day->format('Y-m-d') . ' short');
+            throw new DeskLogCutShortException(
+                'VinSolutions cut the desk log of ' . $day->format('Y-m-d') . ' short'
+            );
         }
 
         return array_values($data['entries']);

@@ -228,8 +228,8 @@ class PullLeadAction
      */
     private function setVehiclesFromPayload(ModelsLead $lead): void
     {
-        $parsed = $lead->attempts()->whereNotNull('format')->latest('id')->first()?->request['parsed'] ?? null;
-        $vehicles = new PayloadVehicles(is_array($parsed) ? $parsed : []);
+        $payload = $lead->attempts()->whereNotNull('format')->latest('id')->first()?->customerRequest();
+        $vehicles = new PayloadVehicles(is_array($payload) ? $payload : []);
 
         if (($wanted = $vehicles->wanted()) !== null && empty($lead->get(CustomFieldEnum::VEHICLE_OF_INTEREST->value))) {
             $this->saveVehicleOfInterest($lead, $wanted);
@@ -551,7 +551,8 @@ class PullLeadAction
             $lead->company->get('enable_vehicle_checklist') &&
             isset($vehicleOfInterest['year']) &&
             $vehicleOfInterest['year'] > 0 &&
-            isset($vehicleOfInterest['inventoryType'])
+            isset($vehicleOfInterest['inventoryType']) &&
+            strtolower($vehicleOfInterest['inventoryType']) !== 'unknown'
         ) {
             $isNew = strtolower($vehicleOfInterest['inventoryType']) === 'new' ? 1 : 0;
             $taskListNames = [

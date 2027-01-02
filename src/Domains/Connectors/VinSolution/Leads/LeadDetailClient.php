@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Leads;
 
 use GuzzleHttp\Exception\ClientException;
+use Kanvas\Connectors\VinSolution\Exceptions\VinSolutionException;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenClient;
 
 /**
@@ -21,13 +22,11 @@ class LeadDetailClient extends SessionTokenClient
     private const NOT_FOUND = 404;
 
     /**
-     * @return array<string, mixed>|null
+     * @return array<string, mixed>|null null only when VinSolutions says there is no such lead
      */
     public function lead(string $accessToken, int $leadId): ?array
     {
-        $detail = $this->read($accessToken, sprintf(self::LEAD_URL, $leadId))['leadDetail'] ?? null;
-
-        return is_array($detail) ? $detail : null;
+        return $this->read($accessToken, sprintf(self::LEAD_URL, $leadId), 'leadDetail');
     }
 
     /**
@@ -43,13 +42,14 @@ class LeadDetailClient extends SessionTokenClient
      */
     public function preferences(string $accessToken, int $customerId, int $dealerId): ?array
     {
-        $url = sprintf(self::PREFERENCES_URL, $customerId, $dealerId);
-        $detail = $this->read($accessToken, $url)['contactDetail'] ?? null;
-
-        return is_array($detail) ? $detail : null;
+        return $this->read(
+            $accessToken,
+            sprintf(self::PREFERENCES_URL, $customerId, $dealerId),
+            'contactDetail'
+        );
     }
 
-    private function read(string $accessToken, string $url): ?array
+    private function read(string $accessToken, string $url, ?string $part = null): ?array
     {
         try {
             $response = $this->client->get($url, ['headers' => $this->headers($accessToken, self::MEDIA_TYPE)]);
@@ -62,7 +62,12 @@ class LeadDetailClient extends SessionTokenClient
         }
 
         $data = json_decode((string) $response->getBody(), true);
+        $data = $part === null || ! is_array($data) ? $data : ($data[$part] ?? null);
 
-        return is_array($data) ? $data : null;
+        if (! is_array($data)) {
+            throw new VinSolutionException('VinSolutions answered with something other than the record asked for');
+        }
+
+        return $data;
     }
 }

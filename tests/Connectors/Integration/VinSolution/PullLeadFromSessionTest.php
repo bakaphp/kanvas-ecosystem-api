@@ -102,6 +102,25 @@ final class PullLeadFromSessionTest extends TestCase
         $this->assertFalse($people->getEmails()->first()->isOptedOut());
     }
 
+    public function testAnAnswerWithoutTheEmailChoiceSaysNothingAboutIt(): void
+    {
+        $read = $this->reader($this->detail(), [], ['doNotEmail' => null])->read($this->vinLeadId);
+
+        $this->assertNull($read->contact->information['DoNotEmail']);
+    }
+
+    public function testAnAnswerThatIsNotALeadIsNotAMissingLead(): void
+    {
+        $client = new LeadDetailClient(new GuzzleClient(['handler' => HandlerStack::create(new MockHandler([
+            new Response(404),
+            new Response(200, [], '<html>Back soon</html>'),
+        ]))]));
+
+        $this->assertNull($client->lead('token', $this->vinLeadId));
+        $this->expectException(VinSolutionException::class);
+        $client->lead('token', $this->vinLeadId);
+    }
+
     public function testWithoutThePreferencesNothingIsSaved(): void
     {
         $this->expectException(ContactNotFoundException::class);
@@ -159,6 +178,32 @@ final class PullLeadFromSessionTest extends TestCase
         $this->assertSame('Old', $lead->fresh()->get('vehicle_trade_id')['model']);
     }
 
+    public function testAPayloadSentAsJsonBringsItsVehicleAndNoGuessedChecklist(): void
+    {
+        $this->company->set('enable_vehicle_checklist', 1);
+        $lead = Lead::getById((int) $this->pull($this->detail())[0]['id']);
+        LeadAttempt::create([
+            'companies_id' => $lead->companies_id,
+            'apps_id' => $lead->apps_id,
+            'leads_id' => $lead->getId(),
+            'source' => 'vinsolution',
+            'format' => 'json',
+            'processed' => 1,
+            'request' => ['parsed' => null, 'raw' => ['Vehicles' => [
+                ['Interest' => 'buy', 'Year' => 2027, 'Make' => 'Examplemobile', 'Model' => 'New'],
+            ]]],
+        ]);
+
+        try {
+            $this->pull($this->detail());
+        } finally {
+            $this->company->del('enable_vehicle_checklist');
+        }
+
+        $this->assertSame('New', $lead->fresh()->get(CustomFieldEnum::VEHICLE_OF_INTEREST->value)['model']);
+        $this->assertNull($lead->fresh()->get('check_list_status'));
+    }
+
     private function savedLeads(): Collection
     {
         return Lead::getByCustomFieldBuilder(CustomFieldEnum::LEADS->value, $this->vinLeadId, $this->company)->get();
@@ -191,7 +236,7 @@ final class PullLeadFromSessionTest extends TestCase
         return $action->execute(leadId: $this->vinLeadId);
     }
 
-    private function reader(array $detail, ?array $preferences): SessionLeadReader
+    private function reader(array $detail, ?array $preferences, array $choices = []): SessionLeadReader
     {
         $json = fn (array $body): Response => new Response(200, [], (string) json_encode($body));
         $handler = new MockHandler([
@@ -211,6 +256,7 @@ final class PullLeadFromSessionTest extends TestCase
             $preferences === null ? new Response(404) : $json(['contactDetail' => [
                 'doNotCall' => false,
                 'doNotEmail' => false,
+                ...$choices,
                 'phones' => [['type' => 'Cell', 'number' => '5555550101', 'consentStatus' => 'Unknown', ...$preferences]],
             ]]),
         ]);

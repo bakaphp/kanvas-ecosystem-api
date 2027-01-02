@@ -38,6 +38,8 @@ final class PushCreditAppThroughSessionTest extends TestCase
     protected $connectionsToTransact = [null, 'mysql', 'ecosystem', 'crm', 'social'];
 
     private array $recorded = [];
+    private array $customer = [];
+    private array $form = [];
 
     #[Override]
     protected function setUp(): void
@@ -87,6 +89,76 @@ final class PushCreditAppThroughSessionTest extends TestCase
         );
 
         $this->assertSame(['GET', 'GET', 'POST', 'GET'], $this->methods());
+    }
+
+    public function testAPageWithTheStreetFromBeforeIsAnOldCopy(): void
+    {
+        $this->customer = ['addresses' => ['Primary' => [
+            'street1' => '11 New St',
+            'street2' => null,
+            'city' => 'Testville',
+            'postalCode' => '60002',
+        ]]];
+
+        $this->push($this->people(), [
+            $this->page(['m_Address' => '9 Old St']),
+            $this->page(['m_Address' => "11 New St\nApt 2"]),
+            new Response(200, [], 'ok'),
+            $this->savedPage(),
+        ]);
+
+        $this->assertSame(['GET', 'GET', 'POST', 'GET'], $this->methods());
+    }
+
+    public function testAPageWithAnEmailTheRecordNoLongerHasIsAnOldCopy(): void
+    {
+        $this->customer = ['emails' => []];
+
+        $this->push($this->people(), [
+            $this->page(),
+            $this->page(['m_Email' => '']),
+            new Response(200, [], 'ok'),
+            $this->savedPage(),
+        ]);
+
+        $this->assertSame(['GET', 'GET', 'POST', 'GET'], $this->methods());
+    }
+
+    public function testAnAddressWithNoCityDoesNotMixWithTheOneOnThePage(): void
+    {
+        $this->form = ['housing' => ['city' => '', 'zip_code' => '']];
+
+        $this->push($this->people(), [$this->page(), new Response(200, [], 'ok'), $this->savedPage()]);
+
+        $this->assertSame('9 Old St', $this->sent()[self::P . 'm_Address']);
+        $this->assertSame('Ohio', $this->sent()[self::P . 'm_State']);
+        $this->assertSame('Fixture Corp', $this->sent()[self::P . 'm_EmployerName']);
+    }
+
+    public function testWhatWasAlreadyThereIsNoProofThatTheRestWasSaved(): void
+    {
+        $before = [
+            'm_Address' => '1 Fixture Ave',
+            'm_EmployerName' => 'Fixture Corp',
+            'm_BirthDay' => '1980-02-03',
+            'm_CurrentHousingExpense' => '$1,200',
+            'm_CurrentSalary' => '$1,000',
+        ];
+
+        $this->expectException(VinSolutionException::class);
+
+        $this->push($this->people(), [
+            $this->page($before),
+            new Response(200, [], 'ok'),
+            ...array_fill(0, 8, $this->page($before)),
+        ]);
+    }
+
+    public function testAMaintenancePageIsNotAnExpiredSession(): void
+    {
+        $this->expectException(VinSolutionException::class);
+
+        $this->push($this->people(), [new Response(200, [], '<html>Back soon</html>')]);
     }
 
     public function testAnSsnMissingFromOneCopyOfThePageIsNotErased(): void
@@ -181,6 +253,7 @@ final class PushCreditAppThroughSessionTest extends TestCase
             'phones' => ['Cell' => ['value' => '5555550101']],
             'emails' => ['Primary' => ['value' => 'pat@example.com']],
             'addresses' => ['Primary' => ['city' => 'Testville', 'postalCode' => '60002']],
+            ...$this->customer,
         ]);
 
         return new PushCreditAppAction(
@@ -203,7 +276,7 @@ final class PushCreditAppThroughSessionTest extends TestCase
     private function message(People $people, string $ssn): Message
     {
         $message = new Message();
-        $message->setRawAttributes(['message' => json_encode(['verb' => 'credit-app', 'data' => ['form' => [
+        $message->setRawAttributes(['message' => json_encode(['verb' => 'credit-app', 'data' => ['form' => array_replace_recursive([
             'personal' => ['ssn' => $ssn, 'dob' => '1980-02-03'],
             'housing' => [
                 'address' => '1 Fixture Ave',
@@ -221,7 +294,7 @@ final class PushCreditAppThroughSessionTest extends TestCase
                 'income_interval' => 'monthly',
                 'years_at_current_employment' => '7.0',
             ],
-        ]]])], sync: true);
+        ], $this->form)]])], sync: true);
 
         $message->setRelation('company', $people->company);
 
@@ -234,6 +307,8 @@ final class PushCreditAppThroughSessionTest extends TestCase
             'm_Address' => '1 Fixture Ave',
             'm_EmployerName' => 'Fixture Corp',
             'm_BirthDay' => '1980-02-03',
+            'm_CurrentSalary' => '$5,000',
+            'm_CurrentHousingExpense' => '$1,200',
         ]);
     }
 
