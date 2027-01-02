@@ -6,12 +6,15 @@ namespace Kanvas\Guild\Organizations\Actions;
 
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Duplicates\Actions\MarkDuplicateGroupsResolvedAction;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Organizations\Models\OrganizationPeople;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as LedgerEventData;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
+use Kanvas\Scribe\Payments\Services\CustomerCreditService;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoLineMatcher;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use RuntimeException;
 use Throwable;
@@ -27,14 +30,22 @@ use Throwable;
  *     - invoices.customer_organization_id
  *     - quotes.customer_organization_id
  *     - sales_receipts.customer_organization_id
+ *     - sales_orders.customer_organization_id (refused when both hold a standing order for one PO number)
+ *     - payment_receipts.customer_organization_id
+ *     - billing_schedules.customer_organization_id
  *     - bills.vendor_organization_id
  *     - expenses.vendor_organization_id
+ *     - purchase_orders.vendor_organization_id
+ *     - payments.metadata.customer_credit (the money the customer has on account)
+ *   Communication (workflow DB): communication_request_organizations
  *   Guild (crm DB) — rewritten inside one `crm` transaction along with the soft-delete, so a
  *   failure partway through can't leave some FKs on the target while source is still live:
  *     - leads.organization_id
  *     - deals.organization_id  (if present in this app)
  *     - peoples_employment_history.organizations_id
  *     - organizations_peoples  (merge, dedup on (organization_id, peoples_id))
+ *     - organization_approvers, organizations_address, organizations_related
+ *     - organizations.linked_companies_id, when the target has none
  *   The `email_domains` custom field is unioned onto the target, not adopted, since both may carry one.
  *   Custom fields (`apps_custom_fields`, `ecosystem` DB): adopted onto the target when the target
  *   doesn't already have that field name (e.g. salesforce_account_id) — a name both rows already
@@ -87,13 +98,19 @@ class MergeOrganizationsAction
         $sourceId = (int) $this->source->id;
         $targetId = (int) $this->target->id;
 
+        $this->assertNoSharedPurchaseOrder($sourceId, $targetId);
+
         // ── Scribe side (accounting DB) ──
         $scribeUpdates = [
             'invoices' => 'customer_organization_id',
             'quotes' => 'customer_organization_id',
             'sales_receipts' => 'customer_organization_id',
+            'sales_orders' => 'customer_organization_id',
+            'payment_receipts' => 'customer_organization_id',
+            'billing_schedules' => 'customer_organization_id',
             'bills' => 'vendor_organization_id',
             'expenses' => 'vendor_organization_id',
+            'purchase_orders' => 'vendor_organization_id',
         ];
         $scribeRewrittenCount = 0;
         DB::connection('accounting')->transaction(function () use ($scribeUpdates, $sourceId, $targetId, &$scribeRewrittenCount): void {
@@ -103,7 +120,17 @@ class MergeOrganizationsAction
                     ->where($column, $sourceId)
                     ->update([$column => $targetId]);
             }
+
+            $scribeRewrittenCount += new CustomerCreditService()->moveToOrganization($this->source, $this->target);
         });
+
+        DB::connection('workflow')->transaction(fn (): int => $this->moveUniqueRows(
+            'workflow',
+            'communication_request_organizations',
+            'request_id',
+            $sourceId,
+            $targetId
+        ));
 
         // ── Guild side (crm DB) ── Lead + Deal both live on the `crm` connection per Guild BaseModel.
         // Wrapped in one transaction so a failure partway through (e.g. the employment-history
@@ -138,6 +165,17 @@ class MergeOrganizationsAction
             // organizations_peoples — dedup on collision: if (target, peoples_id) already exists,
             // delete the source row outright rather than violating the unique constraint.
             $organizationsPeoplesRebound = $this->rebindOrganizationPeoples($sourceId, $targetId);
+
+            $guildRewrittenCount += $this->moveUniqueRows(
+                'crm',
+                'organization_approvers',
+                'users_id',
+                $sourceId,
+                $targetId
+            );
+            $guildRewrittenCount += $this->moveAddresses($sourceId, $targetId);
+            $guildRewrittenCount += $this->moveRelations($sourceId, $targetId);
+            $this->adoptLinkedCompany();
 
             // The source stops matching once soft-deleted, so its domains would otherwise stop
             // resolving people to either organization.
@@ -182,6 +220,93 @@ class MergeOrganizationsAction
         }
 
         return $this->target->refresh();
+    }
+
+    private function assertNoSharedPurchaseOrder(int $sourceId, int $targetId): void
+    {
+        $orders = DB::connection('accounting')->table('sales_orders');
+        $shared = (clone $orders)
+            ->where('customer_organization_id', $sourceId)
+            ->whereIn(
+                'standing_po_number',
+                (clone $orders)->select('standing_po_number')->where('customer_organization_id', $targetId)
+            )
+            ->pluck('standing_po_number');
+
+        if ($shared->isNotEmpty()) {
+            throw new ValidationException(
+                "Both organizations have a standing sales order for PO {$shared->implode(', ')}. "
+                . 'Cancel one of them, then merge.'
+            );
+        }
+    }
+
+    /** Rows unique per organization and partner: one the target already has is dropped. */
+    private function moveUniqueRows(
+        string $connection,
+        string $table,
+        string $partner,
+        int $sourceId,
+        int $targetId,
+        string $column = 'organizations_id'
+    ): int {
+        $rows = DB::connection($connection)->table($table);
+        $onTarget = (clone $rows)->where($column, $targetId)->pluck($partner);
+        (clone $rows)->where($column, $sourceId)->whereIn($partner, $onTarget)->delete();
+
+        return (clone $rows)->where($column, $sourceId)->update([$column => $targetId]);
+    }
+
+    private function moveAddresses(int $sourceId, int $targetId): int
+    {
+        $addresses = DB::connection('crm')->table('organizations_address');
+        $hasDefault = (clone $addresses)
+            ->where('organizations_id', $targetId)
+            ->where('is_default', true)
+            ->where('is_deleted', false)
+            ->exists();
+
+        return (clone $addresses)
+            ->where('organizations_id', $sourceId)
+            ->update(['organizations_id' => $targetId] + ($hasDefault ? ['is_default' => false] : []));
+    }
+
+    private function moveRelations(int $sourceId, int $targetId): int
+    {
+        $sides = ['organizations_id' => 'related_organizations_id', 'related_organizations_id' => 'organizations_id'];
+        $moved = 0;
+
+        foreach ($sides as $column => $partner) {
+            $moved += $this->moveUniqueRows(
+                'crm',
+                'organizations_related',
+                $partner,
+                $sourceId,
+                $targetId,
+                $column
+            );
+        }
+
+        // The two may have been related to each other.
+        DB::connection('crm')->table('organizations_related')
+            ->where('organizations_id', $targetId)
+            ->where('related_organizations_id', $targetId)
+            ->delete();
+
+        return $moved;
+    }
+
+    private function adoptLinkedCompany(): void
+    {
+        $company = $this->source->linkedCompany;
+
+        if ($company === null || ! empty($this->target->linked_companies_id)) {
+            return;
+        }
+
+        // A company is one organization per owner, so the source lets go before the target takes it.
+        new LinkOrganizationToCompanyAction($this->source, null)->execute();
+        new LinkOrganizationToCompanyAction($this->target, $company)->execute();
     }
 
     /**
@@ -231,6 +356,7 @@ class MergeOrganizationsAction
      * Adopt each of the source's custom fields onto the target when the target doesn't already
      * have that field name. A field both rows already carry (e.g. each has its own distinct
      * salesforce_account_id) is a real conflict — left untouched for a later merge phase.
+     * Learned customer product codes are the exception: both sets are kept.
      */
     private function adoptCustomFields(): int
     {
@@ -238,8 +364,15 @@ class MergeOrganizationsAction
         $adopted = 0;
 
         foreach ($sourceFields as $name => $value) {
-            if ($this->target->get($name) !== null) {
-                continue;
+            $current = $this->target->get($name);
+
+            if ($current !== null) {
+                if ($name !== CustomerPoLineMatcher::REFERENCES_FIELD) {
+                    continue;
+                }
+
+                // Union by code, not array_merge: numeric codes must keep their keys.
+                $value = (array) $current + (array) $value;
             }
 
             $this->target->set($name, $value);

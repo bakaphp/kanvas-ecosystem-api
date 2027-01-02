@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Baka\Support\Money;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
+use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Invoices\Enums\AllocationSourceTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\AllocationStatusEnum;
 use Kanvas\Scribe\Invoices\Models\InvoicePaymentAllocation;
@@ -39,6 +40,17 @@ class CustomerCreditService
             'account_sub_type' => $account->value,
             'refunded_native' => 0.0,
         ];
+    }
+
+    public function moveToOrganization(Organization $from, Organization $to): int
+    {
+        $path = 'metadata->' . self::METADATA_KEY . '->organization_id';
+
+        return Payment::query()
+            ->fromApp($from->app)
+            ->fromCompany($from->companies_id)
+            ->where($path, $from->getId())
+            ->update([$path => $to->getId()]);
     }
 
     public function isCredit(Payment $payment): bool
