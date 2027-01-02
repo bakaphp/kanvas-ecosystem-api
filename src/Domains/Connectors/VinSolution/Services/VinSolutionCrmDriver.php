@@ -12,7 +12,9 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
+use Kanvas\Connectors\VinSolution\Actions\ApplyPageDetailsAction;
 use Kanvas\Connectors\VinSolution\DataTransferObject\Lead;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Jobs\PullLeadCreatedFromPageJob;
@@ -20,8 +22,8 @@ use Kanvas\Guild\Leads\Models\Lead as LeadModel;
 use Kanvas\Users\Models\Users;
 
 /**
- * The page gives the customer and the lead; vehicle, trade-in, co-buyer and appointments come from the
- * VinSolutions pull that follows. Every name here is the one that pull writes, so it updates this lead
+ * The page gives the customer, the lead and part of its details; the VinSolutions pull that follows brings
+ * the rest and has the last word. Every name here is the one that pull writes, so it updates this lead
  * and its catalog rows instead of adding others.
  */
 class VinSolutionCrmDriver implements CrmLeadDriver
@@ -81,6 +83,11 @@ class VinSolutionCrmDriver implements CrmLeadDriver
         return true;
     }
 
+    public function keepsPulledTypeAndSource(): bool
+    {
+        return true;
+    }
+
     public function resolveTypeName(?CrmCatalogRef $type): ?string
     {
         if ($type === null) {
@@ -117,6 +124,16 @@ class VinSolutionCrmDriver implements CrmLeadDriver
     public function pullThatAnnounces(LeadModel $lead, Users $user): ShouldQueue
     {
         return new PullLeadCreatedFromPageJob($lead, $user);
+    }
+
+    public function applyDetails(LeadModel $lead, CrmLeadSync $data, bool $isNewLead): array
+    {
+        return new ApplyPageDetailsAction(
+            $lead,
+            $data,
+            $this,
+            $isNewLead
+        )->execute();
     }
 
     public function customerCustomFields(CrmCustomer $customer): array

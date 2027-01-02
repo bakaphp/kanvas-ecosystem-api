@@ -22,6 +22,7 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSyncResult;
 use Kanvas\Connectors\SalesAssist\Enums\CrmLeadSyncOutcomeEnum;
 use Kanvas\Connectors\SalesAssist\Enums\CrmLeadSyncSettingEnum;
+use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Exceptions\CrmLeadSyncException;
 use Kanvas\Guild\Customers\Actions\Communication\ApplyDoNotContactAction;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
@@ -109,6 +110,20 @@ final class SyncCrmLeadActionTest extends TestCase
         $this->assertSame('7875550101', $people->getCellPhones()->first()->value);
         $this->assertSame('7875550103', $people->contacts()->where('contacts_types_id', 8)->first()->value);
         $this->assertSame('123 Calle Sol', $people->getDefaultAddress()->address);
+    }
+
+    public function testTheDetailsOnlyVinSolutionsSavesAreIgnored(): void
+    {
+        $input = $this->payload();
+        $input['lead'] += ['vehicle' => ['vin' => '1HGCM82633A004352'], 'contacted_at' => '2027-01-01T10:00:00'];
+        $input['co_buyer'] = ['client_id' => '1', 'firstname' => 'Co', 'lastname' => 'Buyer'];
+
+        $result = $this->sync($input);
+
+        $this->assertSame([], $result->warnings);
+        $this->assertNull($result->lead->get(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value));
+        $this->assertFalse($result->lead->isConnectedOnCrm());
+        $this->assertSame(0, LeadParticipant::query()->where('leads_id', $result->lead->getId())->count());
     }
 
     public function testASecondRequestWithTheSameLeadIdOpensTheLeadAndCreatesNothing(): void

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Actions;
 
+use Baka\Contracts\AppInterface;
+use Baka\Contracts\CompanyInterface;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Exceptions\ValidationException;
@@ -15,6 +17,18 @@ class SyncPeopleByThirdPartyCustomFieldAction
     public function __construct(
         protected People $people,
     ) {
+    }
+
+    /**
+     * Whoever else creates a person from the same outside id takes this lock too, or both create them.
+     */
+    public static function lockKey(
+        AppInterface $app,
+        CompanyInterface $company,
+        string $customField,
+        string $value
+    ): string {
+        return 'people_sync:' . $app->getId() . $company->getId() . ':' . $customField . ':' . $value;
     }
 
     public function execute(): ModelsPeople
@@ -30,7 +44,12 @@ class SyncPeopleByThirdPartyCustomFieldAction
         $company = $this->people->branch->company;
         $customFieldKey = (string) $customFieldKeys[0];
         $customFieldValue = (string) $customFieldValues[0];
-        $lockKey = 'people_sync:' . $this->people->app->getId() . $company->getId() . ':' . $customFieldKey . ':' . $customFieldValue;
+        $lockKey = self::lockKey(
+            $this->people->app,
+            $company,
+            $customFieldKey,
+            $customFieldValue
+        );
 
         try {
             // Wait longer than the lock TTL so a slow holder either finishes or has its

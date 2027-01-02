@@ -13,6 +13,7 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCatalogRef;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmCustomer;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmLeadInfo;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\Crm\CrmSalesperson;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
 use Kanvas\Connectors\SalesAssist\Enums\CrmTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
@@ -60,6 +61,11 @@ class EleadCrmDriver implements CrmLeadDriver
         return false;
     }
 
+    public function keepsPulledTypeAndSource(): bool
+    {
+        return false;
+    }
+
     public function resolveTypeName(?CrmCatalogRef $type): ?string
     {
         return $type?->name;
@@ -87,6 +93,11 @@ class EleadCrmDriver implements CrmLeadDriver
     public function pullThatAnnounces(Lead $lead, Users $user): ?ShouldQueue
     {
         return null;
+    }
+
+    public function applyDetails(Lead $lead, CrmLeadSync $data, bool $isNewLead): array
+    {
+        return [];
     }
 
     public function customerCustomFields(CrmCustomer $customer): array

@@ -39,12 +39,18 @@ class SaveCrmLeadAction
             $this->driver->usesSharedStatuses()
         );
 
+        $keepsCatalog = ! $isNew
+            && $this->driver->keepsPulledTypeAndSource()
+            && ! empty($lead->get($this->driver->leadIdField()));
+
         $lead->leads_types_id = $catalog->typeId(
-            Str::trimToNull($this->driver->resolveTypeName($info?->type)),
+            $keepsCatalog && $lead->leads_types_id
+                ? null
+                : Str::trimToNull($this->driver->resolveTypeName($info?->type)),
             $isNew ? null : (int) $lead->leads_types_id
         );
         $lead->leads_sources_id = $catalog->sourceId(
-            Str::trimToNull($info?->source?->name),
+            $keepsCatalog && $lead->leads_sources_id ? null : Str::trimToNull($info?->source?->name),
             $isNew ? null : (int) $lead->leads_sources_id,
             $this->driver->sourceDescription($info?->source)
         );

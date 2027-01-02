@@ -15,7 +15,6 @@ use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSyncResult;
 use Kanvas\Connectors\SalesAssist\Enums\CrmLeadSyncOutcomeEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Exceptions\CrmLeadSyncException;
-use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -193,7 +192,7 @@ class SyncCrmLeadAction
                 $followers?->execute($lead);
             }
 
-            $this->applyChannelOptOuts($people);
+            new ApplyCrmChannelOptOutsAction($people, $this->data->customer?->consent)->execute();
         } catch (Throwable $exception) {
             $this->compensate($plan, $people, $lead);
 
@@ -201,7 +200,11 @@ class SyncCrmLeadAction
         }
 
         if ($lead instanceof Lead) {
-            $warnings = [...$warnings, ...new OpenCrmLeadChannelsAction($this->data, $lead)->execute()];
+            $warnings = [
+                ...$warnings,
+                ...new OpenCrmLeadChannelsAction($this->data, $lead)->execute(),
+                ...$this->driver->applyDetails($lead, $this->data, $plan->createsLead()),
+            ];
         }
 
         if ($plan->createsLead() && $lead instanceof Lead) {
@@ -216,33 +219,6 @@ class SyncCrmLeadAction
             $plan->createsLead(),
             false,
             $warnings
-        );
-    }
-
-    /**
-     * A channel the CRM says the customer declined opts out that channel's contacts and nothing else:
-     * not the person, not their leads. It runs after the contacts exist so one this same request added
-     * is covered, and it only ever opts out: a channel the CRM does not flag is left as it is. A
-     * failure is not swallowed, since a missed opt-out leaves that channel contactable; the request
-     * can be sent again.
-     */
-    private function applyChannelOptOuts(People $people): void
-    {
-        $optOut = $this->data->customer?->consent?->opt_out;
-
-        if ($optOut?->email && $people->optOutEmailContacts() > 0) {
-            $this->recordChannelOptOut($people, 'email', 'email');
-        }
-
-        if ($optOut?->phone && $people->optOutPhoneContacts() > 0) {
-            $this->recordChannelOptOut($people, 'text messages', 'phone');
-        }
-    }
-
-    private function recordChannelOptOut(People $people, string $declined, string $contacts): void
-    {
-        new RecordPeopleNoteAction($people)->recordAiControl(
-            sprintf('The CRM reports the customer declined %s: their %s contacts were opted out.', $declined, $contacts),
         );
     }
 
@@ -290,6 +266,10 @@ class SyncCrmLeadAction
             $skipped[] = ['code' => 'lead_required', 'field' => 'followers'];
         }
 
+        if ($this->data->coBuyer !== null) {
+            $skipped[] = ['code' => 'lead_required', 'field' => 'co_buyer'];
+        }
+
         return $skipped;
     }
 
@@ -305,11 +285,11 @@ class SyncCrmLeadAction
         $clientField = $this->driver->clientIdField();
 
         if ($clientField !== null) {
-            $people->set($clientField, $this->data->identity->client_id);
+            $this->link($people, $clientField, $this->data->identity->client_id);
         }
 
         if ($lead instanceof Lead && $this->data->identity->lead_id !== null) {
-            $lead->set($this->driver->leadIdField(), $this->data->identity->lead_id);
+            $this->link($lead, $this->driver->leadIdField(), $this->data->identity->lead_id);
         }
 
         foreach ($customerFields as $name => $value) {
@@ -318,6 +298,17 @@ class SyncCrmLeadAction
 
         foreach ($leadFields as $name => $value) {
             $lead?->set($name, $value);
+        }
+    }
+
+    /**
+     * Only when it is not linked yet: `set()` writes the row and fires `create-custom-field` for a value that
+     * did not change, and a rep opening a known lead is no change.
+     */
+    private function link(People|Lead $model, string $field, string $crmId): void
+    {
+        if ((string) $model->get($field) !== $crmId) {
+            $model->set($field, $crmId);
         }
     }
 

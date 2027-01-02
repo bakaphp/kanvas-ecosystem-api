@@ -59,11 +59,10 @@ final class VinSolutionCrmDriverTest extends TestCase
 
         $this->assertNull($driver->resolveOwnerId(new CrmSalesperson(id: $vinUserId), $company));
 
-        UserConfig::insert([
-            'users_id' => $user->getId(),
-            'name' => ConfigurationEnum::getUserKey($company, $user),
-            'value' => $vinUserId,
-        ]);
+        UserConfig::query()->updateOrInsert(
+            ['users_id' => $user->getId(), 'name' => ConfigurationEnum::getUserKey($company, $user)],
+            ['value' => $vinUserId]
+        );
 
         $otherCompany = new Companies();
         $otherCompany->id = $company->getId() + 1;
