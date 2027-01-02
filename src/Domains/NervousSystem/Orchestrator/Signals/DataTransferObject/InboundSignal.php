@@ -15,8 +15,7 @@ use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
  * normalized to one shape so the routing cascade never sees a source-specific payload. `content` is
  * the body the target project ingests; `kind` (ProjectIngestTypeEnum) is how it's ingested; `actors`
  * drive the deterministic attendee↔member match; `title`+`content` drive the LLM classifier. The
- * routing decision may also conclude NO project is the target (drop) — that's a routing outcome, not a
- * property of the signal.
+ * routing decision may also require a human to choose a target.
  */
 final readonly class InboundSignal
 {

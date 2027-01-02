@@ -9,8 +9,12 @@ enum SignalDeliveryStatusEnum: string
     case DELIVERED = 'routed';
     case DUPLICATE = 'duplicate';
 
-    /** No agent to work it: nothing is written, the meeting is only logged. */
-    case NO_AGENT = 'skipped';
+    case SAVED = 'saved';
 
     case FAILED = 'failed';
+
+    public function reachedRecord(): bool
+    {
+        return in_array($this, [self::DELIVERED, self::SAVED, self::DUPLICATE], true);
+    }
 }

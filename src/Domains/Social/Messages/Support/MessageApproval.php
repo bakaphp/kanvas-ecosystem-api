@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Social\Messages\Support;
 
+use Baka\Support\AllowedClass;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Contracts\AgentApprovalHandler;
+use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
+use Kanvas\Social\Messages\Contracts\WakesAuthorOnReply;
 use Kanvas\Social\Messages\Models\Message;
 
 /**
@@ -93,6 +96,16 @@ final class MessageApproval
         $message->addMessage(['approval' => $approval]);
     }
 
+    /**
+     * Refresh what a still-open card shows, leaving its kind, handler and status alone.
+     *
+     * @param array<string, mixed> $context
+     */
+    public static function updateContext(Message $message, array $context): void
+    {
+        $message->addMessage(['approval' => ['context' => $context] + self::payload($message)]);
+    }
+
     public static function status(Message $message): ?string
     {
         $status = self::payload($message)['status'] ?? null;
@@ -103,6 +116,34 @@ final class MessageApproval
     public static function isPending(Message $message): bool
     {
         return self::status($message) === self::STATUS_PENDING;
+    }
+
+    public static function wakeableThreadRoot(Message $reply): ?Message
+    {
+        if (! $reply->parent_id || AgentChannelActivity::isAgentAuthored($reply)) {
+            return null;
+        }
+
+        // The materialized path starts with the root, even for replies to a follow-up.
+        $rootId = $reply->getPath()?->segments()->first();
+        if (! $rootId) {
+            return null;
+        }
+
+        $root = Message::query()
+            ->fromApp($reply->apps_id)
+            ->fromCompany($reply->companies_id)
+            ->notDeleted()
+            ->whereRoot()
+            ->where('is_locked', true)
+            ->find($rootId);
+        if (! $root || ! self::isPending($root)) {
+            return null;
+        }
+
+        $handler = self::payload($root)['handler'] ?? null;
+
+        return is_string($handler) && AllowedClass::resolve($handler, WakesAuthorOnReply::class) ? $root : null;
     }
 
     public static function kind(Message $message): ?string

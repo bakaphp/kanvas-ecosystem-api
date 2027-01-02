@@ -7,19 +7,22 @@ namespace Tests\Intelligence\NervousSystem\Orchestrator;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FileTextExtractor;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
+use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveSignalReviewItemAction;
+use Kanvas\NervousSystem\Orchestrator\Routing\Jobs\RetrySignalTriageJob;
+use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectMemberRoleEnum;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Models\Project;
-use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Models\ReceiverWebhook;
@@ -37,13 +40,14 @@ class SignalTranscriptFileTest extends TestCase
     use DatabaseTransactions;
     use MakesMeetingRoutingFixtures;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'hr', 'intelligence', 'social', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'hr', 'intelligence', 'social', 'workflow', 'ecosystem'];
 
     private FilesystemAdapter $disk;
 
     protected function setUp(): void
     {
         parent::setUp();
+        Queue::fake([RetrySignalTriageJob::class]);
 
         $this->disk = $this->fakeFileStorage();
     }
@@ -57,9 +61,9 @@ class SignalTranscriptFileTest extends TestCase
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->summarizedPayload($buyer)))
             ->execute();
 
-        $this->assertSame('routed', $result['status']);
-
-        $note = Message::query()->findOrFail($result['message_id']);
+        $this->assertSame('approval', $result['status']);
+        Bus::assertNotDispatched(WakeAgentInSessionJob::class);
+        $note = $this->approveTopics($result)[0];
         $file = $this->soleFileOf($note);
         $body = (string) $note->message['content'];
 
@@ -91,9 +95,9 @@ class SignalTranscriptFileTest extends TestCase
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->summarizedPayload($buyer)))
             ->execute();
 
-        $this->assertSame('routed', $result['status']);
-
-        $note = Message::query()->findOrFail($result['message_id']);
+        $this->assertSame('approval', $result['status']);
+        Bus::assertNotDispatched(WakeAgentInSessionJob::class);
+        $note = $this->approveTopics($result)[0];
 
         $this->assertSame(0, $note->files()->count());
         $this->assertStringContainsString("Transcript:\nBuyer: We need forty seats", (string) $note->message['content']);
@@ -104,14 +108,14 @@ class SignalTranscriptFileTest extends TestCase
         );
     }
 
-    public function testAMeetingWithNoAgentToReadItStoresNoFile(): void
+    public function testAMeetingWithNoAgentOrInboxIsHeld(): void
     {
         [$receiver, $buyer] = $this->leadReceiver(withSalesManager: false);
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->summarizedPayload($buyer)))
             ->execute();
 
-        $this->assertSame('skipped', $result['status']);
+        $this->assertSame('escalation_pending', $result['status']);
         $this->assertSame([], $this->disk->allFiles());
     }
 
@@ -134,8 +138,7 @@ class SignalTranscriptFileTest extends TestCase
             ['candidate' => 'project:' . $beta->id, 'confidence' => 0.9, 'reason' => 'Beta topic'],
         ]);
 
-        // Past the 12k characters the segmenter reads, so the closing line reaches no segment.
-        $words = str_repeat('We covered two separate initiatives across the leadership sync today. ', 200)
+        $words = str_repeat('We covered two separate initiatives across the leadership sync today. ', 100)
             . 'Closing decision: hire two engineers.';
 
         $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, [
@@ -147,7 +150,7 @@ class SignalTranscriptFileTest extends TestCase
 
         $this->assertSame('fan_out', $result['status']);
 
-        $messages = Message::query()->whereIn('id', array_column($result['results'], 'message_id'))->get();
+        $messages = collect($this->approveTopics($result['results'][0]));
         $this->assertCount(2, $messages);
 
         $fileIds = $messages
@@ -189,8 +192,8 @@ class SignalTranscriptFileTest extends TestCase
         $first = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
         $again = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
 
-        $this->assertSame('routed', $first['status']);
-        $this->assertSame('duplicate', $again['status']);
+        $this->assertSame('approval', $first['status']);
+        $this->assertSame($first['approval_message_id'], $again['approval_message_id']);
         $this->assertCount(1, $this->disk->allFiles());
     }
 
@@ -224,10 +227,10 @@ class SignalTranscriptFileTest extends TestCase
 
         $request = Message::query()->findOrFail($result['approval_message_id']);
         $file = $this->soleFileOf($request);
-        $this->assertSame($file->getId(), (int) $request->message['approval']['context']['filesystem_id']);
-
-        new ApproveAgentMessageAction(message: $request, context: ['project_id' => (int) $target->id])
-            ->execute();
+        new ResolveSignalReviewItemAction($request, $this->testUser())->execute(
+            $request->message['approval']['context']['items'][0]['external_id'],
+            $target->getId(),
+        );
 
         $ingested = Message::query()
             ->whereHas(
@@ -274,6 +277,10 @@ class SignalTranscriptFileTest extends TestCase
     {
         $user = $this->testUser();
 
+        $inbox = $this->project('Inbox');
+        $configuration['inbox_project_id'] = $inbox->id;
+        $configuration['orchestrator_agent_id'] = $inbox->agent_id;
+
         return $this->orchestratorReceiver(
             app(Apps::class),
             $user->getCurrentCompany(),
@@ -287,7 +294,7 @@ class SignalTranscriptFileTest extends TestCase
      */
     private function leadReceiver(bool $withSalesManager = true): array
     {
-        $company = $this->freshCompany();
+        $company = $withSalesManager ? $this->testUser()->getCurrentCompany() : $this->freshCompany();
         $buyer = $this->uniqueEmail();
         $this->lead($company, $this->person($company, $buyer));
 
@@ -304,6 +311,20 @@ class SignalTranscriptFileTest extends TestCase
                 'destinations' => ['lead'],
             ],
         );
+
+        if ($withSalesManager) {
+            $inbox = $this->makeProject(
+                app(Apps::class),
+                $company,
+                $this->testUser(),
+                'Inbox',
+            );
+            $receiver->configuration = [
+                'inbox_project_id' => $inbox->id,
+                'orchestrator_agent_id' => $inbox->agent_id,
+            ] + $receiver->configuration;
+            $receiver->saveQuietly();
+        }
 
         return [$receiver, $buyer];
     }
@@ -338,5 +359,18 @@ class SignalTranscriptFileTest extends TestCase
         $this->assertCount(1, $paths);
 
         return (string) $this->disk->get($paths[0]);
+    }
+
+    private function approveTopics(array $result): array
+    {
+        $review = SignalReview::findOrFail($result['review_id']);
+        $message = Message::findOrFail($review->approval_message_id);
+        $notes = [];
+        foreach ($review->items as $item) {
+            new ResolveSignalReviewItemAction($message, $this->testUser())->execute($item->external_id);
+            $notes[] = Message::findOrFail($item->refresh()->resolved_message_id);
+        }
+
+        return $notes;
     }
 }

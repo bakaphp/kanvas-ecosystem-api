@@ -176,4 +176,9 @@ class MatchSignalToRecordsActionTest extends TestCase
 
         $this->assertSame([], $this->keys($company, [$email]));
     }
+
+    public function testNoExternalEmailsMatchNothing(): void
+    {
+        $this->assertSame([], $this->keys($this->freshCompany(), []));
+    }
 }

@@ -36,7 +36,7 @@ class RejectAction
 
     public function execute(): ApprovalResult
     {
-        $this->request->assertPending();
+        $this->request->assertDecisionAllowed(false);
 
         $this->selfAssign->ensureCanDecide($this->request, $this->approver);
 

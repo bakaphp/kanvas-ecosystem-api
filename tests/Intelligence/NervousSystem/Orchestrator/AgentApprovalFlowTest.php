@@ -6,6 +6,7 @@ namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Kanvas\Approvals\Actions\RejectAction;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
@@ -41,8 +42,12 @@ class AgentApprovalFlowTest extends TestCase
         return [$app, $user->getCurrentCompany(), $user];
     }
 
-    private function makeProject(Apps $app, Companies $company, Users $owner, string $title): Project
-    {
+    private function makeProject(
+        Apps $app,
+        Companies $company,
+        Users $owner,
+        string $title
+    ): Project {
         $agent = Agent::factory()
             ->withAppId($app->getId())
             ->withCompanyId($company->getId())
@@ -76,6 +81,9 @@ class AgentApprovalFlowTest extends TestCase
         );
         $this->assertSame(ProjectRoutingApprovalHandler::class, $message->message['approval']['handler']);
         $this->assertSame('pending', $message->message['approval']['status']);
+        $result = new RejectAction($message->pendingApproval(), $user, 'Duplicate signal')->execute();
+        $this->assertNull($result->handlerError());
+        $this->assertTrue($message->refresh()->trashed());
     }
 
     public function testApproveRunsTheHandlerForwardsToChosenProjectAndUnlocks(): void
@@ -101,10 +109,11 @@ class AgentApprovalFlowTest extends TestCase
         $approved = new ApproveAgentMessageAction(
             $message,
             null,
-            ['project_id' => (int) $target->id],
+            ['project_id' => (int) $target->id, 'content' => 'Untrusted replacement'],
         )->execute();
 
         $this->assertFalse($approved->isLocked());
+        $this->assertStringContainsString('Ship Friday', $target->defaultChannel->messages()->sole()->contentText());
         $this->assertSame(
             MessageApproval::STATUS_APPROVED,
             MessageApproval::status($approved),

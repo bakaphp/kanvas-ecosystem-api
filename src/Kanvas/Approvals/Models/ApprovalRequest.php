@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Kanvas\Approvals\Contracts\ApprovalDecisionGuard;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
 use Kanvas\Approvals\Enums\ApprovalDecisionEnum;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
@@ -185,6 +186,20 @@ class ApprovalRequest extends BaseModel
     public static function approvalTypeFor(string $targetType): string
     {
         return 'approve_' . trim($targetType);
+    }
+
+    /**
+     * What approve and reject open with: the request is still open, and the policy's handler does not
+     * forbid this decision. It has to run before the decision is recorded, since a handler that throws
+     * afterwards does not undo it.
+     */
+    public function assertDecisionAllowed(bool $approve): void
+    {
+        $this->assertPending();
+        $handler = $this->policy?->handlerInstance();
+        if ($handler instanceof ApprovalDecisionGuard) {
+            $handler->assertDecisionAllowed($this, $approve);
+        }
     }
 
     /**

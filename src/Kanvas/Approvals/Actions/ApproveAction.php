@@ -43,7 +43,7 @@ class ApproveAction
 
     public function execute(): ApprovalResult
     {
-        $this->request->assertPending();
+        $this->request->assertDecisionAllowed(true);
 
         // No-op unless the policy opted in, and even then it writes an approver row rather than
         // waiving the check below — so authorization still comes from the rows and nowhere else.

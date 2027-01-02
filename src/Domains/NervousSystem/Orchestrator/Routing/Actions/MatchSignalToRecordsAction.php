@@ -23,7 +23,7 @@ use Kanvas\NervousSystem\Orchestrator\Routing\Enums\RoutingTargetTypeEnum;
  * the one their email domain belongs to). A closed deal or lead is never a target. A lead that already
  * became a matched deal is dropped, and so is an organization that owns a matched deal or lead, so an
  * opportunity isn't competing with its own earlier stage or its own account. Deals come first, then
- * leads, most recently updated first: that order is the tie-break when the classifier can't choose.
+ * leads, most recently updated first.
  */
 class MatchSignalToRecordsAction
 {

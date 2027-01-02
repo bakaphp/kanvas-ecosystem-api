@@ -14,6 +14,7 @@ use Kanvas\Social\Messages\Actions\CheckMessagePostLimitAction;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Jobs\ProcessMessageMentionsJob;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Support\MessageApproval;
 use Kanvas\Social\Messages\Validations\MessageSchemaValidator;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 
@@ -63,16 +64,14 @@ class MessageObserver
 
         $message->user->getAppProfile($message->app)->increment('total_messages_count');
 
-        // Resolve @mentions off the hot path — including agent (from_ia) messages, so an agent can
-        // @mention a human to notify them. Agent-to-agent hops are bounded by the budget in
-        // RespondToAgentMentionListener. The agent's own compaction note is the one exception: it
-        // quotes the conversation, handles included, so parsing it pings everyone named and wakes
-        // the agent that wrote it with its own summary, which summarizes and posts again.
-        if (AgentChannelActivity::isCompactionNote($message)) {
+        // Compaction notes and review cards quote handles as data. Parsing them would wake
+        // the author or notify people named in the source before anyone has replied.
+        if (AgentChannelActivity::isCompactionNote($message)
+            || str_starts_with((string) $message->slug, 'signal-review-')) {
             return;
         }
 
-        if (str_contains($message->contentText(), '@')) {
+        if (str_contains($message->contentText(), '@') || MessageApproval::wakeableThreadRoot($message) !== null) {
             ProcessMessageMentionsJob::dispatch($message);
         }
     }

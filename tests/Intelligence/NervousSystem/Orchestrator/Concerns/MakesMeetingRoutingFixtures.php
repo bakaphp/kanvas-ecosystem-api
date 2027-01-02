@@ -163,8 +163,11 @@ trait MakesMeetingRoutingFixtures
         return $organization;
     }
 
-    private function employee(Companies $company, Users $user, EmployeeStatusEnum $status = EmployeeStatusEnum::ACTIVE): Employee
-    {
+    private function employee(
+        Companies $company,
+        Users $user,
+        EmployeeStatusEnum $status = EmployeeStatusEnum::ACTIVE
+    ): Employee {
         /** @var Employee $employee */
         $employee = Employee::withoutEvents(fn (): Employee => Employee::create([
             'uuid' => (string) Str::uuid(),
@@ -205,6 +208,12 @@ trait MakesMeetingRoutingFixtures
      */
     private function fakeFileStorage(): FilesystemAdapter
     {
+        config(['filesystems.disks.' . FilesystemServices::PLATFORM_DISK => [
+            'key' => 'placeholder',
+            'secret' => 'placeholder',
+            'bucket' => 'signal-files',
+            'region' => 'test',
+        ]]);
         $disk = Storage::fake('signal-files');
 
         $storage = Storage::partialMock();

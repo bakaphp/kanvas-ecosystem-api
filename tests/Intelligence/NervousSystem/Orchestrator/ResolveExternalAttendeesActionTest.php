@@ -74,4 +74,9 @@ class ResolveExternalAttendeesActionTest extends TestCase
 
         $this->assertSame([], $this->external($company, [$this->uniqueEmail('old-ourco-test.io')], ['old-ourco-test.io']));
     }
+
+    public function testEmptyEmailsAreNotExternalIdentities(): void
+    {
+        $this->assertSame([], $this->external($this->freshCompany(), []));
+    }
 }

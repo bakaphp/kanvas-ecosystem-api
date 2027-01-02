@@ -27,7 +27,8 @@ class StoreSignalFileAction
 
     public function __construct(
         private readonly InboundSignal $signal,
-        private readonly ReceiverWebhook $receiver
+        private readonly ReceiverWebhook $receiver,
+        private readonly ?int $filesystemId = null,
     ) {
     }
 
@@ -54,7 +55,7 @@ class StoreSignalFileAction
 
     private function alreadyStored(): ?Filesystem
     {
-        $id = (int) Cache::get($this->cacheKey());
+        $id = $this->filesystemId ?? (int) Cache::get($this->cacheKey());
         if ($id <= 0) {
             return null;
         }

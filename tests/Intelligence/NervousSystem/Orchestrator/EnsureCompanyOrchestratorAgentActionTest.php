@@ -91,6 +91,35 @@ class EnsureCompanyOrchestratorAgentActionTest extends TestCase
         $this->assertSame($first->user_id, $second->user_id);
     }
 
+    public function testRecoveryRestoresOnlyTheExistingInboxAndReceiver(): void
+    {
+        [$app, $company] = $this->context();
+        $this->syncOrchestratorType($app);
+        $action = new EnsureCompanyOrchestratorAgentAction($app, $company);
+        $agent = $action->execute();
+        $inbox = Project::query()->where('agent_id', $agent->getId())->firstOrFail();
+        $channelId = $inbox->default_channel_id;
+        $receiver = $inbox->receiverWebhook;
+        $receiver->configuration = [
+            'signal_source' => 'sentry',
+            'destinations' => ['project'],
+            'inbox_project_id' => $inbox->getId(),
+        ];
+        $receiver->saveQuietly();
+        $inbox->default_channel_id = null;
+        $inbox->saveQuietly();
+        $action->recover($receiver);
+        $this->assertSame($channelId, $inbox->refresh()->default_channel_id);
+        $this->assertSame($receiver->getId(), $inbox->receiver_webhook_id);
+        $this->assertSame($agent->getId(), $receiver->refresh()->configuration['orchestrator_agent_id']);
+        $this->assertSame('sentry', $receiver->configuration['signal_source']);
+        $this->assertSame(['project'], $receiver->configuration['destinations']);
+        $inbox->is_deleted = true;
+        $inbox->saveQuietly();
+        $this->assertNull($action->recover($receiver));
+        $this->assertFalse(Project::query()->notDeleted()->where('agent_id', $agent->getId())->exists());
+    }
+
     /**
      * Serial: soft-deleting the global `apps_id = 0` catalog row takes an X lock on it for the rest of
      * this transaction, while every parallel process inserting an agent takes the FK parent lock on that

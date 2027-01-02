@@ -11,9 +11,10 @@ use RuntimeException;
  */
 class StructuredReadCutOffException extends RuntimeException
 {
-    public function __construct(int $maxOutputTokens)
+    public function __construct(int $maxOutputTokens, public readonly string $reasonCode = 'output_limit')
     {
         parent::__construct(
+            $maxOutputTokens === 0 ? $reasonCode :
             "The answer was cut off at the output limit of {$maxOutputTokens} tokens: "
             . 'the document is too long to read in one call.'
         );

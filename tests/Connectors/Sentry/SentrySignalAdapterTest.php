@@ -16,6 +16,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Sentry\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Sentry\SentrySignalAdapter;
+use Kanvas\NervousSystem\Orchestrator\Routing\Models\SignalReview;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
@@ -386,7 +387,7 @@ class SentrySignalAdapterTest extends TestCase
         $this->assertNull(SignalSourceEnum::parseWithFallback($this->delivery(), SignalSourceEnum::READ_AI));
     }
 
-    public function testTheOrchestratorRoutesANewIssueToAProjectOnceAndWakesItsPm(): void
+    public function testTheOrchestratorHoldsANewIssueOnceWithoutWakingTheProject(): void
     {
         Bus::fake([WakeAgentForProjectJob::class]);
         $this->fakeFileStorage();
@@ -396,7 +397,22 @@ class SentrySignalAdapterTest extends TestCase
         $user = $this->testUser();
         $storefront = $this->makeProject($app, $company, $user, 'Storefront ' . Str::random(6));
         $this->makeProject($app, $company, $user, 'Marketing site ' . Str::random(6));
-        $receiver = $this->orchestratorReceiver($app, $company, $user, ['signal_source' => 'sentry']);
+        $inbox = $this->makeProject(
+            $app,
+            $company,
+            $user,
+            'Inbox',
+        );
+        $receiver = $this->orchestratorReceiver(
+            $app,
+            $company,
+            $user,
+            [
+                'signal_source' => 'sentry',
+                'inbox_project_id' => $inbox->id,
+                'orchestrator_agent_id' => $inbox->agent_id,
+            ],
+        );
 
         // One classification and no segmentation: an error report is never split into topics.
         StructuredAnonymousAgent::fake([
@@ -407,16 +423,17 @@ class SentrySignalAdapterTest extends TestCase
         $first = new ProcessOrchestratorSignalJob($this->callFor($receiver, $delivery))->execute();
         $second = new ProcessOrchestratorSignalJob($this->callFor($receiver, $delivery))->execute();
 
-        $this->assertSame('routed', $first['status']);
-        $this->assertSame($storefront->getId(), (int) $first['project_id']);
+        $this->assertSame('approval', $first['status']);
+        $review = SignalReview::findOrFail($first['review_id']);
+        $this->assertSame($storefront->getId(), $review->items()->sole()->suggested_project_id);
         $this->assertSame('ignored', $second['status']);
         $this->assertSame(
-            1,
+            0,
             ProjectIngest::query()
                 ->where('project_id', $storefront->getId())
                 ->where('ingest_type', ProjectIngestTypeEnum::ERROR_REPORT->value)
                 ->count()
         );
-        Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, 1);
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
     }
 }

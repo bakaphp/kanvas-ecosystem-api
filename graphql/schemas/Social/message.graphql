@@ -203,6 +203,17 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Messages\\MessageApprovalMutation@approve"
         )
+    resolveSignalReviewItem(
+        id: ID!
+        external_id: String!
+        project_id: ID
+        target_type: String
+        target_id: ID
+        dismiss_reason: String
+    ): Message!
+        @field(
+            resolver: "App\\GraphQL\\NervousSystem\\Mutations\\Orchestrator\\SignalReviewMutation@resolve"
+        )
     rejectAgentMessage(id: ID!, reason: String): Boolean!
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Messages\\MessageApprovalMutation@reject"
@@ -330,7 +341,13 @@ extend type Query @guard {
         @paginate(
             model: "Kanvas\\Social\\Messages\\Models\\Message"
             defaultCount: 25
-            scopes: ["fromApp", "fromCompany", "notDeleted", "companyVisibility", "fromUser"]
+            scopes: [
+                "fromApp"
+                "fromCompany"
+                "notDeleted"
+                "companyVisibility"
+                "fromUser"
+            ]
         )
 
     forYouMessages(

@@ -6,6 +6,7 @@ namespace Kanvas\Social\Messages\Actions;
 
 use Kanvas\Social\Messages\Events\MessageMentionsStoredEvent;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Support\MessageApproval;
 use Kanvas\Users\Models\UsersAssociatedApps;
 
 class ParseMessageMentionsAction
@@ -23,12 +24,13 @@ class ParseMessageMentionsAction
         $content = $this->message->contentText();
 
         $handles = $this->extractHandles($content);
-        if ($handles === []) {
-            return [];
-        }
-
-        $mentionedUserIds = $this->resolveMentions($handles);
+        $mentionedUserIds = $handles === [] ? [] : $this->resolveMentions($handles);
         if ($mentionedUserIds === []) {
+            $card = trim($content) !== '' ? MessageApproval::wakeableThreadRoot($this->message) : null;
+            if ($card) {
+                MessageMentionsStoredEvent::dispatch($this->message, [(int) $card->users_id]);
+            }
+
             return [];
         }
 
@@ -66,8 +68,7 @@ class ParseMessageMentionsAction
     }
 
     /**
-     * By app only — `displayname` is unique per app and often lives at the app-global
-     * `companies_id = 0`. The listener re-scopes the user to the company to confirm it's an agent.
+     * Display names are app-wide and may exist only on a profile with companies_id = 0.
      *
      * @param list<string> $handles
      *
@@ -76,7 +77,8 @@ class ParseMessageMentionsAction
     private function resolveMentions(array $handles): array
     {
         $userIds = UsersAssociatedApps::query()
-            ->where('apps_id', $this->message->apps_id)
+            ->fromApp($this->message->apps_id)
+            ->notDeleted()
             ->whereIn('displayname', $handles)
             ->pluck('users_id')
             ->all();

@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SegmentSignalAction;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class SegmentSignalActionTest extends TestCase
@@ -25,6 +27,21 @@ class SegmentSignalActionTest extends TestCase
             occurredAt: null,
             actors: [['name' => 'A', 'email' => 'a@x.io']],
         );
+    }
+
+    public function testChunkTitlesIgnoreCasePunctuationAndWhitespace(): void
+    {
+        StructuredRead::fake([
+            ['segments' => [['title' => 'Pilot: launch', 'content' => 'Start']]],
+            ['segments' => [
+                ['title' => ' PILOT   launch!', 'content' => 'Finish'],
+                ['title' => 'Other', 'content' => 'Separate'],
+            ]],
+        ]);
+        $signal = $this->signal(str_repeat('x', 15000));
+        $items = new SegmentSignalAction($signal, app(Apps::class))->execute();
+        $this->assertCount(2, $items);
+        $this->assertSame("Start\nFinish", $items[0]->content);
     }
 
     public function testShortSignalSkipsSegmentationAndReturnsItself(): void
@@ -70,5 +87,29 @@ class SegmentSignalActionTest extends TestCase
 
         $this->assertCount(1, $segments);
         $this->assertSame($signal, $segments[0]);
+    }
+
+    #[TestWith([2000, 7])]
+    #[TestWith([2000, 0])]
+    #[TestWith([2000, 2, true])]
+    public function testIncompleteSegmentationTriggersWholeSignalRecovery(
+        int $size,
+        int $count,
+        bool $partial = false
+    ): void {
+        $segments = array_fill(0, $count, ['title' => 'Topic', 'content' => 'Details']);
+        if ($partial) {
+            $segments[] = ['title' => 'Incomplete'];
+        }
+        StructuredRead::fake([['segments' => $segments]]);
+        $this->expectException(StructuredReadCutOffException::class);
+        new SegmentSignalAction($this->signal(str_repeat('x', $size)), app(Apps::class))->execute();
+    }
+
+    public function testSixCompleteSegmentsRemainValid(): void
+    {
+        StructuredRead::fake([['segments' => array_fill(0, 6, ['title' => 'Topic', 'content' => 'Details'])]]);
+        $signals = new SegmentSignalAction($this->signal(str_repeat('x', 2000)), app(Apps::class))->execute();
+        $this->assertSame('sess_x#seg-6', $signals[5]->externalId);
     }
 }

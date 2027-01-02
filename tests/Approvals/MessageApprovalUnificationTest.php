@@ -161,6 +161,23 @@ class MessageApprovalUnificationTest extends TestCase
     }
 
     /**
+     * The decision guard reads the card's handler before anything is recorded, so a handler class that
+     * was renamed or removed must not leave the request open with no way to close it.
+     */
+    public function testACardWhoseHandlerIsGoneCanStillBeRejected(): void
+    {
+        [$message, $approver] = $this->heldCard();
+        $request = $message->pendingApproval();
+
+        $approval = $message->message['approval'];
+        $approval['handler'] = 'Kanvas\\Retired\\ApprovalHandler';
+        $message->addMessage(['approval' => $approval]);
+
+        $this->assertTrue(new RejectAgentMessageAction($message, 'No longer needed', $approver)->execute());
+        $this->assertSame(ApprovalStatusEnum::REJECTED, $request->refresh()->status);
+    }
+
+    /**
      * `channel_members` resolves nobody on tens of thousands of real channels, so a reviewer looking
      * straight at a card was being refused it. An owner or admin may decide anyway — by being written
      * onto the request, never by skipping the check.

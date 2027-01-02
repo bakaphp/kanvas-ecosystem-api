@@ -90,6 +90,16 @@ class SignalSourceTest extends TestCase
         $this->assertStringContainsString('Greg: Object speaker.', $signal->content);
     }
 
+    public function testUnknownParticipantDoesNotInvalidateMeetingContent(): void
+    {
+        $payload = $this->readAiPayload();
+        $payload['owner'] = ['name' => 'Host', 'email' => 'host@example.test'];
+        $payload['participants'] = [['name' => 'Participant', 'email' => null]];
+        $signal = new ReadAiSignalAdapter()->parse($payload);
+        $this->assertNotEmpty($signal->content);
+        $this->assertSame(['host@example.test'], $signal->actorEmails());
+    }
+
     public function testInboundSignalExtractsActorEmailsAndDomains(): void
     {
         $signal = new ReadAiSignalAdapter()->parse($this->readAiPayload());

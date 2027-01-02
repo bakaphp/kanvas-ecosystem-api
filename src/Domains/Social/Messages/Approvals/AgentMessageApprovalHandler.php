@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Social\Messages\Approvals;
 
 use Baka\Users\Contracts\UserInterface;
+use Kanvas\Approvals\Contracts\ApprovalDecisionGuard;
 use Kanvas\Approvals\Contracts\ApprovalHandlerInterface;
 use Kanvas\Approvals\Contracts\ApprovalRejectionHandlerInterface;
 use Kanvas\Approvals\Models\ApprovalRequest;
@@ -23,8 +24,27 @@ use Override;
  * conversation it answers. That indirection is what lets a new approval kind ship a handler class and nothing else —
  * no policy edit, no arm added to a match here.
  */
-class AgentMessageApprovalHandler implements ApprovalHandlerInterface, ApprovalRejectionHandlerInterface
+class AgentMessageApprovalHandler implements
+    ApprovalHandlerInterface,
+    ApprovalRejectionHandlerInterface,
+    ApprovalDecisionGuard
 {
+    #[Override]
+    public function assertDecisionAllowed(ApprovalRequest $request, bool $approve): void
+    {
+        // A deleted message or a retired card handler has no rule to apply, and refusing here would leave
+        // the request open forever: the decision is recorded and the failure comes back as handler_error.
+        try {
+            $handler = MessageApproval::handler($this->resolveMessage($request));
+        } catch (ValidationException) {
+            return;
+        }
+
+        if ($handler !== null && is_a($handler, ApprovalDecisionGuard::class, true)) {
+            new $handler()->assertDecisionAllowed($request, $approve);
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -66,6 +86,15 @@ class AgentMessageApprovalHandler implements ApprovalHandlerInterface, ApprovalR
     {
         $message = $this->resolveMessage($request);
 
+        try {
+            $handler = MessageApproval::handler($message);
+        } catch (ValidationException) {
+            // A retired handler must not prevent discarding a pending message.
+            $handler = null;
+        }
+        if ($handler !== null && is_a($handler, ApprovalRejectionHandlerInterface::class, true)) {
+            new $handler()->reject($request, $approver, $reason);
+        }
         MessageApproval::settle($message, MessageApproval::STATUS_REJECTED);
         $message->softDelete();
 

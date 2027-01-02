@@ -7,6 +7,8 @@ namespace Kanvas\NervousSystem\Orchestrator\Routing\Actions;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Deals\Actions\RecordDealNoteAction;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
@@ -41,8 +43,7 @@ use Throwable;
  * organization. So the same note is also written on the record's account, and the agent is told to
  * save its summary there too.
  *
- * Nothing is written when the company has no agent for the role: a signal nobody will read is
- * left in the webhook request and the routing log instead.
+ * The note is the delivery even when the company has no agent.
  */
 class DeliverSignalToRecordAction
 {
@@ -57,26 +58,33 @@ class DeliverSignalToRecordAction
         private readonly ?StoreSignalFileAction $archive = null
     ) {
         if ($target->project() !== null) {
-            throw new InvalidArgumentException('Only a deal, a lead or an organization is delivered here.');
+            throw new InvalidArgumentException('Project delivery requires project ingestion.');
         }
     }
 
     public function execute(): SignalDeliveryResult
     {
-        /** @var Deal|Lead|Organization $record */
+        /** @var Deal|Lead|Organization|People $record */
         $record = $this->target->record;
+
+        if ($record instanceof People) {
+            $note = $this->recordOnce($this->target);
+
+            return match (true) {
+                $note instanceof Message => new SignalDeliveryResult(
+                    SignalDeliveryStatusEnum::DELIVERED,
+                    'Person note recorded.',
+                    messageId: $note->getId(),
+                ),
+                $note === false => new SignalDeliveryResult(SignalDeliveryStatusEnum::DUPLICATE, 'Already recorded.'),
+                default => new SignalDeliveryResult(SignalDeliveryStatusEnum::FAILED, 'Note failed.'),
+            };
+        }
 
         /** @var MeetingAgentEnum $role */
         $role = MeetingAgentEnum::forTarget($this->target->type);
 
         $agent = new MeetingAgentLocatorService()->resolve($role, $record->app, $record->company);
-        if ($agent === null || $agent->user === null) {
-            return new SignalDeliveryResult(
-                SignalDeliveryStatusEnum::NO_AGENT,
-                sprintf('No %s agent in this company; nothing was done.', $this->target->type->value)
-            );
-        }
-
         $note = $this->recordOnce($this->target);
 
         if ($note === null) {
@@ -96,6 +104,14 @@ class DeliverSignalToRecordAction
                 SignalDeliveryStatusEnum::DUPLICATE,
                 sprintf('Already delivered to %s.%s', $this->target->key(), $alsoOnAccount),
                 $agent
+            );
+        }
+
+        if (! $agent?->user) {
+            return new SignalDeliveryResult(
+                SignalDeliveryStatusEnum::SAVED,
+                'Saved as an internal note.',
+                messageId: $note->getId(),
             );
         }
 
@@ -128,7 +144,7 @@ class DeliverSignalToRecordAction
      */
     private function recordOnce(RoutingCandidate $target, ?string $origin = null): Message|false|null
     {
-        /** @var Deal|Lead|Organization $record */
+        /** @var Deal|Lead|Organization|People $record */
         $record = $target->record;
         $slug = $this->noteSlug($target);
 
@@ -188,18 +204,20 @@ class DeliverSignalToRecordAction
         );
     }
 
-    private function alreadyDelivered(Deal|Lead|Organization $record, string $slug): bool
+    private function alreadyDelivered(Deal|Lead|Organization|People $record, string $slug): bool
     {
         return Message::query()
             ->withTrashed()
             ->fromApp($record->app)
+            ->fromCompany($record->company)
             ->where('slug', $slug)
             ->exists();
     }
 
-    private function recordNote(Deal|Lead|Organization $record, string $slug, ?string $origin): ?Message
+    private function recordNote(Deal|Lead|Organization|People $record, string $slug, ?string $origin): ?Message
     {
         $recorder = match (true) {
+            $record instanceof People => new RecordPeopleNoteAction($record),
             $record instanceof Deal => new RecordDealNoteAction($record),
             $record instanceof Lead => new RecordLeadNoteAction($record),
             default => new RecordOrganizationNoteAction($record),

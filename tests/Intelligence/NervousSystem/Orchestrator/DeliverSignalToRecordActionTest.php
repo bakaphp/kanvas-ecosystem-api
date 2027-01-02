@@ -366,17 +366,26 @@ class DeliverSignalToRecordActionTest extends TestCase
         );
     }
 
-    public function testNoAgentMeansNothingIsWritten(): void
+    public function testMissingAgentsStillSaveOneNotePerRecord(): void
     {
         Bus::fake([WakeAgentInSessionJob::class]);
 
         $company = $this->freshCompany();
         $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
 
-        $result = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $this->meetingSignal([]))->execute();
-
-        $this->assertSame(SignalDeliveryStatusEnum::NO_AGENT, $result->status);
-        $this->assertNull($result->messageId);
+        $signal = $this->meetingSignal([]);
+        $targets = [
+            RoutingCandidate::forLead($lead),
+            RoutingCandidate::forDeal($this->deal($company, $this->person($company, $this->uniqueEmail()))),
+            RoutingCandidate::forOrganization($this->organization($company, 'Account')),
+        ];
+        foreach ($targets as $target) {
+            $result = new DeliverSignalToRecordAction($target, $signal)->execute();
+            $this->assertSame(SignalDeliveryStatusEnum::SAVED, $result->status);
+            $this->assertNotNull(Message::find($result->messageId));
+            $retry = new DeliverSignalToRecordAction($target, $signal)->execute();
+            $this->assertSame(SignalDeliveryStatusEnum::DUPLICATE, $retry->status);
+        }
         Bus::assertNotDispatched(WakeAgentInSessionJob::class);
     }
 

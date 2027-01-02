@@ -17,9 +17,11 @@ use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Orchestrator\ProjectOrchestratorAgent;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
+use Kanvas\NervousSystem\Project\Actions\BindProjectChannelAction;
 use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
 use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Models\Project;
+use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Actions\CreateReceiverWebhookAction;
 use Kanvas\Workflow\DataTransferObject\ReceiverWebhook as ReceiverWebhookData;
@@ -47,6 +49,69 @@ class EnsureCompanyOrchestratorAgentAction
 
     public function execute(): Agent
     {
+        $agent = $this->identity();
+        $user = $agent->user;
+        $inbox = $this->ensureInboxProject($agent, $user);
+        $this->ensureReceiver($user, $agent, $inbox);
+
+        return $agent;
+    }
+
+    public function recover(ReceiverWebhook $receiver): ?Project
+    {
+        if ((int) $receiver->apps_id !== $this->app->getId()
+            || (int) $receiver->companies_id !== $this->company->getId()) {
+            throw new ValidationException('Invalid receiver scope.');
+        }
+
+        $config = $receiver->configuration;
+        $projects = Project::query()->fromApp($this->app)->fromCompany($this->company)->notDeleted();
+        $inbox = (clone $projects)->find($config['inbox_project_id'] ?? 0);
+        if ($inbox === null) {
+            $inbox = $projects->where('receiver_webhook_id', $receiver->getId())
+                ->where('metadata->' . self::INBOX_MARKER, true)->first();
+        }
+        if ($inbox === null) {
+            return null;
+        }
+
+        $agent = Agent::query()->fromApp($this->app)->fromCompany($this->company)->notDeleted()
+            ->find($inbox->agent_id);
+        if ($agent?->user === null || $agent->user->is_deleted) {
+            if (empty($inbox->metadata[self::INBOX_MARKER])) {
+                return null;
+            }
+            $agent = $this->identity();
+            $inbox->agent_id = $agent->getId();
+        }
+        if (! empty($inbox->metadata[self::INBOX_MARKER])) {
+            if ($inbox->receiver_webhook_id && (int) $inbox->receiver_webhook_id !== $receiver->getId()) {
+                return null;
+            }
+            $inbox->receiver_webhook_id = $receiver->getId();
+        }
+
+        $channel = Channel::query()->fromApp($this->app)->fromCompany($this->company)->notDeleted()
+            ->where('entity_namespace', Project::class)->where('entity_id', $inbox->getId())->first();
+        if ($channel === null) {
+            $channel = new BindProjectChannelAction($inbox)->execute();
+        }
+        if ($channel === null) {
+            return null;
+        }
+        $inbox->default_channel_id = $channel->getId();
+        $inbox->saveQuietly();
+        $receiver->configuration = [
+            'inbox_project_id' => $inbox->getId(),
+            'orchestrator_agent_id' => $agent->getId(),
+        ] + $config;
+        $receiver->saveQuietly();
+
+        return $inbox;
+    }
+
+    private function identity(): Agent
+    {
         $agentType = AgentType::query()
             ->where('handler', ProjectOrchestratorAgent::class)
             ->where('apps_id', 0)
@@ -58,12 +123,7 @@ class EnsureCompanyOrchestratorAgentAction
             );
         }
 
-        $user = $this->ensureUser();
-        $agent = $this->ensureAgent($agentType, $user);
-        $inbox = $this->ensureInboxProject($agent, $user);
-        $this->ensureReceiver($user, $agent, $inbox);
-
-        return $agent;
+        return $this->ensureAgent($agentType, $this->ensureUser());
     }
 
     private function ensureUser(): Users
