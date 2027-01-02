@@ -1,0 +1,69 @@
+name: Deploy production
+
+# The deploy steps are in scripts/deploy/deploy.sh.
+on:
+  push:
+    branches:
+      - "1.x"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy ${{ matrix.role }}
+    if: github.ref == 'refs/heads/1.x'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: "1.x"
+    permissions:
+      id-token: write
+    strategy:
+      # One host at a time, and a host that fails stops the rest, so a bad release never reaches them all.
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        role: [secondary, main, queues]
+    steps:
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+
+      # Print the outcome only.
+      - name: Ask the server to deploy this commit
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          COMMAND=$(aws ssm send-command \
+            --document-name kanvas-deploy \
+            --targets "Key=tag:KanvasDeploy,Values=$ROLE" \
+            --max-concurrency 1 --max-errors 0 \
+            --parameters "Commit=$GITHUB_SHA,Role=$ROLE,DryRun=no" \
+            --query Command.CommandId --output text)
+
+          for _ in $(seq 160); do
+            sleep 20
+            read -r STATUS TARGETS < <(aws ssm list-commands --command-id "$COMMAND" \
+              --query 'Commands[0].[Status,TargetCount]' --output text) || continue
+            case "$STATUS" in
+              Pending | InProgress | Delayed) continue ;;
+              Success)
+                [ "$TARGETS" = 1 ] && echo "Deployed to $ROLE." && exit 0
+                echo "Expected 1 $ROLE server, AWS found $TARGETS."
+                exit 1
+                ;;
+              *)
+                echo "Deploy to $ROLE ended as $STATUS."
+                exit 1
+                ;;
+            esac
+          done
+          echo "No answer from $ROLE in time."
+          exit 1

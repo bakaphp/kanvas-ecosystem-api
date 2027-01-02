@@ -50,11 +50,6 @@ class Address extends BaseModel
         'is_deleted' => 'boolean',
     ];
 
-    public function trashed()
-    {
-        return (bool) $this->{$this->getDeletedAtColumn()};
-    }
-
     public function streetLine(): ?string
     {
         return Str::trimToNull($this->address . ' ' . $this->address_2);
