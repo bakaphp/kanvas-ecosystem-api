@@ -32,6 +32,8 @@ use Kanvas\Connectors\VinSolution\Exceptions\VinSolutionException;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
 use Kanvas\Connectors\VinSolution\Leads\Lead;
 use Kanvas\Connectors\VinSolution\Services\ContactRejectionService;
+use Kanvas\Connectors\VinSolution\Services\SessionLeadReader;
+use Kanvas\Connectors\VinSolution\Support\PayloadVehicles;
 use Kanvas\Connectors\VinSolution\Vehicles\Interest;
 use Kanvas\Connectors\VinSolution\Vehicles\TradeIn;
 use Kanvas\Guild\Customers\Actions\SyncPeopleByThirdPartyCustomFieldAction;
@@ -61,6 +63,15 @@ class PullLeadAction
         bool $triggerFirstMessage = false,
         bool $skipUnimportedServiceLeads = false
     ): array {
+        if (ConfigurationEnum::isApiPausedFor($this->app, $this->company)) {
+            return $this->pullFromSession(
+                $lead,
+                $leadId ?? (int) $lead?->get(CustomFieldEnum::LEADS->value),
+                $triggerFirstMessage,
+                $skipUnimportedServiceLeads
+            );
+        }
+
         return DB::transaction(function () use ($lead, $leadId, $triggerFirstMessage, $skipUnimportedServiceLeads) {
             $vinCompany = Dealer::getById($this->company->get(ConfigurationEnum::COMPANY->value), $this->app);
 
@@ -92,11 +103,6 @@ class PullLeadAction
 
             if (! empty($vinLead['Leads'])) {
                 $currentLead = $vinLead['Leads'][0];
-                $createdAt = $currentLead['CreatedUtc'] ?? null;
-                $showIsShowRoom = $currentLead['IsOnShowroom'] ?? null;
-                $leadStatus = $currentLead['LeadStatusType'] ?? null;
-                $leadGroupCategory = $currentLead['LeadGroupCategory'] ?? null; //Waiting , Contacted
-
                 $vinLead = DataTransferObjectLead::fromVinLeadArray(
                     $currentLead,
                     $vinCompany,
@@ -106,23 +112,10 @@ class PullLeadAction
                     $this->user
                 );
 
-                if ($skipUnimportedServiceLeads
-                    && $lead === null
-                    && $this->isUnimportedServiceLead($vinLead->type_id, $currentLead['LeadId'])
-                ) {
+                $lead = $this->saveLead($vinLead, $currentLead, $skipUnimportedServiceLeads && $lead === null);
+
+                if ($lead === null) {
                     return [];
-                }
-
-                $lead = new SyncLeadByThirdPartyCustomFieldAction($vinLead)->execute();
-
-                // The CRM's own answer, for every company: the block below only runs with AI on. Both
-                // spellings of the key are read in this file; whichever the payload carries wins. Only
-                // the two categories we know are an answer; any other leaves what was said before.
-                $groupStatus = LeadGroupStatusEnum::tryFrom(
-                    strtolower(trim((string) ($currentLead['GroupCategory'] ?? $leadGroupCategory)))
-                );
-                if ($groupStatus !== null) {
-                    $lead->setConnectedOnCrm($groupStatus === LeadGroupStatusEnum::CONTACTED);
                 }
 
                 $this->readDetailsThenStartConversation(
@@ -145,6 +138,115 @@ class PullLeadAction
     }
 
     /**
+     * The lead and its customer are read before the transaction opens. Co-buyers are not read: the
+     * session has no call for them that is known to work.
+     */
+    private function pullFromSession(
+        ?ModelsLead $lead,
+        int $vinLeadId,
+        bool $triggerFirstMessage,
+        bool $skipUnimportedServiceLeads
+    ): array {
+        $read = $vinLeadId > 0 ? $this->sessionReader()->read($vinLeadId) : null;
+
+        if ($read === null) {
+            return [];
+        }
+
+        return DB::transaction(function () use ($lead, $read, $triggerFirstMessage, $skipUnimportedServiceLeads) {
+            $lead = $this->saveLead(
+                DataTransferObjectLead::fromSessionLead(
+                    $read,
+                    $this->app,
+                    $this->company,
+                    $this->user
+                ),
+                $read->lead,
+                $skipUnimportedServiceLeads && $lead === null
+            );
+
+            if ($lead === null) {
+                return [];
+            }
+
+            $pulledAt = $this->pulledAt($lead);
+            $this->bestEffort(function () use ($lead): void {
+                $this->readPayload($lead);
+                $this->setVehiclesFromPayload($lead);
+            });
+            $this->startConversation(
+                $lead,
+                $read->lead,
+                $triggerFirstMessage,
+                $pulledAt
+            );
+
+            $lead->refresh();
+
+            return [
+                new LeadCandidate($lead)->toArray(),
+            ];
+        });
+    }
+
+    protected function sessionReader(): SessionLeadReader
+    {
+        return new SessionLeadReader($this->app, $this->company);
+    }
+
+    /**
+     * @return ModelsLead|null null for a service lead the company does not download
+     */
+    private function saveLead(
+        DataTransferObjectLead $vinLead,
+        array $currentLead,
+        bool $skipUnimportedServiceLead
+    ): ?ModelsLead {
+        if ($skipUnimportedServiceLead
+            && $this->isUnimportedServiceLead($vinLead->type_id, $currentLead['LeadId'])
+        ) {
+            return null;
+        }
+
+        $lead = new SyncLeadByThirdPartyCustomFieldAction($vinLead)->execute();
+
+        // The CRM's own answer, for every company: starting the conversation only runs with AI on. Both
+        // spellings of the key are read in this file; whichever the payload carries wins. Only
+        // the two categories we know are an answer; any other leaves what was said before.
+        $groupStatus = LeadGroupStatusEnum::tryFrom(
+            strtolower(trim((string) ($currentLead['GroupCategory'] ?? $currentLead['LeadGroupCategory'] ?? '')))
+        );
+        if ($groupStatus !== null) {
+            $lead->setConnectedOnCrm($groupStatus === LeadGroupStatusEnum::CONTACTED);
+        }
+
+        return $lead;
+    }
+
+    /**
+     * The payload is the lead as it came in, so a vehicle already on the lead is newer and stays.
+     */
+    private function setVehiclesFromPayload(ModelsLead $lead): void
+    {
+        $parsed = $lead->attempts()->whereNotNull('format')->latest('id')->first()?->request['parsed'] ?? null;
+        $vehicles = new PayloadVehicles(is_array($parsed) ? $parsed : []);
+
+        if (($wanted = $vehicles->wanted()) !== null && empty($lead->get(CustomFieldEnum::VEHICLE_OF_INTEREST->value))) {
+            $this->saveVehicleOfInterest($lead, $wanted);
+        }
+
+        if (($tradeIn = $vehicles->tradeIn()) !== null && empty($lead->get(LeadCustomFieldEnum::TRADE_IN->value))) {
+            $this->saveTradeIn($lead, $tradeIn);
+        }
+    }
+
+    // A lead created from the page was new when the rep opened it, however late this pull runs.
+    private function pulledAt(ModelsLead $lead): Carbon
+    {
+        return $lead->get(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value) ? $lead->created_at : Carbon::now();
+    }
+
+    /**
      * The first message is written from what is on the lead, so it starts once everything is read. How
      * new the lead is counts from before the reads: a slow CRM does not cost it its first message.
      */
@@ -155,8 +257,7 @@ class PullLeadAction
         array $currentLead,
         bool $triggerFirstMessage
     ): void {
-        // A lead created from the page was new when the rep opened it, however late this pull runs.
-        $pulledAt = $lead->get(LeadCustomFieldEnum::ANNOUNCE_ON_PULL->value) ? $lead->created_at : Carbon::now();
+        $pulledAt = $this->pulledAt($lead);
 
         $this->addCoBuyerParticipant(
             $vinCompany,
@@ -179,8 +280,22 @@ class PullLeadAction
             $currentLead
         );
 
-        $this->bestEffort(fn () => new PullAppointmentsAction($lead)->execute());
-        $this->bestEffort(fn () => new PullLeadPayloadAction($lead)->execute());
+        $this->bestEffort(fn () => $this->readPayload($lead));
+        $this->startConversation(
+            $lead,
+            $currentLead,
+            $triggerFirstMessage,
+            $pulledAt
+        );
+    }
+
+    private function startConversation(
+        ModelsLead $lead,
+        array $currentLead,
+        bool $triggerFirstMessage,
+        Carbon $pulledAt
+    ): void {
+        $this->bestEffort(fn () => $this->readAppointments($lead));
 
         // After commit: a pull rolled back leaves the lead for the next one to announce.
         DB::afterCommit(fn () => $this->announceLeadCreatedFromPage($lead));
@@ -230,6 +345,16 @@ class PullLeadAction
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    protected function readPayload(ModelsLead $lead): void
+    {
+        new PullLeadPayloadAction($lead)->execute();
+    }
+
+    protected function readAppointments(ModelsLead $lead): void
+    {
+        new PullAppointmentsAction($lead)->execute();
     }
 
     /**
@@ -387,59 +512,7 @@ class PullLeadAction
                 $currentLead['LeadId']
             )->items);
 
-            $vehicle = LeadVehicleOfInterest::fromCrm(is_array($vehicleOfInterest) ? $vehicleOfInterest : []);
-
-            if (! $vehicle->isEmpty()) {
-                $inventoryType = strtolower($vehicleOfInterest['inventoryType'] ?? '');
-                $isUnknown = $inventoryType === 'unknown';
-
-                if (! $isUnknown) {
-                    $vehicleOfInterest['isNew'] = $inventoryType === 'new';
-
-                    if (! empty($vehicleOfInterest['autoEntity']['inventoryType'])) {
-                        $vehicleOfInterest['isNew'] = strtolower($vehicleOfInterest['autoEntity']['inventoryType']) === 'n';
-                    }
-                }
-
-                $lead->set(
-                    CustomFieldEnum::VEHICLE_OF_INTEREST->value,
-                    LeadVehicleOfInterest::fromCrm($vehicleOfInterest)->toCustomField()
-                );
-                new RecordLeadVehicleNotesAction($lead, LeadVehicleNoteEnum::VEHICLE_OF_INTEREST)->execute();
-            }
-
-            if (
-                ! empty($vehicleOfInterest) &&
-                $lead->company->get('enable_vehicle_checklist') &&
-                isset($vehicleOfInterest['year']) &&
-                $vehicleOfInterest['year'] > 0 &&
-                isset($vehicleOfInterest['inventoryType'])
-            ) {
-                $isNew = strtolower($vehicleOfInterest['inventoryType']) === 'new' ? 1 : 0;
-                $taskListNames = [
-                    0 => 'Used Vehicle Checklist',
-                    1 => 'New Vehicle Checklist',
-                ];
-
-                $taskList = TaskList::fromCompany($lead->companies)
-                    ->fromApp($this->app)
-                    ->where('name', $taskListNames[$isNew])
-                    ->first();
-
-                $checkListStatus = $lead->get('check_list_status');
-                $canChangeStatus = empty($checkListStatus) || ($checkListStatus['mode'] ?? '') === 'automatic';
-
-                $activeTaskListId = $taskList && $canChangeStatus
-                    ? $taskList->getId()
-                    : $lead->company->get('default_checklist_id');
-
-                $lead->set('check_list_status', [
-                    'mode' => 'automatic',
-                    'activeTaskListId' => $activeTaskListId,
-                ]);
-            }
-
-            new SyncSignDocsVehicleAction($lead)->execute();
+            $this->saveVehicleOfInterest($lead, is_array($vehicleOfInterest) ? $vehicleOfInterest : []);
         } catch (Throwable $e) {
             $this->reportUnlessVinSolutionIsDown(
                 $e,
@@ -448,6 +521,63 @@ class PullLeadAction
                 $currentLead
             );
         }
+    }
+
+    private function saveVehicleOfInterest(ModelsLead $lead, array $vehicleOfInterest): void
+    {
+        $vehicle = LeadVehicleOfInterest::fromCrm($vehicleOfInterest);
+
+        if (! $vehicle->isEmpty()) {
+            $inventoryType = strtolower($vehicleOfInterest['inventoryType'] ?? '');
+            $isUnknown = $inventoryType === 'unknown';
+
+            if (! $isUnknown) {
+                $vehicleOfInterest['isNew'] = $inventoryType === 'new';
+
+                if (! empty($vehicleOfInterest['autoEntity']['inventoryType'])) {
+                    $vehicleOfInterest['isNew'] = strtolower($vehicleOfInterest['autoEntity']['inventoryType']) === 'n';
+                }
+            }
+
+            $lead->set(
+                CustomFieldEnum::VEHICLE_OF_INTEREST->value,
+                LeadVehicleOfInterest::fromCrm($vehicleOfInterest)->toCustomField()
+            );
+            new RecordLeadVehicleNotesAction($lead, LeadVehicleNoteEnum::VEHICLE_OF_INTEREST)->execute();
+        }
+
+        if (
+            ! empty($vehicleOfInterest) &&
+            $lead->company->get('enable_vehicle_checklist') &&
+            isset($vehicleOfInterest['year']) &&
+            $vehicleOfInterest['year'] > 0 &&
+            isset($vehicleOfInterest['inventoryType'])
+        ) {
+            $isNew = strtolower($vehicleOfInterest['inventoryType']) === 'new' ? 1 : 0;
+            $taskListNames = [
+                0 => 'Used Vehicle Checklist',
+                1 => 'New Vehicle Checklist',
+            ];
+
+            $taskList = TaskList::fromCompany($lead->companies)
+                ->fromApp($this->app)
+                ->where('name', $taskListNames[$isNew])
+                ->first();
+
+            $checkListStatus = $lead->get('check_list_status');
+            $canChangeStatus = empty($checkListStatus) || ($checkListStatus['mode'] ?? '') === 'automatic';
+
+            $activeTaskListId = $taskList && $canChangeStatus
+                ? $taskList->getId()
+                : $lead->company->get('default_checklist_id');
+
+            $lead->set('check_list_status', [
+                'mode' => 'automatic',
+                'activeTaskListId' => $activeTaskListId,
+            ]);
+        }
+
+        new SyncSignDocsVehicleAction($lead)->execute();
     }
 
     protected function setTradeInVehicle(
@@ -466,11 +596,7 @@ class PullLeadAction
             $vehicleTradeIn = $this->findLatestNonEmptyTradeIn($items);
 
             if ($vehicleTradeIn !== null) {
-                $lead->set(
-                    LeadCustomFieldEnum::TRADE_IN->value,
-                    LeadTradeIn::fromCrm($vehicleTradeIn)->toCustomField()
-                );
-                new RecordLeadVehicleNotesAction($lead, LeadVehicleNoteEnum::TRADE_IN)->execute();
+                $this->saveTradeIn($lead, $vehicleTradeIn);
             }
         } catch (Throwable $e) {
             $message = $e->getMessage();
@@ -488,6 +614,15 @@ class PullLeadAction
                 );
             }
         }
+    }
+
+    private function saveTradeIn(ModelsLead $lead, array $tradeIn): void
+    {
+        $lead->set(
+            LeadCustomFieldEnum::TRADE_IN->value,
+            LeadTradeIn::fromCrm($tradeIn)->toCustomField()
+        );
+        new RecordLeadVehicleNotesAction($lead, LeadVehicleNoteEnum::TRADE_IN)->execute();
     }
 
     /**

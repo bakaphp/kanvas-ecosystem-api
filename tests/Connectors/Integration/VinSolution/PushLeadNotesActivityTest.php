@@ -8,7 +8,9 @@ use Baka\Contracts\AppInterface;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VinSolution\Actions\PushNoteToLeadAction;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Exceptions\ApiPausedException;
 use Kanvas\Connectors\VinSolution\Workflow\PushLeadNotesActivity;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
@@ -17,7 +19,9 @@ use Kanvas\Regions\Models\Regions;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
+use Mockery;
 use Override;
+use ReflectionMethod;
 use Tests\TestCase;
 
 final class PushLeadNotesActivityTest extends TestCase
@@ -91,6 +95,29 @@ final class PushLeadNotesActivityTest extends TestCase
         $result = $activity->execute($message->fresh(), $app, []);
 
         $this->assertTrue($result['reached_integration'] ?? false);
+    }
+
+    public function testACreditAppThatGotThroughIsNotFailedOverItsNote(): void
+    {
+        $result = $this->pushNoteDuringAPause(['results' => ['creditApp' => ['id' => 1]]]);
+
+        $this->assertArrayHasKey('not_sent', $result);
+    }
+
+    public function testANoteOnItsOwnFailsDuringAPause(): void
+    {
+        $this->expectException(ApiPausedException::class);
+
+        $this->pushNoteDuringAPause(['results' => []]);
+    }
+
+    private function pushNoteDuringAPause(array $results): array
+    {
+        $note = Mockery::mock(PushNoteToLeadAction::class);
+        $note->shouldReceive('execute')->andThrow(ApiPausedException::forDealer(50010));
+
+        return new ReflectionMethod(PushLeadNotesActivity::class, 'pushNote')
+            ->invoke($this->makeActivity(), $note, $results);
     }
 
     private function makeActivity(): PushLeadNotesActivity

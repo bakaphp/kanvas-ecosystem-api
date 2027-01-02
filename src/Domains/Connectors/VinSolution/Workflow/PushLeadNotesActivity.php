@@ -20,6 +20,7 @@ use Kanvas\Connectors\VinSolution\Actions\PushTradeInAction;
 use Kanvas\Connectors\VinSolution\Actions\PushVehicleOfInterest;
 use Kanvas\Connectors\VinSolution\DataTransferObject\CreditApp;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Exceptions\ApiPausedException;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -92,7 +93,7 @@ class PushLeadNotesActivity extends KanvasActivity
                 $results = $this->processVinSolutionMessage($message, $lead);
 
                 return [
-                    'note' => $leadNoteAction->execute(),
+                    'note' => $this->pushNote($leadNoteAction, $results),
                     'results' => $results,
                     'message' => 'VinSolution integration completed successfully',
                     'taskUpdates' => $processMessageTaskUpdatesAction,
@@ -100,6 +101,22 @@ class PushLeadNotesActivity extends KanvasActivity
             },
             company: $company,
         );
+    }
+
+    /**
+     * Notes have no way in but the API. A credit app that got there without it is not failed over its note.
+     */
+    protected function pushNote(PushNoteToLeadAction $action, array $results): array
+    {
+        try {
+            return $action->execute();
+        } catch (ApiPausedException $e) {
+            if (! isset($results['results']['creditApp'])) {
+                throw $e;
+            }
+
+            return ['not_sent' => $e->getMessage()];
+        }
     }
 
     protected function processVinSolutionMessage(Message $message, Lead $lead): array
