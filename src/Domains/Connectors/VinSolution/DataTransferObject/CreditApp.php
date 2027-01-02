@@ -9,6 +9,7 @@ use DateTime;
 use Illuminate\Support\Arr;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Support\CreditAppMapper;
 use Kanvas\Connectors\VinSolution\Support\Phone;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Locations\Models\States;
@@ -18,6 +19,8 @@ use Throwable;
 
 class CreditApp extends Data
 {
+    public const string HOUSING_TYPE_OWNER = CreditAppMapper::OWNER;
+
     public function __construct(
         public readonly array $address,
         public readonly array $personalInformation,
@@ -71,7 +74,6 @@ class CreditApp extends Data
                     'StreetAddress2' => $formData['housing']['address_line2'] ?? '',
                     'City' => $formData['housing']['city']['name'] ?? ($formData['housing']['city'] ?? ''),
                     'State' => $formData['housing']['state']['code'] ?? '',
-                    ///'County' => $formData['housing']['county'] ?? 'N/A',
                     'PostalCode' => ! empty($formData['housing']['zip_code']) ? Str::digitsOnly((string) $formData['housing']['zip_code']) : '',
                     'Duration' => isset($formData['housing']['time_at_address']) && ! empty($formData['housing']['time_at_address']) ? (string) $formData['housing']['time_at_address'] : '0',
                 ],
@@ -83,18 +85,20 @@ class CreditApp extends Data
                     ? [['DateType' => 'DateOfBirth', 'DateValue' => $contactDOB->format('Y-m-d\TH:i:s\Z')]]
                     : [],
                 'HousingInformation' => [
-                    'HousingType' => static::homeTypeMapper($formData['housing']['residence_type'] ?? ''),
+                    'HousingType' => CreditAppMapper::residenceType($formData['housing']['residence_type'] ?? null),
                     'DurationYears' => (int) ($durationAtAddress[0] ?? 0),
                     'DurationMonths' => isset($durationAtAddress[1]) ? (int) $durationAtAddress[1] : 0,
                     'Expense' => (float) ($formData['housing']['rent'] ?? 0),
                 ],
                 'CurrentEmploymentInformation' => [
                     'JobTitle' => $formData['financial']['current_employment_title'] ?? '',
-                    'EmploymentStatusType' => static::employerStatusMapper($formData['financial']['employment_status'] ?? ''),
+                    'EmploymentStatusType' => CreditAppMapper::employmentStatus(
+                        $formData['financial']['employment_status'] ?? null
+                    ),
                     'DurationYears' => (int) ($durationAtJob[0] ?? 0),
                     'DurationMonths' => isset($durationAtJob[1]) ? (int) $durationAtJob[1] : 0,
                     'EmployerName' => $formData['financial']['current_employer'] ?? '',
-                    'IncomeType' => static::incomeTypeMapper($formData['financial']['income_interval'] ?? ''),
+                    'IncomeType' => CreditAppMapper::incomeInterval($formData['financial']['income_interval'] ?? null),
                     'Income' => (float) ($formData['financial']['gross_income'] ?? 0),
                     'EmployerContactPhone' => $currentEmployerPhoneNumber ?? '',
                     'EmployerAddress' => [
@@ -159,6 +163,14 @@ class CreditApp extends Data
             $result['address'][1]['City'] = $formData['housing']['previous_city']['name'] ?? ($formData['housing']['previous_city'] ?? '');
             $result['address'][1]['PostalCode'] = $formData['housing']['previous_zip_code'] ?? '';
             $result['address'][1]['Duration'] = isset($formData['housing']['previous_time_at_address']) && ! empty($formData['housing']['previous_time_at_address']) ? (string) $formData['housing']['previous_time_at_address'] : '0';
+        }
+
+        foreach (['county', 'previous_county'] as $index => $key) {
+            $county = $formData['housing'][$key] ?? null;
+            $county = is_string($county) ? Str::trimToNull($county) : null;
+            if (isset($result['address'][$index]) && $county !== null) {
+                $result['address'][$index]['County'] = $county;
+            }
         }
 
         return new self(
@@ -232,67 +244,5 @@ class CreditApp extends Data
         }
 
         return $note;
-    }
-
-    /**
-    * Get the employ status from vin solution.
-    */
-    protected static function employerStatusMapper(string $status): string
-    {
-        switch (strtolower($status)) {
-            case 'part time':
-            case 'contract':
-            case 'full time':
-            case 'seasonal':
-            case 'temporary':
-            case 'self employed':
-            case 'employed':
-                return 'Employed';
-            case 'not applicable':
-            case 'unemployed':
-                return 'Unemployed';
-            case 'military':
-                return 'Active Military';
-            case 'retired':
-                return 'Retired';
-            default:
-                return 'Other';
-        }
-    }
-
-    /**
-     * Get the employ status from vin solution.
-     */
-    protected static function homeTypeMapper(string $type): string
-    {
-        switch (strtolower($type)) {
-            case 'own':
-                return 'Homeowner';
-            case 'rent':
-                return 'Rent';
-            case 'relative':
-                return 'Family';
-            default:
-                return 'Other';
-        }
-    }
-
-    /**
-     * Map income type to vin solutions values.
-     */
-    protected static function incomeTypeMapper(string $type): string
-    {
-        switch (strtolower($type)) {
-            case 'weekly':
-                return 'Weekly';
-            case 'bi-weekly':
-                return 'BiWeekly';
-            case 'monthly':
-                return 'Monthly';
-            case 'yearly':
-                return 'Annual';
-            default:
-                return 'Monthly';
-        }
     }
 }

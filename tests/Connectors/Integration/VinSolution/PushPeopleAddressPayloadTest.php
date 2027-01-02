@@ -13,6 +13,15 @@ use Tests\TestCase;
 
 final class PushPeopleAddressPayloadTest extends TestCase
 {
+    public function testCountySurvivesOnlyOnQualifyingAddresses(): void
+    {
+        $contact = new Contact($this->vinContactResponse([]));
+        $primary = $this->vinAddress(3, 'Primary') + ['County' => 'North'];
+        $contact->addresses = [$primary, ['State' => ' ', 'County' => 'South']];
+
+        $this->assertSame([$primary], $contact->buildUpdatePayload(1, 2)['ContactInformation']['Addresses']);
+    }
+
     public function testContactReadsAddressesNestedUnderContactInformation(): void
     {
         $contact = new Contact($this->vinContactResponse([$this->vinAddress(777, 'Primary')]));

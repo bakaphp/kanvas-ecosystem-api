@@ -10,6 +10,7 @@ use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Dealers\User;
 use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\ContactNotFoundException;
+use Kanvas\Connectors\VinSolution\Services\CreditAppVerificationService;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
 use Kanvas\Guild\Customers\Services\CrmConsentService;
@@ -54,9 +55,10 @@ class Contact
         Dealer $dealer,
         User $user,
         string $search,
-        array $params = []
+        array $params = [],
+        ?Client $client = null
     ): array {
-        $client = new Client($dealer->id, $user->id);
+        $client ??= new Client($dealer->id, $user->id);
         $client->useDigitalShowRoomKey();
 
         $data = [];
@@ -72,14 +74,31 @@ class Contact
         return $response;
     }
 
-    /**
-     * Get a contact by its ID.
-     */
-    public static function getById(Dealer $dealer, User $user, int $contactId): Contact
+    public static function validId(mixed $id): ?int
     {
-        $client = new Client($dealer->id, $user->id);
+        if (! is_int($id) && ! is_string($id)) {
+            return null;
+        }
 
-        $response = $client->get('/gateway/v1/contact/' . $contactId . '?dealerId=' . $dealer->id . '&userId=' . $user->id);
+        return filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
+    }
+
+    public static function getById(
+        Dealer $dealer,
+        User $user,
+        int $contactId,
+        ?Client $client = null,
+        array $options = []
+    ): Contact {
+        if ($contactId < 1) {
+            throw new ContactNotFoundException('Invalid VinSolutions contact');
+        }
+
+        $client ??= new Client($dealer->id, $user->id);
+        $response = $client->get(
+            '/gateway/v1/contact/' . $contactId . '?dealerId=' . $dealer->id . '&userId=' . $user->id,
+            $options
+        );
 
         return self::fromApiResponse($response, $contactId);
     }
@@ -130,17 +149,42 @@ class Contact
     /**
      * Create a new contact.
      */
-    public function update(Dealer $dealer, User $user): self
-    {
-        $client = new Client($dealer->id, $user->id);
+    public function update(
+        Dealer $dealer,
+        User $user,
+        ?CreditAppVerificationService $verification = null,
+        ?Client $client = null
+    ): self {
+        if ($this->id < 1) {
+            throw new ContactNotFoundException('Invalid VinSolutions contact');
+        }
+
+        $client ??= new Client($dealer->id, $user->id);
 
         $data = $this->buildUpdatePayload($dealer->id, $user->id);
 
-        $client->put('/gateway/v1/contact/' . $this->id, json_encode($data));
+        $response = $client->put(
+            '/gateway/v1/contact/' . $this->id,
+            json_encode($data, JSON_THROW_ON_ERROR),
+            $verification ? ['vin_no_retry' => true, 'allow_redirects' => false] : []
+        );
 
         $data['ContactId'] = $this->id;
 
-        return new self($data);
+        $submitted = new self($data);
+        $verification?->verify(
+            $submitted,
+            $response,
+            fn () => self::getById(
+                $dealer,
+                $user,
+                $this->id,
+                $client,
+                ['timeout' => 5, 'connect_timeout' => 2, 'vin_no_retry' => true, 'allow_redirects' => false]
+            )
+        );
+
+        return $submitted;
     }
 
     /**

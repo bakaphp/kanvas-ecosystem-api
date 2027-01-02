@@ -21,12 +21,18 @@ enum ConfigurationEnum: string
     case LEADS_PAGINATION = 'VIN_SOLUTION_LEADS_PAGINATION';
     case OVERDUE_TASKS = 'VIN_SOLUTIONS_OVER_DUE_TASKS';
     case CREDIT_APP_SUBMITS = 'VIN_SOLUTIONS_CREDIT_APP_SUBMITS';
+    case VERIFY_CREDIT_APP_SYNC = 'VIN_SOLUTIONS_VERIFY_CREDIT_APP_SYNC';
     case DEFAULT_STATE_KEY = 'VIN_SOLUTIONS_DEFAULT_STATE';
     case LEAD_TIME_DIFF_MINUTES = 'VIN_LEAD_TIME_DIFF_MINUTES';
     case MANAGER_NOTIFIED_AT = 'VIN_SOLUTION_MANAGER_NOTIFIED_AT';
     case DOWNLOAD_ALL_LEADS_USER = 'VIN_SOLUTION_DOWNLOAD_ALL_LEADS_USER';
     case SESSION_COOKIES = 'VIN_SOLUTION_SESSION_COOKIES';
     case APPOINTMENT_DURATION_MINUTES = 'VIN_SOLUTION_APPOINTMENT_DURATION_MINUTES';
+
+    public static function verifyCreditAppSync(Companies $company): bool
+    {
+        return filter_var($company->get(self::VERIFY_CREDIT_APP_SYNC->value), FILTER_VALIDATE_BOOLEAN);
+    }
 
     public static function getUserKey(Companies $company, UserInterface $user): string
     {
