@@ -111,7 +111,7 @@ trait AppliesAccountingReadiness
                     $person,
                     $this->agent
                 )
-                ->withTurn($this->getThreadId(), $this->currentTurnId());
+                ->withTurn($this->getThreadId(), $this->currentTurnId(), $this->personSaid());
         }
 
         return $tools;

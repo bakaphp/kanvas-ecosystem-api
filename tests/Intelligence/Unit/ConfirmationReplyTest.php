@@ -43,4 +43,28 @@ final class ConfirmationReplyTest extends TestCase
     {
         $this->assertSame($expected, ConfirmationReplyEnum::read($said));
     }
+
+    public function testStopWordsRepeatAQuestionAboutStopping(): void
+    {
+        $read = fn (string $said): ConfirmationReplyEnum => ConfirmationReplyEnum::read($said, stopsSomething: true);
+
+        $this->assertSame(ConfirmationReplyEnum::NO, ConfirmationReplyEnum::read('yes, cancel it'));
+
+        $agreements = [
+            'yes, cancel it',
+            'yes, cancel it please',
+            'Yes please stop',
+            'ok, stop the follow-ups',
+            'yes cancel her follow-up plan',
+        ];
+        foreach ($agreements as $agrees) {
+            $this->assertSame(ConfirmationReplyEnum::YES, $read($agrees), $agrees);
+        }
+
+        foreach (["no, don't cancel it", 'OK, cancel the request to stop follow-up', 'ok cancel', 'yes... wait'] as $refuses) {
+            $this->assertSame(ConfirmationReplyEnum::NO, $read($refuses), $refuses);
+        }
+
+        $this->assertSame(ConfirmationReplyEnum::UNCLEAR, $read('cancel it'));
+    }
 }

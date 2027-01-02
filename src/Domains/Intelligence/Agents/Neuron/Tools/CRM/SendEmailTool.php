@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\AttachesFilesToEmail;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\LimitsUnattendedOutreach;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\SendsEmailToPeople;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
@@ -26,6 +27,7 @@ use Throwable;
 class SendEmailTool extends Tool
 {
     use AttachesFilesToEmail;
+    use ConfirmsLeadOutsideConversation;
     use LimitsUnattendedOutreach;
     use ResolvesLeadForTool;
     use SendsEmailToPeople;
@@ -89,6 +91,7 @@ class SendEmailTool extends Tool
                 required: false,
             ),
             ...($this->mayAttachFiles() ? [$this->emailAttachmentsProperty()] : []),
+            $this->confirmationTokenProperty(),
         ];
     }
 
@@ -113,6 +116,7 @@ class SendEmailTool extends Tool
         ?string $cc = null,
         ?bool $sign_as_me = null,
         array|int|string|null $attachment_filesystem_ids = null,
+        ?string $confirmation_token = null,
     ): array {
         $subject = trim(LeadLabel::strip($subject));
         $body = trim(LeadLabel::strip($body));
@@ -164,6 +168,12 @@ class SendEmailTool extends Tool
             $attachments = $this->resolveEmailAttachments($attachment_filesystem_ids, $this->app, $this->company);
         } catch (ValidationException $e) {
             return ['status' => 'error', 'message' => $e->getMessage()];
+        }
+
+        // Last, so the person's one-use yes is not spent on a message another check then turns down.
+        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'email this customer');
+        if ($unconfirmed !== null) {
+            return $unconfirmed;
         }
 
         $ccResult = $this->resolveCcRecipients($this->ccCandidatePeopleIds($lead), $cc, $contact->value);

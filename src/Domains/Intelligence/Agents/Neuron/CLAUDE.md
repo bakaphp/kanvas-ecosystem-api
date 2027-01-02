@@ -177,7 +177,9 @@ returns a preview plus a one-use token from `ToolConfirmationTokens` (cache, 10 
 tool and exact arguments, plus the preview's turn id); the call that carries the token only executes on a
 LATER turn. Same turn, other thread/user/arguments, expired, reused or no turn context all refuse. The person's
 message of that turn rides along (`personSaid()`, empty on a turn nobody typed) and `ConfirmationReplyEnum` reads
-it: a no cancels the request, anything that is not a clear yes leaves it waiting. Reference:
+it: a no cancels the request, anything that is not a clear yes leaves it waiting, and a yes confirms with the
+waiting token, which the model no longer holds (history keeps no tool results). A tool wired by hand passes
+`personSaid()` to `withTurn()` or its yes is never seen. Reference:
 `Connectors/Movipass/Neuron/Tools/ProviderAdmin/`.
 
 ## History: `resources()` is the only seam

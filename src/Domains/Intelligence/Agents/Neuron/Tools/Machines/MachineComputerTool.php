@@ -16,7 +16,6 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\RequiresTurnConfirmation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\Concerns\ResolvesMachineForTool;
-use Kanvas\Intelligence\Agents\Services\ToolConfirmationTokens;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
@@ -132,17 +131,6 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
                 'consequence' => $consequence,
                 ...array_intersect_key($details, array_flip(['text', 'keys', 'button', 'count'])),
             ];
-
-            // The agent does not hold the token on the turn that confirms (see pendingToken()); the person's new
-            // message is what makes it a later turn.
-            $confirmationToken ??= $this->hasTurnContext()
-                ? new ToolConfirmationTokens()->pendingToken(
-                    (string) $this->turnThreadId,
-                    $this->confirmingUserId(),
-                    $this->getName() . ':' . $machineId,
-                    $arguments,
-                )
-                : null;
 
             $gate = $this->requireConfirmation(
                 (string) $machineId,

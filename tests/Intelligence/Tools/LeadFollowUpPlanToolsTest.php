@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Tools;
 
+use Baka\Support\Str;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
@@ -39,9 +40,13 @@ final class LeadFollowUpPlanToolsTest extends TestCase
 
     private const string BODY = 'This 2025 Mercedes is available. Please contact me regarding details.';
 
+    private string $threadId;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->threadId = (string) Str::uuid();
 
         $this->company()->set(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value, $this->user()->getId());
         $this->seedFollowUpAgent();
@@ -152,18 +157,17 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $lead = $this->seedLead();
         $lead->set(IntelligenceModeEnum::AI_FOLLOW_UP->value, FollowUpTypeEnum::NO_FOLLOW_UP->value);
 
-        $first = $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
+        $ask = fn (string $turnId, string $said): array => $this->setTool($this->user())
+            ->withTurn($this->threadId, $turnId, $said)
+            ->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
 
-        $this->assertSame('noop', $first['outcome']);
-        $this->assertTrue($first['needs_confirmation']);
+        $first = $ask('turn-1', 'Text her daily');
+
+        $this->assertSame('confirmation_required', $first['status']);
+        $this->assertStringContainsString('will be switched on', $first['summary']);
         $this->assertNull($lead->refresh()->getFollowUpPlan());
 
-        $second = $this->setTool($this->user())->__invoke(
-            lead_id: $lead->getId(),
-            channel: 'sms',
-            prompt: self::BODY,
-            confirm_enable_follow_up: true,
-        );
+        $second = $ask('turn-2', 'yes');
 
         $this->assertSame('ok', $second['outcome'], json_encode($second));
         $this->assertTrue($second['follow_up_turned_on']);
@@ -213,7 +217,13 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $this->assertNotNull($status['next_due_at']);
         $this->assertStringContainsString('running', $status['note']);
 
-        $cancelled = $this->cancelTool($this->user())->__invoke(lead_id: $lead->getId());
+        $cancel = fn (string $turnId, string $said): array => $this->cancelTool($this->user())
+            ->withTurn($this->threadId, $turnId, $said)
+            ->__invoke(lead_id: $lead->getId());
+        $this->assertSame('confirmation_required', $cancel('turn-1', 'Cancel her plan')['status']);
+        $this->assertNotNull($lead->refresh()->getFollowUpPlan());
+
+        $cancelled = $cancel('turn-2', 'yes, cancel it');
         $this->assertSame('ok', $cancelled['outcome']);
         $this->assertNull($lead->refresh()->getFollowUpPlan());
         $this->assertSame(ManualFollowUpPlan::REASON_CANCELLED, $lead->getLastFollowUpPlan()->doneReason);
@@ -231,7 +241,12 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $lead = $this->seedLead();
         $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
 
-        $off = $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: false);
+        $switchOff = fn (string $turnId, string $said): array => $this->enabledTool($this->user())
+            ->withTurn($this->threadId, $turnId, $said)
+            ->__invoke(lead_id: $lead->getId(), enabled: false);
+        $this->assertSame('confirmation_required', $switchOff('turn-1', 'Turn follow-up off')['status']);
+
+        $off = $switchOff('turn-2', 'yes');
 
         $this->assertSame('ok', $off['outcome']);
         $this->assertTrue($off['plan_active']);

@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\LimitsUnattendedOutreach;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
@@ -24,6 +25,7 @@ use Throwable;
 #[AgentTool(name: 'Send SMS To Lead', category: 'crm')]
 class SendSmsTool extends Tool
 {
+    use ConfirmsLeadOutsideConversation;
     use LimitsUnattendedOutreach;
     use ResolvesLeadForTool;
 
@@ -54,6 +56,7 @@ class SendSmsTool extends Tool
                 description: 'The final customer-facing message to deliver.',
                 required: true,
             ),
+            $this->confirmationTokenProperty(),
         ];
     }
 
@@ -63,6 +66,7 @@ class SendSmsTool extends Tool
     public function __invoke(
         int $lead_id,
         string $message,
+        ?string $confirmation_token = null,
     ): array {
         $message = trim(LeadLabel::strip($message));
         if ($message === '') {
@@ -97,6 +101,12 @@ class SendSmsTool extends Tool
         $refusal = $outreach?->refusal($message, $contact->value);
         if ($refusal !== null) {
             return ['status' => 'error', 'message' => $refusal];
+        }
+
+        // Last, so the person's one-use yes is not spent on a message another check then turns down.
+        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'text this customer');
+        if ($unconfirmed !== null) {
+            return $unconfirmed;
         }
 
         try {

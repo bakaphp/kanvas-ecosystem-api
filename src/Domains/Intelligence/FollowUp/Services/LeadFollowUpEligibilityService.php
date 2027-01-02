@@ -17,6 +17,7 @@ use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
+use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Actions\EndLeadFollowUpPlanAction;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\FollowUpConfig;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
@@ -179,16 +180,19 @@ final class LeadFollowUpEligibilityService
     }
 
     /**
-     * Manual mode and IDLE/OFF are pausable — humans toggle them, the next tick resumes.
+     * Both are pausable: a person switches the mode and the next tick resumes. Full On picked by hand asks
+     * the agent to work the lead, follow-up included; any other hand-picked mode means a person is on it.
      */
     public function pausedReason(Lead $lead): ?string
     {
-        if ($lead->isAiModeManual()) {
-            return 'ai_mode_manual';
+        // IDLE/OFF silences the agent on every outbound path (reach-out, channel responders).
+        if ($lead->isAiMuted()) {
+            return 'ai_mode_off';
         }
 
-        // IDLE/OFF silences the agent on every outbound path (reach-out, channel responders).
-        return $lead->isAiMuted() ? 'ai_mode_off' : null;
+        return $lead->isAiModeManual() && $lead->getAiModeValue() !== IntelligenceModeEnum::FULL_ON->value
+            ? 'ai_mode_manual'
+            : null;
     }
 
     /**

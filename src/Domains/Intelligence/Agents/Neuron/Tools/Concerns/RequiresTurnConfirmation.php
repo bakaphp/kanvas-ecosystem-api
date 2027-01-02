@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Concerns;
 
+use Baka\Support\Str;
 use Kanvas\Intelligence\Agents\Enums\ConfirmationReplyEnum;
 use Kanvas\Intelligence\Agents\Enums\ToolConfirmationResultEnum;
 use Kanvas\Intelligence\Agents\Services\ToolConfirmationTokens;
@@ -16,11 +17,15 @@ trait RequiresTurnConfirmation
 
     abstract protected function confirmingUserId(): int;
 
+    /**
+     * @param bool $stopsSomething the action itself cancels or switches something off, so "yes, cancel it" agrees
+     */
     protected function requireConfirmation(
         string $action,
         array $arguments,
         ?string $confirmationToken,
         string $summary,
+        bool $stopsSomething = false,
     ): ?array {
         if (! $this->hasTurnContext()) {
             return $this->denied(
@@ -32,10 +37,27 @@ trait RequiresTurnConfirmation
         $tokens = new ToolConfirmationTokens();
         $tool = $this->getName() . ':' . $action;
 
-        $refusal = $this->personDidNotAgree($tokens, $tool, $arguments);
+        $refusal = $this->personDidNotAgree(
+            $tokens,
+            $tool,
+            $arguments,
+            $stopsSomething,
+        );
 
         if ($refusal !== null) {
             return $refusal;
+        }
+
+        // History between turns keeps the agent's words, not its tool results, so the token is gone by the turn
+        // that confirms. Past the check above the person's own yes stands for it. A token that does come is
+        // checked as it is: it may be for something else.
+        if (Str::trimToNull($confirmationToken) === null && $this->personSaid !== null) {
+            $confirmationToken = $tokens->pendingToken(
+                $this->turnThreadId,
+                $this->confirmingUserId(),
+                $tool,
+                $arguments,
+            );
         }
 
         if ($confirmationToken !== null && $confirmationToken !== '') {
@@ -86,8 +108,12 @@ trait RequiresTurnConfirmation
      *
      * @return array<string, mixed>|null
      */
-    private function personDidNotAgree(ToolConfirmationTokens $tokens, string $tool, array $arguments): ?array
-    {
+    private function personDidNotAgree(
+        ToolConfirmationTokens $tokens,
+        string $tool,
+        array $arguments,
+        bool $stopsSomething,
+    ): ?array {
         $shownIn = $tokens->previewedIn(
             $this->turnThreadId,
             $this->confirmingUserId(),
@@ -99,7 +125,7 @@ trait RequiresTurnConfirmation
             return null;
         }
 
-        $reply = ConfirmationReplyEnum::read($this->personSaid);
+        $reply = ConfirmationReplyEnum::read($this->personSaid, $stopsSomething);
 
         if ($reply === ConfirmationReplyEnum::YES) {
             return null;

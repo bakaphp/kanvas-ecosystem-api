@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Summary\Actions\PrepareLeadTurnMemoryAction;
 use Kanvas\Guild\Leads\Summary\LeadSummaryRepository;
@@ -442,6 +443,16 @@ trait HasKanvasAgentBehavior
     protected function resolveEntityForTurn(): ?Model
     {
         return $this->currentLead ?? $this->entity;
+    }
+
+    /**
+     * The customer record the conversation is on, for tools that must tell it from another customer's.
+     */
+    public function conversationRecord(): Lead|People|null
+    {
+        $record = $this->resolveEntityForTurn();
+
+        return $record instanceof Lead || $record instanceof People ? $record : null;
     }
 
     // CRM lens over the record in scope. The entity-as-Lead branch is the legacy
