@@ -33,6 +33,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Contracts\ReadableAtLocation;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Connectors\Shopify\Traits\HasShopifyCustomField;
+use Kanvas\Inventory\Attributes\Concerns\RecordsSensitiveAttributeChanges;
 use Kanvas\Inventory\Bundles\Models\BundleItem;
 use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Enums\AppEnums;
@@ -111,6 +112,7 @@ class Variants extends BaseModel implements EntityIntegrationInterface, ProductI
     use LogsActivity;
     use HasLeadReceiversTrait;
     use ResolvesAttributesTrait;
+    use RecordsSensitiveAttributeChanges;
 
     protected $cascadeDeletes = ['variantChannels', 'variantWarehouses', 'variantAttributes', 'bundleItems'];
     public $translatable = ['name','description','short_description','html_description'];

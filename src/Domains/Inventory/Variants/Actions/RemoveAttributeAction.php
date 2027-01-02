@@ -23,9 +23,12 @@ class RemoveAttributeAction
 
     public function execute(): Variants
     {
-        VariantsAttributes::where('products_variants_id', $this->variant->getId())
-            ->where('attributes_id', $this->attribute->getId())
-            ->delete();
+        $this->variant->recordSensitiveAttributeChanges(
+            fn () => VariantsAttributes::where('products_variants_id', $this->variant->getId())
+                ->where('attributes_id', $this->attribute->getId())
+                ->delete(),
+            $this->attribute
+        );
 
         $this->variant->clearLightHouseCache(withKanvasConfiguration: false);
 

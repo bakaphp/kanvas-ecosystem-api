@@ -35,6 +35,7 @@ use Kanvas\Connectors\Shopify\Traits\HasShopifyCustomField;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Filesystem\Contracts\EntityImportFilesystemInterface;
 use Kanvas\Filesystem\Models\FilesystemImports;
+use Kanvas\Inventory\Attributes\Concerns\RecordsSensitiveAttributeChanges;
 use Kanvas\Inventory\Attributes\Models\Attributes;
 use Kanvas\Inventory\Categories\Models\Categories;
 use Kanvas\Inventory\Channels\Models\Channels;
@@ -116,6 +117,7 @@ class Products extends BaseModel implements EntityIntegrationInterface, EntityIm
     use LogsActivity;
     use HasLeadReceiversTrait;
     use ResolvesAttributesTrait;
+    use RecordsSensitiveAttributeChanges;
     /**
      * Bump whenever a discovery field is added or changes meaning. Discovery uses
      * the range filters only once verify-discovery-index has confirmed every one

@@ -24,9 +24,12 @@ class RemoveAttributeAction
      */
     public function execute(): Products
     {
-        ProductsAttributes::where('products_id', $this->product->getId())
-            ->where('attributes_id', $this->attribute->getId())
-            ->delete();
+        $this->product->recordSensitiveAttributeChanges(
+            fn () => ProductsAttributes::where('products_id', $this->product->getId())
+                ->where('attributes_id', $this->attribute->getId())
+                ->delete(),
+            $this->attribute
+        );
 
         $this->product->clearLightHouseCache(withKanvasConfiguration: false, cleanGlobalKey: true);
 
