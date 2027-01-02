@@ -22,11 +22,36 @@ cd "$(dirname "$0")/../.." || exit 1
 COMPOSE="docker-compose -f docker-compose.1.x.yml"
 APP=phpkanvas-ecosystem
 
-# A step that fails is reported and the deploy goes on, so one bad sync command never leaves a host
-# with new code and old workers.
+STEPS_FAILED=0
+
+# A failed step does not stop the deploy, so a bad sync command never leaves a host with new code and
+# old workers. It fails the run at the end, which keeps the release from reaching the next host.
 step() {
     echo "==> $*"
-    "$@" || echo "WARNING: failed: $*" >&2
+    "$@" || {
+        echo "FAILED: $*" >&2
+        STEPS_FAILED=1
+    }
+}
+
+# `up -d` starts every service in the compose file, including the ones that belong to another host.
+stop_services_of_other_hosts() {
+    local names=(rediskanvas-ecosystem) name
+
+    case "$ROLE" in
+        secondary)
+            names+=(queue-scrapper-worker-{1..4} queue-sync-shopify-queue queue-sync-shopify-queue-worker-{1..2})
+            ;;
+        queues)
+            names+=(nginxkanvas-ecosystem)
+            ;;
+    esac
+
+    for name in "${names[@]}"; do
+        if [ -n "$(docker ps -q --filter "name=^/?${name}\$")" ]; then
+            step docker stop "$name"
+        fi
+    done
 }
 
 artisan() {
@@ -37,7 +62,8 @@ step $COMPOSE up -d --remove-orphans
 
 echo "==> composer install"
 if ! docker exec "$APP" composer install --no-dev --optimize-autoloader --no-interaction; then
-    echo "composer install failed: nothing was restarted." >&2
+    stop_services_of_other_hosts
+    echo "composer install failed: workers and API were not restarted." >&2
     exit 1
 fi
 
@@ -60,22 +86,14 @@ artisan kanvas:nervous-system:sync-skills
 WORKERS_FAILED=0
 
 if [ "$ROLE" = queues ]; then
-    step docker stop nginxkanvas-ecosystem rediskanvas-ecosystem
     # In parallel: agent workers have a 300s stop grace, so one by one outlasts the time limit.
     docker ps --format '{{.Names}}' | grep -E 'queue|scheduler' | xargs -r -P 0 -n 1 docker restart ||
         WORKERS_FAILED=1
 else
     COMPOSE="$COMPOSE" sh scripts/deploy/recreate-workers.sh || WORKERS_FAILED=1
-    step docker stop rediskanvas-ecosystem
 fi
 
-# These queues belong to the other hosts, and compose has just started them here.
-if [ "$ROLE" = secondary ]; then
-    step docker stop \
-        queue-scrapper-worker-{1..4} \
-        queue-sync-shopify-queue \
-        queue-sync-shopify-queue-worker-{1..2}
-fi
+stop_services_of_other_hosts
 
 echo "==> octane:reload"
 if ! docker exec "$APP" php artisan octane:reload; then
@@ -85,6 +103,11 @@ fi
 
 if [ "$WORKERS_FAILED" -ne 0 ]; then
     echo "Not every queue worker is running on this host." >&2
+    exit 1
+fi
+
+if [ "$STEPS_FAILED" -ne 0 ]; then
+    echo "At least one step failed on this host." >&2
     exit 1
 fi
 

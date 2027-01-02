@@ -44,6 +44,7 @@ jobs:
           COMMAND=$(aws ssm send-command \
             --document-name kanvas-deploy \
             --targets "Key=tag:KanvasDeploy,Values=$ROLE" \
+            --max-concurrency 1 --max-errors 0 \
             --parameters "Commit=$GITHUB_SHA,Role=$ROLE,DryRun=no" \
             --query Command.CommandId --output text)
 
