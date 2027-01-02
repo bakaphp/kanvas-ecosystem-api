@@ -12,4 +12,5 @@ enum ConfigurationEnum: string
     case GRANT_TYPE = 'salesforce_grant_type';
     case LOGIN_URL = 'salesforce_login_url';
     case API_VERSION = 'salesforce_api_version';
+    case APPROVALS_LEAD_CONTEXT = 'APPROVALS_LEAD_CONTEXT';
 }

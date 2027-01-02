@@ -4,16 +4,13 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Actions;
 
-use Baka\Support\Str;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadConversationSummaryRepository;
 use Kanvas\Guild\Leads\Services\LeadConversationTranscriptService;
+use Kanvas\Guild\Leads\Services\LeadSummaryTextService;
 use Kanvas\Guild\Leads\Summary\LeadSummaryRepository;
-use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Social\Messages\Models\Message;
-
-use function Laravel\Ai\agent;
 
 class SummarizeLeadConversationAction
 {
@@ -49,15 +46,7 @@ class SummarizeLeadConversationAction
         $status = $this->lead->status()->first()?->name ?? 'unknown';
         $transcript = "Lead: {$this->lead->title}\nFinal status: {$status}\n\nConversation:\n" . implode("\n", $lines);
 
-        $llm = AgentProviderService::llmForApp($this->lead->app);
-
-        $response = agent(instructions: self::INSTRUCTIONS)->prompt(
-            $transcript,
-            provider: $llm->provider(),
-            model: $llm->model,
-        );
-
-        $summary = Str::trimToNull($response->text);
+        $summary = app(LeadSummaryTextService::class)->generate($this->lead, self::INSTRUCTIONS, $transcript);
 
         if ($summary === null) {
             return null;
