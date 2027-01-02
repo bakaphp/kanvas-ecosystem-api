@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Actions;
 
 use Baka\Support\Str;
+use Closure;
 use Illuminate\Support\Sleep;
 use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\ClientCredential;
@@ -117,23 +118,16 @@ class PushCreditAppAction
         $form = $this->form ?? new CustomerFormClient();
         $changes = CustomerFormFields::fromCreditApp($creditApp);
 
-        $customer = $session->withAccessToken(
-            fn (string $token): ?array => ($this->customers ?? new LeadDetailClient())->customer(
-                $token,
-                $customerId,
-                $dealerId
-            )
-        );
-
-        if ($customer === null) {
-            throw new VinSolutionException("VinSolutions contact {$customerId} not found for this dealer");
-        }
+        $customers = $this->customers ?? new LeadDetailClient();
+        $readCustomer = fn (): array => $session->withAccessToken(
+            fn (string $token): ?array => $customers->customer($token, $customerId, $dealerId)
+        ) ?? throw new VinSolutionException("VinSolutions contact {$customerId} not found for this dealer");
 
         $page = $this->currentForm(
             $form,
             $session->cookies(),
             $customerId,
-            $customer,
+            $readCustomer,
             isset($changes[CustomerFormFields::PREFIX . 'm_SSN'])
         );
         $form->save(
@@ -155,20 +149,23 @@ class PushCreditAppAction
 
     /**
      * For minutes after a change some of their servers still give the page from before it, and saving that
-     * would undo the change. The customer's own record tells an old page apart.
+     * would undo the change. The customer's own record tells an old page apart. Seconds after a change the
+     * record itself can come with its address blank, so it is read again with the page.
      *
      * Some also leave the SSN blank on a customer who has one, and saving that would erase it. Blank is
      * believed only when every read agrees.
+     *
+     * @param Closure(): array<string, mixed> $readCustomer
      */
     private function currentForm(
         CustomerFormClient $form,
         string $cookies,
         int $customerId,
-        array $customer,
+        Closure $readCustomer,
         bool $bringsSsn
     ): array {
         $withoutSsn = null;
-        $expected = $this->expectedOnPage($customer);
+        $expected = $this->expectedOnPage($readCustomer());
 
         for ($try = 1; $try <= self::READS; $try++) {
             $fields = $form->read($cookies, $customerId);
@@ -190,6 +187,10 @@ class PushCreditAppAction
             $withoutSsn = $isCurrent ? $fields : $withoutSsn;
 
             Sleep::for(self::SECONDS_BETWEEN_READS)->seconds();
+
+            if (! $isCurrent && $try < self::READS) {
+                $expected = $this->expectedOnPage($readCustomer());
+            }
         }
 
         return $withoutSsn ?? throw new VinSolutionException(

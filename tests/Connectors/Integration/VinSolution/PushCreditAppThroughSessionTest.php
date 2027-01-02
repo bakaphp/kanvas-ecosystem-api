@@ -39,6 +39,7 @@ final class PushCreditAppThroughSessionTest extends TestCase
 
     private array $recorded = [];
     private array $customer = [];
+    private array $firstReadOfCustomer = [];
     private array $form = [];
 
     #[Override]
@@ -117,6 +118,20 @@ final class PushCreditAppThroughSessionTest extends TestCase
         $this->push($this->people(), [
             $this->page(),
             $this->page(['m_Email' => '']),
+            new Response(200, [], 'ok'),
+            $this->savedPage(),
+        ]);
+
+        $this->assertSame(['GET', 'GET', 'POST', 'GET'], $this->methods());
+    }
+
+    public function testACustomerRecordWithItsAddressBlankForAMomentIsReadAgain(): void
+    {
+        $this->firstReadOfCustomer = ['addresses' => ['Primary' => ['street1' => '', 'city' => '', 'postalCode' => '']]];
+
+        $this->push($this->people(), [
+            $this->page(),
+            $this->page(),
             new Response(200, [], 'ok'),
             $this->savedPage(),
         ]);
@@ -247,14 +262,7 @@ final class PushCreditAppThroughSessionTest extends TestCase
         $session->shouldReceive('withAccessToken')->andReturnUsing(fn (callable $call) => $call('token-xyz'));
 
         $customers = Mockery::mock(LeadDetailClient::class);
-        $customers->shouldReceive('customer')->with('token-xyz', 800200300, 50010)->andReturn([
-            'first' => 'Pat',
-            'last' => 'Example',
-            'phones' => ['Cell' => ['value' => '5555550101']],
-            'emails' => ['Primary' => ['value' => 'pat@example.com']],
-            'addresses' => ['Primary' => ['city' => 'Testville', 'postalCode' => '60002']],
-            ...$this->customer,
-        ]);
+        $customers->shouldReceive('customer')->with('token-xyz', 800200300, 50010)->andReturnValues($this->customerReads());
 
         return new PushCreditAppAction(
             $people,
@@ -263,6 +271,20 @@ final class PushCreditAppThroughSessionTest extends TestCase
             $customers,
             $session
         )->execute();
+    }
+
+    private function customerReads(): array
+    {
+        $customer = [
+            'first' => 'Pat',
+            'last' => 'Example',
+            'phones' => ['Cell' => ['value' => '5555550101']],
+            'emails' => ['Primary' => ['value' => 'pat@example.com']],
+            'addresses' => ['Primary' => ['city' => 'Testville', 'postalCode' => '60002']],
+            ...$this->customer,
+        ];
+
+        return [[...$customer, ...$this->firstReadOfCustomer], $customer];
     }
 
     private function people(): People
