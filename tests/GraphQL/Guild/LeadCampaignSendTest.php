@@ -5,25 +5,36 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Guild;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Communication\Messages\Models\Request;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
+use Kanvas\Guild\Campaigns\Support\CampaignContent;
+use Kanvas\Guild\Campaigns\Support\CampaignTemplateContext;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Templates\CreateTemplateTool;
 use Kanvas\Notifications\Templates\Blank;
+use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Templates\Support\PlainData;
+use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Communication\Fixtures\FakeLeadEmailBlocks;
 use Tests\TestCase;
 
 class LeadCampaignSendTest extends TestCase
 {
+    use BuildsCommunicationFixtures;
     use DatabaseTransactions;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem', 'social', 'workflow'];
@@ -35,6 +46,16 @@ class LeadCampaignSendTest extends TestCase
                 audience { eligible_count excluded { lead_id people_id reason } unmatched_files }
             }
         }
+    ';
+
+    private const string PREVIEW = '
+        query($input: LeadCampaignInput!) {
+            leadCampaignPreview(input: $input) { subject html rendered_for { id } unknown_tags }
+        }
+    ';
+
+    private const string TEST = '
+        mutation($input: LeadCampaignInput!) { sendLeadCampaignTest(input: $input) { sent_to } }
     ';
 
     private function company(): Companies
@@ -161,7 +182,7 @@ class LeadCampaignSendTest extends TestCase
         $ownRow = $campaign->recipients()->where('peoples_id', $own->getId())->firstOrFail();
         $this->assertSame(['Saludo' => 'Hola'], $ownRow->variables);
         $this->assertSame(['https://x.test/own.pdf'], $ownRow->attachment_urls);
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testCreatesAnSmsCampaignToLeads(): void
@@ -221,7 +242,7 @@ class LeadCampaignSendTest extends TestCase
         $this->assertSame(2, $campaign->recipients()->where('reason', 'cancelled')->count());
 
         $again = $this->graphQL('mutation($id: ID!) { cancelLeadCampaign(id: $id) { status } }', ['id' => $id]);
-        $this->assertStringContainsString('Only a scheduled campaign', $this->errorOf($again));
+        $this->assertStringContainsString('Only a campaign that has not finished', $this->errorOf($again));
     }
 
     public function testTheTestSendGoesToThePersonAskingAndCreatesNothing(): void
@@ -244,7 +265,7 @@ class LeadCampaignSendTest extends TestCase
         $this->assertSame(auth()->user()->email, $test['sent_to']);
         $this->assertSame((string) $person->getId(), $test['rendered_for']['id']);
         $this->assertSame($before, Campaign::query()->where('companies_id', $company->getId())->count());
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
         Notification::assertSentOnDemand(
             Blank::class,
             fn (Blank $notification, array $channels, object $notifiable): bool => $notifiable->routes['mail'] === auth()->user()->email
@@ -270,7 +291,7 @@ class LeadCampaignSendTest extends TestCase
         $this->assertSame([], $result['left_alone']);
         $this->assertSame(CampaignStatusEnum::SENDING->value, $result['campaign']['status']);
         $this->assertSame(0, $result['campaign']['failed_count']);
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
 
         $again = $this->graphQL('mutation($id: ID!) { retryLeadCampaign(id: $id) { retried } }', ['id' => $campaign->getId()]);
         $this->assertStringContainsString('finished sending', $this->errorOf($again));
@@ -303,7 +324,7 @@ class LeadCampaignSendTest extends TestCase
             $this->assertStringContainsString($expected, $this->errorOf($response), $name);
         }
 
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testPeopleAddedToACampaignThatPairedFilesMustBringTheirOwn(): void
@@ -416,5 +437,456 @@ class LeadCampaignSendTest extends TestCase
         ', ['id' => $created['campaign']['id'], 'people_ids' => [$later->getId()]]), 'addPeopleToLeadCampaign');
 
         $this->assertSame(1, $added['added']);
+    }
+
+    public function testTagsAreFilledInForEachEmailRecipientAndInTheHistory(): void
+    {
+        Notification::fake();
+        $company = $this->company();
+        $ana = $this->named($this->person($company, 'ana-' . uniqid() . '@example.com'), "Ana O'Neil");
+        $luis = $this->named($this->person($company, 'luis-' . uniqid() . '@example.com'), '<b>Luis</b>');
+
+        $this->data($this->graphQL(self::CREATE, ['input' => [
+            'people_ids' => [$luis->getId()],
+            'people' => [['people_id' => $ana->getId(), 'variables' => ['Saludo' => 'Hola']]],
+            'subject' => 'News for {{ people.firstname }}',
+            'template_name' => $this->template($company),
+            'message' => "{{ Saludo ?? 'Hi' }} {{ people.firstname }}, from {{ company.name }}",
+        ]]), 'createLeadCampaign');
+
+        $sent = $this->sentEmails();
+        $anaMail = $sent[$ana->getEmails()->first()->value];
+        $luisMail = $sent[$luis->getEmails()->first()->value];
+
+        $this->assertSame("News for Ana O'Neil", $anaMail->getSubject());
+        $this->assertStringContainsString('Hola Ana O&#039;Neil', $anaMail->getData()['content']);
+        $this->assertStringContainsString('Hi &lt;b&gt;Luis&lt;/b&gt;', $luisMail->getData()['content']);
+        $this->assertStringContainsString('Hi &lt;b&gt;Luis', $luisMail->getEmailContent());
+        $this->assertStringNotContainsString('<b>Luis', $luisMail->getEmailContent());
+
+        $history = $ana->findOrCreateDefaultChannel()->messages()->get()
+            ->map(static fn (Message $message): string => $message->contentText())
+            ->implode('|');
+        $this->assertStringContainsString("Hola Ana O'Neil, from", $history);
+        $this->assertStringNotContainsString('{{', $history);
+    }
+
+    public function testTagsAreFilledInForEachText(): void
+    {
+        $transport = $this->useFakeProvider();
+        $this->defaultSmsConnection(number: '+18095550800');
+        $lead = $this->lead($this->company(), '+1305555' . random_int(1000, 9999));
+        $this->named($lead->people, "Ana O'Neil");
+
+        $this->data($this->graphQL(self::CREATE, ['input' => [
+            'lead_ids' => [$lead->getId()],
+            'channel' => 'sms',
+            'message' => 'Hi {{ people.firstname }}, about {{ lead.title }}',
+        ]]), 'createLeadCampaign');
+
+        $this->assertSame(["Hi Ana O'Neil, about {$lead->title}"], array_column($transport->sent, 'text'));
+    }
+
+    public function testATextIsNotSentWhenItsSubjectCannotBeFilledIn(): void
+    {
+        $transport = $this->useFakeProvider();
+        $this->defaultSmsConnection(number: '+18095550800');
+        $fills = $this->lead($this->company(), '+1305555' . random_int(1000, 5999));
+        $this->named($fills->people, '2020-01-01');
+        $fails = $this->lead($this->company(), '+1305555' . random_int(6000, 9999));
+        $this->named($fails->people, 'Ana');
+
+        $this->data($this->graphQL(self::CREATE, ['input' => [
+            'lead_ids' => [$fills->getId(), $fails->getId()],
+            'channel' => 'sms',
+            'subject' => '{{ people.firstname|date }}',
+            'message' => 'Hi {{ people.firstname }}',
+        ]]), 'createLeadCampaign');
+
+        $this->assertSame(['Hi 2020-01-01'], array_column($transport->sent, 'text'));
+        $this->assertSame(
+            CampaignRecipientStatusEnum::FAILED->value,
+            CampaignRecipient::query()->where('leads_id', $fails->getId())->firstOrFail()->status
+        );
+    }
+
+    public function testATagThatCannotBeReadIsRefusedEverywhere(): void
+    {
+        Notification::fake();
+        Queue::fake();
+        $person = $this->person($this->company(), 'tag-' . uniqid() . '@example.com');
+        $before = Campaign::query()->where('companies_id', $this->company()->getId())->count();
+        $inputs = [
+            'left open' => ['message' => 'Hi {{ people.firstname'],
+            'raw output' => ['message' => 'Hi {{ people.firstname|raw }}'],
+            'a blade call' => ['message' => 'Hi {{ $people->getName() }}'],
+            'in the subject' => ['message' => 'Hi', 'subject' => 'For {{ people. }}'],
+        ];
+
+        foreach ($inputs as $name => $input) {
+            foreach ([self::PREVIEW, self::TEST, self::CREATE] as $operation) {
+                $response = $this->graphQL($operation, ['input' => ['people_ids' => [$person->getId()], ...$input]]);
+                $this->assertStringContainsString('cannot be filled in', $this->errorOf($response), $name);
+            }
+        }
+
+        $this->assertSame($before, Campaign::query()->where('companies_id', $this->company()->getId())->count());
+        Notification::assertNothingSent();
+    }
+
+    public function testThePreviewTheTestAndTheRealSendAreTheSameEmail(): void
+    {
+        $company = $this->company();
+        $lead = $this->lead($company, '+1305555' . random_int(1000, 9999));
+        $lead->people->contacts()->whereNotIn('contacts_types_id', Contact::PHONE_TYPES)->delete();
+        $lead->people->addEmail('same-lead-' . uniqid() . '@example.com');
+        $person = $this->person($company, 'same-person-' . uniqid() . '@example.com');
+
+        $audiences = [
+            'lead' => [['lead_ids' => [$lead->getId()]], $lead->people],
+            'people' => [['people_ids' => [$person->getId()]], $person],
+        ];
+
+        $template = $this->template($company);
+
+        foreach ($audiences as $name => [$audience, $recipient]) {
+            $this->named($recipient, 'Ana');
+            $input = [
+                ...$audience,
+                'subject' => 'For {{ people.firstname }}',
+                'message' => 'Hi {{ people.firstname }}',
+                'template_name' => $template,
+            ];
+
+            $preview = $this->data($this->graphQL(self::PREVIEW, ['input' => $input]), 'leadCampaignPreview');
+            $this->assertSame((string) $recipient->getId(), $preview['rendered_for']['id']);
+            $this->assertSame('For Ana', $preview['subject']);
+            $this->assertStringContainsString('Hi Ana', $preview['html']);
+
+            Notification::fake();
+            $this->data($this->graphQL(self::TEST, ['input' => $input]), 'sendLeadCampaignTest');
+            $test = $this->sentEmails()[auth()->user()->email];
+
+            Notification::fake();
+            $this->data($this->graphQL(self::CREATE, ['input' => $input]), 'createLeadCampaign');
+            $real = $this->sentEmails()[$recipient->getEmails()->first()->value];
+
+            $this->assertSame($preview['html'], $this->htmlOf($test), $name . ' test');
+            $this->assertSame($preview['html'], $this->htmlOf($real), $name . ' real');
+            $this->assertSame($real->getData()['signature'], $test->getData()['signature'], $name . ' sign-off');
+        }
+    }
+
+    public function testPlaceholdersAreFilledForALeadAndNeverReachACustomerUnfilled(): void
+    {
+        config(['communication.lead_email_blocks' => FakeLeadEmailBlocks::class]);
+        $company = $this->company();
+        $lead = $this->lead($company, '+1305555' . random_int(1000, 9999));
+        $lead->people->contacts()->whereNotIn('contacts_types_id', Contact::PHONE_TYPES)->delete();
+        $lead->people->addEmail('blocks-lead-' . uniqid() . '@example.com');
+        $person = $this->person($company, 'blocks-person-' . uniqid() . '@example.com');
+        $template = $this->template($company);
+        $block = '<b>' . $lead->getId() . '</b>';
+
+        foreach ([
+            [['lead_ids' => [$lead->getId()]], $lead->people, true],
+            [['people_ids' => [$person->getId()]], $person, false],
+        ] as [$audience, $recipient, $isFilled]) {
+            $this->named($recipient, 'Ana');
+            $input = [
+                ...$audience,
+                'subject' => 'For {{ people.firstname }} [UNFILLED]',
+                'message' => "Hi {{ people.firstname }}\n\n[FILLED]\n\n[UNFILLED]\n\nBye",
+                'template_name' => $template,
+            ];
+
+            $preview = $this->data($this->graphQL(self::PREVIEW, ['input' => $input]), 'leadCampaignPreview');
+
+            Notification::fake();
+            $this->data($this->graphQL(self::CREATE, ['input' => $input]), 'createLeadCampaign');
+            $sent = $this->sentEmails()[$recipient->getEmails()->first()->value];
+
+            $this->assertSame('For Ana', $preview['subject']);
+            $this->assertSame($preview['html'], $this->htmlOf($sent));
+            $this->assertStringContainsString('Hi Ana', $preview['html']);
+            $this->assertStringContainsString('Bye', $preview['html']);
+            $this->assertStringNotContainsString('FILLED]', $preview['html']);
+            $this->assertSame($isFilled, str_contains($preview['html'], $block));
+        }
+    }
+
+    public function testANameWrittenAsALinkIsNotOneInTheEmail(): void
+    {
+        Notification::fake();
+        $company = $this->company();
+        $name = '[Claim](https://evil.example)';
+        $person = $this->named($this->person($company, 'link-' . uniqid() . '@example.com'), $name);
+        $input = [
+            'people_ids' => [$person->getId()],
+            'subject' => 'For {{ people.firstname }}',
+            'message' => 'Hi {{ people.firstname }}',
+            'template_name' => $this->template($company),
+        ];
+
+        $preview = $this->data($this->graphQL(self::PREVIEW, ['input' => $input]), 'leadCampaignPreview');
+        $this->assertStringContainsString($name, $preview['html']);
+        $this->assertStringNotContainsString('href="https://evil', $preview['html']);
+        $this->assertSame('For ' . $name, $preview['subject']);
+
+        $this->data($this->graphQL(self::CREATE, ['input' => $input]), 'createLeadCampaign');
+        $sent = $this->sentEmails()[$person->getEmails()->first()->value];
+        $this->assertSame($preview['html'], $this->htmlOf($sent));
+    }
+
+    public function testThePreviewNamesTheTagsThatDoNotExist(): void
+    {
+        $company = $this->company();
+        $other = $this->person($company, 'other-' . uniqid() . '@example.com');
+        $field = 'held_by_someone_else_' . uniqid();
+        $other->set($field, 'Gold');
+        $person = $this->person($company, 'typo-' . uniqid() . '@example.com');
+        $person->middlename = null;
+        $person->saveOrFail();
+
+        $preview = $this->data($this->graphQL(self::PREVIEW, ['input' => [
+            'people' => [['people_id' => $person->getId(), 'variables' => ['Saludo' => 'Hola']]],
+            'subject' => '{{ subjct }}',
+            'message' => '{{ Saludo }} {{ people.first_name }} {{ people.middlename }} {{ people.dob }} '
+                . "{{ people.custom_fields.{$field} }} {{ people.custom_fields.nobody_has_this }} "
+                . '{{ people.custom_fields["Owner\'s name"] }} '
+                . '{{ lead.title }} {{ company.name }}',
+        ]]), 'leadCampaignPreview');
+
+        $this->assertEqualsCanonicalizing(
+            [
+                'subjct',
+                'people.first_name',
+                'people.custom_fields.nobody_has_this',
+                "people.custom_fields['Owner\\'s name']",
+                'lead.title',
+            ],
+            $preview['unknown_tags']
+        );
+    }
+
+    public function testCreateRefusesATagThatOnlyFailsWhenFilledIn(): void
+    {
+        Queue::fake();
+        $company = $this->company();
+        $person = $this->named($this->person($company, 'date-' . uniqid() . '@example.com'), 'Ana');
+        $lead = $this->lead($company, '+1305555' . random_int(1000, 9999));
+        $this->named($lead->people, 'Ana');
+        $before = Campaign::query()->where('companies_id', $company->getId())->count();
+        $bad = 'Hi {{ people.firstname|date }}';
+
+        foreach ([
+            ['people_ids' => [$person->getId()], 'message' => $bad],
+            ['people_ids' => [$person->getId()], 'message' => 'Hi', 'subject' => $bad],
+            ['lead_ids' => [$lead->getId()], 'channel' => 'sms', 'message' => $bad],
+        ] as $input) {
+            $response = $this->graphQL(self::CREATE, ['input' => $input]);
+            $this->assertStringContainsString('cannot be filled in', $this->errorOf($response));
+        }
+
+        $this->assertSame($before, Campaign::query()->where('companies_id', $company->getId())->count());
+        Queue::assertNotPushed(ProcessCampaignJob::class);
+    }
+
+    public function testCreateRefusesAMessageThatComesOutEmpty(): void
+    {
+        Queue::fake();
+        $company = $this->company();
+        $person = $this->person($company, 'blank-' . uniqid() . '@example.com');
+        $person->middlename = null;
+        $person->saveOrFail();
+
+        $response = $this->graphQL(self::CREATE, ['input' => [
+            'people_ids' => [$person->getId()],
+            'message' => '{{ people.middlename }}',
+        ]]);
+
+        $this->assertStringContainsString('empty for this recipient', $this->errorOf($response));
+        $this->assertFalse(Campaign::query()->where('companies_id', $company->getId())->exists());
+        Queue::assertNotPushed(ProcessCampaignJob::class);
+    }
+
+    public function testThePreviewWorksWithOnlyTheProjectKeyAndSavesNothing(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $noEmail = $this->person($company);
+        $person = $this->named($this->person($company, 'key-' . uniqid() . '@example.com'), 'Ana');
+        $appKey = app(Apps::class)->keys()->first();
+        $keyCompany = $appKey->user->getCurrentCompany();
+        foreach ([$noEmail, $person] as $row) {
+            $row->forceFill(['companies_id' => $keyCompany->getId()])->saveQuietly();
+        }
+        $template = $this->template($keyCompany);
+        $counts = static fn (): array => [
+            Campaign::query()->count(),
+            CampaignRecipient::query()->count(),
+            Delivery::query()->count(),
+            Request::query()->count(),
+            Message::query()->count(),
+        ];
+        $before = $counts();
+
+        auth()->guard()->forgetUser();
+        $preview = $this->data($this->graphQL(
+            self::PREVIEW,
+            ['input' => [
+                'people_ids' => [$noEmail->getId(), $person->getId()],
+                'message' => 'Hi {{ people.firstname }}',
+                'template_name' => $template,
+            ]],
+            [],
+            [AppEnums::KANVAS_APP_KEY_HEADER->getValue() => $appKey->client_secret_id],
+        ), 'leadCampaignPreview');
+
+        $this->assertSame((string) $person->getId(), $preview['rendered_for']['id']);
+        $this->assertStringContainsString('Hi Ana', $preview['html']);
+        $this->assertSame($before, $counts());
+        Notification::assertNothingSent();
+    }
+
+    public function testThePreviewIsForEmailToSomeoneReachable(): void
+    {
+        $lead = $this->lead($this->company(), '+1305555' . random_int(1000, 9999));
+        $noEmail = $this->person($this->company());
+
+        $sms = $this->graphQL(self::PREVIEW, ['input' => [
+            'lead_ids' => [$lead->getId()],
+            'channel' => 'sms',
+            'message' => 'Hi',
+        ]]);
+        $nobody = $this->graphQL(self::PREVIEW, ['input' => ['people_ids' => [$noEmail->getId()], 'message' => 'Hi']]);
+
+        $this->assertStringContainsString('email campaigns', $this->errorOf($sms));
+        $this->assertStringContainsString('Nobody in this audience can be emailed', $this->errorOf($nobody));
+    }
+
+    public function testTheFirstRecipientIsFoundPastAnUnreachableChunk(): void
+    {
+        $company = $this->company();
+        $ids = [];
+        for ($i = 0; $i < 51; $i++) {
+            $ids[] = $this->person($company)->getId();
+        }
+        $reachable = $this->person($company, 'late-' . uniqid() . '@example.com');
+
+        $preview = $this->data($this->graphQL(self::PREVIEW, ['input' => [
+            'people_ids' => [$reachable->getId(), ...$ids],
+            'message' => 'Hi',
+        ]]), 'leadCampaignPreview');
+
+        $this->assertSame((string) $reachable->getId(), $preview['rendered_for']['id']);
+    }
+
+    public function testEveryVariableListedExistsWhereItSaysItDoes(): void
+    {
+        Notification::fake();
+        $company = $this->company();
+        $lead = $this->lead($company, '+1305555' . random_int(1000, 9999));
+        $lead->people->contacts()->whereNotIn('contacts_types_id', Contact::PHONE_TYPES)->delete();
+        $lead->people->addEmail('vars-' . uniqid() . '@example.com');
+        $field = 'campaign_field_' . uniqid();
+        $lead->people->set($field, 'Gold');
+
+        $listed = array_column($this->variables('lead'), null, 'name');
+        $this->assertTrue($listed["people.custom_fields.{$field}"]['in_message']);
+        $this->assertFalse($listed['content']['in_message']);
+        $this->assertArrayNotHasKey('lead.title', array_column($this->variables('people'), null, 'name'));
+
+        // The company's other people hold the other custom fields, so only this one is on the lead.
+        $inTemplate = array_filter(
+            array_keys($listed),
+            static fn (string $name): bool => ! str_starts_with($name, 'people.custom_fields')
+                || $name === "people.custom_fields.{$field}"
+        );
+        $this->data($this->graphQL(self::TEST, ['input' => [
+            'lead_ids' => [$lead->getId()],
+            'message' => "{{ people.custom_fields.{$field} }}",
+        ]]), 'sendLeadCampaignTest');
+        $mail = $this->sentEmails()[auth()->user()->email];
+        $this->assertStringContainsString('Gold', $mail->getData()['content']);
+
+        // `user_signature` is there only when the sender has one.
+        $data = PlainData::from([...$mail->getData(), 'user_signature' => $mail->getData()['user_signature'] ?? '']);
+        foreach ($inTemplate as $name) {
+            $this->assertTrue(Arr::has($data, $name), $name);
+        }
+
+        $campaign = $this->campaignRow($company, CampaignStatusEnum::SCHEDULED);
+        $userData = [
+            ...CampaignTemplateContext::forUser($campaign, auth()->user()),
+            CampaignContent::UNSUBSCRIBE_VARIABLE => '#',
+        ];
+        foreach ($this->variables('user') as $variable) {
+            $this->assertFalse($variable['in_message']);
+            $this->assertTrue(Arr::has($userData, $variable['name']), $variable['name']);
+        }
+
+        $unknown = $this->graphQL('{ campaignVariables(recipient_type: "robots") { name } }');
+        $this->assertStringContainsString('lead, people or user', $this->errorOf($unknown));
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function variables(string $recipientType): array
+    {
+        return $this->data($this->graphQL('
+            query($type: String!) {
+                campaignVariables(recipient_type: $type) { name label example in_message in_template }
+            }
+        ', ['type' => $recipientType]), 'campaignVariables');
+    }
+
+    /**
+     * Prints what the campaign and the lead decide, so a test and a real send that differ show it.
+     */
+    private function template(Companies $company): string
+    {
+        $name = 'campaign-' . uniqid();
+        $created = new CreateTemplateTool()
+            ->withContext(app(Apps::class), $company, auth()->user())
+            ->__invoke(
+                name: $name,
+                html: '<div>{{ content|raw }}</div>{% if signature %}<p>{{ company.name }}</p>{% endif %}<i>{{ lead.id }}</i>'
+            );
+        $this->assertTrue($created['success'], json_encode($created));
+
+        return $name;
+    }
+
+    private function named(People $person, string $firstname): People
+    {
+        $person->firstname = $firstname;
+        $person->saveOrFail();
+
+        return $person;
+    }
+
+    /**
+     * @return array<string, Blank>  by the address each went to
+     */
+    private function sentEmails(): array
+    {
+        $sent = [];
+        Notification::assertSentOnDemand(
+            Blank::class,
+            function (Blank $notification, array $channels, object $notifiable) use (&$sent): bool {
+                $sent[$notifiable->routes['mail']] = $notification;
+
+                return true;
+            }
+        );
+
+        return $sent;
+    }
+
+    private function htmlOf(Blank $notification): string
+    {
+        return view('emails.layout', ['html' => $notification->getEmailContent()])->render();
     }
 }

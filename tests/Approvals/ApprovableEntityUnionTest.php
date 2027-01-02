@@ -10,6 +10,9 @@ use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Approvals\Enums\ApprovalTriggerEnum;
 use Kanvas\Approvals\Models\ApprovalPolicy;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
+use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Customers\Models\People;
 use Nuwave\Lighthouse\Schema\SchemaBuilder;
 use RecursiveDirectoryIterator;
@@ -90,6 +93,55 @@ final class ApprovableEntityUnionTest extends TestCase
                     ],
                 ],
             ]);
+    }
+
+    public function testEntityRecordResolvesACampaign(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+
+        $campaign = new Campaign();
+        $campaign->apps_id = $app->getId();
+        $campaign->companies_id = $company->getId();
+        $campaign->users_id = $user->getId();
+        $campaign->channel = 'email';
+        $campaign->subject = 'December news';
+        $campaign->message = '';
+        $campaign->recipient_type = RecipientTypeEnum::USER;
+        $campaign->status = CampaignStatusEnum::PENDING_APPROVAL->value;
+        $campaign->total_recipients = 3;
+        $campaign->saveOrFail();
+
+        ApprovalPolicy::create([
+            'apps_id' => $app->getId(),
+            'companies_id' => $company->getId(),
+            'system_modules_id' => $campaign->approvalSystemModuleId(),
+            'approval_type' => 'union_campaign_test',
+            'steps' => [['resolver' => 'company_owner', 'config' => [], 'required_approvals' => 1]],
+            'trigger' => ApprovalTriggerEnum::MANUAL,
+        ]);
+
+        $request = $campaign->requestApproval('union_campaign_test', origin: ApprovalOriginEnum::SYSTEM);
+
+        $response = $this->graphQL('
+            query ($id: Mixed) {
+                approvalRequests(where: { column: ID, operator: EQ, value: $id }) {
+                    data { entityRecord { __typename ... on LeadCampaign { id subject recipient_type } } }
+                }
+            }
+        ', ['id' => $request->getId()]);
+
+        $response->assertGraphQLErrorFree();
+        $this->assertEquals(
+            [
+                '__typename' => 'LeadCampaign',
+                'id' => $campaign->getId(),
+                'subject' => 'December news',
+                'recipient_type' => 'user',
+            ],
+            $response->json('data.approvalRequests.data.0.entityRecord')
+        );
     }
 
     /**

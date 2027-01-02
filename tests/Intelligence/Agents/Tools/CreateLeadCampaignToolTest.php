@@ -8,7 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CreateLeadCampaignTool;
@@ -65,7 +65,7 @@ class CreateLeadCampaignToolTest extends TestCase
         $this->assertNull($campaign->recipients()->first()->leads_id);
         $this->assertSame($eligible->getId(), $campaign->recipients()->first()->peoples_id);
 
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testPeopleIdsFromAnotherCompanyAreExcludedNotLeaked(): void
@@ -84,7 +84,7 @@ class CreateLeadCampaignToolTest extends TestCase
 
         $this->assertSame('error', $result['status']);
         $this->assertSame(0, Campaign::query()->where('companies_id', $company->getId())->count());
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testUnknownTemplateNameIsRejectedBeforeCreatingTheCampaign(): void
@@ -104,7 +104,7 @@ class CreateLeadCampaignToolTest extends TestCase
         $this->assertSame('not_found', $result['outcome']);
         $this->assertStringContainsString('create_template', $result['message']);
         $this->assertSame(0, Campaign::query()->where('companies_id', $company->getId())->count());
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testCustomTemplateNameAndAttachmentsAreStoredOnTheCampaign(): void

@@ -58,19 +58,25 @@ class RenderTemplateAction
         return $this->renderTemplate($template, $templateParams);
     }
 
+    public function renderTemplate(Templates $template, array $templateParams): string
+    {
+        return $this->renderWithParent(
+            $template,
+            $template->hasParentTemplate() ? $template->parentTemplate()->firstOrFail() : null,
+            $templateParams
+        );
+    }
+
     /**
      * A Blade parent and a Blade child are both hand-made, so they keep being compiled as one text.
      * Any other pair renders separately and the child's output fills the parent's slot after the
      * parent has rendered: spliced in before, a twig body would be compiled by Blade.
      */
-    public function renderTemplate(Templates $template, array $templateParams): string
+    public function renderWithParent(Templates $template, ?Templates $parent, array $templateParams): string
     {
-        if (! $template->hasParentTemplate()) {
+        if ($parent === null) {
             return $this->renderBody($template, $templateParams);
         }
-
-        /** @var Templates $parent */
-        $parent = $template->parentTemplate()->firstOrFail();
 
         if ($template->isBlade() && $parent->isBlade()) {
             return Blade::render(

@@ -4,6 +4,7 @@ type LeadCampaign {
     company: Company @belongsTo(relation: "company")
     user: User @belongsTo(relation: "user")
     channel: String!
+    recipient_type: String! @method(name: "recipientTypeValue")
     subject: String
     message: String!
     template_name: String
@@ -17,6 +18,19 @@ type LeadCampaign {
     failed_count: Int!
     skipped_count: Int!
     opened_count: Int!
+    "The button and inbox preview text of a campaign to the app users."
+    cta_url: String @method(name: "ctaUrl")
+    cta_label: String @method(name: "ctaLabel")
+    preheader: String @method(name: "preheader")
+    "Why it stopped before sending (empty, build_failed, no_policy, or the size limit in words), or missing_unsubscribe_footer while it waits."
+    problem: String @method(name: "problem")
+    "The open approval of a campaign to the app users: approving it sends the campaign."
+    approval_request: ApprovalRequest @method(name: "openApprovalRequest")
+    "The email as it goes out, for a campaign to the app users. Rendered on every read: ask for it on one campaign, not on a list."
+    preview_html: String
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\UserCampaignQuery@previewHtml"
+        )
     "Delivered, opened, clicked and bounced across the campaign's sends, from the delivery ledger and on every channel."
     delivery_stats: CommunicationStats!
         @field(
@@ -35,11 +49,18 @@ type LeadCampaign {
         @hasMany(
             relation: "recipients"
             type: PAGINATOR
-            scopes: ["notDeleted"]
+            scopes: ["notDeleted", "visibleToViewer"]
             defaultCount: 25
         )
     created_at: DateTime
     updated_at: DateTime
+}
+
+type LeadCampaignRecipientUser {
+    id: ID!
+    firstname: String
+    lastname: String
+    email: String
 }
 
 type LeadCampaignRecipient {
@@ -47,12 +68,14 @@ type LeadCampaignRecipient {
     uuid: ID!
     lead: Lead @belongsTo(relation: "lead")
     people: People @belongsTo(relation: "people")
+    user: LeadCampaignRecipientUser @belongsTo(relation: "recipientUser")
     status: String!
     reason: String
     destination: String
     attachment_urls: [String!]
     variables: Mixed
     sent_at: DateTime
+    delivered_at: DateTime
     opened_at: DateTime
     open_count: Int!
     "The send to this person and what became of it: delivered, opened, clicked, bounced, with every provider event."
@@ -113,7 +136,9 @@ input LeadCampaignInput {
     people: [LeadCampaignPersonInput!]
     "email (default) or sms. SMS goes to leads only."
     channel: String
+    "Tags are filled in for each recipient, as in message."
     subject: String
+    "Tags such as {{ people.firstname }} are filled in for each recipient; campaignVariables lists them."
     message: String!
     "A templates row name; omit for the default look. Email only."
     template_name: String
@@ -160,6 +185,26 @@ type LeadCampaignTest {
     audience: LeadCampaignAudience!
 }
 
+type LeadCampaignPreview {
+    subject: String!
+    html: String!
+    "The first person who would get it, whose details fill the email."
+    rendered_for: People!
+    "Tags in the message or subject that name nothing, usually a typo. They come out blank."
+    unknown_tags: [String!]!
+}
+
+type CampaignVariable {
+    "What to type, such as people.firstname."
+    name: String!
+    label: String!
+    example: String
+    "Can be used in the message and subject."
+    in_message: Boolean!
+    "Can be used in an email template."
+    in_template: Boolean!
+}
+
 type LeadCampaignAddResult {
     campaign: LeadCampaign!
     added: Int!
@@ -181,6 +226,16 @@ extend type Query @guardByAdmin {
     leadCampaignAudience(input: LeadCampaignInput!): LeadCampaignAudience!
         @field(
             resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\LeadCampaignAudienceQuery@audience"
+        )
+    "The email as its first eligible recipient would get it. Email only; sends and saves nothing."
+    leadCampaignPreview(input: LeadCampaignInput!): LeadCampaignPreview!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\LeadCampaignPreviewQuery@preview"
+        )
+    "What an author can use in a campaign. recipient_type: lead, people or user."
+    campaignVariables(recipient_type: String!): [CampaignVariable!]!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\CampaignVariablesQuery@variables"
         )
 }
 

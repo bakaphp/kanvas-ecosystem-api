@@ -138,9 +138,7 @@ class LeadStatus extends BaseModel
     public static function soldIdsFor(AppInterface $app, CompanyInterface $company): array
     {
         return self::query()
-            ->whereIn('apps_id', [0, $app->getId()])
-            ->whereIn('companies_id', [0, $company->getId()])
-            ->where('is_deleted', 0)
+            ->visibleTo($app, $company)
             ->get(['id', 'name'])
             ->filter(fn (self $status): bool => self::isSoldName($status->name))
             ->pluck('id')

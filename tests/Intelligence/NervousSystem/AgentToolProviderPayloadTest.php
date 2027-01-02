@@ -101,6 +101,21 @@ final class AgentToolProviderPayloadTest extends TestCase
         $this->assertContains('lines', $declaration['parameters']['required']);
     }
 
+    public function testTheUserCampaignToolsDeclareOnlyScalarParameters(): void
+    {
+        $declaration = $this->geminiDeclaration('create_user_campaign');
+        $properties = $declaration['parameters']['properties'];
+
+        $this->assertSame('string', $properties['filters']['type']);
+        $this->assertSame(['template_name', 'subject'], $declaration['parameters']['required']);
+
+        foreach (['cancel_campaign', 'resend_campaign_to_user'] as $name) {
+            foreach ($this->geminiDeclaration($name)['parameters']['properties'] as $property) {
+                $this->assertContains($property['type'], ['string', 'integer']);
+            }
+        }
+    }
+
     /**
      * The only check that proves Gemini itself accepts the payload. Opt-in — set
      * GEMINI_API_KEY to run it; it makes one real (cheap) generateContent call.

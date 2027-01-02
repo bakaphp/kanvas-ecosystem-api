@@ -29,7 +29,9 @@ use App\Console\Commands\Ecosystem\PruneModelCacheTagsCommand;
 use App\Console\Commands\Ecosystem\Users\DeleteUsersRequestedCommand;
 use App\Console\Commands\Ecosystem\Users\DetectSignupAnomalyCommand;
 use App\Console\Commands\Event\GenerateUpcomingTimeSlotsCommand;
+use App\Console\Commands\Guild\EscalateOverdueHandoffsCommand;
 use App\Console\Commands\Guild\GuildDailyLeadsDigestCommand;
+use App\Console\Commands\Guild\Schedules\CampaignSchedule;
 use App\Console\Commands\ImportPromptsFromDocsCommand;
 use App\Console\Commands\Insurance\SendInsuranceInstallmentRemindersCommand;
 use App\Console\Commands\Insurance\SendInsurancePolicyRemindersCommand;
@@ -167,6 +169,9 @@ class Kernel extends ConsoleKernel
         // rationale live in LeadFollowUpSchedule.
         LeadFollowUpSchedule::register($schedule);
 
+        // Handoffs still open past their time: alert their managers, once each.
+        $schedule->command(EscalateOverdueHandoffsCommand::class)->everyFiveMinutes()->withoutOverlapping(10)->onOneServer()->runInBackground();
+
         // Each job decides in the dealer's own time whether conversations are reviewed.
         $schedule->command(DispatchSupervisorReviewsCommand::class)->hourly()->withoutOverlapping(10)->onOneServer()->runInBackground();
         $schedule->command(SendSupervisorDigestCommand::class)->dailyAt('12:00')->withoutOverlapping(60)->onOneServer()->runInBackground();
@@ -186,6 +191,8 @@ class Kernel extends ConsoleKernel
 
         // Communication — the setup/cleanup sweep for messaging connections.
         CommunicationSchedule::register($schedule);
+
+        CampaignSchedule::register($schedule);
 
         /*         $schedule->command(CollectAgentTelemetryCommand::class)
                     ->everyMinute()

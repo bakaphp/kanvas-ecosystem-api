@@ -58,7 +58,8 @@ final class DhlShippingProviderTest extends TestCase
                 && $request['accounts'][0]['number'] === '123456789'
                 && $request['customerDetails']['receiverDetails']['countryCode'] === 'DO'
                 && $request['packages'][0]['dimensions'] === ['length' => 30.0, 'width' => 20.0, 'height' => 10.0]
-                && $request['isCustomsDeclarable'] === false;
+                && $request['isCustomsDeclarable'] === false
+                && $request['nextBusinessDay'] === true;
         });
     }
 

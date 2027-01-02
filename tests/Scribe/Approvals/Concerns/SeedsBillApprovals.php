@@ -18,12 +18,14 @@ use Kanvas\Scribe\Bills\Models\Bill;
 use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Users\Models\Users;
-use ReflectionProperty;
 use Spatie\LaravelData\DataCollection;
+use Tests\Traits\ForgetsApprovalModuleIds;
 
 /** Policy, approver and submitted-bill fixtures shared by the Scribe approval tests. Use from a ScribeTestCase. */
 trait SeedsBillApprovals
 {
+    use ForgetsApprovalModuleIds;
+
     protected function seedBillPolicy(): ApprovalPolicy
     {
         return $this->seedPolicy(
@@ -61,15 +63,6 @@ trait SeedsBillApprovals
             'allow_authority_override' => $allowAuthorityOverride,
             'trigger' => ApprovalTriggerEnum::MANUAL,
         ]);
-    }
-
-    /**
-     * HasApprovals remembers a model's system module id for the life of the process, but a module row first created
-     * inside a test is rolled back with it. Forget the remembered id so the policy and the model resolve the same row.
-     */
-    protected function forgetApprovalModuleIds(string $model): void
-    {
-        new ReflectionProperty($model, 'approvalSystemModuleIds')->setValue(null, []);
     }
 
     protected function linkApprover(Organization $vendor, string $prefix = 'ap-approver'): Users

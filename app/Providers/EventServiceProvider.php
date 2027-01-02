@@ -9,11 +9,17 @@ use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvi
 use Kanvas\Companies\Groups\Observers\CompaniesGroupsObserver;
 use Kanvas\Companies\Models\CompaniesGroups;
 use Kanvas\Connectors\ScrapperApi\Listeners\CartListener;
+use Kanvas\Guild\Campaigns\Events\CampaignAudienceBuilt;
+use Kanvas\Guild\Campaigns\Events\CampaignPausedForContentChange;
+use Kanvas\Guild\Campaigns\Listeners\RequestCampaignApprovalListener;
 use Kanvas\Guild\Customers\Listeners\UpdatePeopleMessageTimestampsListener;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Models\PeopleEmploymentHistory;
 use Kanvas\Guild\Customers\Observers\PeopleEmploymentHistoryObserver;
 use Kanvas\Guild\Customers\Observers\PeopleObserver;
+use Kanvas\Guild\Leads\Handoffs\Listeners\AcknowledgeHandoffOnSellerMessageListener;
+use Kanvas\Guild\Leads\Handoffs\Listeners\ApplyHandoffNeedEvaluationListener;
+use Kanvas\Guild\Leads\Handoffs\Listeners\OpenHandoffFromEvaluationListener;
 use Kanvas\Guild\Leads\Listeners\QueueVariantInterestReindexListener;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Observers\LeadObserver;
@@ -38,6 +44,8 @@ use Kanvas\Inventory\Variants\Events\VariantSearchDocumentChanged;
 use Kanvas\Inventory\Variants\Models\VariantsChannels;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use Kanvas\Inventory\Warehouses\Observers\WarehouseObserver;
+use Kanvas\NervousSystem\Ledger\Events\LedgerEventAppended;
+use Kanvas\NervousSystem\Ledger\Listeners\WakeAgentOnLedgerEventListener;
 use Kanvas\NervousSystem\Plan\Events\PlanBroadcast;
 use Kanvas\NervousSystem\Plan\Listeners\NotifyPlanCreatorOfAgentProgressListener;
 use Kanvas\NervousSystem\Plan\Listeners\PushPlanChangeToKanbanListener;
@@ -72,6 +80,12 @@ class EventServiceProvider extends ServiceProvider
     protected $listen = [
         PushNotificationsEvent::class => [
             NotificationsListener::class,
+        ],
+        LedgerEventAppended::class => [
+            WakeAgentOnLedgerEventListener::class,
+            AcknowledgeHandoffOnSellerMessageListener::class,
+            ApplyHandoffNeedEvaluationListener::class,
+            OpenHandoffFromEvaluationListener::class,
         ],
         PlanBroadcast::class => [
             WakeAgentOnPlanChangeListener::class,
@@ -116,6 +130,12 @@ class EventServiceProvider extends ServiceProvider
         ],
         VariantSearchDocumentChanged::class => [
             QueueVariantInterestReindexListener::class,
+        ],
+        CampaignAudienceBuilt::class => [
+            RequestCampaignApprovalListener::class,
+        ],
+        CampaignPausedForContentChange::class => [
+            RequestCampaignApprovalListener::class,
         ],
         MessageMentionsStoredEvent::class => [
             RespondToAgentMentionListener::class,

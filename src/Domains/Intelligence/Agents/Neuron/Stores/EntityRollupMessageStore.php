@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Stores;
 
+use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
@@ -19,7 +20,9 @@ use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Helpers\ConversationUsageSqlHelper;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
+use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -77,6 +80,8 @@ class EntityRollupMessageStore extends KanvasMessageStore
         private readonly ?string $sessionThreadId = null,
         private readonly bool $includeInternal = false,
         private readonly ?Lead $currentLead = null,
+        private readonly ?Agent $reader = null,
+        private readonly bool $namesEveryAgent = false,
     ) {
     }
 
@@ -105,12 +110,14 @@ class EntityRollupMessageStore extends KanvasMessageStore
             $rows->pluck('message_id')->filter()->unique()->all(),
         );
 
+        $speakers = $this->speakers($rows);
         $identity = $this->entityIdentityLabel();
         $timezone = $this->company->getTimezone();
 
         return $rows
             ->map(function (AppModuleMessage $appModuleMessage) use (
                 $leadLabelByMessage,
+                $speakers,
                 $identity,
                 $timezone
             ): ?Message {
@@ -139,12 +146,31 @@ class EntityRollupMessageStore extends KanvasMessageStore
                         return null;
                     }
 
+                    $artifacts = is_array($stored['artifacts'] ?? null) ? $stored['artifacts'] : [];
+                    $said = new ArtifactBlockService()->withMarkers($clean, $artifacts);
+                    $speaker = $speakers->get((int) ($stored['agent_id'] ?? 0));
+
+                    if ($speaker !== null && $this->isAnotherAgent($speaker)) {
+                        $label = SentAt::append(
+                            'Another agent - ' . $speaker->spokenName(),
+                            SentAt::of($socialMessage->created_at, $timezone)
+                        );
+
+                        return new UserMessage("{$leadPrefix}[{$label}] {$said}")
+                            ->setId('social:' . $socialMessage->getId());
+                    }
+
+                    if ($this->namesEveryAgent) {
+                        // Never the internal name: a customer-facing agent reads these lines too.
+                        $said = '[' . (Str::trimToNull($speaker?->public_name) ?? 'Agent') . "] {$said}";
+                    }
+
                     // A model writes its next reply in the shape of its past ones, so a customer-facing
                     // agent's own turns carry no label. An internal agent's keep it: its replies about a
                     // person with several deals need telling apart.
                     $ownLabel = $this->includeInternal ? $leadPrefix : '';
 
-                    return new AssistantMessage($ownLabel . $clean)
+                    return new AssistantMessage($ownLabel . $said)
                         ->setId('social:' . $socialMessage->getId());
                 }
 
@@ -262,6 +288,36 @@ class EntityRollupMessageStore extends KanvasMessageStore
                 $this->user,
             );
         }
+    }
+
+    /**
+     * @param Collection<int, AppModuleMessage> $rows
+     * @return Collection<int, Agent>
+     */
+    private function speakers(Collection $rows): Collection
+    {
+        if ($this->reader === null && ! $this->namesEveryAgent) {
+            return new Collection();
+        }
+
+        return AgentsRepository::getSpeakers(
+            $this->app,
+            $this->company,
+            $rows->map(fn (AppModuleMessage $row): mixed => $row->message->getMessage()['agent_id'] ?? null)->all()
+        );
+    }
+
+    /**
+     * What another agent told this contact reads as this agent's own words unless it is kept apart, the
+     * way a salesperson's turns are. Only an agent with a public name of its own is another one to the
+     * contact: the follow-up and outreach agents carry none and write as the persona the contact knows.
+     */
+    private function isAnotherAgent(Agent $speaker): bool
+    {
+        return $this->reader !== null
+            && $speaker->getId() !== $this->reader->getId()
+            && Str::trimToNull($speaker->public_name) !== null
+            && $speaker->spokenName() !== $this->reader->spokenName();
     }
 
     private function entityIdentityLabel(): string

@@ -40,6 +40,7 @@ class KanvasStatusCommand extends Command
         'workflow',
         'broadcasts',
         'ledger',
+        'ledger-agent-wakes',
         'agent-runtime',
         'coding',
         'coding-stream',
@@ -57,6 +58,7 @@ class KanvasStatusCommand extends Command
         'lead_follow_ups',
         'reporting',
         'souk-tax',
+        'campaigns',
     ];
 
     private const string GRAPH_CACHE_CONNECTION = 'graph-cache';

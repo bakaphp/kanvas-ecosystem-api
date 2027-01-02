@@ -30,6 +30,7 @@ class UpdateAgentAction
             'agent_type_id' => $this->agent->agentType->id,
             'user_id' => $this->agent->user->id,
             'name' => $this->agent->name,
+            'public_name' => $this->agent->publicName,
             'role' => $this->agent->role,
             'is_active' => $this->agent->is_active,
             'description' => $this->agent->description,

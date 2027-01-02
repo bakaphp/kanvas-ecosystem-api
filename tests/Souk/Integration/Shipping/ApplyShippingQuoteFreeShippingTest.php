@@ -82,7 +82,7 @@ final class ApplyShippingQuoteFreeShippingTest extends TestCase
             cart: $cart,
             provider: 'condition-fake',
             service: 'std',
-            destination: new ShippingDestination(countryCode: 'us'),
+            destination: new ShippingDestination(countryCode: 'us', city: 'Miami'),
         )->execute();
     }
 

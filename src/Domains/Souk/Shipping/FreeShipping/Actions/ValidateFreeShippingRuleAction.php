@@ -7,12 +7,13 @@ namespace Kanvas\Souk\Shipping\FreeShipping\Actions;
 use Baka\Support\Money;
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Souk\Shipping\DataTransferObject\ShippingService;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingCondition;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRule as FreeShippingRuleData;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRuleEvaluator;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionOperatorEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionTypeEnum;
+use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
+use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 
 class ValidateFreeShippingRuleAction
 {
@@ -24,6 +25,7 @@ class ValidateFreeShippingRuleAction
 
     public function __construct(
         protected FreeShippingRuleData $data,
+        protected array $currentServices = [],
     ) {
     }
 
@@ -69,15 +71,36 @@ class ValidateFreeShippingRuleAction
             throw new ValidationException('services needs at least one entry: "cheapest" or "provider:service"');
         }
 
+        $currentServices = array_map(strtolower(...), $this->currentServices);
+
         foreach ($this->data->services as $service) {
             $name = is_string($service) ? strtolower(trim($service)) : '';
 
-            if ($name !== FreeShippingRuleEvaluator::CHEAPEST_SERVICE && ! ShippingService::isValidCode($name)) {
+            $isProviderService = ShippingServiceKey::isValid($name);
+
+            if ($name !== FreeShippingRuleEvaluator::CHEAPEST_SERVICE && ! $isProviderService) {
                 throw new ValidationException(
                     'Invalid service "' . (is_string($service) ? $service : '')
-                    . '": use "cheapest" or "provider:service"'
+                    . '": use "cheapest", "provider:service" or "tier:code"'
                 );
             }
+
+            if ($isProviderService && ! in_array($name, $currentServices, true)) {
+                $this->assertTierExists($name);
+            }
+        }
+    }
+
+    private function assertTierExists(string $service): void
+    {
+        [$provider, $code] = explode(':', $service, 2);
+
+        if ($provider !== ShippingServiceKey::TIER_PROVIDER) {
+            return;
+        }
+
+        if (ShippingTier::findByCode($this->data->app->getId(), $this->data->company->getId(), $code) === null) {
+            throw new ValidationException('Unknown shipping tier "' . $code . '" in services');
         }
     }
 

@@ -168,6 +168,82 @@ CSV;
         $this->assertSame($this->user->getId(), $layout->configuration['confirmed_by_users_id']);
     }
 
+    public function testALayoutSavedByOlderInstructionsIsReadAgainUnlessAPersonConfirmedIt(): void
+    {
+        $this->fakeColumnMap(self::T1015_MAP, skip: ['GRAND TOTAL']);
+        $file = $this->fixture('t1015-excerpt.csv');
+        $layout = FilesystemMapper::query()
+            ->where('id', $this->parser()->parseBytes($file)->layoutId)
+            ->firstOrFail();
+        $older = [...$layout->configuration, 'version' => null];
+        $layout->configuration = $older;
+        $layout->saveOrFail();
+
+        $asked = 0;
+        CustomerPoColumnMapAgent::fake(function () use (&$asked): array {
+            $asked++;
+
+            return ['mapping' => self::T1015_MAP, 'skip_row_patterns' => ['GRAND TOTAL']];
+        });
+
+        $this->assertSame($layout->getId(), $this->parser()->parseBytes($file)->layoutId);
+        $this->assertSame(1, $asked);
+
+        $layout->refresh();
+        $layout->configuration = [...$older, 'confirmed_by_users_id' => $this->user->getId()];
+        $layout->saveOrFail();
+        $this->parser()->parseBytes($file);
+
+        $this->assertSame(1, $asked);
+    }
+
+    public function testAPagedReportOrdersOnlyItsProducts(): void
+    {
+        $this->fakeColumnMap([
+            'upc' => 'Reorder #',
+            'description' => 'Description',
+            'quantity' => 'Quantity',
+            'unit_price' => 'Cost US',
+        ]);
+
+        $po = $this->parser()->parseBytes(<<<'CSV'
+Reorder #,Description,Quantity,Cost US
+4511338002575,MARKER 1PC,3,3.14
+,B14 LIGHT BLUE,,
+4511338002858,MARKER 1PC,3,3.14
+08/19/2026 4:55 PM,,,
+PURCHASE ORDER - OPEN,,,
+,,CHEAPEST,
+Reorder #,Description,Quantity,Cost US
+,E00 COTTON PEARL,,
+4511338002964,MARKER 1PC,,3.14
+4511338003251,MARKER 1PC,3,3.14
+MARKERSET,,,3.14
+,,9,
+CSV);
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame([3.0, 3.0, null, 3.0, null], array_column($po->lines, 'quantity'));
+        $this->assertSame('MARKER 1PC B14 LIGHT BLUE', $po->lines[0]->description);
+        $this->assertSame('MARKER 1PC E00 COTTON PEARL', $po->lines[1]->description);
+    }
+
+    public function testARowOfWordsStaysItsOwnLineWhenNoColumnHoldsCodes(): void
+    {
+        $this->fakeColumnMap(['description' => 'Description', 'quantity' => 'Quantity']);
+
+        $po = $this->parser()->parseBytes(<<<'CSV'
+Description,Quantity,Notes
+RED MARKER,3,
+BLUE MARKER,,
+Description,Quantity,Notes
+GREEN MARKER,2,
+CSV);
+
+        $this->assertContains('BLUE MARKER', array_column($po->lines, 'description'));
+        $this->assertContains('RED MARKER', array_column($po->lines, 'description'));
+    }
+
     public function testReadsAnExcelFileWithTheSameLayout(): void
     {
         $this->fakeColumnMap(self::T1015_MAP, skip: ['GRAND TOTAL']);
@@ -917,6 +993,20 @@ CSV));
         $this->assertTrue(CustomerPoParser::isValidGtin('4511338002483'));
         $this->assertFalse(CustomerPoParser::isValidGtin('4511338002484'));
         $this->assertFalse(CustomerPoParser::isValidGtin('CMSK14IP00'));
+    }
+
+    public function testTheModelIsToldWhoTheSupplierIs(): void
+    {
+        $prompts = [];
+        CustomerPoColumnMapAgent::fake(function (string $prompt) use (&$prompts): array {
+            $prompts[] = $prompt;
+
+            return ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []];
+        });
+
+        $this->parser()->parseBytes(self::FIRST_SHEET);
+
+        $this->assertStringContainsString("addressed to is {$this->seller->name}", $prompts[0]);
     }
 
     private function parser(): CustomerPoParser

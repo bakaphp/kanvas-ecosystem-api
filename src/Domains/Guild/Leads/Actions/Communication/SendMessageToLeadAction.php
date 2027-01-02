@@ -67,7 +67,7 @@ class SendMessageToLeadAction
     protected bool $agentSignature = false;
     protected ?CampaignRecipient $campaignRecipient = null;
     protected string $emailTemplate = EmailComposer::DEFAULT_TEMPLATE;
-    protected bool $important = false;
+    protected ?Content $composedEmail = null;
     protected ?Agent $speakingAgent = null;
     protected ?Connection $conversationConnection = null;
     private ?SendMessageToPeopleAction $person = null;
@@ -121,9 +121,13 @@ class SendMessageToLeadAction
         return $this;
     }
 
-    public function markedImportant(bool $important = true): self
+    /**
+     * An email the caller already composed for this lead (a campaign, whose test and preview show the
+     * same one). It leaves as it is: the message, title and template of this action are not read.
+     */
+    public function withComposedEmail(Content $content): self
     {
-        $this->important = $important;
+        $this->composedEmail = $content;
 
         return $this;
     }
@@ -760,7 +764,7 @@ class SendMessageToLeadAction
         $this->guardDestinationOptOut((string) $leadEmail, LeadCommunicationChannelEnum::EMAIL->value);
 
         $blocks = LeadEmailPlaceholders::blocksFor($this->lead, $message);
-        $content = new SendEmailToPeopleAction($this->lead->people)->compose(
+        $content = $this->composedEmail ?? new SendEmailToPeopleAction($this->lead->people)->compose(
             message: $message,
             subject: $subject,
             attachments: $attachments,
@@ -771,11 +775,7 @@ class SendMessageToLeadAction
                 leadId: $this->lead->getId(),
                 campaignRecipientId: $this->campaignRecipient?->getId(),
                 trackOpens: true,
-                important: $this->important,
-                blocks: array_map(
-                    fn (array $block): array => ['html' => $block['html'], 'text' => $block['text']],
-                    $blocks
-                )
+                blocks: LeadEmailPlaceholders::contentOf($blocks)
             ),
             fromAgent: $this->speakingAgent,
             signatureOwner: $this->signatureOwner,

@@ -44,6 +44,7 @@ class Agent extends Data
         public ?Users $createdBy = null,
         public bool $isSubAgent = false,
         public ?AgentLlmConfig $agentLlmConfig = null,
+        public ?string $publicName = null,
     ) {
     }
 }

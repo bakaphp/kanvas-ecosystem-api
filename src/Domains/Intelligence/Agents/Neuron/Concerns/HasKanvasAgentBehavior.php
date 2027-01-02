@@ -941,6 +941,7 @@ trait HasKanvasAgentBehavior
             sessionThreadId: $sessionThreadId,
             includeInternal: $includeInternal,
             currentLead: $this->currentLead,
+            reader: $this->agent,
         );
     }
 

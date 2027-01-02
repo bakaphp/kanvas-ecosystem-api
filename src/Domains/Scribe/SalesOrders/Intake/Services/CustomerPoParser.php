@@ -91,6 +91,8 @@ class CustomerPoParser
     private const string CELL_PATTERN = '/ *"(?:[^"\t]++|"")*+" *(?=[\t,;|]|$)'
         . '|(?<![^,;|]) *"(?:[^"]++|"")*+" *(?=[,;|]|$)|[^\t,;|]+/';
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
+    // Raise it when the column map instructions change, so layouts saved without a person are read again.
+    private const int LAYOUT_VERSION = 2;
     private const string PO_NUMBER_COLUMN = '/^\s*(?:p\.? ?o\.?|purchase order) ?(?:#|no\.?|num\.?|number)\s*$/i';
 
     public function __construct(
@@ -1347,6 +1349,10 @@ class CustomerPoParser
         ?string &$poNumber = null
     ): array {
         $lines = [];
+        // A printed report repeats its column titles on every page, with the page's header and footer between.
+        // With no code column a row of words could be a product of its own, so nothing is merged or dropped.
+        $paged = array_intersect(self::ITEM_CODE_FIELDS, array_keys($mapping)) !== []
+            && array_any($rows, fn (array $row): bool => $this->repeatsTheTitle($row, $mapping['quantity']));
 
         foreach ($rows as $row) {
             $poColumn = array_find(
@@ -1380,6 +1386,29 @@ class CustomerPoParser
                 continue;
             }
 
+            if ($paged) {
+                $description = $value('description');
+                $last = array_key_last($lines);
+
+                // Under an item, a row with only words is the rest of its description (a colour, a size).
+                if ($last !== null && $description !== null && ! $hasItemCode && $quantityText === null
+                    && $value('unit_price') === null && $value('line_total') === null
+                    && $lines[$last]->poNumber === ($numberCell ?? $poNumber)) {
+                    $lines[$last] = $lines[$last]->alsoDescribedAs($description);
+
+                    continue;
+                }
+
+                // A page title or a date sits in the code column as several words; a code is one.
+                $isOneWord = fn (string $field): bool => preg_match('/^\S+$/', (string) $value($field)) === 1;
+                $isPageText = $quantityText === null && $description === null
+                    && ! array_any(self::ITEM_CODE_FIELDS, $isOneWord);
+
+                if ($identified === [] || $isPageText || $this->repeatsTheTitle($row, $mapping['quantity'])) {
+                    continue;
+                }
+            }
+
             // An item row's PO number counts whatever it looks like.
             $poNumber = $numberCell ?? $poNumber;
 
@@ -1400,6 +1429,14 @@ class CustomerPoParser
         }
 
         return $lines;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function repeatsTheTitle(array $row, string $column): bool
+    {
+        return Str::lowerTrim((string) FilesystemRowMapper::resolveText($column, $row)) === Str::lowerTrim($column);
     }
 
     /**
@@ -1553,6 +1590,7 @@ class CustomerPoParser
     private function tablePrompt(array $peek, ?string $notes): string
     {
         return implode("\n\n", array_filter([
+            $this->supplierNote(),
             $peek['preamble'] !== [] ? "Lines above the table:\n" . $this->tsv($peek['preamble']) : null,
             "Table header:\n" . implode("\t", $peek['header']),
             "Sample rows:\n" . $this->tsv($peek['sample_rows']),
@@ -1563,9 +1601,17 @@ class CustomerPoParser
     private function documentPrompt(string $document, ?string $notes): string
     {
         return implode("\n\n", array_filter([
+            $this->supplierNote(),
             "Purchase order:\n" . $document,
             Str::trimToNull($notes) !== null ? "Email the PO came with:\n" . $notes : null,
         ]));
+    }
+
+    /** A spreadsheet often prints supplier and buyer side by side with no titles. */
+    private function supplierNote(): string
+    {
+        return "The supplier this PO is addressed to is {$this->seller->name}, possibly printed under a parent or "
+            . 'distributor name. It is never the buyer.';
     }
 
     /**
@@ -1640,9 +1686,16 @@ class CustomerPoParser
             ->notDeleted()
             ->whereIn('name', $names)
             ->get()
+            ->filter(fn (FilesystemMapper $layout): bool => $this->isCurrentLayout($layout))
             ->keyBy('name');
 
         return $layouts->get($names[0]) ?? $layouts->get($names[1] ?? '');
+    }
+
+    private function isCurrentLayout(FilesystemMapper $layout): bool
+    {
+        return ($layout->configuration['confirmed_by_users_id'] ?? null) !== null
+            || ($layout->configuration['version'] ?? null) === self::LAYOUT_VERSION;
     }
 
     /**
@@ -1661,6 +1714,7 @@ class CustomerPoParser
         $name = $this->layoutName($buyer, $fingerprint);
         $configuration = [
             'fingerprint' => $fingerprint,
+            'version' => self::LAYOUT_VERSION,
             'buyer_organizations_id' => $buyer?->getId(),
             'skip_row_patterns' => array_values(array_map('strval', $skipPatterns)),
             'confirmed_by_users_id' => $confirmedByPerson ? $this->user->getId() : null,

@@ -15,6 +15,7 @@ use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RecordCallOutcomeAction;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
+use Kanvas\Intelligence\Agents\Services\StaffConversationService;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Support\SummarySections;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -42,10 +43,11 @@ use function Sentry\captureException;
  *
  * Runs after capture, so the caller usually has a person already. When they don't (capture failed
  * or never ran), one is created from the number, so the call is never lost; only a withheld number,
- * which names nobody, is skipped, and so is a staff member calling in (VoiceCallerLookupService::
- * staffCaller()): their call is not a customer conversation, and filing it would create a contact
- * from their number. When Kanvas placed the call for a named person (`$peopleId`), the
- * call goes on that person, see VoiceCallerLookupService::resolve(). A call placed on someone's
+ * which names nobody, is skipped. A staff member calling in (VoiceCallerLookupService::staffCaller())
+ * is no customer, and filing their call would create a contact from their number: it goes into their
+ * own chat with the agent instead (StaffConversationService), where the console picks it up. When
+ * Kanvas placed the call for a named person (`$peopleId`), the call goes on that person, see
+ * VoiceCallerLookupService::resolve(). A call placed on someone's
  * request (`$requestRef`) also tells them how it went; one placed to a colleague
  * (`request_call(user_id)`) only does that: it isn't a customer conversation, so no message is filed
  * on anyone. The slug is the call's CallSid, so a re-sent call saves nothing twice (and uploads no
@@ -128,8 +130,9 @@ class RecordVoiceTranscriptAction
             return ['status' => 'skipped', 'reason' => 'no_caller_number', 'saved' => 0];
         }
 
-        if (VoiceCallerLookupService::staffCaller($this->agent, $this->direction, $this->phone) !== null) {
-            return ['status' => 'skipped', 'reason' => 'staff_caller', 'saved' => 0];
+        $staff = VoiceCallerLookupService::staffCaller($this->agent, $this->direction, $this->phone);
+        if ($staff !== null) {
+            return $this->recordStaffCall($staff, $summary, $turns);
         }
 
         $user = $company->getAiAgentUser() ?? $this->agent->user;
@@ -161,7 +164,7 @@ class RecordVoiceTranscriptAction
             ->exists();
 
         if (! $saved) {
-            $notes = $summary !== null ? implode("\n\n", [$summary, ...$this->sections()]) : null;
+            $notes = $this->notes($summary);
             $message = $this->createCallMessage(
                 $user,
                 $company,
@@ -192,6 +195,32 @@ class RecordVoiceTranscriptAction
             'lead_id' => $lead?->getId(),
             'saved' => $saved ? 0 : 1,
         ];
+    }
+
+    /**
+     * @param list<array{role: string, text: string}> $turns
+     *
+     * @return array<string, mixed>
+     */
+    private function recordStaffCall(Users $staff, ?string $summary, array $turns): array
+    {
+        // Every later chat turn reads this back, so a call with no summary keeps only its start.
+        $notes = $this->notes($summary)
+            ?? mb_substr($this->transcriptText($turns, 'Caller'), 0, self::MAX_SUMMARY_CHARS);
+        $saved = new StaffConversationService($this->agent, $staff)->recordCall($this->callSid, $notes);
+
+        return [
+            'status' => 'success',
+            'people_id' => null,
+            'lead_id' => null,
+            'saved' => $saved ? 1 : 0,
+            'reason' => 'staff_caller',
+        ];
+    }
+
+    private function notes(?string $summary): ?string
+    {
+        return $summary !== null ? implode("\n\n", [$summary, ...$this->sections()]) : null;
     }
 
     /**
@@ -362,10 +391,12 @@ class RecordVoiceTranscriptAction
     /**
      * @param list<array{role: string, text: string}> $turns
      */
-    private function transcriptText(array $turns): string
+    private function transcriptText(array $turns, string $caller = self::SPEAKERS['customer']): string
     {
+        $speakers = [...self::SPEAKERS, 'customer' => $caller];
+
         return implode("\n", array_map(
-            fn (array $turn): string => self::SPEAKERS[$turn['role']] . ': ' . $turn['text'],
+            fn (array $turn): string => $speakers[$turn['role']] . ': ' . $turn['text'],
             $turns,
         ));
     }

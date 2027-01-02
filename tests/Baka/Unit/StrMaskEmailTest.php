@@ -18,4 +18,15 @@ final class StrMaskEmailTest extends TestCase
         // An @ inside quotes belongs to the name, not the domain.
         $this->assertSame('"s•••n"@example.com', Str::maskEmailKeepingEnds('"secret@hidden"@example.com'));
     }
+
+    public function testItKeepsTheFirstLetterAndTheDomain(): void
+    {
+        $this->assertSame('j***@example.com', Str::maskEmail('jane.doe@example.com'));
+    }
+
+    public function testAMalformedAddressIsFullyMasked(): void
+    {
+        $this->assertSame('***', Str::maskEmail('not-an-email'));
+        $this->assertSame('***', Str::maskEmail('@example.com'));
+    }
 }

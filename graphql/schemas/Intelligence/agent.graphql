@@ -12,6 +12,8 @@ type AgentAi {
     swarms: [AgentSwarm!]! @belongsToMany(relation: "swarms")
     uuid: String!
     name: String!
+    "The name customers and users hear (calls, messages). Empty means `name`."
+    public_name: String
     description: String
     config: Mixed
     role: Mixed
@@ -118,6 +120,8 @@ type AgentAiModel {
 input AgentAiInput {
     agent_type_id: Int!
     name: String!
+    "The name customers and users hear. Empty or blank clears it (falls back to `name`); left out on update keeps it."
+    public_name: String
     user_id: ID
     agent_model_id: Int
     agent_llm_config_id: ID

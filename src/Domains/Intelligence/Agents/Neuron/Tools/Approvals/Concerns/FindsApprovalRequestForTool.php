@@ -23,11 +23,27 @@ trait FindsApprovalRequestForTool
         int $targetId,
         ?ApprovalStatusEnum $status = null
     ): ?ApprovalRequest {
+        return $this->latestApprovalRequestOfType(
+            ApprovalRequest::approvalTypeFor($targetType),
+            $targetId,
+            $status
+        );
+    }
+
+    /**
+     * For a type that is not `approve_*`, e.g. `user_campaign`. Read-only tools only: the tools that decide
+     * or retry stay on the `approve_*` types.
+     */
+    protected function latestApprovalRequestOfType(
+        string $approvalType,
+        int $targetId,
+        ?ApprovalStatusEnum $status = null
+    ): ?ApprovalRequest {
         /** @var ApprovalRequest|null $request */
         $request = ApprovalRequest::query()
             ->where('apps_id', $this->app->getId())
             ->where('companies_id', $this->company->getId())
-            ->where('approval_type', ApprovalRequest::approvalTypeFor($targetType))
+            ->where('approval_type', $approvalType)
             ->where('entity_id', $targetId)
             ->when($status !== null, fn ($query) => $query->where('status', $status->value))
             ->where('is_deleted', false)

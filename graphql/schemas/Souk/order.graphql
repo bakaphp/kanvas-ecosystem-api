@@ -108,6 +108,7 @@ type Order {
         @builder(
             method: "App\\GraphQL\\Souk\\Builders\\Order\\OrderBuilder@filterByItems"
         )
+    billing_address: Address @belongsTo(relation: "billingAddress")
     shipping_address: Address @belongsTo(relation: "shippingAddress")
     affiliate_conversion: [AffiliateConversion!]
         @hasMany(relation: "affiliateConversion")
@@ -678,6 +679,11 @@ extend type Query @guard {
                 relation: "allItems"
                 columns: ["product_name", "product_sku", "variant_id"]
             )
+        hasShippingDetails: _
+            @whereHasConditions(
+                relation: "shippingDetails"
+                columns: ["status", "shipping_service", "shipping_tiers_id"]
+            )
         hasPeople: _
             @whereHasConditions(
                 handler: "App\\GraphQL\\Souk\\Handlers\\HasPeopleHandler"
@@ -766,6 +772,11 @@ extend type Query @guard {
             @whereHasConditions(
                 relation: "allItems"
                 columns: ["product_name", "product_sku", "variant_id"]
+            )
+        hasShippingDetails: _
+            @whereHasConditions(
+                relation: "shippingDetails"
+                columns: ["status", "shipping_service", "shipping_tiers_id"]
             )
         hasPeople: _
             @whereHasConditions(

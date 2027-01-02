@@ -6,9 +6,11 @@ namespace Kanvas\Souk\Shipping\Actions;
 
 use Baka\Contracts\CompanyInterface;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\ApplyFreeShippingRuleAction;
+use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 use Wearepixel\Cart\Cart;
 
 /**
@@ -17,6 +19,8 @@ use Wearepixel\Cart\Cart;
  */
 class GetCartShippingQuotesAction
 {
+    public const TIERS_ONLY_MESSAGE = 'This store ships by tier, choose a shipping tier';
+
     public function __construct(
         protected Apps $app,
         protected CompanyInterface $company,
@@ -28,6 +32,12 @@ class GetCartShippingQuotesAction
 
     public function execute(): array
     {
+        if (ShippingTier::companyShipsByTier($this->app->getId(), $this->company->getId())) {
+            throw new ValidationException(self::TIERS_ONLY_MESSAGE);
+        }
+
+        $this->destination->assertHasCity();
+
         $request = new BuildShipmentRequestAction(
             app: $this->app,
             cart: $this->cart,

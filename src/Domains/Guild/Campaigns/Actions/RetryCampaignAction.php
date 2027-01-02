@@ -12,20 +12,26 @@ use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Throwable;
 
 /**
- * Sends a finished campaign again to the recipients whose send certainly never left: failed with no
- * delivery in the ledger, or whose deliveries all failed or were skipped. One that may have reached the
- * provider (accepted, sending, or an outcome lost as unknown) is left alone and returned: a second send
- * would be a second email to that person.
+ * Sends a finished campaign again to the recipients whose send certainly never left: failed, or left
+ * unconfirmed by a worker that died mid-send, with no delivery in the ledger or with deliveries that all
+ * failed or were skipped. One that may have reached the provider (accepted, sending, or an outcome lost
+ * as unknown) is left alone and returned: a second send would be a second email to that person.
  */
 class RetryCampaignAction
 {
     private const array FINISHED = [CampaignStatusEnum::SENT->value, CampaignStatusEnum::FAILED->value];
+
+    private const array RETRY_CANDIDATES = [
+        CampaignRecipientStatusEnum::FAILED->value,
+        CampaignRecipientStatusEnum::UNCONFIRMED->value,
+    ];
 
     public function __construct(
         private readonly Campaign $campaign,
@@ -42,17 +48,25 @@ class RetryCampaignAction
         [$retry, $leftAlone, $previousStatus] = DB::connection('crm')->transaction(function (): array {
             /** @var Campaign $campaign */
             $campaign = Campaign::query()->whereKey($this->campaign->getId())->lockForUpdate()->firstOrFail();
+            // A user email has no delivery in the ledger, so every failed row would read as "never left"
+            // and go out again with no new approval.
+            if ($campaign->recipient_type === RecipientTypeEnum::USER) {
+                throw new ValidationException(
+                    'A campaign to the app users is never retried in bulk. Resend it to one named user instead.'
+                );
+            }
+
             if (! in_array($campaign->status, self::FINISHED, true)) {
                 throw new ValidationException('Only a campaign that has finished sending can be retried.');
             }
 
-            $failed = $campaign->recipients()
-                ->where('status', CampaignRecipientStatusEnum::FAILED->value)
+            $candidates = $campaign->recipients()
+                ->whereIn('status', self::RETRY_CANDIDATES)
                 ->where('is_deleted', 0)
                 ->with('people')
                 ->get();
-            $mayHaveLeft = $this->mayHaveLeft($failed->modelKeys());
-            [$leftAlone, $retry] = $failed->partition(
+            $mayHaveLeft = $this->mayHaveLeft($candidates->modelKeys());
+            [$leftAlone, $retry] = $candidates->partition(
                 static fn (CampaignRecipient $recipient): bool => in_array($recipient->getId(), $mayHaveLeft, true)
             );
 
@@ -60,7 +74,11 @@ class RetryCampaignAction
             if ($retry->isNotEmpty()) {
                 CampaignRecipient::query()
                     ->whereKey($retry->modelKeys())
-                    ->update(['status' => CampaignRecipientStatusEnum::PENDING->value, 'reason' => null]);
+                    ->update([
+                        'status' => CampaignRecipientStatusEnum::PENDING->value,
+                        'reason' => null,
+                        'attempted_at' => null,
+                    ]);
 
                 $campaign->syncCounts();
                 // A scheduled launch whose job never reached the queue keeps its send time, and stays
@@ -80,7 +98,7 @@ class RetryCampaignAction
 
         try {
             $campaign = $this->campaign->refresh();
-            $job = new ProcessLeadCampaignJob($campaign->app, $campaign);
+            $job = new ProcessCampaignJob($campaign->app, $campaign);
             if ($this->sendsLater($campaign)) {
                 $job->delay($campaign->scheduled_at);
             }
@@ -102,7 +120,7 @@ class RetryCampaignAction
 
     /**
      * The job never reached the queue: nothing will send the pending rows, and a campaign left
-     * `sending` could not be retried again. Back to how it was, reasons included.
+     * `sending` could not be retried again. Back to how it was, statuses and reasons included.
      *
      * @param Collection<int, CampaignRecipient> $retry
      */
@@ -117,16 +135,16 @@ class RetryCampaignAction
                 return;
             }
 
-            $byReason = $retry->groupBy(
-                static fn (CampaignRecipient $recipient): string => (string) $recipient->reason
+            $byPreviousState = $retry->groupBy(
+                static fn (CampaignRecipient $recipient): string => $recipient->status . '|' . $recipient->reason
             );
-            foreach ($byReason as $reason => $rows) {
+            foreach ($byPreviousState as $rows) {
                 CampaignRecipient::query()
                     ->whereKey($rows->modelKeys())
                     ->where('status', CampaignRecipientStatusEnum::PENDING->value)
                     ->update([
-                        'status' => CampaignRecipientStatusEnum::FAILED->value,
-                        'reason' => $reason !== '' ? $reason : null,
+                        'status' => $rows->first()->status,
+                        'reason' => $rows->first()->reason,
                     ]);
             }
 

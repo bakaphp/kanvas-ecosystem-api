@@ -7,6 +7,7 @@ namespace Tests\Communication\Messages;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Communication\Communication;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
+use Kanvas\Communication\Messages\Actions\RecordDeliveryEventAction;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
@@ -14,7 +15,9 @@ use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum as TwilioConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\LeadMessageLedgerService;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\Social\Messages\Models\Message;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Communication\Fixtures\FakeTransport;
@@ -97,6 +100,110 @@ final class LeadSmsThroughCommunicationTest extends TestCase
 
         $this->assertSame($message->getId(), (int) $delivery->message_id);
         $this->assertSame('FAKE-1', Message::query()->findOrFail($message->getId())->message['delivery']['message_sid'] ?? null);
+    }
+
+    /**
+     * The send is on the lead's ledger once its message is linked, not when the provider took it:
+     * until then there is no message to name.
+     */
+    public function testALinkedTextIsOnTheLeadsLedgerOnceWhateverTheProviderReportsLater(): void
+    {
+        $connection = $this->defaultSmsConnection(number: self::COMPANY_NUMBER);
+        $lead = $this->lead();
+        $result = $this->action($lead)->execute('sms', 'Your car is ready');
+
+        $this->assertSame([], $this->ledger($lead));
+
+        $message = $this->fileInConversation(
+            $this->conversationChannel($lead),
+            $lead,
+            'twilio-sms',
+            ['content' => 'Your car is ready', 'from_me' => true]
+        );
+        new LinkDeliveryMessageAction($message)->execute($result);
+
+        $delivery = Delivery::query()->where('connection_id', $connection->getId())->sole();
+        new RecordDeliveryEventAction($delivery, DeliveryStatusEnum::DELIVERED, 'delivered')->execute();
+
+        $events = $this->ledger($lead);
+
+        $this->assertSame([LeadMessageLedgerService::SENT], array_column($events, 'event_type'));
+        $this->assertSame($message->getId(), $events[0]['payload']['message_id']);
+        $this->assertSame($delivery->getId(), $events[0]['payload']['delivery_id']);
+        $this->assertSame('sms', $events[0]['payload']['channel']);
+    }
+
+    public function testAnAgentsTextNamesTheAgentOnTheLedger(): void
+    {
+        $this->defaultSmsConnection(number: self::COMPANY_NUMBER);
+        $agent = Agent::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->currentCompany()->getId())
+            ->create();
+        $lead = $this->lead();
+        $result = $this->action($lead)->execute('sms', 'Hi from Sofia', fromAgent: $agent);
+        $message = $this->fileInConversation(
+            $this->conversationChannel($lead),
+            $lead,
+            'twilio-sms',
+            ['content' => 'Hi from Sofia', 'from_me' => true]
+        );
+
+        new LinkDeliveryMessageAction($message)->execute($result);
+
+        $event = $this->ledger($lead)[0];
+
+        $this->assertSame('agent', $event['payload']['sender_type']);
+        $this->assertSame($agent->getId(), $event['payload']['by_agent_id']);
+        $this->assertSame('Agent', $event['actor_type']);
+        $this->assertSame($agent->getId(), $event['actor_id']);
+    }
+
+    public function testATextTheProviderLaterFailsIsADeliveryFailureOnTheLedger(): void
+    {
+        $connection = $this->defaultSmsConnection(number: self::COMPANY_NUMBER);
+        $lead = $this->lead();
+        $result = $this->action($lead)->execute('sms', 'Your car is ready');
+        $message = $this->fileInConversation(
+            $this->conversationChannel($lead),
+            $lead,
+            'twilio-sms',
+            ['content' => 'Your car is ready', 'from_me' => true]
+        );
+        new LinkDeliveryMessageAction($message)->execute($result);
+
+        $delivery = Delivery::query()->where('connection_id', $connection->getId())->sole();
+        new RecordDeliveryEventAction(
+            delivery: $delivery,
+            status: DeliveryStatusEnum::FAILED,
+            providerStatus: 'undelivered',
+            errorCode: '30003',
+            error: 'Unreachable destination handset',
+        )->execute();
+
+        $events = $this->ledger($lead);
+
+        $this->assertSame(
+            [LeadMessageLedgerService::SENT, LeadMessageLedgerService::DELIVERY_FAILED],
+            array_column($events, 'event_type')
+        );
+        $this->assertSame('30003', $events[1]['payload']['error_code']);
+        $this->assertSame($message->getId(), $events[1]['payload']['message_id']);
+        $this->assertSame('error', $events[1]['status']);
+    }
+
+    public function testATextTheProviderRefusesIsADeliveryFailureAndNeverASend(): void
+    {
+        $this->transport->sendResult = TransportResult::failed('21211', 'Invalid number');
+        $this->defaultSmsConnection(number: self::COMPANY_NUMBER);
+        $lead = $this->lead();
+
+        $this->action($lead)->execute('sms', 'Your car is ready');
+
+        $events = $this->ledger($lead);
+
+        $this->assertSame([LeadMessageLedgerService::DELIVERY_FAILED], array_column($events, 'event_type'));
+        $this->assertSame('21211', $events[0]['payload']['error_code']);
     }
 
     public function testAnAgentsTextLeavesFromTheNumberTheAgentOwns(): void
@@ -185,6 +292,20 @@ final class LeadSmsThroughCommunicationTest extends TestCase
         }
 
         $this->assertSame([], $this->transport->sent);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function ledger(Lead $lead): array
+    {
+        return LedgerEvent::query()
+            ->where('source_entity_type', Lead::class)
+            ->where('source_entity_id', $lead->getId())
+            ->where('event_type', 'like', 'lead.message.%')
+            ->orderBy('id')
+            ->get()
+            ->toArray();
     }
 
     private function lead(): Lead

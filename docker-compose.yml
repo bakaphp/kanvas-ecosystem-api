@@ -188,6 +188,15 @@ services:
             - "-c"
             - "php artisan config:cache && exec php artisan queue:work
               --queue=notifications --tries=3 --timeout=3750"
+    campaigns-queue:
+        <<: *common-queue-settings
+        container_name: campaigns-queue
+        stop_grace_period: 300s
+        command:
+            - "sh"
+            - "-c"
+            - "php artisan config:cache && exec php artisan queue:work
+              --queue=campaigns --tries=1 --timeout=3750"
     broadcasts-queue:
         <<: *common-queue-settings
         container_name: broadcasts-queue
@@ -204,6 +213,15 @@ services:
             - "-c"
             - "php artisan config:cache && exec php artisan queue:work --queue=ledger
               --tries=3 --timeout=3750"
+    ledger-agent-wakes-queue:
+        <<: *common-queue-settings
+        stop_grace_period: 300s
+        container_name: ledger-agent-wakes-queue
+        command:
+            - "sh"
+            - "-c"
+            - "php artisan config:cache && exec php artisan queue:work
+              --queue=ledger-agent-wakes --tries=1 --timeout=3750"
     onboarding-queue:
         <<: *common-queue-settings
         container_name: onboarding-queue

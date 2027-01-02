@@ -47,6 +47,14 @@ class Countries extends BaseModel
         return self::query()->where('code', strtolower($code))->firstOrFail();
     }
 
+    public static function findByCodeOrName(string $value): ?Countries
+    {
+        return self::query()
+            ->where('code', strtolower($value))
+            ->orWhere('name', $value)
+            ->first();
+    }
+
     public function getFlagUrl(): string
     {
         return 'https://flagcdn.com/w320/' . strtolower($this->code) . '.png';

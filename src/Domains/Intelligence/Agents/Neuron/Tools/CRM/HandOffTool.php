@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
+use Baka\Support\Str;
 use Kanvas\Intelligence\Actions\HandOffAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
@@ -56,6 +57,26 @@ class HandOffTool extends Tool
                 required: false,
             ),
             new ToolProperty(
+                name: 'need',
+                type: PropertyType::STRING,
+                description: 'What the customer needs a person for, named as your instructions name it.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'urgency',
+                type: PropertyType::STRING,
+                description: 'urgent, normal (the default), or specific_timing when the customer agreed to be '
+                    . 'contacted at a set date and time; then send that time in due_at.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'due_at',
+                type: PropertyType::STRING,
+                description: 'Only with urgency specific_timing: the agreed date and time in ISO 8601 with its '
+                    . 'UTC offset, e.g. 2026-01-15T09:00:00-06:00.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'resend',
                 type: PropertyType::BOOLEAN,
                 description: 'true only after a result said the lead was already handed off and nobody was '
@@ -70,6 +91,9 @@ class HandOffTool extends Tool
         ?string $handoff_type = null,
         ?string $conversation_summary = null,
         ?bool $resend = null,
+        ?string $need = null,
+        ?string $urgency = null,
+        ?string $due_at = null,
     ): array {
         $handOffType = strtolower(trim($handoff_type ?? HandOffTypeEnum::HUMAN->value));
         $type = HandOffTypeEnum::tryFrom($handOffType);
@@ -98,7 +122,14 @@ class HandOffTool extends Tool
         return new HandOffAction(
             lead: $lead,
             app: $lead->app,
-            params: $params,
+            params: [
+                ...$params,
+                ...array_filter([
+                    'need' => Str::trimToNull($need),
+                    'urgency' => Str::trimToNull($urgency),
+                    'due_at' => Str::trimToNull($due_at),
+                ]),
+            ],
             resend: $resend ?? false,
         )->execute();
     }

@@ -10,6 +10,9 @@ use Kanvas\Guild\Leads\Models\Lead;
 
 final readonly class CampaignAudience
 {
+    public const string NOBODY_TO_EMAIL = 'Nobody in this audience can be emailed, so there is nothing to test. '
+        . 'Nothing was sent. Check leadCampaignAudience for who was left out and why.';
+
     /**
      * @param array<int, array<string, mixed>> $eligible  resolver rows, each person's own attachment_urls and variables merged in
      * @param array<int, array<string, mixed>> $excluded  resolver rows; compliance_status says why
@@ -30,18 +33,23 @@ final readonly class CampaignAudience
     }
 
     /**
-     * The person the first eligible row is about: who a test send is rendered for.
+     * Who the first eligible row is about: whose details a test send and a preview are filled with.
      */
-    public function firstPerson(): ?People
+    public function firstRecipient(): Lead|People|null
     {
         $row = $this->eligible[0] ?? null;
         if ($row === null) {
             return null;
         }
 
-        $candidate = $this->candidates->get((int) ($row['lead_id'] ?? $row['people_id']));
+        return $this->candidates->get((int) ($row['lead_id'] ?? $row['people_id']));
+    }
 
-        return $candidate instanceof Lead ? $candidate->people : $candidate;
+    public function firstPerson(): ?People
+    {
+        $recipient = $this->firstRecipient();
+
+        return $recipient instanceof Lead ? $recipient->people : $recipient;
     }
 
     /**

@@ -254,7 +254,7 @@ final class EmailComposer
 
     private function textHtml(): string
     {
-        $html = $this->htmlWithBlocks(self::writtenHtml($this->content->text));
+        $html = $this->htmlWithBlocks($this->options->html ?? self::writtenHtml($this->content->text));
 
         if (! $this->holdsSignaturePlaceholder()) {
             return $html;

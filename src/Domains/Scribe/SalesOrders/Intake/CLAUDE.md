@@ -36,8 +36,10 @@ Who the PO is from is read off the email printed on it, then the sender's, then 
   (`Organization::findByPersonEmail()`). An organization has several people and a PO carries one of theirs, so a
   customer does not need an email of its own to be found.
 - **Only one answer counts.** A person on file for two organizations names neither, and the PO waits.
-- **The name is an exact match** (case and outer spaces aside): "The Corner Shop" does not find "Corner Shop".
-  Loosening it is not decided (Max, 2026-12-03); a near name can pick the wrong customer.
+- **The name is an exact match** (case and outer spaces aside), and failing that the one customer whose name
+  is the same once a legal ending, accents, punctuation, letters typed apart ("A B C") and a leading "The" are
+  set aside: "Corner Shop, Inc." finds "Corner Shop". Two such customers, or one more or one less word, and the PO
+  waits.
   A near name is only listed in the waiting message (`similarNames()`: "Similar customers: …"), never picked.
 - A PO sent by one of the customer's people came from the client, so its authorized signer is ticked.
 
@@ -100,6 +102,8 @@ read it, so never rebuild the filter beside it.
   the PO inbox keeps the row as a `customer_po`, since everything sent there is one until read otherwise.
   `submit_customer_po` on its file, or the same email again, reads it again. A file type nobody can read is
   refused and does not wait.
+- **A run that dies does not leave the row "Being read".** The queue's next attempt reads a `pending` row again,
+  and when it gives up `ProcessAccountingPdfJob::failed()` closes the row as never read.
 - **A person finishes one by telling the agent the client.** `list_customer_pos_waiting` gives the row's file and
   sender, `submit_customer_po` reads that file again with `customer_organization_id`. There is no mutation.
 - **The row closes itself.** `ReceiveCustomerPoAction` ends by running `SettleWaitingCustomerPoAction` whenever it

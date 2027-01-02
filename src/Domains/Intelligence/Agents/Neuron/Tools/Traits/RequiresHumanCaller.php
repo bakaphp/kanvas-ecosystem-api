@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Traits;
 
+use Kanvas\Intelligence\Agents\Contracts\RequiresPersonPresent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
 use Kanvas\Users\Models\Users;
 use Throwable;
@@ -34,12 +35,12 @@ trait RequiresHumanCaller
 {
     use HasConversationHuman;
 
-    /**
-     * The person this turn is for: the identified human when the host knew one, else whoever the
-     * tool was wired with.
-     */
     private function callerCandidate(): ?Users
     {
+        if ($this instanceof RequiresPersonPresent) {
+            return $this->conversationHuman;
+        }
+
         return $this->conversationHuman ?? $this->contextUser();
     }
 

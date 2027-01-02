@@ -113,6 +113,25 @@ class CampaignDraft extends Data
     }
 
     /**
+     * A stored campaign as its job sends it, with the user and agent it goes out as already looked up.
+     */
+    public static function forSending(Campaign $campaign, Users $user, ?Agent $agent): self
+    {
+        return new self(
+            app: $campaign->app,
+            company: $campaign->company,
+            user: $user,
+            message: $campaign->message,
+            channel: $campaign->channel,
+            subject: $campaign->subject,
+            templateName: $campaign->template_name,
+            attachmentUrls: $campaign->attachment_urls ?? [],
+            important: (bool) $campaign->is_important,
+            agent: $agent,
+        );
+    }
+
+    /**
      * `people_ids` (everyone the same) and `people` (each with their own values and files) from a
      * GraphQL input; a person in both takes the `people` row.
      *

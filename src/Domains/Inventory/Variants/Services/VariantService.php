@@ -109,6 +109,10 @@ class VariantService
                 $variantModel->overWriteFiles($variantDto->files, $product->app, true);
             }
 
+            if (! empty($variant['keep_stored_stock'])) {
+                $variant = self::fillFromStoredStock($variantModel, $variant, Warehouses::getDefault($company, $product->app));
+            }
+
             if (isset($variant['warehouses'])) {
                 foreach ($variant['warehouses'] as $warehouseData) {
                     $warehouse = WarehouseRepository::getById((int) $warehouseData['id'], $company, $product->app);
@@ -170,6 +174,33 @@ class VariantService
         $product->fireWorkflow(WorkflowEnum::UPDATED->value, true);
 
         return $variantsData;
+    }
+
+    private static function fillFromStoredStock(
+        Variants $variantModel,
+        array $variant,
+        Warehouses $defaultWarehouse
+    ): array {
+        $stored = $variantModel->variantWarehouses()->get()->keyBy('warehouses_id');
+        $fill = fn (array $stock, int $warehouseId): array => $stock + ($stored->get($warehouseId)?->only(['quantity', 'price']) ?? []);
+
+        if (isset($variant['warehouses'])) {
+            $variant['warehouses'] = array_map(
+                fn (array $warehouse): array => $fill($warehouse, (int) $warehouse['id']),
+                $variant['warehouses']
+            );
+        } else {
+            $variant = $fill($variant, $defaultWarehouse->getId());
+        }
+
+        foreach ($variant['channels'] ?? [] as $key => $channel) {
+            $variant['channels'][$key]['price'] ??= $variantModel->variantChannels()
+                ->where('channels_id', $channel['channels_id'])
+                ->where('warehouses_id', $channel['warehouses_id'] ?? $defaultWarehouse->getId())
+                ->value('price');
+        }
+
+        return $variant;
     }
 
     /**

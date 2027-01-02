@@ -203,6 +203,17 @@ class Str extends IlluminateStr
         return $value === '' ? null : $value;
     }
 
+    public static function maskEmail(string $email): string
+    {
+        $parts = explode('@', trim($email), 2);
+
+        if (count($parts) !== 2 || $parts[0] === '') {
+            return '***';
+        }
+
+        return mb_substr($parts[0], 0, 1) . '***@' . $parts[1];
+    }
+
     /**
      * For showing people their own address: `ab•••yz@domain.com`, or `a•••@domain.com` when the part
      * before the @ is under six characters. The dots are always three, so the length does not show.

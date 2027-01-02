@@ -10,12 +10,16 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Models\FilesystemImports;
 use Kanvas\Filesystem\Models\FilesystemMapper;
+use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Importer\Actions\ProductImporterAction;
 use Kanvas\Inventory\Importer\DataTransferObjects\ProductImporter;
 use Kanvas\Inventory\Products\Actions\ImportProductFromFilesystemAction;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes;
+use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 use Throwable;
 
@@ -178,6 +182,134 @@ class ProductFileImportTest extends TestCase
         }
     }
 
+    #[Group('serial')]
+    public function testConfiguredWarehouseKeepsTheMappedQuantityAndPrice(): void
+    {
+        Queue::fake();
+        $warehouse = Warehouses::getDefault(auth()->user()->getCurrentCompany(), app(Apps::class));
+        $sku = 'inline-stock-' . uniqid();
+
+        $variant = $this->importInlineRow(
+            $sku,
+            ['warehouse_id' => $warehouse->getId()],
+            ['Price' => '$1,012.50', 'Quantity' => '7', 'Weight' => '0.35']
+        );
+
+        $stock = $variant->variantWarehouses()->where('warehouses_id', $warehouse->getId())->firstOrFail();
+        $this->assertEquals(7, $stock->quantity);
+        $this->assertEquals(1012.5, $stock->price);
+        $this->assertEquals(0.35, $variant->weight);
+    }
+
+    #[Group('serial')]
+    public function testReimportKeepsTheProductFieldsTheFileDoesNotCarry(): void
+    {
+        Queue::fake();
+        $sku = 'inline-keep-' . uniqid();
+        $row = ['Price' => '10', 'Quantity' => '7', 'Weight' => '0.35'];
+        $product = $this->importInlineRow($sku, [], $row)->product;
+        $kept = [
+            'description' => 'Plain text',
+            'short_description' => 'Short text',
+            'html_description' => '<p>Rich text</p>',
+            'warranty_terms' => 'One year',
+            'upc' => '012345678905',
+        ];
+        $product->update($kept);
+
+        $this->importInlineRow($sku, [], ['Quantity' => '9'] + $row);
+
+        $this->assertSame($kept, $product->fresh()->only(array_keys($kept)));
+    }
+
+    #[DataProvider('stockConfigurations')]
+    #[Group('serial')]
+    public function testBlankStockKeepsTheStoredOne(bool $configuresWarehouse): void
+    {
+        Queue::fake();
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+        $warehouse = Warehouses::getDefault($company, $app);
+        $channel = Channels::getDefault($company, $app);
+        $configuration = ['channels_id' => $channel->getId()]
+            + ($configuresWarehouse ? ['warehouse_id' => $warehouse->getId()] : []);
+        $sku = 'inline-blank-' . uniqid();
+        $row = ['Price' => '12.50', 'Quantity' => '7', 'Weight' => '0.35'];
+        $stock = function (array $row) use ($sku, $configuration, $warehouse, $channel): array {
+            $variant = $this->importInlineRow($sku, $configuration, $row);
+            $stored = $variant->variantWarehouses()->where('warehouses_id', $warehouse->getId())->firstOrFail();
+
+            return [
+                (float) $stored->quantity,
+                (float) $stored->price,
+                (float) $variant->variantChannels()->where('channels_id', $channel->getId())->firstOrFail()->price,
+            ];
+        };
+
+        $this->assertSame([7.0, 12.5, 12.5], $stock($row));
+        $this->assertSame([7.0, 12.5, 12.5], $stock(['Price' => '', 'Quantity' => ' '] + $row));
+        $this->assertSame([0.0, 0.0, 0.0], $stock(['Price' => '0', 'Quantity' => '0'] + $row));
+    }
+
+    #[Group('serial')]
+    public function testUnpublishedRowOnlyLeavesTheChannel(): void
+    {
+        Queue::fake();
+        $channel = Channels::getDefault(auth()->user()->getCurrentCompany(), app(Apps::class));
+        $sku = 'inline-channel-' . uniqid();
+        $row = ['Price' => '10', 'Quantity' => '7', 'Weight' => '0.35'];
+        $published = function (string $value) use ($sku, $channel, $row): array {
+            $variant = $this->importInlineRow($sku, ['channels_id' => $channel->getId()], ['Published' => $value] + $row);
+
+            return [
+                (bool) $variant->is_published,
+                (bool) $variant->variantChannels()->where('channels_id', $channel->getId())->firstOrFail()->is_published,
+            ];
+        };
+
+        $this->assertSame([true, true], $published('1'));
+        $this->assertSame([true, false], $published('0'));
+        $this->assertSame([true, true], $published('1'));
+    }
+
+    #[Group('serial')]
+    public function testBlankMappedChannelPriceKeepsTheStoredOne(): void
+    {
+        Queue::fake();
+        $channel = Channels::getDefault(auth()->user()->getCurrentCompany(), app(Apps::class));
+        $sku = 'inline-mapped-channel-' . uniqid();
+        $row = ['Price' => '12.50', 'Quantity' => '7', 'Weight' => '0.35'];
+        $mapping = ['channels' => [['channels_id' => '_' . $channel->getId(), 'price' => 'Price', 'is_published' => '_1']]];
+        $price = fn (array $row): float => (float) $this->importInlineRow($sku, [], $row, $mapping)
+            ->variantChannels()
+            ->where('channels_id', $channel->getId())
+            ->firstOrFail()
+            ->price;
+
+        $this->assertSame(12.5, $price($row));
+        $this->assertSame(12.5, $price(['Price' => ' '] + $row));
+        $this->assertSame(0.0, $price(['Price' => '0'] + $row));
+    }
+
+    public static function stockConfigurations(): array
+    {
+        return ['default warehouse' => [false], 'configured warehouse' => [true]];
+    }
+
+    #[Group('serial')]
+    public function testBlankWeightKeepsTheStoredOne(): void
+    {
+        Queue::fake();
+        $sku = 'inline-weight-' . uniqid();
+
+        $this->importInlineRow($sku, [], ['Price' => '10', 'Quantity' => '7', 'Weight' => '0.35']);
+        $variant = $this->importInlineRow($sku, [], ['Price' => '15', 'Quantity' => '9', 'Weight' => ' ']);
+
+        $this->assertEquals(0.35, $variant->weight);
+        $this->assertEquals(9, $variant->variantWarehouses()->firstOrFail()->quantity);
+        $this->assertSame(1, Variants::where('sku', $sku)->count());
+    }
+
     public function testResolvesCompanyTypeName(): void
     {
         Queue::fake();
@@ -253,6 +385,44 @@ class ProductFileImportTest extends TestCase
             updateProductSimple(id: $id, input: $input) { id }
         }', ['id' => $id, 'input' => ['name' => 'Simple vehicle updated', 'products_types' => $type->name]])->assertJsonMissingPath('errors');
         $this->assertSame($type->getId(), Products::findOrFail($id)->products_types_id);
+    }
+
+    private function importInlineRow(
+        string $sku,
+        array $configuration,
+        array $row,
+        array $mapping = []
+    ): Variants {
+        $input = $this->input();
+        $input['mapping'] += $mapping;
+        $input['mapping'] += ['product_slug' => 'Slug', 'price' => 'Price', 'quantity' => 'Quantity', 'weight' => 'Weight', 'is_published' => 'Published'];
+        $input['configuration'] += $configuration;
+        $response = $this->graphQL(self::MUTATION, ['input' => $input]);
+        $response->assertJsonMissingPath('errors');
+        $import = FilesystemImports::findOrFail($response->json('data.importProductFromFile.id'));
+        $csv = tempnam(sys_get_temp_dir(), 'inline-row-csv-');
+        $jsonl = tempnam(sys_get_temp_dir(), 'inline-row-jsonl-');
+        $file = fopen($csv, 'w');
+        fputcsv($file, ['Slug', 'Name', 'Plate', ...array_keys($row)], escape: '');
+        fputcsv($file, [$sku, $sku, $sku, ...array_values($row)], escape: '');
+        fclose($file);
+
+        try {
+            new ImportProductFromFilesystemAction($import)->streamCsvFileToJsonlFile($csv, $jsonl);
+            $payload = json_decode(trim(file_get_contents($jsonl)), true, flags: JSON_THROW_ON_ERROR);
+
+            return new ProductImporterAction(
+                ProductImporter::from($payload),
+                $import->company,
+                $import->user,
+                $import->regions,
+                $import->app,
+                runWorkflow: false,
+            )->execute()->variants()->where('sku', $sku)->firstOrFail();
+        } finally {
+            @unlink($csv);
+            @unlink($jsonl);
+        }
     }
 
     private function input(): array

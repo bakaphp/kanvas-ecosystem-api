@@ -104,6 +104,33 @@ final class SignaturePlaceholderTest extends TestCase
         $this->assertGreaterThan(strpos($html, 'Hi there'), strpos($html, UserEmailSignature::MARKER));
     }
 
+    public function testTheSignatureGoesAtTheTokenInHtmlTheCallerAlreadyMade(): void
+    {
+        $template = $this->makeTemplate('<div>{{ content|raw }}</div><div>{{ user_signature|raw }}</div>');
+
+        foreach ([null, $template->name] as $templateName) {
+            $delivery = $this->emailTo(
+                "Hi *Ana*\n\n" . self::TOKEN . "\n\nSee you soon.",
+                new EmailOptions(
+                    template: $templateName,
+                    signatureUserId: auth()->user()->getId(),
+                    html: '<p>Hi *Ana*</p><p>' . self::TOKEN . '</p><p>See you soon.</p>'
+                )
+            );
+
+            $html = $this->composerFor($delivery)->html();
+
+            $this->assertSame(1, substr_count($html, UserEmailSignature::MARKER));
+            $this->assertStringNotContainsString(self::TOKEN, $html);
+            $this->assertBetween(
+                $html,
+                'Hi *Ana*',
+                UserEmailSignature::MARKER,
+                'See you soon'
+            );
+        }
+    }
+
     public function testTheFirstTokenTakesTheSignatureAndTheOthersAreRemoved(): void
     {
         $this->emailTo(

@@ -12,4 +12,5 @@ namespace Kanvas\NervousSystem\Ledger\Enums;
 enum LedgerQueueEnum: string
 {
     case LEDGER = 'ledger';
+    case AGENT_WAKES = 'ledger-agent-wakes';
 }

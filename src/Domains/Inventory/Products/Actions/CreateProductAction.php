@@ -63,19 +63,30 @@ class CreateProductAction
                 }
             }
 
+            $description = $this->productDto->getDescription();
+            if (blank($description)) {
+                $description = $existingProduct?->description ?? $description;
+            }
+            $htmlDescription = $this->productDto->html_description;
+            if (empty($htmlDescription)) {
+                $htmlDescription = $existingProduct !== null && $existingProduct->description === $description
+                    ? $existingProduct->html_description ?? $description
+                    : $description;
+            }
+
             $updateData = [
                 'products_types_id' => $productType,
                 'name' => $this->productDto->name,
-                'description' => $this->productDto->getDescription(),
-                'short_description' => $this->productDto->short_description,
-                'html_description' => ! empty($this->productDto->html_description) ? $this->productDto->html_description : $this->productDto->getDescription(),
-                'warranty_terms' => $this->productDto->warranty_terms,
-                'upc' => $this->productDto->upc,
-                'status_id' => $this->productDto->status_id,
+                'description' => $description,
+                'short_description' => $this->productDto->short_description ?? $existingProduct?->short_description,
+                'html_description' => $htmlDescription,
+                'warranty_terms' => $this->productDto->warranty_terms ?? $existingProduct?->warranty_terms,
+                'upc' => $this->productDto->upc ?? $existingProduct?->upc,
+                'status_id' => $this->productDto->status_id ?? $existingProduct?->status_id,
                 'users_id' => $this->user->getId(),
                 'weight' => $this->productDto->weight ?? $existingProduct?->weight ?? 0,
-                'tax_category' => $this->productDto->tax_category,
-                'tax_code_override' => $this->productDto->tax_code_override,
+                'tax_category' => $this->productDto->tax_category ?? $existingProduct?->tax_category,
+                'tax_code_override' => $this->productDto->tax_code_override ?? $existingProduct?->tax_code_override,
             ];
 
             //for now use isAdmin until we have the full role online

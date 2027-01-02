@@ -58,6 +58,6 @@ class FreeShippingShipmentGuardTest extends ShippingOrderBase
                     service_code
                 }
             }
-        ', ['destination' => ['country' => $country]], [], $this->cartHeaders());
+        ', ['destination' => ['country' => $country, 'city' => 'Miami']], [], $this->cartHeaders());
     }
 }

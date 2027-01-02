@@ -7,7 +7,7 @@ namespace Tests\Intelligence\Agents\Tools;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -59,7 +59,7 @@ class SendBatchMessageToolTest extends TestCase
         $this->assertSame(1, $campaign->recipients()->count());
         $this->assertSame($eligible->getId(), (int) $campaign->recipients()->first()->leads_id);
 
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testSchedulingSetsScheduledStatus(): void
@@ -79,7 +79,7 @@ class SendBatchMessageToolTest extends TestCase
         $this->assertSame('success', $result['status']);
         $this->assertSame('scheduled', $result['campaign_status']);
         $this->assertNotNull($result['scheduled_at']);
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testNoEligibleRecipientsSendsNothing(): void
@@ -97,7 +97,7 @@ class SendBatchMessageToolTest extends TestCase
         $this->assertSame('error', $result['status']);
         $this->assertSame('noop', $result['outcome']);
         $this->assertSame(0, Campaign::query()->where('companies_id', $company->getId())->count());
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testInvalidChannelReturnsError(): void

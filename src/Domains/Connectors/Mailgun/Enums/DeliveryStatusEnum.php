@@ -28,6 +28,7 @@ enum DeliveryStatusEnum: string
         return match (strtolower(trim($event))) {
             'accepted' => self::ACCEPTED,
             'delivered' => self::DELIVERED,
+            'rejected' => self::FAILED,
             'failed' => strtolower(trim($severity)) === 'temporary' ? self::TEMPORARY_FAILURE : self::FAILED,
             'complained' => self::COMPLAINED,
             'unsubscribed' => self::UNSUBSCRIBED,

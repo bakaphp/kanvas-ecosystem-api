@@ -459,6 +459,9 @@ company setting `products_owner_only_writes` (`Products/Enums/ConfigurationEnum:
   product could otherwise rewrite another owner's variant.
 - **An admin upsert keeps the owner.** `ProductsObserver::updating()` reverts any `users_id` change,
   so an admin reusing a product by slug edits it without taking it over.
+  `CreateVariantsAction` and `UpdateVariantsAction` keep an existing variant's `users_id` when an admin
+  writes it. For anyone else the variant still moves to the writer: MoviPass's
+  `FindOverwrittenVehiclesAction` finds overwritten vehicles by that difference.
 - **Turn it on with `$company->set(...)`** (tinker or the settings UI), never an `INSERT`:
   company settings are read through Redis, which would keep serving the old value.
 

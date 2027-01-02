@@ -2,12 +2,55 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./project.sh
-image="$COMPOSE_PROJECT_NAME-php:local"
+image=$KANVAS_PHP_IMAGE
 
-# Keep generated local credentials out of the Dockerfile's COPY step.
-git -C .. ls-files -z -- ':!.kanvas-setup' | \
-    COPYFILE_DISABLE=1 tar -C .. -czf - --null -T - | \
-    docker build -f development.Dockerfile -t "$image" -
+cleanup_images() {
+    local repo=${image%:*} tags used tag
+    docker builder prune --keep-storage 10GB -f || echo 'Warning: build cache trim failed.' >&2
+    if ! tags=$(docker image ls "$repo" --format '{{.Repository}}:{{.Tag}}') ||
+        ! used=$(docker ps -a --format '{{.Image}}'); then
+        echo 'Warning: cannot list images or containers; skipping tag cleanup.' >&2
+        return 0
+    fi
+    while IFS= read -r tag; do
+        [[ $tag == "$repo:"* && $tag != "$repo:<none>" && $tag != "$image" ]] || continue
+        if grep -Fxq "$tag" <<< "$used"; then
+            continue
+        elif [[ $? != 1 ]]; then
+            echo "Warning: cannot check usage of $tag." >&2
+            continue
+        fi
+        docker rmi "$tag" || echo "Warning: could not remove $tag." >&2
+    done <<< "$tags"
+}
+
+image_exists() {
+    docker image inspect "$image" >/dev/null 2>&1 || return 1
+    echo "PHP image $image exists; build skipped."
+}
+
+ensure_image() (
+    image_exists && exit 0
+    lock="$HOME/.kanvas/kanvas-ecosystem-api-php.lock"
+    mkdir -p "$HOME/.kanvas"
+    until mkdir "$lock" 2>/dev/null; do
+        if (( SECONDS >= 1800 )); then
+            echo "Timed out waiting for PHP build. Check for a stale lock: $lock" >&2
+            exit 1
+        fi
+        sleep 2
+    done
+    trap 'rmdir "$lock"' EXIT
+    image_exists && exit 0
+
+    # Keep generated local credentials out of the Dockerfile's COPY step.
+    git -C .. ls-files -z -- ':!.kanvas-setup' | \
+        COPYFILE_DISABLE=1 tar -C .. -czf - --null -T - | \
+        docker build -f development.Dockerfile -t "$image" -
+    cleanup_images
+)
+
+ensure_image
 
 domains=(inventory social crm workflow commerce action_engine event intelligence accounting hr insurance reporting)
 umask 077
@@ -29,9 +72,11 @@ fi
 if [[ ! -e $KANVAS_APP_FILE ]]; then
     tmp=$(mktemp "$KANVAS_APP_FILE.XXXXXXXX")
     trap 'rm -f "$tmp"' EXIT
-    docker run --rm -i --env-file "$KANVAS_ENV_FILE" "$image" php -r '
+    docker run --rm -i --env-file "$KANVAS_ENV_FILE" \
+        --mount "type=bind,src=$root/database/seeders/AppSeeder.php,dst=/tmp/AppSeeder.php,readonly" \
+        "$image" php -r '
         // Kanvas resolves the default app by the fixture key, not its numeric ID.
-        $seeder = file_get_contents("database/seeders/AppSeeder.php");
+        $seeder = file_get_contents("/tmp/AppSeeder.php");
         if (!preg_match("/\x27key\x27\s*=>\s*\x27([^\x27]+)\x27/", $seeder, $match)) {
             throw new RuntimeException("AppSeeder fixture key not found");
         }

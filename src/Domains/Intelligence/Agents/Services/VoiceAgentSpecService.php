@@ -50,6 +50,7 @@ class VoiceAgentSpecService
             // Changes whenever the agent is edited, so the runtime can cache by
             // agent_id:version and pick up updates on the next call.
             'version' => (string) ($this->agent->updated_at?->getTimestamp() ?? $this->agent->id),
+            'name' => $this->agent->spokenName(),
             'language' => $language,
             'prompts' => [
                 'system_instruction' => $this->systemInstruction(),

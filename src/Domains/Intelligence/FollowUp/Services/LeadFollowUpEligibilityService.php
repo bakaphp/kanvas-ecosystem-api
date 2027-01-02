@@ -188,7 +188,15 @@ final class LeadFollowUpEligibilityService
         }
 
         // IDLE/OFF silences the agent on every outbound path (reach-out, channel responders).
-        return $lead->isAiMuted() ? 'ai_mode_off' : null;
+        if ($lead->isAiMuted()) {
+            return 'ai_mode_off';
+        }
+
+        // The customer asked for time. Once they write again the wait is over.
+        $waitingSince = $lead->getFollowUpSuppressedSince();
+        $repliedSince = $waitingSince !== null && $this->getLastInboundAt($lead)?->greaterThan($waitingSince);
+
+        return $waitingSince !== null && ! $repliedSince ? 'waiting_on_customer' : null;
     }
 
     /**

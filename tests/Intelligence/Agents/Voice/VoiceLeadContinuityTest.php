@@ -35,7 +35,7 @@ final class VoiceLeadContinuityTest extends TestCase
     use CreatesBareApps;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'crm', 'social'];
+    protected $connectionsToTransact = [null, 'crm', 'social', 'intelligence'];
 
     public function testCallSummaryIsReadBackOnTheNextContact(): void
     {
@@ -367,8 +367,41 @@ final class VoiceLeadContinuityTest extends TestCase
         $this->assertStringNotContainsStringIgnoringCase('lead', $context['summary']);
     }
 
-    private function attachTextMessage(People $people, string $text, bool $fromAgent): void
+    public function testAnotherAgentsCallAndTextsAreRememberedAndNamed(): void
     {
+        $sales = $this->createAgent();
+        $sales->update(['public_name' => 'Maya']);
+        $manager = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $result = new CaptureVoiceCallerAction(
+            agent: $sales,
+            phone: $phone,
+            direction: 'outbound',
+            summary: '[voice outbound 2026-12-30 14:00 UTC, conversation] Wants the demo.',
+        )->execute();
+        $people = People::find($result['people_id']);
+        $this->attachTextMessage($people, 'When is the demo?', fromAgent: false);
+        $this->attachTextMessage(
+            $people,
+            'Tomorrow at 3.',
+            fromAgent: true,
+            agent: $sales
+        );
+
+        $context = new BuildVoiceAgentLeadContextAction(agent: $manager, phone: $phone)->execute();
+
+        $this->assertStringContainsString('- Maya: [voice outbound', $context['context_info']);
+        $this->assertStringContainsString('Wants the demo.', $context['context_info']);
+        $this->assertStringContainsString('When is the demo?', $context['recent_messages']);
+        $this->assertStringContainsString('[Maya] Tomorrow at 3.', $context['recent_messages']);
+    }
+
+    private function attachTextMessage(
+        People $people,
+        string $text,
+        bool $fromAgent,
+        ?Agent $agent = null
+    ): void {
         $app = app(Apps::class);
 
         $message = new CreateMessageAction(
@@ -377,7 +410,12 @@ final class VoiceLeadContinuityTest extends TestCase
                 company: $people->company,
                 user: auth()->user(),
                 type: MessageTypeService::getOrCreate($app, 'twilio-sms'),
-                message: ['content' => $text, 'from_ia' => $fromAgent, 'from_me' => $fromAgent],
+                message: [
+                    'content' => $text,
+                    'from_ia' => $fromAgent,
+                    'from_me' => $fromAgent,
+                    'agent_id' => $agent?->getId(),
+                ],
                 is_public: 1,
             )
         )->execute();

@@ -63,6 +63,8 @@ class RouteServiceProvider extends ServiceProvider
             $this->loadRoutesFrom(base_path('routes/api.php'));
         });
 
+        $this->loadRoutesFrom(base_path('routes/notifications.php'));
+
         Route::get('/', [IndexController::class, 'index']);
     }
 

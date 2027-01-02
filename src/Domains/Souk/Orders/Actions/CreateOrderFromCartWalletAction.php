@@ -20,7 +20,6 @@ class CreateOrderFromCartWalletAction extends CreateBaseOrderAction
     #[Override]
     public function execute(): Order
     {
-        $this->hasEnoughWalletBalance();
         $this->request['input']['reference'] = 'wallet';
         $this->request['paymentGatewayName'] = 'wallet';
 
@@ -70,6 +69,14 @@ class CreateOrderFromCartWalletAction extends CreateBaseOrderAction
         ]);
 
         $order->markAsPaid($order->user);
+    }
+
+    #[Override]
+    protected function requoteShipping(): void
+    {
+        parent::requoteShipping();
+
+        $this->hasEnoughWalletBalance();
     }
 
     #[Override]

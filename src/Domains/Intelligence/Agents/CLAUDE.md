@@ -50,12 +50,12 @@ The archetype above is declared in code by one of two empty marker interfaces in
 | Session keyed on | the entity (lead) timeline | the user thread |
 | Memory | prospect-isolated — continuity within the lead only | company-wide recall via `read_my_ledger` |
 | Speaks as | a persona, name only, never internal ids | itself, its own user |
-| Implemented by | `SalesAgent`, `ReceptionistAgent`, `ShoppingAssistantAgent` — all share `Neuron\Concerns\HasProspectIsolatedHistory` for the per-prospect rollup | `SystemUserAgent` |
+| Implemented by | `SalesAgent`, `ReceptionistAgent`, `ShoppingAssistantAgent` — all share `Neuron\Concerns\HasProspectIsolatedHistory` for the per-prospect rollup; `FollowUpAgent`, which writes to the customer but keeps no company memory | `SystemUserAgent` |
 | Read at runtime | `Agent::conversesWithCustomer()` | `Agent::conversesWithUser()` |
 
 **They are markers, not a required choice — and internal is the default.** Subclassing inherits the
 marker (`CompanyBrainAgent extends SystemUserAgent` is `ConversesWithUser` for free), but an agent
-that extends `BaseRagAgent` directly and declares neither (`CFOAgent`, `FollowUpAgent`) is treated as
+that extends `BaseRagAgent` directly and declares neither (`CFOAgent`) is treated as
 internal, because the gates are written as a negation of the customer marker:
 
 ```php
@@ -374,6 +374,24 @@ Connectors set two protected props on their class:
 - `$messageTypeVerb` — e.g. `'whatsapp'`, `'mailgun-email'`, `'respondio-text'`, `'twilio-sms'` (used by `createMessage()` for the outbound's `MessageType`)
 - `$communicationChannel` — e.g. `'whatsapp'`, `'email'`, `'sms'`, `'respondio'` (written to the outbound message's custom field)
 
+## One conversation per person, and every entry says which agent spoke
+
+A person has one history, whatever the channel and whichever agent they reached: someone who talks to
+an agent on the phone and then texts is remembered. Never filter it by agent. What keeps agents from
+taking each other's words for their own is the name on each entry:
+
+- `ContactHistoryService::record()` stores `agent_id`; reads add the agent's `public_name`
+  and `toPromptLines()` puts it first (`- Maya: [voice outbound …] Wants the demo`). An entry older than
+  the field, or by an agent with no public name, names nobody and reads as before.
+- `LeadConversationTranscriptService::lines()` puts the agent's `public_name` on each of its turns
+  (`[Maya] …`), or `[Agent]` when it has none: customer-facing agents read these lines, so an internal
+  name never goes in.
+- In a live turn, `EntityRollupMessageStore` hands another agent's message over as
+  `[Another agent - Maya · date]`, a user turn like a salesperson's, never as a labelled assistant turn:
+  a model copies the shape of its past replies, and the history folds neighbouring assistant turns into
+  one. Only an agent with its own `public_name` counts as another one. Follow-up and outreach agents
+  have none and write as the persona the contact already knows.
+
 ## Voice notes: a model that cannot listen gets words
 
 Audio reaches a Neuron agent as an `AudioContent` block, and only Gemini, Mistral and the Bedrock
@@ -664,7 +682,9 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
   Who is a staff caller is decided only by `VoiceCallerLookupService::staffCaller()`, which the call
   context, the tools, capture and the transcript all share: a staff call is a colleague's, never filed
-  as a contact or lead. The one other colleague call is outbound: a call placed by `request_call(user_id)`.
+  as a contact or lead. It opens with that person's latest chat with the agent and is saved back into
+  the same chat (`StaffConversationService`), so console and phone are one conversation. The one other
+  colleague call is outbound: a call placed by `request_call(user_id)`.
   Its request entry names the member (`team_member_user_id`), so `voiceAgentLeadContext` answers it as staff
   (brief, no lead) and `recordVoiceTranscript` only updates the request. Its tools still run with nobody
   identified: Kanvas dialed the number, but the voice that answers proves nothing.
@@ -744,14 +764,26 @@ There is no approved path for a free-text external recipient.
 |---|---|---|
 | `send_lead_email` | **Leads only** — the lead's on-file address (`lead_id` required) | message on the lead's email channel (lead + person entities) + lead note |
 | `send_person_email` | A People with no lead, by `person_id`, at its on-file address. Internal agents only (`RequiresSystemAgent`): it reaches any person in the company. CC from the person's and their organizations' contacts or the domain allowlist | message on the person's email channel + person note |
-| `create_lead_campaign` / `add_people_to_campaign` | People by id, no lead needed, admin-only, via `ProcessLeadCampaignJob` | message on the person's (or lead's) email channel + note |
+| `create_lead_campaign` / `add_people_to_campaign` | People by id, no lead needed, admin-only, via `ProcessCampaignJob` | message on the person's (or lead's) email channel + note |
 | `create_people_campaign` | People by id with per-person `variables` + `attachment_urls`, files paired by name to a custom field, admin-only, same job. `test_to` goes only to a user of the company and creates nothing (`Guild/Campaigns/CLAUDE.md`) | message on the person's email channel + note; a test send leaves none |
 | `send_batch_message` | Leads by id, admin-only, same job | message on the lead's channel + lead note |
 | `retry_lead_campaign` | The failed recipients of a finished campaign whose send certainly never left, admin-only, same job | as the campaign's own sends |
+| `create_user_campaign` | The app's own registered users, picked by profile filters, never by id or address. Admin-only, internal agents only (`RequiresSystemAgent`), a person must ask (`RequiresHumanCaller`). `test_to` is the dry run (count, samples, exclusions, two test emails to a company user, nothing created); without it the campaign is built, approved by a person, then sent (`Guild/Campaigns/CLAUDE.md`). `cancel_campaign` and `resend_campaign_to_user` belong to the same family | a `user` campaign and one row per user in `lead_campaign_recipients`; no message on any channel |
 | `send_lead_sms` | **Leads only** — the lead's on-file phone | message on the lead's SMS channel + lead note |
 | `send_email_to_user` | A Kanvas user in the company (internal) | assistant turn in the recipient's own chat with the agent (Social channel **and** `agent_conversation_messages`) + `agent.email.sent_to_user` ledger event |
 | `gmail_reply_to_thread` | The bill/invoice approver, inside an existing Gmail thread | the Gmail thread itself |
 | `send_outlook_email` | From the company's connected Outlook (`microsoft` integration), to a closed set: users of the company, deliverable CRM contacts not marked do-not-contact, or the CC domain allowlist. One address outside it refuses the whole send. Internal agents only, a person must ask (`RequiresHumanCaller`), and it sends only a draft the person confirmed on a later turn | the Outlook Sent Items, plus the message on each reached CRM person's email channel; a teammate or allowlisted address gets no Kanvas record |
+
+Which tool serves which request: "our users", "everyone registered in the app", a newsletter to the app's
+customers → `create_user_campaign`; a prospect or opportunity → `send_lead_email`; a set of pipeline leads →
+`send_batch_message`; a CRM contact with no lead → `send_person_email`; a contact list, imported CSV or tagged
+people → `create_lead_campaign` / `create_people_campaign`; a colleague → `send_email_to_user`. Each description
+opens with its audience and says what it is not for, and points at another audience without naming a tool, since
+a named tool the agent was not granted is a failed call. Where "our clients" could mean registered users or CRM
+contacts, `create_user_campaign` tells the agent to ask. `UserCampaignToolDescriptionsTest` runs the
+dangling-reference scan: over an agent granted only the campaign tools it must find nothing, and over the older
+send tools it only checks that they do not name the new tools (they already dangle other names). All three new
+send tools are in `WorkerToolPolicy` and `ApprovalPolicy` by exact name.
 
 A send to a lead or a person goes through `Communication::send()`, from the mailbox the speaking
 agent owns when it has one and otherwise from the company's email connection. `send_email_to_user`

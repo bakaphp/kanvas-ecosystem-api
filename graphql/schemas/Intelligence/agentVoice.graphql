@@ -1,6 +1,8 @@
 type VoiceAgentSpec {
     agent_id: String!
     version: String!
+    "What the agent calls itself on the call: its public name, else its name."
+    name: String!
     language: String
     prompts: VoiceAgentPrompts!
     models: VoiceAgentModels!
@@ -89,7 +91,7 @@ type VoiceAgentLeadContext {
     context_info: String
     "True when we already know this number (has a lead, or a prior contact)."
     is_returning: Boolean
-    "True when a company user is calling in (an inbound call on an agent that recognizes staff by phone). The context is theirs as a colleague: no lead or contact data."
+    "True when a company user is calling in (an inbound call on an agent that recognizes staff by phone). The context is theirs as a colleague: their latest chat with the agent, no lead or contact data."
     is_staff: Boolean
     "Short natural-language block (who + recent history) for the LLM."
     summary: String
@@ -161,7 +163,7 @@ extend type Mutation @guardByAppKey {
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@capture"
         )
-    "Data plane: file a finished call as one `voice` message on the caller's person and active lead: the summary and its sections as its content, the turns in its `transcript` and in an attached .md file. Voice runtime only (X-Voice-Runtime-Token). Re-sending a call saves nothing twice. A staff member calling in is skipped (reason staff_caller)."
+    "Data plane: file a finished call as one `voice` message on the caller's person and active lead: the summary and its sections as its content, the turns in its `transcript` and in an attached .md file. Voice runtime only (X-Voice-Runtime-Token). Re-sending a call saves nothing twice. A staff member calling in gets no message: the call goes into their own chat with the agent (reason staff_caller)."
     recordVoiceTranscript(
         agent_uuid: String!
         phone: String!
