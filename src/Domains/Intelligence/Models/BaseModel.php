@@ -43,9 +43,4 @@ class BaseModel extends EloquentModel
     public const DELETED_AT = 'is_deleted';
 
     protected $connection = 'intelligence';
-
-    public function trashed()
-    {
-        return (bool) $this->{$this->getDeletedAtColumn()};
-    }
 }

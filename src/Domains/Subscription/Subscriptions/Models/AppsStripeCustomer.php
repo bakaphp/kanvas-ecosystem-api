@@ -64,12 +64,6 @@ class AppsStripeCustomer extends BaseModel
         return $this->belongsTo(Users::class, 'users_id');
     }
 
-    #[Override]
-    public function trashed(): bool
-    {
-        return (bool) $this->is_deleted;
-    }
-
     public function createOrGetStripeCustomer(array $options = []): Customer
     {
         $options = array_merge([

@@ -26,9 +26,4 @@ class BaseModel extends EloquentModel
     protected $casts = [
         'is_deleted' => 'boolean',
     ];
-
-    public function trashed()
-    {
-        return (bool) $this->{$this->getDeletedAtColumn()};
-    }
 }

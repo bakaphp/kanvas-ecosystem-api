@@ -53,6 +53,15 @@ trait SoftDeletesTrait
         $this->fireModelEvent('trashed', false);
     }
 
+    /**
+     * `is_deleted` is 0 on a live row, never null, so Laravel's null check calls every row deleted. Read raw:
+     * without a cast of its own, SoftDeletes casts the column to a date and 0 becomes 1970.
+     */
+    public function trashed()
+    {
+        return (bool) ($this->attributes[$this->getDeletedAtColumn()] ?? false);
+    }
+
     public function restore()
     {
         // If the restoring event does not return false, we will proceed with this

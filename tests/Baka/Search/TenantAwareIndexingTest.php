@@ -6,6 +6,7 @@ namespace Tests\Baka\Search;
 
 use Baka\Search\Jobs\TenantAwareMakeSearchable;
 use Baka\Search\Jobs\TenantAwareRemoveFromSearch;
+use Baka\Search\SearchEngineResolver;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
@@ -13,9 +14,18 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Testing\Fakes\QueueFake;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Orders\Models\OrderStatus;
 use Kanvas\Users\Models\Users;
+use Laravel\Scout\Engines\Engine;
 use Laravel\Scout\Scout;
+use Mockery;
+use Mockery\MockInterface;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\TestCase;
 
@@ -116,6 +126,42 @@ final class TenantAwareIndexingTest extends TestCase
             ShouldBeUniqueUntilProcessing::class,
             new TenantAwareRemoveFromSearch(new Collection())
         );
+    }
+
+    /**
+     * Scout drops trashed() rows from the job. Laravel's own trashed() asks "is the column not null",
+     * which reads a live `is_deleted = 0` as deleted, so the job finished without indexing anything.
+     */
+    #[DataProvider('softDeletedModels')]
+    public function testALiveRowReachesTheEngineAndADeletedOneDoesNot(string $class): void
+    {
+        $indexed = [];
+        $engine = Mockery::mock(Engine::class);
+        $engine->shouldReceive('update')->andReturnUsing(function (Collection $models) use (&$indexed): void {
+            $indexed = $models->modelKeys();
+        });
+        $this->mock(
+            SearchEngineResolver::class,
+            fn (MockInterface $mock) => $mock->shouldReceive('resolveEngine')->andReturn($engine)
+        );
+
+        $live = new $class()->setRawAttributes(['id' => 1, 'is_deleted' => 0]);
+        $deleted = new $class()->setRawAttributes(['id' => 2, 'is_deleted' => 1]);
+
+        new TenantAwareMakeSearchable(new Collection([$live, $deleted]))->handle();
+
+        $this->assertSame([1], $indexed);
+    }
+
+    public static function softDeletedModels(): array
+    {
+        return [
+            'company' => [Companies::class],
+            'order' => [Order::class],
+            'message' => [Message::class],
+            'contact' => [People::class],
+            'order status, whose column is cast to a date' => [OrderStatus::class],
+        ];
     }
 
     #[Override]

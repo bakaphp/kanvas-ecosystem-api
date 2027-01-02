@@ -83,11 +83,6 @@ class Contact extends BaseModel
     protected $table = 'peoples_contacts';
     protected $guarded = [];
 
-    public function trashed()
-    {
-        return (bool) $this->{$this->getDeletedAtColumn()};
-    }
-
     #[Override]
     public function casts(): array
     {
