@@ -16,6 +16,7 @@ use Kanvas\Event\Events\Models\TimeSlots;
 use Kanvas\Event\Events\Services\ResourceTimezoneService;
 use Kanvas\Inventory\Variants\Models\Variants;
 use RRule\RRule;
+use RRule\RSet;
 
 class GenerateTimeSlots implements ShouldQueue
 {
@@ -81,10 +82,7 @@ class GenerateTimeSlots implements ShouldQueue
 
         $tz = ResourceTimezoneService::resolve($resource);
 
-        $rrule = RRule::createFromRfcString($rule->rrule, $rule->start_at->setTimezone($tz));
-        if ($rule->end_at) {
-            $rrule->getOccurrencesBefore($rule->end_at->setTimezone($tz));
-        }
+        $rrule = $this->recurrence($rule, $tz);
         // Expand from the start of the day, not from `now`: a day occurrence carries DTSTART's
         // time-of-day, so a rule that opens at 09:00 would drop today entirely once it's past 09:00
         // — even though the rest of the day is still bookable. Slots already in the past are
@@ -106,6 +104,43 @@ class GenerateTimeSlots implements ShouldQueue
                 $this->createTimeSlot($rule, $resource, $localStart, $localEnd, $tz);
             }
         }
+    }
+
+    /**
+     * Without a DTSTART the library starts the series at the current time, so every run would write
+     * its own set of slots. The start goes on the parsed rules, not in the string: next to a DTSTART
+     * the parser refuses UNTIL formats it accepts alone.
+     */
+    protected function recurrence(ScheduleRules $rule, string $tz): RSet
+    {
+        // Always a set: read as a single rule, a string with only RDATE lines is refused.
+        $parsed = RRule::createFromRfcString($rule->rrule, true);
+
+        if (stripos($rule->rrule, 'DTSTART') !== false) {
+            return $parsed;
+        }
+
+        $start = $rule->start_at->setTimezone($tz);
+        $anchor = fn (RRule $rrule): RRule => new RRule([...$rrule->getRule(), 'DTSTART' => $start]);
+        $recurrence = new RSet();
+
+        foreach ($parsed->getRRules() as $rrule) {
+            $recurrence->addRRule($anchor($rrule));
+        }
+
+        foreach ($parsed->getExRules() as $rrule) {
+            $recurrence->addExRule($anchor($rrule));
+        }
+
+        foreach ($parsed->getDates() as $date) {
+            $recurrence->addDate($date);
+        }
+
+        foreach ($parsed->getExDates() as $date) {
+            $recurrence->addExDate($date);
+        }
+
+        return $recurrence;
     }
 
     protected function generateSlotsForDayWithRRule(
@@ -220,8 +255,12 @@ class GenerateTimeSlots implements ShouldQueue
         return $warehousePrice !== null ? (float) $warehousePrice : null;
     }
 
-    protected function isBlackedOut(int $resourceId, Carbon $start, Carbon $end, string $tz): bool
-    {
+    protected function isBlackedOut(
+        int $resourceId,
+        Carbon $start,
+        Carbon $end,
+        string $tz
+    ): bool {
         $startUtc = $start->clone()->tz('UTC');
         $endUtc = $end->clone()->tz('UTC');
 
