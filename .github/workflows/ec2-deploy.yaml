@@ -3,13 +3,14 @@ name: Deploy to EC2
 on:
   push:
     branches:
-      - "1.x"
       - "development"
 
   workflow_dispatch:
 
 jobs:
   deploy-to-ec2:
+    # 1.x deploys through deploy-production.yml.
+    if: github.ref == 'refs/heads/development'
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name }}
     permissions:
