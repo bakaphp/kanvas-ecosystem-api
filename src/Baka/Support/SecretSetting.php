@@ -11,7 +11,7 @@ namespace Baka\Support;
 final class SecretSetting
 {
     private const string ALWAYS = '/(^|_)(secret|password|passwd|passphrase|token|credentials?|private_key'
-        . '|service_account|signing_key|secret_key|encryption_key|access_key)(_|$)/';
+        . '|service_account|signing_key|secret_key|encryption_key|access_key|session_cookies?)(_|$)/';
 
     private const string API_KEY = '/(^|_)api_key(_|$)/';
 

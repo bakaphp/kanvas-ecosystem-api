@@ -29,6 +29,7 @@ final class SecretSettingTest extends TestCase
             ['tokenAcceso'],
             ['MAILGUN_WEBHOOK_SIGNING_KEY'],
             ['hermes_ssh_private_key'],
+            ['VIN_SOLUTION_SESSION_COOKIES'],
             ['service-account-file', ['key' => 'a', 'secret' => 'b', 'region' => 'c']],
             ['cloud-storage', ['key' => 'a', 'secret' => 'b', 'region' => 'c']],
             ['google', ['web' => ['client_id' => 'a', 'client_secret' => 'b']]],
@@ -57,6 +58,7 @@ final class SecretSettingTest extends TestCase
     {
         return [
             ['logo'],
+            ['cookie_policy'],
             ['keyword'],
             ['OPERATIONAL_COUNTRIES', ['US', 'DO']],
             ['stripe_publishable_key'],
