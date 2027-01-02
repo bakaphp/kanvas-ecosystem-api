@@ -1,25 +1,26 @@
-name: Deploy production
+name: Deploy
 
 # The deploy steps are in scripts/deploy/deploy.sh.
 on:
   push:
     branches:
       - "1.x"
+      - "development"
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: deploy-production
+  group: deploy-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   deploy:
     name: Deploy ${{ matrix.role }}
-    if: github.ref == 'refs/heads/1.x'
+    if: github.ref == 'refs/heads/1.x' || github.ref == 'refs/heads/development'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: "1.x"
+    environment: ${{ github.ref_name }}
     permissions:
       id-token: write
     strategy:
@@ -27,7 +28,7 @@ jobs:
       max-parallel: 1
       fail-fast: true
       matrix:
-        role: [secondary, main, queues]
+        role: ${{ fromJSON(github.ref_name == '1.x' && '["secondary", "main", "queues"]' || '["development"]') }}
     steps:
       - name: Sign in to AWS
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
@@ -41,11 +42,20 @@ jobs:
         env:
           ROLE: ${{ matrix.role }}
         run: |
+          # Each branch has its own command, so neither can deploy to the other's servers.
+          DOCUMENT=kanvas-deploy
+          PARAMETERS="Commit=$GITHUB_SHA,DryRun=no"
+          if [ "$ROLE" = development ]; then
+            DOCUMENT=kanvas-deploy-development
+          else
+            PARAMETERS="$PARAMETERS,Role=$ROLE"
+          fi
+
           COMMAND=$(aws ssm send-command \
-            --document-name kanvas-deploy \
+            --document-name "$DOCUMENT" \
             --targets "Key=tag:KanvasDeploy,Values=$ROLE" \
             --max-concurrency 1 --max-errors 0 \
-            --parameters "Commit=$GITHUB_SHA,Role=$ROLE,DryRun=no" \
+            --parameters "$PARAMETERS" \
             --query Command.CommandId --output text)
 
           for _ in $(seq 160); do
