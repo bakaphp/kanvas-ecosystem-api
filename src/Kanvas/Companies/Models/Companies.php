@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Companies\Models;
 
+use Algolia\ScoutExtended\Transformers\ConvertDatesToTimestamps;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Support\DateHelper;
@@ -487,7 +488,8 @@ class Companies extends BaseModel implements CompanyInterface, Customer, Exposes
         $array = $this->toArray();
         $array['apps'] = UserCompanyApps::where('companies_id', $this->id)->get()->pluck('apps_id')->toArray();
         $array['users'] = CompaniesRepository::getAllCompanyUsers($this)->pluck('id')->toArray();
-        $array = $this->transform($array);
+        // Dates only: the default set also turns digits-only text into numbers, which Typesense refuses.
+        $array = $this->transform($array, [ConvertDatesToTimestamps::class]);
         $array['id'] = (string) $this->getKey();
         $array['created_at'] = $this->created_at?->timestamp ?? 0;
         $array['is_active'] = (bool) $this->is_active;
