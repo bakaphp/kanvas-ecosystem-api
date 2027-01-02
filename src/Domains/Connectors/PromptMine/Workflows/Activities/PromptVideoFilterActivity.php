@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\PromptMine\Workflows\Activities;
 
 use Baka\Contracts\AppInterface;
-use Exception;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
 use Kanvas\Connectors\PromptMine\Actions\ProcessVideoRequestAction;
+use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
 use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\ModelNotFoundException;
@@ -19,6 +19,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
+use Throwable;
 
 #[WorkflowAction]
 class PromptVideoFilterActivity extends KanvasActivity
@@ -43,16 +44,44 @@ class PromptVideoFilterActivity extends KanvasActivity
             integration: IntegrationsEnum::PROMPT_MINE,
             integrationOperation: function ($entity, $app, $integrationCompany, $additionalParams) use ($params) {
                 $entity->setPrivate();
+                $processVideoAction = new ProcessVideoRequestAction(
+                    $entity,
+                    $app,
+                    (string) ($entity->message['prompt'] ?? ''),
+                    $params
+                );
+                $submittedRequest = $processVideoAction->submittedRequest();
+
+                if ($submittedRequest !== null) {
+                    return $submittedRequest;
+                }
+
+                if (new GeneratedContentModerationService($app)->isPromptBlocked($entity)) {
+                    return $this->failWorkflow([
+                        'result' => false,
+                        'message_id' => $entity->getId(),
+                        'message' => 'Prompt flagged as NSFW by content moderation',
+                    ]);
+                }
+
+                $charge = new MessageOrderFulfillmentAction($entity);
 
                 try {
-                    $orderCredit = (new MessageOrderFulfillmentAction($entity))->execute('video');
+                    $orderCredit = $charge->execute('video');
 
                     // Use the ProcessVideoRequestAction for the core logic
-                    $processVideoAction = new ProcessVideoRequestAction($entity, $app, $params);
                     $result = $processVideoAction->execute();
+
+                    if (! ($result['result'] ?? false)) {
+                        $charge->refundDeducted();
+
+                        return $this->failWorkflow($result);
+                    }
 
                     $params['video_url_key'] = isset($result['is_google_service']) && $result['is_google_service'] ? 'videoUri' : 'video_url';
                     $params['videoKey'] = $result['videoKey'] ?? null;
+                    $params[VideoProcessingService::CHARGED_MODELS] = $charge->deductedModelIndexes();
+                    $params[VideoProcessingService::CHECKED_FILES] = $result[VideoProcessingService::CHECKED_FILES] ?? [];
 
                     if ($result['result'] && isset($result['request_id'])) {
                         // Schedule delayed processing using the service
@@ -67,11 +96,12 @@ class PromptVideoFilterActivity extends KanvasActivity
 
                     $result['orderCredit'] = $orderCredit;
 
-                    return isset($result['result']) && $result['result'] === true ? $result : $this->failWorkflow($result);
-                } catch (Exception $e) {
+                    return $result;
+                } catch (Throwable $e) {
                     //report($e);
 
-                    new MessageOrderFulfillmentAction($entity)->execute('video', true);
+                    $charge->refundDeducted();
+                    $processVideoAction->forgetRequest();
 
                     return $this->failWorkflow([
                         'result' => false,

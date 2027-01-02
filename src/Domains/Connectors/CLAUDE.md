@@ -28,6 +28,7 @@ Per-connector `CLAUDE.md` (load when working in that connector's tree):
 - [`Dhl/CLAUDE.md`](Dhl/CLAUDE.md) — DHL Express (MyDHL) order fulfillment: status path and hooks, reserve-then-call booking, quote replay, hourly tracking poll, late proof of delivery.
 - [`DealerAppCenter/CLAUDE.md`](DealerAppCenter/CLAUDE.md) — the vehicle import from dealer-api's `mydealer` database: which vehicles qualify (publisher feed vs `--all-inventory`, the two per-company settings), the rooftop ↔ company setup, the cleanup and when `--force` is safe, why weight and the search record are written after the import, and the gaps in feeding a publisher's own index.
 - [`Stripe/CLAUDE.md`](Stripe/CLAUDE.md) — which account a company pays on, the three webhooks and who registers each, Stripe receipts on `invoice.paid`, and the per-company steps to turn receipts on (the register command is the one that gets forgotten).
+- [`PromptMine/CLAUDE.md`](PromptMine/CLAUDE.md) — the agent that watches every generated video and decides if it is published: what each check may do, what happens when there is no answer, and the one-time setup command.
 - [`NetSuite/CLAUDE.md`](NetSuite/CLAUDE.md) — the on-demand import (products, customers, stock) as NetSuite's importers on the generic layer: NetSuite locations mapped onto warehouses (default location on the existing default warehouse, never one location twice), saved-search resolution, the follow-up stock import, and the account-specific leftovers (saved search 574, quote location 4).
 
 ## Bulk import from a connector

@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\PromptMine\Services;
 
 use Baka\Contracts\AppInterface;
-use Exception;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
 use Kanvas\Connectors\PromptMine\Actions\ProcessVideoRequestAction;
 use Kanvas\Social\Messages\Models\Message;
+use Throwable;
 
 class VideoCreationService
 {
@@ -21,20 +21,43 @@ class VideoCreationService
 
     public function execute(): array
     {
+        // The caller checked this one, and the refresh below can bring another.
+        $checkedPrompt = (string) ($this->entity->message['prompt'] ?? '');
         sleep($this->app->get('PROMPT_VIDEO_WAIT_TIME') ?? 10);
         $this->entity->refresh();
 
         $this->entity->setPrivate();
 
+        $processVideoAction = new ProcessVideoRequestAction($this->entity, $this->app, $checkedPrompt, $this->params ?? []);
+        $submittedRequest = $processVideoAction->submittedRequest();
+
+        if ($submittedRequest !== null) {
+            return $submittedRequest;
+        }
+
+        $charge = new MessageOrderFulfillmentAction($this->entity);
+
         try {
-            $orderCredit = new MessageOrderFulfillmentAction($this->entity)->execute('video');
+            $orderCredit = $charge->execute('video');
 
             // Use the ProcessVideoRequestAction for the core logic
-            $processVideoAction = new ProcessVideoRequestAction($this->entity, $this->app, $this->params);
             $result = $processVideoAction->execute();
+
+            if (! ($result['result'] ?? false)) {
+                $charge->refundDeducted();
+
+                return [
+                    'result' => false,
+                    'nsfw_flag' => $result['nsfw_flag'] ?? false,
+                    'message_id' => $this->entity->getId(),
+                    'message' => $result['message'] ?? 'Failed to submit video processing request',
+                ];
+            }
 
             $params['video_url_key'] = isset($result['is_google_service']) && $result['is_google_service'] ? 'videoUri' : 'video_url';
             $params['videoKey'] = $result['videoKey'] ?? null;
+            $params[VideoProcessingService::CHARGED_MODELS] = $charge->deductedModelIndexes();
+            $params[VideoProcessingService::CHECKED_FILES] = $result[VideoProcessingService::CHECKED_FILES] ?? [];
 
             if ($result['result'] && isset($result['request_id'])) {
                 // Schedule delayed processing using the service
@@ -58,8 +81,9 @@ class VideoCreationService
                 'message' => $result['message'] ?? 'Video processing started',
                 'data' => $result,
             ];
-        } catch (Exception $e) {
-            new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
+        } catch (Throwable $e) {
+            $charge->refundDeducted();
+            $processVideoAction->forgetRequest();
 
             // report($e);
             return [

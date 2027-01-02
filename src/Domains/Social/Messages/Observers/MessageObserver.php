@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Social\Messages\Observers;
 
+use Illuminate\Support\Facades\DB;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Summary\LeadSummaryInvalidator;
 use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
@@ -61,7 +62,11 @@ class MessageObserver
 
         $message->clearLightHouseCacheJob();
 
-        $message->user->getAppProfile($message->app)->increment('total_messages_count');
+        // The profile is on another connection, so a rollback of the message would not take the count back.
+        $profile = $message->user->getAppProfile($message->app);
+        DB::connection($message->getConnectionName())->afterCommit(
+            fn () => rescue(fn () => $profile->increment('total_messages_count'))
+        );
 
         // Resolve @mentions off the hot path — including agent (from_ia) messages, so an agent can
         // @mention a human to notify them. Agent-to-agent hops are bounded by the budget in

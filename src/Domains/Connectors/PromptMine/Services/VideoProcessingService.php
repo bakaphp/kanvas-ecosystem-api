@@ -8,15 +8,23 @@ use Baka\Http\SafeUrlFetcher;
 use Baka\Support\Str;
 use Exception;
 use FFMpeg\Coordinate\TimeCode;
-use FFMpeg\FFMpeg;
 use finfo;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
+use Kanvas\Connectors\PromptMine\Actions\DetachUncheckedFilesAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
+use Kanvas\Connectors\PromptMine\Actions\SaveTogetherAction;
+use Kanvas\Connectors\PromptMine\DataTransferObject\VideoReview;
+use Kanvas\Connectors\PromptMine\Enums\CustomFieldEnum;
+use Kanvas\Connectors\PromptMine\Enums\VideoReviewCategoryEnum;
 use Kanvas\Connectors\PromptMine\Notifications\VideoProcessingPushNotification;
-use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
@@ -32,13 +40,36 @@ use function Laravel\Ai\agent;
 
 class VideoProcessingService
 {
+    /** These travel in the queued job, because a user can edit the fields and files of their own message. */
+    public const string CHARGED_MODELS = 'charged_models';
+    public const string CHECKED_FILES = 'checked_files';
+    public const string REQUEST_ID = 'request_id';
+
+    private const string STATUS_RETRIES = 'status_retries';
+    private const int MAX_STATUS_RETRIES = 15;
+    private const int MINUTES_BETWEEN_CHECKS = 2;
     private const THUMBNAIL_FRAME_SECONDS = 5;
+    private const int CLAIM_LOCK_SECONDS = 30;
+    private const int DECISION_WAIT_SECONDS = 5;
+    // More than a queue worker may spend on one job, so an older claim belongs to a worker that died.
+    private const int CLAIM_SECONDS = 4000;
+
+    private ?VideoReview $review = null;
+    private bool $hasTriedToPublish = false;
+    private bool $isPublicationUnknown = false;
+
+    /**
+     * @var array<string, true>
+     */
+    private array $claimed = [];
 
     public function __construct(
         protected Message $entity,
         protected Apps $app,
-        protected array $config = []
+        protected array $config = [],
+        protected ?VideoReviewService $videoReview = null,
     ) {
+        $this->videoReview ??= new VideoReviewService($this->app);
     }
 
     public function checkVideoProcessingStatus(
@@ -46,23 +77,41 @@ class VideoProcessingService
         string $videoModel,
         array $params = []
     ): void {
-        $key = IntegrationsEnum::PROMPT_MINE->value . '_video_processed_' . $requestId;
-        $orderCredit = new MessageOrderFulfillmentAction($this->entity);
+        $params[self::REQUEST_ID] = $requestId;
+        $key = $this->decisionKey($params);
+        // An error up to here goes to the queue, which runs the job again.
+        $this->entity->refresh();
+        $status = $this->entity->message['video_processing_status'] ?? null;
+        $marker = $this->entity->get($key);
 
-        // Check if this video has already been processed
-        if ($this->entity->get($key)) {
+        if ($status === 'COMPLETED') {
+            return;
+        }
+
+        if ($marker && ! is_array($marker) && ! $this->isClaimOver($marker)) {
+            $this->scheduleCheckAfterClaim((int) $marker, $videoModel, $params);
+
             return;
         }
 
         try {
-            // Refresh entity to get latest data
-            $this->entity->refresh();
+            if (is_array($marker)) {
+                if ($status !== $marker['status']) {
+                    $this->carryOut($marker, $params);
+                } elseif (! ($marker['is_owner_told'] ?? false)) {
+                    $this->tellOwner($params);
+                }
 
-            // Check if processing was completed by another process
-            if (
-                isset($this->entity->message['video_processing_status']) &&
-                $this->entity->message['video_processing_status'] === 'COMPLETED'
-            ) {
+                return;
+            }
+
+            if ($marker) {
+                $this->withholdAfterError(
+                    reason: 'The video could not be finished',
+                    notice: 'We could not finish your video, please try again.',
+                    params: $params,
+                );
+
                 return;
             }
 
@@ -72,24 +121,43 @@ class VideoProcessingService
             $result = $this->pollForVideoResult($requestId, $videoModel);
 
             if ($result['status'] === 'COMPLETED' && isset($result['video_url'])) {
-                // Mark as processed to prevent duplicate processing
-                $this->entity->set($key, true);
+                // Nothing is published for a post that its owner deleted while the video was made.
+                if ($this->entity->isDeleted() || ! $this->claim($key)) {
+                    return;
+                }
 
                 // Process the completed video
                 $this->processCompletedVideo($result['video_url'], $requestId, $params);
             } elseif ($result['status'] === 'FAILED') {
-                // Update status to failed
-                $orderCredit->execute('video', true); // Refund credit
-                $this->updateVideoProcessingStatus('FAILED', $result['error'] ?? 'Video processing failed');
-                $this->failedNotification($result, $params);
+                $error = $result['error'] ?? 'Video processing failed';
+                $this->withholdVideo(
+                    status: 'FAILED',
+                    reason: $error,
+                    notice: $error,
+                    params: $params,
+                );
+            } elseif (($params[self::STATUS_RETRIES] ?? 0) >= self::MAX_STATUS_RETRIES) {
+                $this->withholdVideo(
+                    status: 'FAILED',
+                    reason: 'The video took too long to generate',
+                    notice: 'We could not finish your video, please try again.',
+                    params: $params,
+                );
             } else {
-                // If still processing, schedule another check in 2 minutes
                 $this->scheduleVideoProcessingRetry($requestId, $videoModel, $params);
             }
-        } catch (Exception $e) {
-            $orderCredit->execute('video', true); // Refund credit
+        } catch (Throwable $e) {
             report($e);
-            $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
+            $this->withholdAfterError(
+                reason: 'The video could not be finished',
+                notice: 'We could not finish your video, please try again.',
+                params: $params,
+            );
+        }
+
+        // Not in the try: when this fails too, the queue has to run the job again, and not refund a video that is out.
+        if ($this->isPublicationUnknown) {
+            $this->scheduleCheckAfterClaim(now()->timestamp, $videoModel, $params);
         }
     }
 
@@ -103,10 +171,7 @@ class VideoProcessingService
             message: html_entity_decode($result['error'] ?? 'Video processing failed', ENT_QUOTES, 'UTF-8'),
             title: 'Video processing failed',
             via: $endViaList,
-            templates: [
-                'email_template' => $params['email_template'],
-                'push_template' => $params['push_template'],
-            ],
+            templates: $this->notificationTemplates($params),
         );
 
         //send to the user profile when it fails
@@ -123,23 +188,9 @@ class VideoProcessingService
         string $videoModel,
         array $params = []
     ): void {
-        try {
-            // Check again by calling the polling logic
-            $result = $this->pollForVideoResult($requestId, $videoModel);
+        $retries = ($params[self::STATUS_RETRIES] ?? 0) + 1;
 
-            if ($result['status'] === 'COMPLETED' && isset($result['video_url'])) {
-                $key = IntegrationsEnum::PROMPT_MINE->value . '_video_processed_' . $requestId;
-                if (! $this->entity->get($key)) {
-                    $this->entity->set($key, true);
-                    $this->processCompletedVideo($result['video_url'], $requestId, $params);
-                }
-            } elseif ($result['status'] === 'FAILED') {
-                $this->updateVideoProcessingStatus('FAILED', $result['error']['message'] ?? 'Video processing failed');
-            }
-        } catch (Exception $e) {
-            report($e);
-            $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
-        }
+        $this->checkVideoProcessingStatus($requestId, $videoModel, [...$params, self::STATUS_RETRIES => $retries]);
     }
 
     protected function scheduleVideoProcessingRetry(
@@ -153,18 +204,21 @@ class VideoProcessingService
         dispatch(function () use ($entity, $app, $requestId, $videoModel, $params) {
             $service = new VideoProcessingService($entity, $app);
             $service->retryVideoProcessingCheck($requestId, $videoModel, $params);
-        })->delay(now()->addMinutes(2));
+        })->delay(now()->addMinutes(self::MINUTES_BETWEEN_CHECKS));
     }
 
-    public function updateVideoProcessingStatus(string $status, ?string $error = null): void
+    /**
+     * The run that claimed the video can end without finishing it, so somebody has to look again.
+     */
+    protected function scheduleCheckAfterClaim(int $claimedAt, string $videoModel, array $params): void
     {
-        $messageCopy = $this->entity->message;
-        $messageCopy['video_processing_status'] = $status;
-        if ($error) {
-            $messageCopy['video_error'] = $error;
-        }
-        $this->entity->message = $messageCopy;
-        $this->entity->save();
+        $entity = $this->entity;
+        $app = $this->app;
+
+        dispatch(function () use ($entity, $app, $videoModel, $params) {
+            $service = new VideoProcessingService($entity, $app);
+            $service->checkVideoProcessingStatus($params[VideoProcessingService::REQUEST_ID], $videoModel, $params);
+        })->delay(Carbon::createFromTimestamp($claimedAt + self::CLAIM_SECONDS));
     }
 
     protected function pollForVideoResult(string $requestId, string $videoModel): array
@@ -220,7 +274,15 @@ class VideoProcessingService
                         'Content-Type' => 'application/json',
                     ])->post($apiUrl, $completedData);
 
-                    $resultData = $resultResponse->json();
+                    // A refused video also has the status COMPLETED, and only this answer says it failed.
+                    if ($resultResponse->clientError() && ! $resultResponse->tooManyRequests()) {
+                        return [
+                            'status' => 'FAILED',
+                            'error' => $this->providerError($resultResponse->json() ?? []),
+                        ];
+                    }
+
+                    $resultData = $resultResponse->json() ?? [];
                     $videoUrl = $this->extractVideoUrl($resultData);
 
                     return [
@@ -231,7 +293,7 @@ class VideoProcessingService
                 } elseif ($statusData['status'] === 'FAILED') {
                     return [
                         'status' => 'FAILED',
-                        'error' => $statusData['error'] ?? 'Video processing failed on external service',
+                        'error' => $this->providerError($statusData),
                         'details' => $statusData,
                     ];
                 } else {
@@ -244,12 +306,12 @@ class VideoProcessingService
             } catch (Exception $e) {
                 $attempt++;
                 if ($attempt >= $maxAttempts) {
-                    return [
-                        'status' => 'FAILED',
-                        'error' => 'Failed to check video status after ' . $maxAttempts . ' attempts: ' . $e->getMessage(),
-                    ];
+                    report($e);
+
+                    // The provider is down, and the video can still finish.
+                    return ['status' => 'IN_PROGRESS'];
                 }
-                sleep(2); // Wait before retry
+                Sleep::for(2)->seconds(); // Wait before retry
             }
         }
 
@@ -259,29 +321,281 @@ class VideoProcessingService
         ];
     }
 
+    /**
+     * Each model reports its error in its own place: `error`, `message`, or a `detail` that is a text, an
+     * object or a list of objects.
+     */
+    private function providerError(array $answer): string
+    {
+        $message = collect([
+            data_get($answer, 'error.message'),
+            data_get($answer, 'error'),
+            data_get($answer, 'message'),
+            data_get($answer, 'detail.0.msg'),
+            data_get($answer, 'detail.msg'),
+            data_get($answer, 'detail'),
+        ])->first(fn (mixed $text): bool => is_string($text) && $text !== '');
+
+        return $message ?? 'Video processing failed on external service';
+    }
+
     protected function processCompletedVideo(string $videoUrl, string $requestId, array $params): void
     {
-        try {
-            // Download and upload video
-            $fileSystemRecord = $this->downloadAndUploadVideo($videoUrl);
+        $tempFile = null;
 
-            // Finalize processing
+        try {
+            $tempFile = $this->downloadVideo($videoUrl);
+            // Review before the upload: a rejected video never reaches our storage, the feed or followers.
+            $this->review = $this->videoReview->review($tempFile, $this->generationPrompt());
+            $this->entity->set(CustomFieldEnum::VIDEO_REVIEW->value, $this->review->toArray());
+
+            if (! $this->review->verdict->isAllowed()) {
+                $this->rejectVideo($this->review, $params);
+
+                return;
+            }
+
+            $fileSystemRecord = $this->uploadVideo($tempFile);
             $this->finalizeProcessing($fileSystemRecord, $videoUrl, $params, $requestId);
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             report($e);
-            $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
+
+            if (! $this->isPublished()) {
+                $this->withholdAfterError(
+                    reason: 'The video could not be published',
+                    notice: 'We could not publish your video, please try again.',
+                    params: $params,
+                );
+            }
+        } finally {
+            if ($tempFile !== null) {
+                @unlink($tempFile);
+            }
         }
     }
 
-    protected function downloadAndUploadVideo(string $videoUrl): Filesystem
+    private function generationPrompt(): ?string
     {
-        // Download the video file
-        $videoContent = SafeUrlFetcher::fetch($videoUrl);
-        $filename = 'video_' . uniqid() . '.mp4';
+        $prompt = $this->entity->message['prompt'] ?? null;
 
-        // Create a temporary file
+        return is_string($prompt) ? $prompt : null;
+    }
+
+    /**
+     * Read from the database: a step after publishing can fail, and that video is already out and paid for.
+     * When that cannot be read either, a video that may be out counts as published until it can.
+     */
+    private function isPublished(): bool
+    {
+        try {
+            return ($this->entity->fresh()?->message['video_processing_status'] ?? null) === 'COMPLETED';
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->isPublicationUnknown = $this->hasTriedToPublish;
+        }
+    }
+
+    protected function rejectVideo(VideoReview $review, array $params): void
+    {
+        if (! $review->verdict->isBlocked()) {
+            $this->withholdVideo(
+                status: 'FAILED',
+                reason: 'Content moderation is unavailable, the video was not published',
+                notice: 'We could not publish your video, please try again.',
+                params: $params,
+            );
+
+            return;
+        }
+
+        $this->withholdVideo(
+            status: 'BLOCKED',
+            reason: $review->category === VideoReviewCategoryEnum::SEXUAL
+                ? 'Video flagged as NSFW by content moderation'
+                : "Video rejected by content moderation: {$review->category->value}",
+            notice: 'Your video did not pass our content review and was not published.',
+            params: $params,
+        );
+    }
+
+    /**
+     * A blocked video stays blocked and paid for, whatever breaks after the review.
+     */
+    private function withholdAfterError(string $reason, string $notice, array $params): void
+    {
+        if ($this->review?->verdict->isBlocked()) {
+            $this->rejectVideo($this->review, $params);
+
+            return;
+        }
+
+        $this->withholdVideo(status: 'FAILED', reason: $reason, notice: $notice, params: $params);
+    }
+
+    /**
+     * Each request was charged once, and several failure paths or a second run of the job can ask for its credit.
+     * Marked before it is paid, so the worst case is one missing credit and never a free one.
+     */
+    private function refundCredit(array $params): void
+    {
+        $chargedModels = $params[self::CHARGED_MODELS] ?? [];
+        $refundedKey = CustomFieldEnum::VIDEO_REFUNDED->value . '_' . ($params[self::REQUEST_ID] ?? '');
+
+        if ($chargedModels === [] || ! $this->claim($refundedKey)) {
+            return;
+        }
+
+        new MessageOrderFulfillmentAction($this->entity)->refund('video', $chargedModels);
+    }
+
+    /**
+     * The queue can run a job again while the next check of the same video is active. Only one of them may take
+     * a step that must happen once, and the marker keeps it taken after the lock is gone. Remembered before it is
+     * saved, because a save that fails can leave the marker in the cache.
+     */
+    private function claim(string $marker): bool
+    {
+        return (bool) self::claimLock($this->entity, $marker)->get(function () use ($marker): bool {
+            if ($this->entity->get($marker)) {
+                return false;
+            }
+
+            $this->claimed[$marker] = true;
+            $this->entity->set($marker, now()->timestamp);
+
+            return true;
+        });
+    }
+
+    private function isClaimOver(mixed $claimedAt): bool
+    {
+        return (int) $claimedAt + self::CLAIM_SECONDS <= now()->timestamp;
+    }
+
+    public static function claimLock(Message $message, string $marker): Lock
+    {
+        return Cache::lock("prompt-mine:video:{$message->getId()}:{$marker}", self::CLAIM_LOCK_SECONDS);
+    }
+
+    private function decisionKey(array $params): string
+    {
+        return IntegrationsEnum::PROMPT_MINE->value . '_video_processed_' . ($params[self::REQUEST_ID] ?? '');
+    }
+
+    private function withholdVideo(
+        string $status,
+        string $reason,
+        string $notice,
+        array $params
+    ): void {
+        $decision = $this->decideToWithhold(['status' => $status, 'reason' => $reason, 'notice' => $notice], $params);
+
+        if ($decision !== null) {
+            $this->carryOut($decision, $params);
+        }
+    }
+
+    /**
+     * Kept before it is carried out: a later run of the job repeats it when it could not be saved, and can never
+     * publish a video that was refunded. The first decision stands, and null means another job is publishing it.
+     *
+     * @param array{status: string, reason: string, notice: string} $decision
+     *
+     * @return array{status: string, reason: string, notice: string}|null
+     */
+    private function decideToWithhold(array $decision, array $params): ?array
+    {
+        $key = $this->decisionKey($params);
+
+        return self::claimLock($this->entity, $key)->block(
+            self::DECISION_WAIT_SECONDS,
+            function () use ($key, $decision): ?array {
+                $taken = $this->entity->get($key);
+
+                if (is_array($taken)) {
+                    return $taken;
+                }
+
+                if ($taken && ! isset($this->claimed[$key]) && ! $this->isClaimOver($taken)) {
+                    return null;
+                }
+
+                $this->entity->set($key, $decision);
+
+                return $decision;
+            }
+        );
+    }
+
+    /**
+     * @param array{status: string, reason: string, notice: string} $decision
+     */
+    private function carryOut(array $decision, array $params): void
+    {
+        ['status' => $status, 'reason' => $reason] = $decision;
+        $isBlocked = $status === 'BLOCKED';
+        $fields = $isBlocked
+            ? ['nsfw_flag' => true, 'nsfw_reason' => $reason]
+            : ['error' => true, 'error_reason' => $reason];
+
+        $this->entity->message = [
+            ...Arr::except($this->entity->message, 'ai_video'),
+            ...$fields,
+            'video_processing_status' => $status,
+            'video_error' => $reason,
+        ];
+        $this->entity->is_public = 0;
+
+        // Before the save, so a failed save cannot lose the refund.
+        if (! $isBlocked) {
+            $this->refundCredit($params);
+        }
+
+        $chatResponse = $this->entity->children()->first();
+        if ($chatResponse instanceof Message) {
+            $chatResponse->message = [...$chatResponse->message, ...$fields];
+            $chatResponse->save();
+        }
+
+        // Last, because its status tells a later run that the decision was carried out.
+        $this->entity->save();
+        $this->tellOwner($params);
+    }
+
+    private function tellOwner(array $params): void
+    {
+        $key = $this->decisionKey($params);
+
+        try {
+            // Two jobs can carry out the same decision, and only one of them tells the owner.
+            self::claimLock($this->entity, $key)->get(function () use ($key, $params): void {
+                $decision = $this->entity->get($key);
+
+                if ($decision['is_owner_told'] ?? false) {
+                    return;
+                }
+
+                $this->failedNotification(['error' => $decision['notice']], $params);
+                $this->entity->set($key, [...$decision, 'is_owner_told' => true]);
+            });
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    protected function downloadVideo(string $videoUrl): string
+    {
+        $video = SafeUrlFetcher::fetch($videoUrl);
         $tempFile = tempnam(sys_get_temp_dir(), 'video_');
-        file_put_contents($tempFile, $videoContent);
+        file_put_contents($tempFile, $video);
+
+        return $tempFile;
+    }
+
+    protected function uploadVideo(string $tempFile): Filesystem
+    {
+        $filename = 'video_' . uniqid() . '.mp4';
 
         // Get the file's mime type
         $finfo = new finfo(FILEINFO_MIME_TYPE);
@@ -296,12 +610,8 @@ class VideoProcessingService
         );
 
         $filesystem = new FilesystemServices($this->entity->app);
-        $fileSystemRecord = $filesystem->upload($uploadedFile, $this->entity->user);
 
-        // Clean up temporary file
-        @unlink($tempFile);
-
-        return $fileSystemRecord;
+        return $filesystem->upload($uploadedFile, $this->entity->user);
     }
 
     protected function finalizeProcessing(
@@ -323,51 +633,47 @@ class VideoProcessingService
         }
 
         $totalDelivery = 0;
-        $thumbnailImageUrl = $this->entity->getFiles()->first() ?? $this->generateThumbnailFromVideo($fileSystemRecord->url);
+        // A job queued by an older version does not say which files were checked, so it counts as none.
+        $checkedFiles = $params[self::CHECKED_FILES] ?? [];
+        $thumbnailImageUrl = $this->entity->getFiles()
+            ->whereIn('filesystem_id', $checkedFiles)
+            ->first() ?? $this->generateThumbnailFromVideo($fileSystemRecord->url);
         $cdnThumbnailUrl = $this->entity->app->get('cloud-cdn') . '/' . $thumbnailImageUrl->path;
-        // Create a new nugget message with the processed video
         $cdnVideoUrl = $this->entity->app->get('cloud-cdn') . '/' . $fileSystemRecord->path;
-        $createNuggetMessage = (new CreateNuggetMessageAction(
-            parentMessage: $this->entity,
-            messageData: [
-                'title' => trim($title),
-                'type' => 'video-format',
-                'video' => $cdnVideoUrl,
-                'thumbnail' => $cdnThumbnailUrl,
-                'is_posted' => true,
-            ],
-        ))->execute();
 
-        $messageCopy = $this->entity->message;
-        $messageCopy['ai_video'] = $cdnVideoUrl;
-        $messageCopy['video_processing_status'] = 'COMPLETED';
-        $this->entity->message = $messageCopy;
-        $this->entity->is_public = 1;
-        $this->entity->save();
+        new DetachUncheckedFilesAction($this->entity, $checkedFiles)->execute();
+        $createNuggetMessage = $this->publish([
+            'title' => trim($title),
+            'type' => 'video-format',
+            'video' => $cdnVideoUrl,
+            'thumbnail' => $cdnThumbnailUrl,
+            'is_posted' => true,
+        ]);
 
         $endViaList = $params['via'] ?? ['database'];
 
         $title = trim($title);
 
+        // A failed notification must not stop the video from reaching the user's followers.
         try {
-            // Send notification to the user
             $newMessageNotification = new VideoProcessingPushNotification(
                 user: $this->entity->user,
                 entity: $this->entity,
                 message: 'Tap to view your AI-generated video on PromptMine.',
                 title: html_entity_decode('Video is ready ' . $title, ENT_QUOTES, 'UTF-8'),
                 via: $endViaList,
-                templates: [
-                    'email_template' => $params['email_template'] ?? null,
-                    'push_template' => $params['push_template'] ?? null,
-                ],
+                templates: $this->notificationTemplates($params),
             );
             $this->entity->user->notify($newMessageNotification);
+        } catch (Throwable $e) {
+            report($e);
+        }
 
+        try {
             $this->entity->addTag('video');
 
             $totalDelivery = new DistributeMessagesToUsersAction($this->entity, $this->entity->app)->execute();
-        } catch (InternalServerErrorException $e) {
+        } catch (Throwable $e) {
             report($e);
         }
 
@@ -385,6 +691,42 @@ class VideoProcessingService
             'nugget_message_id' => $createNuggetMessage->getId(),
             'processed_video_url' => $processedVideoUrl,
             'request_id' => $requestId,
+        ];
+    }
+
+    /**
+     * Both or neither. The nugget goes last, because it is a public copy of a video that a failed save refunds.
+     *
+     * @param array<string, mixed> $nugget
+     */
+    private function publish(array $nugget): Message
+    {
+        $this->hasTriedToPublish = true;
+
+        return new SaveTogetherAction($this->entity->getConnection(), function () use ($nugget): Message {
+            $this->entity->message = [
+                ...$this->entity->message,
+                'ai_video' => $nugget['video'],
+                'video_processing_status' => 'COMPLETED',
+            ];
+            $this->entity->is_public = 1;
+            $this->entity->save();
+
+            return new CreateNuggetMessageAction(
+                parentMessage: $this->entity,
+                messageData: $nugget,
+            )->execute();
+        })->execute();
+    }
+
+    /**
+     * The video job's params never carry templates, and the notification requires a push template.
+     */
+    private function notificationTemplates(array $params): array
+    {
+        return [
+            'email_template' => $params['email_template'] ?? 'email-new-message-nugget',
+            'push_template' => $params['push_template'] ?? 'push-new-message-nugget',
         ];
     }
 
@@ -434,50 +776,28 @@ PROMPT,
         }
     }
 
-    private function generateThumbnailFromVideo(string $videoUrl): ?Filesystem
+    private function generateThumbnailFromVideo(string $videoUrl): Filesystem
     {
-        // Download the video file
-        $videoContent = SafeUrlFetcher::fetch($videoUrl);
+        $tempFile = $this->downloadVideo($videoUrl);
+        $thumbnailTempFile = sys_get_temp_dir() . '/' . uniqid('thumbnail_', true) . '.png';
 
-        // Create a temporary file
-        $tempFile = tempnam(sys_get_temp_dir(), 'video_');
-        file_put_contents($tempFile, $videoContent);
-
-        //Create thumbnail from video using FFMpeg
         try {
-            $ffmpeg = FFMpeg::create();
-            $video = $ffmpeg->open($tempFile);
-            $frame = $video->frame(TimeCode::fromSeconds(self::THUMBNAIL_FRAME_SECONDS));
-            $thumbnailFileName = 'thumbnail_' . uniqid() . '.png';
-            $thumbnailTempFile = tempnam(sys_get_temp_dir(), 'thumbnail_') . '.png';
-            $frame->save($thumbnailTempFile);
+            // ffmpeg writes an empty picture, with no error, for a second at or past the end of the video.
+            $second = min(self::THUMBNAIL_FRAME_SECONDS, VideoFrameService::duration($tempFile) / 2);
+            VideoFrameService::ffmpeg()->open($tempFile)->frame(TimeCode::fromSeconds($second))->save($thumbnailTempFile);
 
-            // Get the file's mime type
-            $finfo = new finfo(FILEINFO_MIME_TYPE);
-            $thumbnailMimeType = $finfo->file($thumbnailTempFile);
-
-            // Create an UploadedFile instance for the thumbnail
             $uploadedThumbnail = new UploadedFile(
                 $thumbnailTempFile,
-                $thumbnailFileName,
-                $thumbnailMimeType,
+                'thumbnail_' . uniqid() . '.png',
+                new finfo(FILEINFO_MIME_TYPE)->file($thumbnailTempFile),
                 null,
                 true
             );
 
-            $filesystem = new FilesystemServices($this->entity->app);
-            $fileSystemRecord = $filesystem->upload($uploadedThumbnail, $this->entity->user);
-
-            // Clean up temporary file
+            return new FilesystemServices($this->entity->app)->upload($uploadedThumbnail, $this->entity->user);
+        } finally {
             @unlink($tempFile);
             @unlink($thumbnailTempFile);
-
-            return $fileSystemRecord;
-        } catch (Exception $e) {
-            // Handle the exception
-            report($e->getMessage());
-
-            return null;
         }
     }
 

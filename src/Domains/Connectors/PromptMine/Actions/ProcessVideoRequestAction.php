@@ -9,8 +9,11 @@ use Baka\Support\Str;
 use Exception;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Http;
+use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
+use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Services\ImageOptimizerService;
 use Kanvas\Social\Messages\Models\Message;
@@ -19,11 +22,52 @@ class ProcessVideoRequestAction
 {
     protected bool $isGoogleService = false;
 
+    /**
+     * @param string $checkedPrompt never read again from the message: the owner can change it after its check
+     */
     public function __construct(
         protected Message $entity,
         protected AppInterface $app,
+        protected string $checkedPrompt,
         protected array $params = []
     ) {
+    }
+
+    /**
+     * A message is sent and charged once, so ask this before charging. Null when it was not sent yet.
+     */
+    public function submittedRequest(): ?array
+    {
+        $requestId = $this->entity->message['video_request_id'] ?? null;
+
+        if (! $requestId) {
+            return null;
+        }
+
+        return [
+            'result' => true,
+            'model' => $this->entity->message['ai_model']['value'] ?? null,
+            'request_id' => $requestId,
+            'message' => 'Video processing request already submitted. Processing continues asynchronously.',
+            'message_id' => $this->entity->getId(),
+            'status' => 'IN_QUEUE',
+        ];
+    }
+
+    /**
+     * For a request whose check could not be queued: nobody will collect its video, so the next run sends and
+     * charges a new one.
+     */
+    public function forgetRequest(): void
+    {
+        if ($this->submittedRequest() === null) {
+            return;
+        }
+
+        // A save that failed halfway can be in the database without the model knowing it, and then it saves nothing.
+        $this->entity->syncOriginalAttribute('message');
+        $this->entity->message = Arr::except($this->entity->message, ['video_request_id', 'video_processing_status']);
+        $this->entity->save();
     }
 
     public function execute(): array
@@ -56,19 +100,7 @@ class ProcessVideoRequestAction
         }
 
         try {
-            // Check if we already have a request_id (in case of retry)
-            $existingRequestId = $this->entity->message['video_request_id'] ?? null;
-
-            if ($existingRequestId) {
-                return [
-                    'result' => true,
-                    'model' => $videoModel,
-                    'request_id' => $existingRequestId,
-                    'message' => 'Video processing request already submitted. Processing continues asynchronously.',
-                    'message_id' => $this->entity->getId(),
-                    'status' => 'IN_QUEUE',
-                ];
-            }
+            $checkedFiles = [];
 
             if ($isImageToVideo) {
                 // Process image-to-video
@@ -82,7 +114,29 @@ class ProcessVideoRequestAction
                 }
 
                 $imageUrlsArray = $messageFiles->map(fn ($file) => $file->url)->toArray();
-                $results = $this->submitImageToVideo($imageUrlsArray, $videoModel, $apiUrl);
+
+                $inputVerdict = new GeneratedContentModerationService($this->app)->checkImageUrls($imageUrlsArray);
+
+                if ($inputVerdict->isBlocked()) {
+                    return [
+                        'result' => false,
+                        'nsfw_flag' => true,
+                        'message_id' => $this->entity->getId(),
+                        'message' => 'Input image flagged as NSFW by content moderation',
+                    ];
+                }
+
+                // The input is published with the post, so a clean video is not enough.
+                if (! $inputVerdict->isAllowed()) {
+                    return [
+                        'result' => false,
+                        'message_id' => $this->entity->getId(),
+                        'message' => 'Content moderation is unavailable, the video was not created',
+                    ];
+                }
+
+                $checkedFiles = $messageFiles->pluck('filesystem_id')->all();
+                $results = $this->submitImageToVideo($messageFiles, $videoModel, $apiUrl);
                 $requestId = $results['request_id'] ?? null;
             } else {
                 // Process text-to-video
@@ -117,8 +171,12 @@ class ProcessVideoRequestAction
                 'video_type' => $isImageToVideo ? 'image-to-video' : 'text-to-video',
                 'is_google_service' => $isGoogleService,
                 'videoKey' => $videoKey,
+                VideoProcessingService::CHECKED_FILES => $checkedFiles,
             ];
         } catch (Exception $e) {
+            // The post must not keep a request that is refunded and that nobody checks.
+            rescue(fn () => $this->forgetRequest());
+
             return [
                 'result' => false,
                 'message_id' => $this->entity->getId(),
@@ -160,7 +218,7 @@ class ProcessVideoRequestAction
         $submitPayload = [
             'operation' => 'submit',
             'model' => $videoModel,
-            'prompt' => $this->entity->message['prompt'] ?? '',
+            'prompt' => $this->checkedPrompt,
             'resolution' => $defaultValues['resolution'] ?? '720p',
         ];
 
@@ -192,9 +250,8 @@ class ProcessVideoRequestAction
 
         $submitResponse = $this->submitVideoRequest($submitPayload, $apiUrl);
 
+        // The caller that charged the credit refunds it when this action reports a failure.
         if (! isset($submitResponse['request_id'])) {
-            (new MessageOrderFulfillmentAction($this->entity))->execute('video', true);
-
             throw new Exception('Failed to submit video for processing: ' . json_encode($submitResponse));
         }
 
@@ -207,8 +264,10 @@ class ProcessVideoRequestAction
 
     /**
      * Submit image-to-video request and return request ID
+     *
+     * @param SupportCollection<int, FilesystemEntities> $checkedFiles never read again: the owner can change them
      */
-    protected function submitImageToVideo(array $imageUrlsArray, string $videoModel, string $apiUrl): array
+    protected function submitImageToVideo(SupportCollection $checkedFiles, string $videoModel, string $apiUrl): array
     {
         // Get default values from app settings
         $defaultValues = $this->getDefaultVideoValues('image-to-video');
@@ -217,10 +276,10 @@ class ProcessVideoRequestAction
         $submitPayload = [
             'operation' => 'submit',
             'model' => $videoModel,
-            'prompt' => $this->entity->message['prompt'] ?? '',
+            'prompt' => $this->checkedPrompt,
         ];
 
-        $submitPayload = $this->constructModelPayload($submitPayload);
+        $submitPayload = $this->constructModelPayload($submitPayload, $checkedFiles);
 
         // Add optional webhook URL if configured
         $webhookUrl = $this->entity->app->get('PROMPT_VIDEO_WEBHOOK_URL');
@@ -248,8 +307,6 @@ class ProcessVideoRequestAction
         $submitResponse = $this->submitVideoRequest($submitPayload, $apiUrl, true);
 
         if (! isset($submitResponse['request_id'])) {
-            (new MessageOrderFulfillmentAction($this->entity))->execute('video', true);
-
             throw new Exception('Failed to submit image-to-video for processing: ' . json_encode($submitResponse));
         }
 
@@ -270,7 +327,7 @@ class ProcessVideoRequestAction
             ])->post($apiUrl, $payload);
         }
 
-        return $response->json();
+        return $response->json() ?? [];
     }
 
     /**
@@ -346,9 +403,8 @@ class ProcessVideoRequestAction
         return $defaults;
     }
 
-    private function constructModelPayload(array $payload): array
+    private function constructModelPayload(array $payload, SupportCollection $messageFiles): array
     {
-        $messageFiles = $this->entity->getFiles();
         $imageUrls = $this->processFileUrls($messageFiles);
         $attachmentType = $this->entity->message['attachment_type'] ?? 'reference_to_video';
         $isSingleFile = $messageFiles->count() === 1;

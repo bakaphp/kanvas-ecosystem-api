@@ -15,7 +15,9 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
+use Kanvas\Connectors\PromptMine\Actions\DetachUncheckedFilesAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
+use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Notifications\ImageProcessingPushNotification;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\InternalServerErrorException;
@@ -38,6 +40,12 @@ class ImageFilterService
 {
     protected ?string $apiUrl = null;
     protected ?string $openaiApiUrl = null;
+    protected ?MessageOrderFulfillmentAction $charge = null;
+
+    /**
+     * @var array<int, int>
+     */
+    protected array $checkedFileIds = [];
     protected const int MAX_STATUS_CHECKS = 50;
     protected const int STATUS_CHECK_DELAY = 2;
 
@@ -49,6 +57,11 @@ class ImageFilterService
         protected ?Collection $messageFiles = null,
         protected ?array $params = null,
     ) {
+    }
+
+    public function charge(): ?MessageOrderFulfillmentAction
+    {
+        return $this->charge;
     }
 
     public function execute(): array
@@ -90,18 +103,42 @@ class ImageFilterService
             ];
         }
 
-        // Deduct user credit based on the selected image filter
-        new MessageOrderFulfillmentAction($this->entity)->execute('image');
+        $moderation = new GeneratedContentModerationService($this->app);
+        $inputImageUrls = $messageFiles->map(fn ($file) => $file->url)->all();
 
+        $inputVerdict = $moderation->checkImageUrls($inputImageUrls);
+
+        if ($inputVerdict->isBlocked()) {
+            return [
+                'result' => false,
+                'message_id' => $this->entity->getId(),
+                'message' => 'Input image flagged as NSFW by content moderation',
+                'blocked_before_generation' => true,
+            ];
+        }
+
+        // The input is published with the post, so a clean result is not enough.
+        if (! $inputVerdict->isAllowed()) {
+            return [
+                'result' => false,
+                'message_id' => $this->entity->getId(),
+                'message' => 'Content moderation is unavailable, the image was not published',
+                'moderation_unavailable' => true,
+            ];
+        }
+
+        // Deduct user credit based on the selected image filter
+        $this->charge = new MessageOrderFulfillmentAction($this->entity);
+        $this->charge->execute('image');
+
+        $this->checkedFileIds = $messageFiles->pluck('filesystem_id')->all();
         $fileUrl = $messageFiles->first()->url;
         $fileSystemRecord = null;
         $processedImageUrl = null;
         $requestId = null;
 
-        if ($messageFiles->count() > 1) {
-            //lets add them to params since this is optional
-            $this->params['additional_images'] = $messageFiles->slice(1)->map(fn ($file) => $file->url)->toArray();
-        }
+        // Always replaced: whoever starts the workflow can send this param, and nobody checked those pictures.
+        $this->params['additional_images'] = $messageFiles->slice(1)->map(fn ($file) => $file->url)->toArray();
 
         try {
             // Process image based on the model type
@@ -170,8 +207,8 @@ class ImageFilterService
                 $requestId,
                 $imageFilter
             );
-        } catch (Exception $e) {
-            new MessageOrderFulfillmentAction($this->entity)->execute('image', true);
+        } catch (Throwable $e) {
+            $this->charge->refundDeducted();
             report($e);
 
             return [
@@ -371,7 +408,7 @@ class ImageFilterService
         }
 
         if (! $response->successful()) {
-            $endViaList = $params[‘via’] ?? [‘database’];
+            $endViaList = $params['via'] ?? ['database'];
             $errorProcessingImageNotification = new ImageProcessingPushNotification(
                 user: $entity->user,
                 entity: $entity,
@@ -511,6 +548,27 @@ class ImageFilterService
         $user->set('images_generated', ($user->get('images_generated', 0) + 1), true);
         $cdnImageUrl = $fileSystemRecord ? $entity->app->get('cloud-cdn') . '/' . $fileSystemRecord->path : $processedImageUrl;
 
+        $verdict = new GeneratedContentModerationService($this->app)->checkImageUrl((string) $cdnImageUrl);
+        if ($verdict === ModerationVerdictEnum::BLOCKED) {
+            return [
+                'result' => false,
+                'message_id' => $entity->getId(),
+                'message' => 'Processed image flagged as NSFW by content moderation',
+            ];
+        }
+
+        if ($verdict === ModerationVerdictEnum::UNAVAILABLE) {
+            $this->charge?->refundDeducted();
+
+            return [
+                'result' => false,
+                'message_id' => $entity->getId(),
+                'message' => 'Content moderation is unavailable, the image was not published',
+                'moderation_unavailable' => true,
+            ];
+        }
+
+        new DetachUncheckedFilesAction($entity, $this->checkedFileIds)->execute();
         $endViaList = $params['via'] ?? ['database'];
 
         try {
@@ -649,7 +707,7 @@ class ImageFilterService
             'model' => 'fal-ai/' . $imageFilter,
         ]);
 
-        return $response->json();
+        return $response->json() ?? [];
     }
 
     /**
