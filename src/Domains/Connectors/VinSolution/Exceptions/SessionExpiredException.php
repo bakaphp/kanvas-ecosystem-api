@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\VinSolution\Exceptions;
 
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Exception\GuzzleException;
 use Kanvas\Exceptions\ValidationException;
 
 /**
@@ -14,5 +16,10 @@ class SessionExpiredException extends ValidationException
     public function __construct()
     {
         parent::__construct('VinSolutions session is not authenticated');
+    }
+
+    public static function isRefusal(GuzzleException $e): bool
+    {
+        return $e instanceof ClientException && in_array($e->getResponse()->getStatusCode(), [401, 403], true);
     }
 }

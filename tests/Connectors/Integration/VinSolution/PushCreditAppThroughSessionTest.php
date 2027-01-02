@@ -151,6 +151,13 @@ final class PushCreditAppThroughSessionTest extends TestCase
         }
     }
 
+    public function testBeingToldToSlowDownIsNotAnExpiredSession(): void
+    {
+        $this->expectException(VinSolutionException::class);
+
+        $this->push($this->people(), [new Response(429)]);
+    }
+
     public function testASignInPageIsAnExpiredSession(): void
     {
         $this->expectException(SessionExpiredException::class);

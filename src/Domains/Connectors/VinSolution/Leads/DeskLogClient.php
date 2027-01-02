@@ -50,8 +50,8 @@ class DeskLogClient
                     'allow_redirects' => false,
                 ]
             );
-        } catch (ClientException) {
-            throw new SessionExpiredException();
+        } catch (ClientException $e) {
+            throw SessionExpiredException::isRefusal($e) ? new SessionExpiredException() : $e;
         }
 
         $data = json_decode((string) $response->getBody(), true);

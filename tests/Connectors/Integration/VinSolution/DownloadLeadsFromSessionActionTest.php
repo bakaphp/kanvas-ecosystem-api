@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\VinSolution;
 
 use GuzzleHttp\Client as GuzzleClient;
+use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
@@ -143,6 +144,13 @@ final class DownloadLeadsFromSessionActionTest extends TestCase
         $this->expectException(SessionExpiredException::class);
 
         $this->action([new Response(403)])->execute(true);
+    }
+
+    public function testBeingToldToSlowDownIsNotAnExpiredSession(): void
+    {
+        $this->expectException(ClientException::class);
+
+        $this->action([new Response(429)])->execute(true);
     }
 
     public function testACutListIsNotTakenAsTheWholeDay(): void

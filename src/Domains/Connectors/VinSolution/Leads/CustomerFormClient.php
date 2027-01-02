@@ -8,7 +8,6 @@ use DOMDocument;
 use DOMElement;
 use DOMXPath;
 use GuzzleHttp\Client as GuzzleClient;
-use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
 use Kanvas\Connectors\VinSolution\Exceptions\SessionExpiredException;
@@ -81,9 +80,11 @@ class CustomerFormClient
     {
         try {
             return $this->client->request($method, self::FORM_URL, $options);
-        } catch (ClientException) {
-            throw new SessionExpiredException();
         } catch (GuzzleException $e) {
+            if (SessionExpiredException::isRefusal($e)) {
+                throw new SessionExpiredException();
+            }
+
             $status = $e instanceof RequestException ? $e->getResponse()?->getStatusCode() : null;
 
             throw new VinSolutionException(
