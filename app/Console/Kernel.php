@@ -47,6 +47,7 @@ use App\Console\Commands\Social\SocialUserCounterResetCommand;
 use App\Console\Commands\Souk\AlertUnverifiedDeliveryOrdersCommand;
 use App\Console\Commands\Souk\CancelStalePaymentsCommand;
 use App\Console\Commands\Souk\CheckoutReconcileCommand;
+use App\Console\Commands\Souk\CheckShippingTierMarginsCommand;
 use App\Console\Commands\Souk\OrderFinishExpiredCommand;
 use App\Console\Commands\Workflow\PruneIntegrationHistoryCommand;
 use Illuminate\Console\Scheduling\Schedule;
@@ -99,6 +100,8 @@ class Kernel extends ConsoleKernel
         $schedule->command(DetectSignupAnomalyCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(AlertUnverifiedDeliveryOrdersCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(PollDhlTrackingCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
+        $schedule->command(CheckShippingTierMarginsCommand::class)->dailyAt('07:00')->withoutOverlapping(720)
+            ->onOneServer();
         $schedule->command(ReconcileHubSpotCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(CheckSessionHealthCommand::class)->everyThirtyMinutes()->withoutOverlapping(30)->onOneServer()
             ->runInBackground();

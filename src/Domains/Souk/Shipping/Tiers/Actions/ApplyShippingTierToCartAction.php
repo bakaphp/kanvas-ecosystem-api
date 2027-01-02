@@ -88,6 +88,7 @@ class ApplyShippingTierToCartAction
                 ...$tierQuote->freeShipping,
                 ShippingConditionEnum::TIER->value => $tierQuote->tier->code,
                 ShippingConditionEnum::TIER_NAME->value => $tierQuote->tier->name,
+                ShippingConditionEnum::TIER_OFFER_ID->value => $tierQuote->offer->getId(),
                 ShippingConditionEnum::PROVIDER->value => $quote->provider,
                 ShippingConditionEnum::SERVICE->value => $quote->serviceCode,
                 ShippingConditionEnum::SERVICE_NAME->value => $quote->serviceName,

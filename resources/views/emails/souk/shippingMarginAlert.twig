@@ -1,0 +1,17 @@
+<p>The shipping margin of the <strong>{{ tier }}</strong> tier to <strong>{{ destination }}</strong> is below your minimum.</p>
+<ul>
+    <li>Minimum margin: {{ minimum_margin }}</li>
+    <li>Previous margin: {{ previous_margin|default('-') }}</li>
+    <li>Current margin: {{ current_margin }}</li>
+    <li>Carrier service: {{ service }} at {{ carrier_amount }}</li>
+    {% if previous_service %}
+    <li>Before: {{ previous_service }} at {{ previous_carrier_amount }}</li>
+    {% endif %}
+    {% if alternative_service %}
+    <li>Another service in this offer: {{ alternative_service }}</li>
+    {% endif %}
+</ul>
+{% if source == 'booking' %}
+<p>This comes from the amount the carrier charged when a shipment was booked.</p>
+{% endif %}
+<p>Change the price or the services of the offer, or accept the risk to stop this alert.</p>

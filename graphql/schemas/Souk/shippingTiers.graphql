@@ -38,6 +38,23 @@ type ShippingTierOfferPrice {
     amount: Float!
 }
 
+type ShippingTierReferenceDestination {
+    country: String!
+    city: String
+    postal_code: String
+    state: String
+}
+
+type ShippingTierMarginState {
+    margin: Float
+    service: String
+    carrier_amount: Float
+    alerted_margin: Float
+    accepted_margin: Float
+    alerted_at: String
+    checked_at: String
+}
+
 type ShippingTierOffer {
     id: ID!
     uuid: String!
@@ -49,6 +66,12 @@ type ShippingTierOffer {
     markup_currency: String
     reference_weight: Float!
     is_default: Boolean!
+    min_margin: Float
+    min_margin_currency: String
+    reference_destination: ShippingTierReferenceDestination
+    has_margin_alert: Boolean!
+    quote_margin_state: ShippingTierMarginState
+    booking_margin_state: ShippingTierMarginState
     destinations: [ShippingTierOfferDestination!]!
         @hasMany(relation: "destinations")
     prices: [ShippingTierOfferPrice!]! @hasMany(relation: "prices")
@@ -91,6 +114,9 @@ input ShippingTierOfferInput {
     is_default: Boolean = false
     destinations: [ShippingTierDestinationInput!] = []
     prices: [ShippingTierPriceInput!] = []
+    min_margin: Float
+    min_margin_currency: String
+    reference_destination: ShippingDestinationInput
 }
 
 input UpdateShippingTierOfferInput {
@@ -103,6 +129,9 @@ input UpdateShippingTierOfferInput {
     is_default: Boolean
     destinations: [ShippingTierDestinationInput!]
     prices: [ShippingTierPriceInput!]
+    min_margin: Float
+    min_margin_currency: String
+    reference_destination: ShippingDestinationInput
 }
 
 input ShippingTierOfferPreviewInput {
@@ -167,7 +196,13 @@ extend type Query @guard {
     shippingTierOffers(
         where: _
             @whereConditions(
-                columns: ["id", "uuid", "shipping_tiers_id", "is_default"]
+                columns: [
+                    "id"
+                    "uuid"
+                    "shipping_tiers_id"
+                    "is_default"
+                    "has_margin_alert"
+                ]
             )
         orderBy: _ @orderBy(columns: ["id", "created_at"])
     ): [ShippingTierOffer!]!
@@ -240,6 +275,15 @@ extend type Mutation @guard {
         )
         @field(
             resolver: "App\\GraphQL\\Souk\\Mutations\\Shipping\\ShippingTierMutation@updateOffer"
+        )
+
+    acceptShippingTierOfferMarginRisk(id: ID!): ShippingTierOffer!
+        @can(
+            ability: "edit"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTierOffer"
+        )
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Mutations\\Shipping\\ShippingTierMutation@acceptOfferMarginRisk"
         )
 
     deleteShippingTierOffer(id: ID!): Boolean!

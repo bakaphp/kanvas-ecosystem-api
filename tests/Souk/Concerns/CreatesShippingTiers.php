@@ -129,6 +129,9 @@ trait CreatesShippingTiers
             'markup_amount' => $attributes['markup_amount'] ?? null,
             'markup_currency' => $attributes['markup_currency'] ?? null,
             'reference_weight' => $attributes['reference_weight'] ?? 1,
+            'min_margin' => $attributes['min_margin'] ?? null,
+            'min_margin_currency' => $attributes['min_margin_currency']
+                ?? (isset($attributes['min_margin']) ? 'DOP' : null),
             'is_default' => $attributes['is_default'] ?? empty($attributes['destinations']),
         ]);
 

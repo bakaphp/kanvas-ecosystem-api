@@ -8,6 +8,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Souk\Shipping\Details\Enums\ShippingStatusEnum;
 use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
+use Kanvas\Souk\Shipping\Tiers\Actions\CheckShippingBookingMarginAction;
 
 class RecordShippingBookingAction
 {
@@ -52,6 +53,10 @@ class RecordShippingBookingAction
                 ]);
             }
         });
+
+        if ($this->carrierCharge !== null) {
+            new CheckShippingBookingMarginAction($this->detail)->execute();
+        }
 
         return $this->detail;
     }
